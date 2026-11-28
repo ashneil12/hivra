@@ -97,21 +97,18 @@ describe("competitor facts", () => {
     expect(text).not.toMatch(/\bMax plan\b/);
   });
 
-  it("quotes Hostinger's current sale prices and renewals, not the superseded ones (re-read 2026-11-17)", () => {
+  it("quotes Hostinger's SKU-specific sale prices and same-term renewals (re-read 2026-11-28)", () => {
     const text = pageText(HOST_COMPARISONS["vs-hostinger"]);
     const table = PRICE_TABLE.map((row) => `${row.provider}\n${row.price}\n${row.terms}`).join("\n");
     expect(COMPETITOR_FACTS["vs-hostinger"].keyFigures).toEqual(["$4.99", "$9.99", "$8.79", "$119.76"]);
-    expect(text).toMatch(/promotion is \$4\.99 a month on a 24-month commitment, renewing at \$9\.99/);
-    expect(text).toMatch(/\$119\.76 for 24 months, as Hostinger's page shows/);
-    expect(text).toMatch(/KVM 2 at \$8\.79\/mo/);
-    expect(table).toContain("$4.99/mo for 1 vCPU, 4 GB RAM and 25 GB NVMe (APP 1)");
-    expect(table).toContain("Renews at $9.99/mo");
+    expect(text).toMatch(/\$119\.76 upfront for 24 months\. It renews at \$9\.99\/mo for the same 24-month term/);
+    expect(text).toMatch(/KVM 2 VPS.*\$8\.79\/mo.*\$210\.96 upfront for 24 months, renewing at \$14\.99\/mo for the same term/);
+    expect(table).toContain("$4.99/mo equivalent for 1 vCPU, 4 GB RAM and 40 GB NVMe");
+    expect(table).toContain("Renews at $9.99/mo equivalent for the same term");
     expect(table).not.toContain("size not published");
-    expect(table).toContain("$119.76, as Hostinger's page shows");
-    expect(table).toContain("$8.79/mo for 2 vCPU and 8 GB RAM");
-    // The sale label is what the page says; it must not claim the old prices or a live check.
-    expect(text).toMatch(/Hostinger shows both the managed plan and the KVM 2 VPS at sale prices/);
-    // $11.99 is the APP 4 sale price now, not any plan's renewal for the $4.99 plan.
+    expect(table).toContain("$119.76 paid upfront for 24 months");
+    expect(table).toContain("$8.79/mo equivalent for 2 vCPU and 8 GB RAM");
+    expect(text).toContain("The 24-month prices shown are US-dollar listings from November 28, 2026");
     expect(table).not.toContain("Renews at $11.99");
     for (const stale of ["$5.99", "$143.76", "$8.99"]) {
       expect([stale, text.includes(stale), table.includes(stale)]).toEqual([stale, false, false]);
@@ -138,9 +135,10 @@ describe("competitor facts", () => {
     expect(names.indexOf("xCloud AI agent VPS")).toBeGreaterThan(names.indexOf("DigitalOcean Droplet"));
   });
 
-  it("states Hostinger's managed size, its renewal and the KVM 2 source it was re-read on (2026-11-17)", () => {
-    const managed = PRICE_TABLE.find((r) => r.provider === "Hostinger managed AI apps");
+  it("ties each Hostinger price-table row to its own product source", () => {
+    const managed = PRICE_TABLE.find((r) => r.provider === "Hostinger managed Hermes Agent APP 1");
     expect(managed?.terms).toMatch(/Black Friday sale price/);
+    expect(managed?.source.href).toBe("https://www.hostinger.com/managed-hermes-agent");
     const kvm = PRICE_TABLE.find((r) => r.provider === "Hostinger KVM 2 VPS");
     expect(kvm?.terms).toContain("Renews at $14.99/mo");
     expect(kvm?.source.href).toBe("https://www.hostinger.com/vps-hosting");

@@ -9,7 +9,7 @@ export const doc: DocPage = {
   metaTitle: "Run OpenClaw on Hivra",
   metaDescription: "Launch OpenClaw on a computer of its own: sizes, model access, its Control UI, messaging channels, updates, and fixes for common problems.",
   summary: "OpenClaw is an open-source agent you reach from your messaging apps. On Hivra it gets a computer of its own, and you configure it in its own Control UI behind your sign-in.",
-  lastReviewed: "2026-11-17",
+  lastReviewed: "2026-11-28",
   status: "available",
   blocks: [
     {
@@ -36,6 +36,7 @@ export const doc: DocPage = {
     {
       heading: "Launch OpenClaw, step by step",
       paragraphs: [
+        "Launch provisions a fresh OpenClaw installation in a new VM on Hivra Cloud or on an eligible [Proxmox VE server connected over SSH](/docs/connect-your-own-server). Neither Connect nor Launch adopts or imports an existing OpenClaw installation. If you already run OpenClaw, leave that installation running while you evaluate the new one.",
         "1. Open **Launch** from your dashboard. The first step asks **What do you want to launch?** and shows a tile for each supported agent. Choose **OpenClaw**.\n2. The second step is **Review**, titled \"Review and launch OpenClaw 1\" (the number is a default name). Nothing starts until you press **Launch OpenClaw**.\n3. In **Agent name**, keep the default or type your own.\n4. Check **Where it runs**. Press **Change** to pick between Hivra Cloud and **My infrastructure**. My infrastructure is available once you have a connected server that is ready. Until then the panel says no self-managed host is ready and offers **Add capacity**.\n5. Check **Size** and the **Browser** switch. These are described in the sizing block below.\n6. Under **Model access**, answer \"How would you like to connect your agent to AI?\" OpenClaw offers two of the three choices, described in the next block.\n7. Read **Cost**, then press **Launch OpenClaw**. If something blocks the launch, a notice explains what is blocking it.",
         "![The Review step for a sample launch with agent name, where it runs, size, browser switch and model access choices](/images/docs/dash-launch-review.webp \"The Review step (sample data). This shot shows Codex as the example agent. OpenClaw has the same rows, but offers two model access choices instead of three and no model list.\")",
         "After you launch, Hivra shows what it has recorded and what it observes while the computer is created, then a **Ready** state with an **Open my agent** button. Hivra does not promise how long creation takes. You can close the tab and come back, because your agent is listed on Home. [Launch your first agent](/docs/getting-started) walks through the whole flow with every status message.",
