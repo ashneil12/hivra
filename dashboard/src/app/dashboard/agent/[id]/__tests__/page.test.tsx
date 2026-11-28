@@ -2958,6 +2958,32 @@ describe("AgentPage", () => {
       expect(mockChatMounts).toHaveBeenCalledTimes(1);
     });
 
+    it.each([["hibernating", "hibernated"], ["draining", "napping"]])("preserves the typing wake from %s to %s, but not across a new sleep", async (claim, asleep) => {
+      const kvm = { ...awakeRow, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", owner_chat_prewake: true };
+      mockGetAgent.mockResolvedValue(kvm);
+      render(<AgentPage />);
+      const composer = await screen.findByText("Chat panel");
+      const observe = async (sleep_state: string, sleep_generation: number) => {
+        mockGetAgent.mockResolvedValue({ ...kvm, sleep_state, sleep_generation });
+        fireEvent(document, new Event("visibilitychange"));
+        await waitFor(() => expect(composer).toHaveAttribute("data-typing-wake-generation", String(sleep_generation)));
+      };
+      await observe(claim, 7);
+      const scope: ChatWakeReadiness = mockChatWakeScope.mock.lastCall?.[0];
+      const verify = jest.fn(() => new Promise<"native_connected">(() => {}));
+      let attempt!: ReturnType<ChatWakeReadiness["start"]>;
+      await act(async () => { attempt = scope.start(new AbortController().signal, verify); });
+      for (const [state, generation] of [[asleep, 8], ["waking", 9], ["awake", 10]] as const) {
+        await observe(state, generation);
+        expect(mockChatWakeScope.mock.lastCall?.[0]).toBe(scope);
+        expect(attempt.signal.aborted).toBe(false);
+      }
+      await observe(claim, 11);
+      expect(mockChatWakeScope.mock.lastCall?.[0]).not.toBe(scope);
+      expect(attempt.signal.aborted).toBe(true);
+      await expect(attempt.result).resolves.toBe("unavailable");
+    });
+
     it.each(["owner", "session"])("keeps one scope through its own wake and cancels it on %s change", async boundary => {
       const clerk = jest.requireMock<typeof import("@clerk/nextjs")>("@clerk/nextjs");
       const auth = jest.spyOn(clerk, "useAuth");
