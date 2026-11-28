@@ -9,7 +9,7 @@
 // retry and the welcome. How the chat looks lives in ./chat (the turn, the
 // work trail, the composer, the chat list), after MonoCode's transcript.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { matchesMedia, useMediaQuery } from "@/lib/client/media-query";
 import posthog from "posthog-js";
@@ -18,6 +18,7 @@ import { PanelLeft, Plus, RotateCcw } from "lucide-react";
 import { agentSleepUiEnabled } from "@/lib/hivra/agent-sleep-ui";
 import { boxChatRunEventsUrl, listBoxChatRuns, listBoxSessions, readBoxSession, stampAgentFirstUsage, stopBoxChatRun, uploadBoxFile, wakeAgent, type BoxChatRun, type BoxMessage } from "@/lib/hivra/agent-api";
 import { inspectChatReadiness } from "@/lib/hivra/chat-readiness";
+import type { ChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
 import { getGoal } from "@/lib/hivra/agent-identity";
 import { firstMessageStarters } from "@/lib/hivra/first-message-starters";
 import { startAgentWelcomeRun, isHiddenWelcomeTitle } from "@/lib/hivra/agent-welcome";
@@ -155,6 +156,7 @@ export interface HivraChatProps {
  computerId?: string;
  guestPaused?: boolean;
  typingWakeGeneration?: number;
+ wakeReadiness?: ChatWakeReadiness;
  /** The effort update restarted the computer's connection service. */
  onConnectionServiceRestarted?: () => void;
 }
@@ -395,7 +397,7 @@ function saveActiveId(boxUrl: string, id: string) {
  try { window.localStorage.setItem(keyFor(boxUrl) + "_active", id); } catch { /* ignore */ }
 }
 
-export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "claude", storageKey, token, goal, context, firstTask, emoji, instanceId, modelLabel, computerId, guestPaused, typingWakeGeneration, onConnectionServiceRestarted }: HivraChatProps) {
+export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "claude", storageKey, token, goal, context, firstTask, emoji, instanceId, modelLabel, computerId, guestPaused, typingWakeGeneration, wakeReadiness, onConnectionServiceRestarted }: HivraChatProps) {
  const skey = storageKey || boxUrl;
  const retainAcrossSleep = guestPaused !== undefined;
  const preWakeOnTyping = typingWakeGeneration !== undefined;
@@ -463,15 +465,20 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  const typedWakeRef = useRef(false);
  const guestPausedRef = useRef(guestPaused);
  const sleepGenerationRef = useRef(typingWakeGeneration);
+ useLayoutEffect(() => () => {
+ chatWakeRef.current?.controller.abort();
+ chatWakeRef.current = null;
+ typedWakeRef.current = false;
+ }, [wakeReadiness, token]);
  useEffect(() => {
  guestPausedRef.current = guestPaused;
  const newSleep = typingWakeGeneration !== undefined && sleepGenerationRef.current !== typingWakeGeneration;
  if (newSleep) sleepGenerationRef.current = typingWakeGeneration;
- if (!guestPaused || newSleep) {
+ if (!guestPaused || (!wakeReadiness && newSleep)) {
  typedWakeRef.current = false;
  if (chatWakeRef.current?.settled) chatWakeRef.current = null;
  }
- }, [guestPaused, typingWakeGeneration]);
+ }, [guestPaused, typingWakeGeneration, wakeReadiness]);
  // The box run id of each session's in-flight turn, for Stop.
  const runRef = useRef(new Map<string, string>());
  // Set once the box has shown it runs turns detached (a `_run` line or a run list).
@@ -1067,22 +1074,34 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  [agentKind, setSessionBusy],
  );
 
- const wakeChatGuest = useCallback(async (wakeId: string, signal: AbortSignal, source: "chat" | "chat-typing"): Promise<ChatWakeResult> => {
+ const wakeChatGuest = useCallback(async (wakeId: string, caller: AbortSignal, source: "chat" | "chat-typing"): Promise<ChatWakeResult> => {
+ let failure: Extract<ChatWakeResult, { kind: "wake_failed" }> | undefined;
+ const inspect = async (signal: AbortSignal) => {
  for (let step = 0; ; step++) {
  const woke = await wakeAgent(wakeId, signal, source);
- if (signal.aborted) return { kind: "superseded" };
- if (woke.state === "failed") return { kind: "wake_failed", reason: woke.message };
- if (woke.state === "awake") break;
- if (step >= CHAT_WAKE_RECHECK_MS.length) return { kind: "wake_failed", reason: "Your computer is still waking. Try sending again in a moment." };
- await waitUnlessAborted(CHAT_WAKE_RECHECK_MS[step], signal);
- if (signal.aborted) return { kind: "superseded" };
+ if (signal.aborted) return "unavailable" as const;
+ if (woke.state === "failed") {
+ failure = { kind: "wake_failed", reason: woke.message };
+ return "unavailable" as const;
  }
- const readiness = await inspectChatReadiness(boxUrl, agentKind === "codex" ? "codex" : "claude-code", token);
- if (signal.aborted) return { kind: "superseded" };
+ if (woke.state === "awake") break;
+ if (step >= CHAT_WAKE_RECHECK_MS.length) {
+ failure = { kind: "wake_failed", reason: "Your computer is still waking. Try sending again in a moment." };
+ return "unavailable" as const;
+ }
+ await waitUnlessAborted(CHAT_WAKE_RECHECK_MS[step], signal);
+ if (signal.aborted) return "unavailable" as const;
+ }
+ const kind = agentKind === "codex" ? "codex" : "claude-code";
+ return wakeReadiness ? inspectChatReadiness(boxUrl, kind, token, signal) : inspectChatReadiness(boxUrl, kind, token);
+ };
+ const { result, signal } = wakeReadiness?.start(caller, inspect) ?? { result: inspect(caller), signal: caller };
+ const readiness = await result;
+ if (caller.aborted || signal.aborted) return { kind: "superseded" };
  return readiness === "native_connected" || readiness === "provider_configured"
  ? "ready"
- : { kind: "wake_failed", reason: "Your computer woke up, but chat isn’t ready. Try again once it’s connected." };
- }, [agentKind, boxUrl, token]);
+ : failure ?? { kind: "wake_failed", reason: "Your computer woke up, but chat isn’t ready. Try again once it’s connected." };
+ }, [agentKind, boxUrl, token, wakeReadiness]);
 
  const startSharedWake = useCallback((wakeId: string, source: "chat" | "chat-typing") => {
  if (chatWakeRef.current) return chatWakeRef.current;
@@ -1128,7 +1147,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  wakeTried = true;
  const signal = turn.controller.signal;
  updateRunMessage(sessionId, runId, (m) => ({ ...m, pending: "Waking up your agent. Your message will send in a moment." }));
- const shared = pendingWake ?? (preWakeOnTyping ? startSharedWake(wakeId, "chat") : null);
+ const shared = pendingWake ?? (preWakeOnTyping || wakeReadiness ? startSharedWake(wakeId, "chat") : null);
  let ready: ChatWakeResult;
  if (shared) {
  typedWakeRef.current = true;
@@ -1145,7 +1164,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  if (!signal.aborted) shared.waiting--;
  }
  } else ready = await wakeChatGuest(wakeId, signal, "chat");
- if (!turn.isCurrent() || signal.aborted) return { kind: "superseded" };
+ if (!turn.isCurrent() || signal.aborted || shared?.controller.signal.aborted) return { kind: "superseded" };
  if (ready !== "ready") return ready;
  }
  const wakeThenRetry = async (): Promise<boolean> => {
@@ -1164,7 +1183,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // User stops invalidate the turn before aborting. Any current failure
  // here is an unexpected transport error.
  if ((e as Error).name === "AbortError") return { kind: "aborted" };
- if (wakeId && !wakeTried && await wakeThenRetry()) continue;
+ if (!wakeReadiness && wakeId && !wakeTried && await wakeThenRetry()) continue;
  if (!turn.isCurrent()) return { kind: "superseded" };
  // The request may have reached the box before the connection failed.
  const recovered = await followRun(sessionId, runId, turn.isCurrent, turn.controller.signal, 2);
@@ -1179,9 +1198,9 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // (the same runId, so a retry can never start it twice) and goes out again.
  const detail = (await resp.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
  if (!turn.isCurrent()) return { kind: "superseded" };
- if (detail?.code !== "agent_updating" && wakeId && !wakeTried && await wakeThenRetry()) continue;
+ if (!wakeReadiness && detail?.code !== "agent_updating" && wakeId && !wakeTried && await wakeThenRetry()) continue;
  if (!turn.isCurrent()) return { kind: "superseded" };
- if (detail?.code !== "agent_updating" || attempt >= AGENT_UPDATING_RETRY_MS.length) { updatingDetail = detail; break; }
+ if (wakeReadiness || detail?.code !== "agent_updating" || attempt >= AGENT_UPDATING_RETRY_MS.length) { updatingDetail = detail; break; }
  const cli = agentKind === "codex" ? "Codex" : "Claude Code";
  updateRunMessage(sessionId, runId, (m) => ({ ...m, pending: `Your computer is updating ${cli} to a new version. Your message will send in a moment.` }));
  await waitUnlessAborted(AGENT_UPDATING_RETRY_MS[attempt], turn.controller.signal);
@@ -1210,7 +1229,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  else updateRunMessage(sessionId, runId, (m) => ({ ...m, streaming: false, outcome: "error" }));
  return { kind: "settled" };
  },
- [agentKind, computerId, finalizeRun, followRun, instanceId, preWakeOnTyping, readRunStream, startSharedWake, updateRunMessage, wakeChatGuest],
+ [agentKind, computerId, finalizeRun, followRun, instanceId, preWakeOnTyping, readRunStream, startSharedWake, updateRunMessage, wakeChatGuest, wakeReadiness],
  );
 
  // `from` names a queued message going out: it goes to its own conversation with
