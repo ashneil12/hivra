@@ -46,6 +46,7 @@
  * audit: Render, Hetzner, DigitalOcean, Fly Sprites, E2B, Orgo and Cloudways.
  */
 export const COMPETITOR_FACTS_CHECKED = "2026-11-17";
+export const HOSTINGER_FACTS_CHECKED = "2026-11-28";
 
 /**
  * "October 2026", for reader-facing freshness stamps ("Prices as of October 2026").
@@ -102,13 +103,13 @@ export const COMPETITOR_FACTS: Record<CompetitorSlug, CompetitorFacts> = {
     name: "Hostinger",
     sources: [
       { label: "Hostinger managed Hermes Agent", href: "https://www.hostinger.com/managed-hermes-agent" },
-      { label: "Hostinger OpenClaw hosting", href: "https://www.hostinger.com/vps/openclaw-hosting" },
+      { label: "Hostinger 1-click OpenClaw", href: "https://www.hostinger.com/managed-openclaw" },
       { label: "Hostinger VPS hosting (KVM plans)", href: "https://www.hostinger.com/vps-hosting" },
       { label: "Hostinger refund policy", href: "https://www.hostinger.com/legal/refund-policy" },
     ],
     keyFigures: ["$4.99", "$9.99", "$8.79", "$119.76"],
     notPublished: [
-      "the amount of bundled AI credit",
+      "the amount of ongoing AI credit outside the promotion",
       "a monthly billing option on the managed plan page",
       "whether the refund policy covers managed agent plans",
     ],
@@ -174,15 +175,15 @@ export const PRICE_TABLE: PriceRow[] = [
     source: COMPETITOR_FACTS["vs-agent-37"].sources[0],
   },
   {
-    provider: "Hostinger managed AI apps",
-    price: "$4.99/mo for 1 vCPU, 4 GB RAM and 25 GB NVMe (APP 1)",
-    terms: "Paid upfront for 24 months ($119.76, as Hostinger's page shows). Shown as a Black Friday sale price. Renews at $9.99/mo. Bundled AI credit amount not published.",
+    provider: "Hostinger managed Hermes Agent APP 1",
+    price: "$4.99/mo equivalent for 1 vCPU, 4 GB RAM and 40 GB NVMe",
+    terms: "November 28, 2026: $119.76 paid upfront for 24 months at the Black Friday sale price. Renews at $9.99/mo equivalent for the same term. Budget separately for model usage beyond any promotional credits.",
     source: COMPETITOR_FACTS["vs-hostinger"].sources[0],
   },
   {
     provider: "Hostinger KVM 2 VPS",
-    price: "$8.79/mo for 2 vCPU and 8 GB RAM, self-managed",
-    terms: "24-month term paid upfront, shown as a sale price. Renews at $14.99/mo. You run the updates and security. Weekly backups are listed on the plan.",
+    price: "$8.79/mo equivalent for 2 vCPU and 8 GB RAM, self-managed",
+    terms: "November 28, 2026: $210.96 paid upfront for 24 months at the sale price. Renews at $14.99/mo equivalent for the same term. Model usage is separate. You run the updates and security; weekly backups are listed.",
     source: COMPETITOR_FACTS["vs-hostinger"].sources[2],
   },
   {

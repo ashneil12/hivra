@@ -76,6 +76,14 @@ describe("docs hub", () => {
     expect(DOCS_IN_ORDER).toHaveLength(Object.keys(DOCS).length);
   });
 
+  it("tells existing OpenClaw users what Launch does before they follow the steps", () => {
+    const launch = DOCS.openclaw.blocks.find(({ heading }) => heading === "Launch OpenClaw, step by step");
+    expect(launch?.paragraphs[0]).toContain("fresh OpenClaw installation in a new VM on Hivra Cloud");
+    expect(launch?.paragraphs[0]).toContain("[Proxmox VE server connected over SSH](/docs/connect-your-own-server)");
+    expect(launch?.paragraphs[0]).toContain("Neither Connect nor Launch adopts or imports");
+    expect(launch?.paragraphs[0]).toContain("leave that installation running");
+  });
+
   it("keys every doc by its own slug, with unique titles and a page module per slug", () => {
     for (const [slug, doc] of Object.entries(DOCS)) {
       expect(doc.slug).toBe(slug);
