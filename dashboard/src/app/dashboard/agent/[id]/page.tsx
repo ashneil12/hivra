@@ -1264,7 +1264,10 @@ function AuthenticatedAgentPage() {
   const wakeEpoch = agentSleepUiEnabled() && agent?.id === id ? sleepGenerationOf(agent) : 0;
   const surfaceEpoch = wakeEpoch ? `:g${wakeEpoch}` : "";
   const [sleepCycle, setSleepCycle] = useState<number | null>(null);
-  if (sleepView === "asleep" && sleepCycle !== wakeEpoch) setSleepCycle(wakeEpoch);
+  const sleepClaimGeneration = agent?.sleep_state === "napping" || agent?.sleep_state === "hibernated"
+    ? Math.max(0, wakeEpoch - 1)
+    : wakeEpoch;
+  if (sleepView === "asleep" && sleepCycle !== sleepClaimGeneration) setSleepCycle(sleepClaimGeneration);
   const coordinateWake = retainKvmChat && agent?.owner_chat_prewake === true && Boolean(agent?.api_token);
   const wakeIdentity = useMemo(
     () => coordinateWake ? [id, agent?.chat_url, agent?.type, agent?.api_token, sleepCycle] : null,
