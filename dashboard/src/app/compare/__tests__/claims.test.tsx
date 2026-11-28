@@ -192,14 +192,21 @@ describe("comparison page claims", () => {
     expect(xcloud).not.toMatch(/More than 30 listed|at the time/);
     expect(xcloud).toMatch(/30\+ stated/);
 
-    const hostinger = await comparisonText("vs-hostinger");
+    const { container } = await renderComparison("vs-hostinger");
+    const hostinger = container.textContent ?? "";
     expect(hostinger).not.toMatch(/No, proprietary|quicker/);
-    // Hostinger's managed plan and KVM 2 were re-read on 2026-10-21 ($4.99 and $8.79, both shown as sale prices):
-    // the superseded figures are gone and the page says they are sale prices to confirm.
-    expect(hostinger).not.toMatch(/\$5\.99|\$143\.76|\$8\.99|since we checked/);
-    expect(hostinger).toMatch(/promotion is \$4\.99 a month on a 24-month commitment/);
-    expect(hostinger).toMatch(/\$119\.76 for 24 months, as Hostinger's page shows/);
-    expect(hostinger).toMatch(/KVM 2 at \$8\.79\/mo/);
-    expect(hostinger).toMatch(/shows both the managed plan and the KVM 2 VPS at sale prices, so confirm the current figures/);
+    expect(hostinger).not.toMatch(/\$5\.99|\$143\.76|\$8\.99|25 GB|since we checked/);
+    expect(hostinger).toMatch(/managed Hermes Agent APP 1 was listed on November 28, 2026.*\$4\.99\/mo.*\$119\.76 upfront for 24 months/);
+    expect(hostinger).toMatch(/KVM 2 VPS was listed.*\$8\.79\/mo.*\$210\.96 upfront for 24 months/);
+    expect(hostinger).toContain("this comparison does not quote its prices");
+    for (const [label, href] of [
+      ["managed Hivra Cloud", "/pricing"],
+      ["connect a compatible Proxmox VE server over SSH", "/docs/connect-your-own-server"],
+      ["single-operator self-host preview", "https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md"],
+      ["managed Hermes Agent", "https://www.hostinger.com/managed-hermes-agent"],
+      ["1-click OpenClaw", "https://www.hostinger.com/managed-openclaw"],
+    ]) {
+      expect(container.querySelector(`a[href="${href}"]`)).toHaveTextContent(label);
+    }
   });
 });
