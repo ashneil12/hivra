@@ -8,7 +8,8 @@
 import styles from "./ResourceWorkspace.module.css";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 
-import { Component, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAuth } from "@clerk/nextjs";
 import dynamic from "next/dynamic";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { LoadingState } from "@/components/ui/LoadingState";
@@ -34,6 +35,7 @@ import { useAgentWake } from "@/components/hivra/useAgentWake";
 import { AgentWakePanel, WokeUpNote } from "@/components/hivra/AgentWakePanel";
 import { linkNamesManageSection } from "@/components/hivra/useManageSection";
 import { useChatReadiness } from "@/components/hivra/useChatReadiness";
+import { createChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
 import { createSurfaceMetadataCache, surfaceEndpoints, useSurfaceBootstrap, type SurfaceMetadataCache } from "@/components/hivra/useSurfaceBootstrap";
 import { providerReadinessMessage } from "@/lib/hivra/provider-readiness-contract";
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
@@ -1177,6 +1179,12 @@ function ProvisioningPersonalizationPanel({ agent }: { agent: HivraAgent }) {
 }
 
 export default function AgentPage() {
+  const { isLoaded, isSignedIn, userId, sessionId } = useAuth();
+  if (!isLoaded || !isSignedIn || !userId || !sessionId) return <LoadingState label="Opening your workspace…" />;
+  return <AuthenticatedAgentPage key={JSON.stringify([userId, sessionId])} />;
+}
+
+function AuthenticatedAgentPage() {
   const { enabled: nativeWorkspace } = useNativeWorkspace();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -1255,7 +1263,20 @@ export default function AgentPage() {
   // The surfaces start fresh after every wake: their connections died with the sleep.
   const wakeEpoch = agentSleepUiEnabled() && agent?.id === id ? sleepGenerationOf(agent) : 0;
   const surfaceEpoch = wakeEpoch ? `:g${wakeEpoch}` : "";
-  const chatReadiness = useChatReadiness(id, agent?.id === id && awake ? agent.status : undefined, agent?.chat_url, agent?.type, agent?.api_token, reloadKey);
+  const [sleepCycle, setSleepCycle] = useState<number | null>(null);
+  if (sleepView === "asleep" && sleepCycle !== wakeEpoch) setSleepCycle(wakeEpoch);
+  const coordinateWake = retainKvmChat && agent?.owner_chat_prewake === true && Boolean(agent?.api_token);
+  const wakeIdentity = useMemo(
+    () => coordinateWake ? [id, agent?.chat_url, agent?.type, agent?.api_token, sleepCycle] : null,
+    [coordinateWake, id, agent?.chat_url, agent?.type, agent?.api_token, sleepCycle],
+  );
+  const wakeReadiness = useMemo(() => wakeIdentity ? createChatWakeReadiness() : undefined, [wakeIdentity]);
+  useLayoutEffect(() => () => wakeReadiness?.clear(), [wakeReadiness]);
+  const refreshChatReadiness = () => {
+    wakeReadiness?.clear();
+    setReloadKey(k => k + 1);
+  };
+  const chatReadiness = useChatReadiness(id, agent?.id === id && awake ? agent.status : undefined, agent?.chat_url, agent?.type, agent?.api_token, reloadKey, wakeReadiness);
   const loggedIn = chatReadiness === null ? null : chatReadiness === "native_connected" || chatReadiness === "provider_configured";
   // A second look at a failed connection check. While it runs, the failure
   // panel stays put with its button showing "Checking…" (for at least a beat,
@@ -1681,7 +1702,7 @@ export default function AgentPage() {
         def={def}
         plan={plan}
         chatReadiness={chatReadiness}
-        onChanged={() => { listChanged(); setReloadKey((k) => k + 1); }}
+        onChanged={() => { listChanged(); refreshChatReadiness(); }}
         onConnectionServiceRestarted={() => setSurfaceSignInEpoch((epoch) => epoch + 1)}
         onDestroyed={() => { listChanged(); go(isComputer ? "/dashboard/computers" : "/dashboard"); }}
         browserOn={browserOn}
@@ -1754,6 +1775,7 @@ export default function AgentPage() {
             <HivraChat key={`${agent.id}:${agent.chat_url}:chat${retainKvmChat ? "" : surfaceEpoch}`} boxUrl={agent.chat_url} agentName={agent.name} accent={accent} agentKind={cliKind} storageKey={agent.id} token={agent.api_token} goal={agent.goal} context={agent.context} firstTask={agent.first_task} emoji={agent.emoji} instanceId={agent.id} modelLabel={agent.llm_config?.model} computerId={agent.id}
               guestPaused={retainKvmChat ? !awake || !chatSurfaceReady : undefined}
               typingWakeGeneration={showChat && retainKvmChat && agent.owner_chat_prewake === true ? wakeEpoch : undefined}
+              wakeReadiness={wakeReadiness}
               onConnectionServiceRestarted={() => setSurfaceSignInEpoch((epoch) => epoch + 1)} />
           </div>
         ) : null}
@@ -1870,7 +1892,7 @@ export default function AgentPage() {
             <DashboardView url={`${agent.chat_url.replace(/\/$/, "")}${dashboardPath}`}
               token={tok} label={`${def?.name || "Agent"} · dashboard`} surfaceId="aeon" active={effectiveTab === "aeon"} onManage={() => selectTab("manage")} connectName={def?.name} />
           ) : (
-            <HivraGitHubConnect boxUrl={agent.chat_url} boxId={agent.id} onDone={() => setReloadKey(k => k + 1)} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} defaultManagedCredits={Boolean(agent.managed_venice)} />
+            <HivraGitHubConnect boxUrl={agent.chat_url} boxId={agent.id} onDone={refreshChatReadiness} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} defaultManagedCredits={Boolean(agent.managed_venice)} />
           )
         ) : effectiveTab === "chat" && isComputer ? (
           attachedAgent && agent.chat_url ? (
@@ -1889,14 +1911,14 @@ export default function AgentPage() {
               checkedAt={recheckedAt?.agentId === id ? recheckedAt.at : null}
               onCheck={() => {
                 setRecheck({ agentId: id, startedAt: Date.now(), from: shownReadiness });
-                setReloadKey(k => k + 1);
+                refreshChatReadiness();
               }}
               onManage={() => selectTab("manage")}
             />
           ) : loggedIn === null ? (
             <LoadingState compact label="Checking access…" />
           ) : loggedIn ? null : (
-            <HivraLogin boxUrl={agent.chat_url} onDone={() => setReloadKey(k => k + 1)} agentKind={cliKind} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} />
+            <HivraLogin boxUrl={agent.chat_url} onDone={refreshChatReadiness} agentKind={cliKind} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} />
           )
         ) : effectiveTab === "desktop" ? (
           !isComputer ? (
@@ -1992,7 +2014,7 @@ export default function AgentPage() {
           enabled={!isComputer && agent.status === "running" && awake}
           onOpenSurface={selectTab}
           onOpenManageSection={openManageSection}
-          onChanged={() => { listChanged(); setReloadKey((k) => k + 1); }}
+          onChanged={() => { listChanged(); refreshChatReadiness(); }}
           onConnectionServiceRestarted={() => setSurfaceSignInEpoch((epoch) => epoch + 1)}
         >
           {({ settings, busy, suggestion }) => (

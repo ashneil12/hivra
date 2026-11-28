@@ -9,6 +9,7 @@ import { resetResourceInventory, resourceInventory } from "@/lib/workspace/resou
 import { manageCapabilitiesFor } from "@/lib/hivra/manage-capabilities";
 import { SETTLED_AGENT_POLL_MS } from "@/lib/hivra/agent-status-poll";
 import { resetAgentSoftwareForTests } from "@/components/hivra/useAgentSoftware";
+import type { ChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
 
 
 const pushMock = jest.fn();
@@ -75,10 +76,12 @@ jest.mock("@/components/workspace/useWorkspaceAgents", () => ({
 }));
 
 const mockChatMounts = jest.fn();
+const mockChatWakeScope = jest.fn();
 jest.mock("@/components/hivra/HivraChat", () => ({
-  HivraChat: function MockHivraChat({ guestPaused, typingWakeGeneration }: { guestPaused?: boolean; typingWakeGeneration?: number }) {
+  HivraChat: function MockHivraChat({ guestPaused, typingWakeGeneration, wakeReadiness }: { guestPaused?: boolean; typingWakeGeneration?: number; wakeReadiness?: ChatWakeReadiness }) {
     const { useEffect } = jest.requireActual<typeof import("react")>("react");
     useEffect(() => { mockChatMounts(); }, []);
+    useEffect(() => { mockChatWakeScope(wakeReadiness); }, [wakeReadiness]);
     return <div data-guest-paused={guestPaused} data-typing-wake-generation={typingWakeGeneration}>Chat panel</div>;
   },
 }));
@@ -2953,6 +2956,44 @@ describe("AgentPage", () => {
       fireEvent(document, new Event("visibilitychange"));
       await waitFor(() => expect(composer).toHaveAttribute("data-guest-paused", "false"));
       expect(mockChatMounts).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["owner", "session"])("keeps one scope through its own wake and cancels it on %s change", async boundary => {
+      const clerk = jest.requireMock<typeof import("@clerk/nextjs")>("@clerk/nextjs");
+      const auth = jest.spyOn(clerk, "useAuth");
+      const kvm = { ...awakeRow, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", owner_chat_prewake: true };
+      try {
+        mockGetAgent.mockResolvedValue(kvm);
+        const { rerender } = render(<AgentPage />);
+        const composer = await screen.findByText("Chat panel");
+        mockGetAgent.mockResolvedValue({ ...kvm, sleep_state: "hibernated", sleep_generation: 7 });
+        fireEvent(document, new Event("visibilitychange"));
+        await waitFor(() => expect(composer).toHaveAttribute("data-typing-wake-generation", "7"));
+        const scope: ChatWakeReadiness = mockChatWakeScope.mock.lastCall?.[0];
+        const verify = jest.fn(() => new Promise<"native_connected">(() => {}));
+        let attempt!: ReturnType<ChatWakeReadiness["start"]>;
+        await act(async () => { attempt = scope.start(new AbortController().signal, verify); });
+        for (const [sleep_state, sleep_generation] of [["waking", 8], ["awake", 9]] as const) {
+          mockGetAgent.mockResolvedValue({ ...kvm, sleep_state, sleep_generation });
+          fireEvent(document, new Event("visibilitychange"));
+          await waitFor(() => expect(composer).toHaveAttribute("data-typing-wake-generation", String(sleep_generation)));
+          expect(mockChatWakeScope.mock.lastCall?.[0]).toBe(scope);
+          expect(attempt.signal.aborted).toBe(false);
+        }
+        expect(mockChatReadiness).toHaveBeenCalledTimes(1);
+        auth.mockReturnValue({
+          isLoaded: true, isSignedIn: true,
+          userId: boundary === "owner" ? "replacement-user" : "user_123",
+          sessionId: boundary === "session" ? "replacement-session" : "session_123",
+        } as ReturnType<typeof clerk.useAuth>);
+        mockGetAgent.mockResolvedValue(null);
+        rerender(<AgentPage />);
+        expect(attempt.signal.aborted).toBe(true);
+        await expect(attempt.result).resolves.toBe("unavailable");
+        expect(screen.queryByText("Chat panel")).not.toBeInTheDocument();
+      } finally {
+        auth.mockRestore();
+      }
     });
 
     it("leaves an agent that reads awake alone, and ignores sleep entirely with the switch off", async () => {

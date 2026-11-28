@@ -19,6 +19,8 @@ import { AgentChatListSlotContext } from "../agent-shell/AgentChatListSlot";
 import { getBoxChatMeta, getBoxModel, getBoxRestrict, listBoxChatRuns, listBoxSessions, readBoxSession, setBoxModel, setBoxRestrict, stampAgentFirstUsage, updateAgentRuntime, AgentActionError, stopBoxChatRun, uploadBoxFile, wakeAgent } from "@/lib/hivra/agent-api";
 import { startAgentWelcomeRun } from "@/lib/hivra/agent-welcome";
 import { inspectChatReadiness } from "@/lib/hivra/chat-readiness";
+import { createChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
+import { useChatReadiness } from "../useChatReadiness";
 import { clientLog } from "@/lib/client/logger";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 
@@ -924,6 +926,67 @@ describe("HivraChat", () => {
       const posts = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/chat"));
       expect(posts).toHaveLength(1);
       expect(JSON.parse(posts[0][1].body)).toMatchObject({ message: "Hello" });
+    });
+
+    it.each(["recovered", "auth refusal", "transport failure", "expired", "new sleep", "new credential", "ambiguous POST"])("coordinates the dashboard and Send: %s", async (scenario) => {
+      jest.useFakeTimers();
+      try {
+        const actual = jest.requireActual<typeof import("@/lib/hivra/chat-readiness")>("@/lib/hivra/chat-readiness");
+        jest.mocked(inspectChatReadiness).mockImplementation(actual.inspectChatReadiness);
+        const wake = deferred<{ state: "awake"; wakeMs: null }>();
+        jest.mocked(wakeAgent).mockReturnValue(wake.promise);
+        const retry = deferred<Response>();
+        const reads = jest.fn()
+          .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+          .mockReturnValueOnce(retry.promise);
+        const posts = jest.fn().mockImplementation(() => scenario === "ambiguous POST"
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : Promise.resolve(chatResponse(goodReply())));
+        global.fetch = jest.fn((url: string, options?: RequestInit) => {
+          if (url.endsWith("/api/login/status")) return reads(url, options);
+          if (url.endsWith("/api/chat")) return posts(url, options);
+          return Promise.reject(new TypeError("No run log in fixture"));
+        }) as unknown as typeof fetch;
+        const initial = createChatWakeReadiness();
+        function OwnerRow({ awake, scope, token }: { awake: boolean; scope: typeof initial; token: string }) {
+          const readiness = useChatReadiness("agent-1", awake ? "running" : undefined, "https://box.example.com", "claude-code", token, awake ? 1 : 0, scope);
+          return <>
+            <output aria-label="Owner readiness">{readiness ?? "checking"}</output>
+            <HivraChat boxUrl="https://box.example.com" storageKey="typing-wake" agentKind="claude" computerId="agent-1"
+              guestPaused={readiness !== "native_connected"} typingWakeGeneration={awake ? 9 : 7} wakeReadiness={scope} token={token} />
+          </>;
+        }
+        const { rerender } = render(<OwnerRow awake={false} scope={initial} token="fixture" />);
+        await act(async () => { typeDraft("Hello"); });
+        if (scenario !== "ambiguous POST") fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+        rerender(<OwnerRow awake scope={initial} token="fixture" />);
+        expect(reads).not.toHaveBeenCalled();
+        await act(async () => { wake.resolve({ state: "awake", wakeMs: null }); });
+        expect(reads).toHaveBeenCalledTimes(2);
+        expect(posts).not.toHaveBeenCalled();
+        if (scenario === "new sleep" || scenario === "new credential") {
+          rerender(<OwnerRow awake={false} scope={createChatWakeReadiness()} token={scenario === "new credential" ? "replacement" : "fixture"} />);
+        }
+        await act(async () => {
+          if (scenario === "expired") await jest.advanceTimersByTimeAsync(10000);
+          if (scenario === "transport failure") retry.reject(new TypeError("Failed to fetch again"));
+          else retry.resolve({ ok: scenario !== "auth refusal", status: scenario === "auth refusal" ? 401 : 200, json: async () => ({ loggedIn: true }) } as Response);
+          await jest.advanceTimersByTimeAsync(1000);
+        });
+        if (scenario === "ambiguous POST") {
+          expect(posts).not.toHaveBeenCalled();
+          fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+          await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+        }
+        const admitted = scenario === "recovered" || scenario === "ambiguous POST";
+        expect(posts).toHaveBeenCalledTimes(admitted ? 1 : 0);
+        expect(wakeAgent).toHaveBeenCalledTimes(1);
+        expect(reads).toHaveBeenCalledTimes(2);
+        if (admitted) {
+          expect(screen.getByLabelText("Owner readiness")).toHaveTextContent("native_connected");
+          expect(JSON.parse(posts.mock.calls[0][1].body)).toMatchObject({ message: "Hello", runId: expect.any(String) });
+        }
+      } finally { jest.useRealTimers(); }
     });
 
     it("does not keep retrying a failed typing wake and leaves an explicit Send retry available", async () => {

@@ -81,3 +81,46 @@ it.each([true, false])("asks only the sign-in question for other runtimes: %s", 
   await expect(inspectChatReadiness("https://box.test", "claude-code", "private-fixture")).resolves.toBe(loggedIn ? "native_connected" : "sign_in_required");
   expect(requested()).toEqual(["https://box.test/api/login/status"]);
 });
+
+it.each([502, 503, 504, "opaque"])("recovers only the authenticated wake GET on transient failure %s", async status => {
+  global.fetch = jest.fn()
+    .mockImplementationOnce(async () => {
+      if (typeof status !== "number") throw new TypeError("Failed to fetch");
+      return reply({}, status);
+    })
+    .mockResolvedValueOnce(reply({ loggedIn: true }));
+  const owner = new AbortController();
+  await expect(inspectChatReadiness("https://box.test", "claude-code", "fixture", owner.signal)).resolves.toBe("native_connected");
+  const [first, second] = (fetch as jest.Mock).mock.calls;
+  expect(second[0]).toBe("https://box.test/api/login/status");
+  expect(first[1]).toBe(second[1]);
+  expect(first[1]).toMatchObject({ headers: { Authorization: "Bearer fixture" } });
+  expect(first[1].method ?? "GET").toBe("GET");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [401, {}, "unavailable"],
+  [403, {}, "unavailable"],
+  [200, { loggedIn: false }, "sign_in_required"],
+  [200, { loggedIn: "unknown" }, "unavailable"],
+])("does not retry a terminal authenticated wake response (%d, %j)", async (status, body, verdict) => {
+  global.fetch = jest.fn().mockResolvedValueOnce(reply(body, status));
+  await expect(inspectChatReadiness("https://box.test", "claude-code", "fixture", new AbortController().signal)).resolves.toBe(verdict);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a late success against the original deadline, without granting the second GET a fresh budget", async () => {
+  jest.useFakeTimers();
+  try {
+    global.fetch = jest.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new TypeError("Failed to fetch")), 9500)))
+      .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(reply({ loggedIn: true })), 501)));
+    const readiness = inspectChatReadiness("https://box.test", "claude-code", "fixture", new AbortController().signal);
+    await jest.advanceTimersByTimeAsync(10001);
+    await expect(readiness).resolves.toBe("unavailable");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
+});
