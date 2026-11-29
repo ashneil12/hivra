@@ -479,11 +479,20 @@ async function performWakeSteps(
         const scoped = exactRoute && route.wake_ssh_session_generation === route.generation
           && sshSessionExpiresAt > now && sshSessionExpiresAt - now <= 60 * 60_000;
         const slotExpiresAt = Date.parse(route?.wake_host_slot_release_until ?? "");
-        if (exactRoute && fromState === "hibernated" && !mayColdStart && target.bindingTag && waitUntil - now >= 1000
-          && route.wake_host_slot_release_generation === route.generation
-          && slotExpiresAt > now && slotExpiresAt - now <= 60 * 60_000) {
-          slotOperationId = operationId;
-          detail.host_slot_release_requested = true;
+        if (fromState === "hibernated" && hostIngress) {
+          const decision = !exactRoute ? "route_ineligible"
+            : route.wake_host_slot_release_until == null ? "permit_missing"
+            : route.wake_host_slot_release_generation !== route.generation ? "permit_generation_mismatch"
+            : !(slotExpiresAt > now && slotExpiresAt - now <= 60 * 60_000) ? "permit_outside_window"
+            : mayColdStart ? "retention_enabled"
+            : !target.bindingTag ? "binding_missing"
+            : !(waitUntil - now >= 1000) ? "insufficient_budget"
+            : "inline_requested";
+          detail.host_slot_release_decision = decision;
+          if (decision === "inline_requested") {
+            slotOperationId = operationId;
+            detail.host_slot_release_requested = true;
+          }
         }
         if (scoped || isFastWakeEnabled("ssh_session")) {
           session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs);
