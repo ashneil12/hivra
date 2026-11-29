@@ -1488,6 +1488,15 @@ def parse_response_head(head):
     return status, ctype
 
 
+def close_response_head(head):
+    if not head.endswith(b"\r\n\r\n"):
+        return head
+    first, *fields = head[:-4].split(b"\r\n")
+    close_headers = {b"connection", b"keep-alive", b"proxy-connection"}
+    kept = [line for line in fields if line.partition(b":")[0].lower() not in close_headers]
+    return b"\r\n".join([first, *kept, b"Connection: close", b"", b""])
+
+
 REASONS = {200: "OK", 302: "Found", 303: "See Other", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
            408: "Request Timeout", 429: "Too Many Requests", 431: "Request Header Fields Too Large",
            503: "Service Unavailable", 504: "Gateway Timeout"}
@@ -1978,7 +1987,7 @@ class Forwarder(object):
                     if status is not None and (status == 101 or ctype.startswith("text/event-stream")) and not streaming:
                         streaming = True
                         self.streams[vmid] += 1
-                    writer.write(head)
+                    writer.write(close_response_head(head) if status is not None and status >= 200 else head)
                     await writer.drain()
                     if status is None or not (100 <= status < 200) or status == 101:
                         break
