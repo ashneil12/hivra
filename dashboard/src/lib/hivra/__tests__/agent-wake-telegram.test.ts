@@ -282,14 +282,14 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
       HIVRA_FAST_WAKE: "timing", HIVRA_HOST_INGRESS: "canary", ...deployment,
     });
     mockChannelDb.insertRow("hivra_agent_ingress", {
-      agent_id: AGENT_ID, vmid: VMID, host_id: "pve11", mode: "host", phase: "cutover",
+      agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
       lease_id: null, last_error: null, generation: 3, wake_ssh_session_generation: 3,
       wake_ssh_session_until: new Date(Date.now() + 60_000).toISOString(), ...permit,
     });
-    mockChannelDb.insertRow("proxmox_hosts", { id: "pve11", ingress_mode: "canary" });
+    mockChannelDb.insertRow("proxmox_hosts", { id: "pve-fixture", ingress_mode: "canary" });
     mockReadRow.mockResolvedValue({ data: row({ sleep_state: "hibernated", seat_funding: "paid", computer_substrate: "proxmox-kvm", ...agent }), error: null });
     mockResolveTarget.mockResolvedValue({ ok: true, target: {
-      ...target, executionContext: { ...target.executionContext, host: "pve11", kind: "managed", provisionerChannel: "canary" },
+      ...target, executionContext: { ...target.executionContext, host: "pve-fixture", kind: "managed", provisionerChannel: "canary" },
     } });
     const hostReply = { ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored" }), stderr: "" };
     const run = jest.fn(async (script: string) => {
