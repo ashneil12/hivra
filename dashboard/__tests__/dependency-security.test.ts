@@ -29,7 +29,7 @@ describe("dependency security", () => {
   // advisories (fixed in 7.30.0) and the DOMPurify IN_PLACE hook advisory
   // GHSA-p98j-92pf-mc4p (fixed in 3.4.16).
   it.each([
-    ["next", "16.3.8"],
+    ["next", "16.4.6"],
     ["pdfjs-dist", "6.2.108"],
     ["dompurify", "3.4.16"],
     ["undici", "7.30.0"],
