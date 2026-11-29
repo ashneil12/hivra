@@ -32,7 +32,7 @@ describe("dependency security", () => {
     ["next", "16.4.6"],
     ["pdfjs-dist", "6.2.108"],
     ["dompurify", "3.4.16"],
-    ["undici", "7.30.0"],
+    ["undici", "7.30.2"],
     ["sharp", "0.35.4"],
     ["postcss", "8.5.23"],
     ["nanoid", "3.3.18"],
