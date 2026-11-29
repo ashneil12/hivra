@@ -6,6 +6,7 @@ const mockMaybeSingle = jest.fn();
 const mockEnsure = jest.fn();
 const mockAfter = jest.fn();
 const mockEq = jest.fn();
+const mockPublicFetch = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({ auth: () => mockAuth() }));
 jest.mock("next/server", () => ({ ...jest.requireActual("next/server"), after: (...a: unknown[]) => mockAfter(...a) }));
@@ -29,6 +30,7 @@ jest.mock("@/lib/hivra/agent-wake", () => ({
   MANAGED_WAKE_WORK_BUDGET_MS: 330_000,
 }));
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
+jest.mock("@/lib/ssrf-safe-fetch", () => ({ ssrfSafeFetch: (...args: unknown[]) => mockPublicFetch(...args) }));
 
 import { maxDuration, POST } from "../route";
 
@@ -38,9 +40,18 @@ const CANARY = {
   VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
   VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
 };
-const PAID_KVM = { id: ID, status: "running", deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", seat_funding: "paid", type: "claude-code" };
+const hostname = "paid-fixture.hermesos.cloud";
+const token = "a".repeat(64);
+const PAID_KVM = { id: ID, status: "running", deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", seat_funding: "paid", type: "claude-code",
+  chat_url: `https://${hostname}`, cf_hostname: hostname, api_token: token };
+const ready = (loggedIn = true, origin = "*") => new Response(JSON.stringify({ loggedIn }), {
+  headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": origin },
+});
+function ownedWakeRow(row = PAID_KVM) {
+  mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null }).mockResolvedValueOnce({ data: row, error: null });
+}
 
-function request(headers: Record<string, string> = {}, body: Record<string, unknown> = {}) {
+function request(headers: Record<string, string> = {}, body: Record<string, unknown> = {}, signal?: AbortSignal) {
   return new NextRequest(`https://canary.hermesos.cloud/api/hivra/agents/${ID}/wake`, {
     method: "POST",
     headers: {
@@ -51,6 +62,7 @@ function request(headers: Record<string, string> = {}, body: Record<string, unkn
       ...headers,
     },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
@@ -62,6 +74,7 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
     mockRateLimit.mockReturnValue({ success: true });
     mockMaybeSingle.mockResolvedValue({ data: { id: ID }, error: null });
     mockEnsure.mockResolvedValue({ state: "awake", wakeMs: 1400 });
+    mockPublicFetch.mockReset().mockImplementation(async () => ready());
   });
 
   it("requires sign-in, same origin and the owner", async () => {
@@ -98,11 +111,129 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
   it.each(["claude-code", "codex"])("accepts typing wake for an owned paid Git Canary %s KVM", async (type) => {
     const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
     try {
-      mockMaybeSingle.mockResolvedValueOnce({ data: { ...PAID_KVM, type }, error: null });
+      ownedWakeRow({ ...PAID_KVM, type });
+      if (type === "codex") mockPublicFetch.mockResolvedValueOnce(ready(false));
       expect((await POST(request({}, { source: "chat-typing" }), params)).status).toBe(200);
       expect(mockEq).toHaveBeenCalledWith("user_id", "user-1");
       expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({ trigger: "action", portableOwnerId: "user-1" }));
     } finally { env.restore(); }
+  });
+
+  it("does not acknowledge chat wake until the authenticated public gateway serves", async () => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    jest.useFakeTimers();
+    try {
+      ownedWakeRow();
+      mockPublicFetch.mockResolvedValueOnce(new Response("<html>gateway temporarily unavailable</html>", { status: 502 }));
+      const response = POST(request({}, { source: "chat" }), params);
+      const settled = jest.fn();
+      void response.then(settled);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockPublicFetch).toHaveBeenCalledWith(`https://${hostname}/api/login/status`, expect.objectContaining({
+        method: "GET", cache: "no-store", redirect: "manual", headers: expect.objectContaining({ Authorization: `Bearer ${token}` }),
+      }));
+      expect(settled).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(500);
+      expect((await response).status).toBe(200);
+      expect(mockPublicFetch).toHaveBeenCalledTimes(2);
+      expect(mockEnsure).toHaveBeenCalledTimes(1);
+    } finally { jest.useRealTimers(); env.restore(); }
+  });
+
+  it.each([
+    ["refused bearer", () => new Response(null, { status: 401 })],
+    ["redirect", () => new Response(null, { status: 302, headers: { Location: "https://evil.example" } })],
+    ["unexpected response shape", () => new Response("{}", { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } })],
+    ["missing browser CORS", () => ready(true, "https://evil.example")],
+    ["malformed success", () => new Response("{", { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } })],
+  ])("does not acknowledge chat wake for %s", async (_name, reply) => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    try {
+      ownedWakeRow();
+      mockPublicFetch.mockResolvedValueOnce(reply());
+      const response = await POST(request({}, { source: "chat" }), params);
+      expect(response.status).toBe(503);
+      expect((await response.json()).reason).toBe("public_chat_not_ready");
+      expect(mockPublicFetch).toHaveBeenCalledTimes(1);
+    } finally { env.restore(); }
+  });
+
+  it("never sends the managed gateway credential to a mismatched hostname", async () => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    try {
+      ownedWakeRow({ ...PAID_KVM, chat_url: "https://evil.example" });
+      expect((await POST(request({}, { source: "chat" }), params)).status).toBe(503);
+      expect(mockPublicFetch).not.toHaveBeenCalled();
+    } finally { env.restore(); }
+  });
+
+  it("bounds a sustained edge outage without repeating the physical wake", async () => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    jest.useFakeTimers();
+    try {
+      ownedWakeRow();
+      mockPublicFetch.mockImplementation(async () => new Response(null, { status: 502 }));
+      const response = POST(request({}, { source: "chat-typing" }), params);
+      await jest.advanceTimersByTimeAsync(8000);
+      expect((await response).status).toBe(503);
+      expect(mockEnsure).toHaveBeenCalledTimes(1);
+      const total = mockPublicFetch.mock.calls.length;
+      expect(total).toBe(16);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(mockPublicFetch).toHaveBeenCalledTimes(total);
+    } finally { jest.useRealTimers(); env.restore(); }
+  });
+
+  it.each([
+    ["owner lost", null],
+    ["credential changed", { ...PAID_KVM, api_token: "b".repeat(64) }],
+    ["hostname changed", { ...PAID_KVM, cf_hostname: "new.hermesos.cloud", chat_url: "https://new.hermesos.cloud" }],
+  ])("does not contact an old or newly rebound gateway after wake: %s", async (_name, row) => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    try {
+      mockMaybeSingle.mockResolvedValueOnce({ data: PAID_KVM, error: null }).mockResolvedValueOnce({ data: row, error: null });
+      expect((await POST(request({}, { source: "chat-typing" }), params)).status).toBe(503);
+      expect(mockEq.mock.calls.filter(([key]) => key === "user_id")).toEqual([["user_id", "user-1"], ["user_id", "user-1"]]);
+      expect(mockPublicFetch).not.toHaveBeenCalled();
+    } finally { env.restore(); }
+  });
+
+  it.each(["headers", "body", "backoff"])("stops the edge probe when the caller leaves during %s", async (stage) => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    const controller = new AbortController();
+    jest.useFakeTimers();
+    try {
+      ownedWakeRow();
+      mockPublicFetch.mockImplementation(async (_url, { signal }: { signal: AbortSignal }) => {
+        if (stage === "headers") return new Promise<Response>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        if (stage === "backoff") return new Response(null, { status: 502 });
+        return new Response(new ReadableStream({
+          start(stream) { signal.addEventListener("abort", () => stream.error(signal.reason), { once: true }); },
+        }), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
+      });
+      const response = POST(request({}, { source: "chat-typing" }, controller.signal), params);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockPublicFetch).toHaveBeenCalledTimes(1);
+      controller.abort();
+      expect((await response).status).toBe(503);
+      await jest.advanceTimersByTimeAsync(8000);
+      expect(mockPublicFetch).toHaveBeenCalledTimes(1);
+    } finally { jest.useRealTimers(); env.restore(); }
+  });
+
+  it("never starts an edge probe after the foreground response budget", async () => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    jest.useFakeTimers();
+    try {
+      ownedWakeRow();
+      mockEnsure.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ state: "awake" }), 45_000)));
+      const response = POST(request({}, { source: "chat" }), params);
+      await jest.advanceTimersByTimeAsync(45_000);
+      expect((await response).status).toBe(503);
+      expect(mockPublicFetch).not.toHaveBeenCalled();
+    } finally { jest.useRealTimers(); env.restore(); }
   });
 
   it.each([
