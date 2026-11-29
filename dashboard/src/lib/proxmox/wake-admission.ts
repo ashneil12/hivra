@@ -6,6 +6,7 @@ import {
   type ProxmoxHostRoutingConfig,
   type ProxmoxInfrastructure,
 } from "@/lib/services/proxmox-instance-service";
+import { operationWakeSlotKey, WAKE_SLOT_DIR } from "./wake-slot-path";
 
 /**
  * Wake-admission control.
@@ -43,7 +44,6 @@ const WAKE_SLOT_TTL_MINUTES = 2;
 export const WAKE_DEFER_RETRY_AFTER_SECONDS = 30;
 
 const WAKE_ADMISSION_MARKER = "HERMES_WAKE_ADMISSION";
-const WAKE_SLOT_DIR = "/run/hermes-wake-slots";
 
 type WakeAdmissionDeferReason = "concurrency" | "host_ram" | "unavailable";
 
@@ -107,11 +107,12 @@ function sanitizeSlotKey(instanceId: string): string {
  */
 export function buildWakeAdmissionScript(params: {
   instanceId: string;
+  operationId?: string;
   neededRamMb: number;
   cap: number;
   waitForConcurrencySeconds?: number;
 }): string {
-  const slotKey = sanitizeSlotKey(params.instanceId);
+  const slotKey = params.operationId === undefined ? sanitizeSlotKey(params.instanceId) : operationWakeSlotKey(params.operationId);
   const needMb = Math.max(0, Math.floor(params.neededRamMb));
   const cap = Math.max(1, Math.floor(params.cap));
   const waitSeconds = Math.max(0, Math.floor(params.waitForConcurrencySeconds ?? 0));
@@ -240,6 +241,7 @@ export async function acquireHostWakeSlot(
   infrastructure: Pick<ProxmoxInfrastructure, "vmid" | "node">,
   params: {
     instanceId: string;
+    operationId?: string;
     neededRamMb: number;
     hostConfig?: ProxmoxHostRoutingConfig | null;
     env?: EnvLike;
@@ -247,16 +249,18 @@ export async function acquireHostWakeSlot(
     runHostScript?: (script: string) => Promise<HostScriptResult>;
   },
 ): Promise<WakeAdmissionDecision> {
-  const strict = (params.waitForConcurrencySeconds ?? 0) > 0;
+  const strict = (params.waitForConcurrencySeconds ?? 0) > 0 || params.operationId !== undefined;
   const noReceipt = (cap: number): WakeAdmissionDecision => strict
     ? { admitted: false, reason: "unavailable", freeMb: null, activeWakes: null, cap, retryAfterSeconds: WAKE_DEFER_RETRY_AFTER_SECONDS }
     : { admitted: true, freeMb: null, activeWakes: null };
   let cap = DEFAULT_MAX_CONCURRENT_WAKES_PER_HOST;
   try {
+    if (params.operationId !== undefined && !(Number(params.waitForConcurrencySeconds) >= 1)) return noReceipt(cap);
     const env = resolveWakeAdmissionEnv(infrastructure, params);
     cap = resolveMaxConcurrentWakesPerHost(env);
     const script = buildWakeAdmissionScript({
       instanceId: params.instanceId,
+      operationId: params.operationId,
       neededRamMb: params.neededRamMb,
       cap,
       waitForConcurrencySeconds: params.waitForConcurrencySeconds,
@@ -265,6 +269,7 @@ export async function acquireHostWakeSlot(
       params.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
     const result = await runner(script);
     const stdout = result?.stdout ?? "";
+    if (params.operationId !== undefined && !result?.ok) return noReceipt(cap);
     const parsed = parseWakeAdmissionOutput(stdout);
     const waited = strict && stdout.includes(`${WAKE_ADMISSION_MARKER} DEFER reason=concurrency `)
       ? { waitedForConcurrency: true as const } : {};
@@ -298,6 +303,7 @@ export async function releaseHostWakeSlot(
   infrastructure: Pick<ProxmoxInfrastructure, "vmid" | "node">,
   params: {
     instanceId: string;
+    operationId?: string;
     hostConfig?: ProxmoxHostRoutingConfig | null;
     env?: EnvLike;
     runHostScript?: (script: string) => Promise<HostScriptResult>;
@@ -305,7 +311,7 @@ export async function releaseHostWakeSlot(
 ): Promise<void> {
   try {
     const env = resolveWakeAdmissionEnv(infrastructure, params);
-    const slotKey = sanitizeSlotKey(params.instanceId);
+    const slotKey = params.operationId === undefined ? sanitizeSlotKey(params.instanceId) : operationWakeSlotKey(params.operationId);
     const script = `rm -f '${WAKE_SLOT_DIR}/${slotKey}.slot' 2>/dev/null || true; echo released`;
     const runner =
       params.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));

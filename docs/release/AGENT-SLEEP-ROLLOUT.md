@@ -137,6 +137,16 @@ the comparison. Expiry, rollback or a new generation ends the permit. There
 is no public request switch or production equivalent. Wake events record
 whether a session was requested and whether the restore command actually reused it.
 
+The separate `wake_host_slot_release_until` and
+`wake_host_slot_release_generation` permit uses the same exact-route and expiry
+rules. For a bounded strict hibernate restore, it claims an operation-specific
+slot in the existing host pool and releases it in the restore command after
+the VM is confirmed running and the guest and ingress fixups succeed. This
+keeps slot admission before channel disarm and the hard capacity check under
+the allocation lock. Wake events distinguish a requested rollout from a
+confirmed inline release. An ambiguous start retains its exact slot until it
+expires; the actor does not replay the restore to recover a missing receipt.
+
 `timing` adds `host_ms` and `ssh_ready_ms` to each wake's `detail`, which
 splits host time from connection time.
 

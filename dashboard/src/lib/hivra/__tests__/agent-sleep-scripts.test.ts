@@ -547,6 +547,35 @@ host("wake script against a stub host", () => {
     expect(unmarked.state.onboot).toBe(0);
   });
 
+  it("releases only the exact operation slot after a successful admitted restore", () => {
+    const slotOperationId = "11111111-1111-4111-8111-111111111111";
+    const slots = path.join(h.dir, "slots");
+    const own = path.join(slots, `operation-${slotOperationId}.slot`);
+    const other = path.join(slots, "other.slot");
+    mkdirSync(slots);
+    writeFileSync(other, "");
+    const script = buildWakeHostScript({
+      vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), slotOperationId,
+    }).replace("/run/hermes-wake-slots", slots);
+    const missing = h.run(script, HIBERNATED);
+    expect(receipt(missing)).toMatchObject({ ok: false, reason: "wake_slot_lost" });
+    none(missing.calls);
+    writeFileSync(own, "");
+    const refused = h.run(script, HIBERNATED, { STUB_ADMISSION_REFUSES: "1" });
+    expect(receipt(refused)).toMatchObject({ ok: false, reason: "capacity" });
+    none(refused.calls);
+    expect(existsSync(own)).toBe(true);
+    const ambiguous = h.run(quick(script), { ...HIBERNATED, startNoop: true });
+    expect(receipt(ambiguous)).toMatchObject({ ok: false, reason: "start_unconfirmed" });
+    expect(existsSync(own)).toBe(true);
+    const restored = h.run(script, HIBERNATED);
+    expect(receipt(restored)).toMatchObject({ ok: true, reason: "restored", steps: { slot_release: expect.any(Number) } });
+    expect(restored.calls.indexOf("admission 1234 4096 4096 2 2048 1 1500 1200 0")).toBeLessThan(restored.calls.indexOf(`qm start ${VMID}`));
+    expect(fixups(restored.calls)).toHaveLength(1);
+    expect(existsSync(own)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+  });
+
   it("gives the admission helper fast qm reads from the host's own files, and the CLI for anything else", () => {
     const conf = path.join(h.dir, "pve-qemu-server");
     mkdirSync(conf, { recursive: true });
