@@ -159,13 +159,16 @@ describe("host-side bounded wake admission", () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   function check(wait: number, onWait = "") {
-    writeFileSync(join(bin, "sleep"), `#!/bin/bash\ntouch "$SLEPT"\n${onWait}\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
+    const clock = join(root, "clock");
+    writeFileSync(clock, "0");
+    writeFileSync(join(bin, "sleep"), `#!/bin/bash\ntouch "$SLEPT"\n${onWait}\nprintf '%s\\n' "$(( $(<"$CLOCK_FILE") + 1 ))" > "$CLOCK_FILE"\n`, { mode: 0o755 });
     const script = buildWakeAdmissionScript({ instanceId: "hibernated", neededRamMb: 1024, cap: 1, waitForConcurrencySeconds: wait })
-      .replace("/run/hermes-wake-slots", slots);
+      .replace("/run/hermes-wake-slots", slots)
+      .replace(/\$?\bSECONDS\b/g, '$(<"$CLOCK_FILE")');
     const result = spawnSync("bash", ["-s"], {
       input: script,
       encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RAM_FILE: ram, SLEPT: slept, ACTIVE_SLOT: active },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RAM_FILE: ram, SLEPT: slept, ACTIVE_SLOT: active, CLOCK_FILE: clock },
       timeout: 6_000,
     });
     expect(result.status).toBe(0);
@@ -203,7 +206,9 @@ describe("host-side bounded wake admission", () => {
 
   it("ends a persistent concurrency deferral without claiming", () => {
     writeFileSync(active, "");
-    expect(parseWakeAdmissionOutput(check(3))).toMatchObject({ verdict: "defer", reason: "concurrency" });
+    const stdout = check(3);
+    expect(parseWakeAdmissionOutput(stdout)).toMatchObject({ verdict: "defer", reason: "concurrency" });
+    expect(stdout.match(/DEFER reason=concurrency/g)).toHaveLength(2);
     expect(existsSync(slept)).toBe(true);
     expect(existsSync(join(slots, "hibernated.slot"))).toBe(false);
   });
