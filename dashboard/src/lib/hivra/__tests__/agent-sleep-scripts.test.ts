@@ -576,6 +576,35 @@ host("wake script against a stub host", () => {
     expect(existsSync(other)).toBe(true);
   });
 
+  it("releases inline only on a locked saved-state restore with cold boot enabled", () => {
+    const slotOperationId = "22222222-2222-4222-8222-222222222222";
+    const slots = path.join(h.dir, "retained-state-slots");
+    const own = path.join(slots, `operation-${slotOperationId}.slot`);
+    const coldMark = path.join(h.dir, "var-lib-hivra-sleep", `cold-${VMID}`);
+    mkdirSync(slots);
+    const script = buildWakeHostScript({
+      vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), slotOperationId, coldStart: true,
+    }).replace("/run/hermes-wake-slots", slots);
+    writeFileSync(own, "");
+    const restore = h.run(script, HIBERNATED);
+    expect(receipt(restore)).toMatchObject({ ok: true, reason: "restored", steps: { slot_release: expect.any(Number) } });
+    expect(existsSync(own)).toBe(false);
+
+    writeFileSync(own, "");
+    mkdirSync(path.dirname(coldMark), { recursive: true });
+    writeFileSync(coldMark, `${TAG}\n`);
+    const boot = h.run(script, COLD);
+    expect(receipt(boot)).toMatchObject({ ok: true, reason: "cold_started" });
+    expect(receipt(boot)?.steps).not.toHaveProperty("slot_release");
+    expect(existsSync(own)).toBe(true);
+    expect(existsSync(coldMark)).toBe(false);
+
+    writeFileSync(own, "");
+    const missingState = h.run(script, { ...HIBERNATED, vmstate: false });
+    expect(receipt(missingState)?.steps).not.toHaveProperty("slot_release");
+    expect(existsSync(own)).toBe(true);
+  });
+
   it("gives the admission helper fast qm reads from the host's own files, and the CLI for anything else", () => {
     const conf = path.join(h.dir, "pve-qemu-server");
     mkdirSync(conf, { recursive: true });

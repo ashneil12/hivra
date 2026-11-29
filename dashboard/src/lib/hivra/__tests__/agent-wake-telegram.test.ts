@@ -327,7 +327,10 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     ["no permit", { wake_host_slot_release_until: null }, { ok: true }, "awake", true, "permit_missing"],
     ["old generation", { wake_host_slot_release_generation: 2 }, { ok: true }, "awake", true, "permit_generation_mismatch"],
     ["expired permit", { wake_host_slot_release_until: "2000-01-01T00:00:00Z" }, { ok: true }, "awake", true, "permit_outside_window"],
-    ["retention enabled", {}, { ok: true }, "awake", true, "retention_enabled"],
+    ["retention enabled and saved state present", {}, { ok: true, steps: { slot_release: 0 } }, "awake", false, "inline_requested"],
+    ["retention enabled and disk booted", {}, { ok: true, from: "cold", reason: "cold_started" }, "awake", true, "disk_boot"],
+    ["retention enabled and unmarked stopped VM", {}, { ok: false, from: "cold", to: "cold", reason: "cold" }, "cold", true, "inline_requested"],
+    ["retention enabled and disks stored", {}, { ok: false, from: "cold", to: "cold", reason: "stored" }, "failed", true, "inline_requested"],
     ["short budget", {}, { ok: true }, "awake", true, "insufficient_budget"],
   ])("releases a paid Canary restore's exact operation slot (%s)", async (_case, permit, reply, state, release, decision) => {
     Object.assign(process.env, {
@@ -336,7 +339,7 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
       HIVRA_FAST_WAKE: "timing", HIVRA_HOST_INGRESS: "canary",
     });
     delete process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS;
-    if (decision === "retention_enabled") process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS = "7";
+    if (_case.startsWith("retention enabled")) process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS = "7";
     mockChannelDb.insertRow("hivra_agent_ingress", {
       agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
       lease_id: null, last_error: null, generation: 3, wake_host_slot_release_generation: 3,
@@ -351,7 +354,7 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
       order.push("restore");
       return { ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored", ...reply }), stderr: "" };
     });
-    const scoped = decision === "inline_requested";
+    const scoped = decision === "inline_requested" || decision === "disk_boot";
     const budget = decision === "insufficient_budget" ? 165_000 : 330_000;
     await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", workDeadlineMs: Date.now() + budget, ...fast }))
       .resolves.toMatchObject({ state });
@@ -364,7 +367,7 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     const detail = mockLogEvent.mock.calls[0][0].detail;
     expect(detail.host_slot_release_decision).toBe(decision);
     if (scoped) expect(detail).toMatchObject({
-      host_slot_release_requested: true, host_slot_release_confirmed: _case === "confirmed",
+      host_slot_release_requested: true, host_slot_release_confirmed: release === false && state === "awake",
     });
     else expect(detail).not.toHaveProperty("host_slot_release_requested");
   });

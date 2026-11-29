@@ -1585,7 +1585,7 @@ fi
 ` : ""}FROM="$(tier_of)"
 ${classic ? `if [ "$FROM" != awake ] && [ ! -f "$CLASSIC_SLEEP_MARK" ]; then finish false sleep_not_owned "$FROM"; fi
 ` : ""}WOKE_REASON=resumed
-AGENT_WAIT=${WAKE_AGENT_WAIT_SECONDS}
+${scopedSlot ? "HAS_SAVED_STATE=false\n" : ""}AGENT_WAIT=${WAKE_AGENT_WAIT_SECONDS}
 STEP="$(now_ms)"
 case "$ST/$QMP/$LOCK" in
   running/paused/none)
@@ -1622,6 +1622,9 @@ ${coldStart ? `    EXPECT=hibernated
 ${overcommit ? "    require_binding\n" : ""}    read_state || { phase_mark locked_recheck "$PHASE"; finish false state_unreadable; }
     [ "$(tier_of)" = ${expect} ] || { phase_mark locked_recheck "$PHASE"; finish false state_changed "$(tier_of)"; }
 ${overcommit ? readCapacity : ""}${classic ? `    grep -Eq '^vmstate:[[:space:]]+[^[:space:]]+' <<<"$CONFIG" || { phase_mark locked_recheck "$PHASE"; finish false memory_missing unknown; }
+` : ""}${scopedSlot ? `    if [ "$WOKE_REASON" = restored ] && grep -Eq '^vmstate:[[:space:]]+[^[:space:]]+' <<<"$CONFIG"; then
+      HAS_SAVED_STATE=true
+    fi
 ` : ""}    phase_mark locked_recheck "$PHASE"
     ADMIT="$(now_ms)"
     if ! run_admission "$VMID" "$TARGET_FLOOR_MB" "$TARGET_MAX_MB" "$TARGET_MAX_CPU" \\
@@ -1723,7 +1726,7 @@ if [ -n "$CTL_STEPS" ]; then STEPS="\${STEPS:+$STEPS,}$CTL_STEPS"; fi
 mark fixup "$STEP"
 [ "$CTL_OK" = true ] || finish false "$CTL_REASON" awake
 ${hostIngress ? `ingress_undrain\n` : ""}${scopedSlot ? `phase_clock PHASE
-if rm -- "$WAKE_SLOT" 2>/dev/null; then phase_mark slot_release "$PHASE"; fi
+if [ "$HAS_SAVED_STATE" = true ] && rm -- "$WAKE_SLOT" 2>/dev/null; then phase_mark slot_release "$PHASE"; fi
 ` : ""}finish true "$WOKE_REASON" awake`}`;
 }
 

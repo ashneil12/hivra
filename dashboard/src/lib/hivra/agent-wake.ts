@@ -484,7 +484,6 @@ async function performWakeSteps(
             : route.wake_host_slot_release_until == null ? "permit_missing"
             : route.wake_host_slot_release_generation !== route.generation ? "permit_generation_mismatch"
             : !(slotExpiresAt > now && slotExpiresAt - now <= 60 * 60_000) ? "permit_outside_window"
-            : mayColdStart ? "retention_enabled"
             : !target.bindingTag ? "binding_missing"
             : !(waitUntil - now >= 1000) ? "insufficient_budget"
             : "inline_requested";
@@ -597,9 +596,13 @@ async function performWakeSteps(
         ...(hostIngress ? { hostIngress: true } : {}),
       });
       if (slotOperationId && run.receipt) {
-        const released = run.receipt.ok && typeof run.receipt.steps.slot_release === "number";
-        scopedSlot.canRelease = !released && (run.receipt.ok || run.receipt.reason === "capacity" || run.receipt.reason === "capacity_pilot");
+        const released = run.receipt.ok && run.receipt.reason === "restored" && typeof run.receipt.steps.slot_release === "number";
+        scopedSlot.canRelease = !released && (run.receipt.ok || run.receipt.reason === "capacity" || run.receipt.reason === "capacity_pilot"
+          || (run.receipt.to === "cold" && (run.receipt.reason === "cold" || run.receipt.reason === "stored")));
         detail.host_slot_release_confirmed = released;
+        if (run.receipt.ok && run.receipt.reason === "cold_started") {
+          detail.host_slot_release_decision = "disk_boot";
+        }
       }
       return run;
     };
