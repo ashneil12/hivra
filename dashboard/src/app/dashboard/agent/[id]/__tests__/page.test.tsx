@@ -78,11 +78,11 @@ jest.mock("@/components/workspace/useWorkspaceAgents", () => ({
 const mockChatMounts = jest.fn();
 const mockChatWakeScope = jest.fn();
 jest.mock("@/components/hivra/HivraChat", () => ({
-  HivraChat: function MockHivraChat({ guestPaused, typingWakeGeneration, wakeReadiness }: { guestPaused?: boolean; typingWakeGeneration?: number; wakeReadiness?: ChatWakeReadiness }) {
+  HivraChat: function MockHivraChat({ guestPaused, typingWakeGeneration, preWakeOnOpen, wakeReadiness }: { guestPaused?: boolean; typingWakeGeneration?: number; preWakeOnOpen?: boolean; wakeReadiness?: ChatWakeReadiness }) {
     const { useEffect } = jest.requireActual<typeof import("react")>("react");
     useEffect(() => { mockChatMounts(); }, []);
     useEffect(() => { mockChatWakeScope(wakeReadiness); }, [wakeReadiness]);
-    return <div data-guest-paused={guestPaused} data-typing-wake-generation={typingWakeGeneration}>Chat panel</div>;
+    return <div data-guest-paused={guestPaused} data-typing-wake-generation={typingWakeGeneration} data-prewake-on-open={preWakeOnOpen}>Chat panel</div>;
   },
 }));
 
@@ -2893,6 +2893,21 @@ describe("AgentPage", () => {
       expect(mockWakeAgent).not.toHaveBeenCalled();
     });
 
+    it("opens the composer on the first sleeping paid chat read instead of starting a separate page wake", async () => {
+      const paidKvm = { ...napping, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", owner_chat_prewake: true };
+      mockGetAgent.mockResolvedValue(paidKvm);
+      render(<AgentPage />);
+      const composer = await screen.findByText("Chat panel");
+      expect(composer).toHaveAttribute("data-guest-paused", "true");
+      expect(composer).toHaveAttribute("data-prewake-on-open", "true");
+      expect(mockWakeAgent).not.toHaveBeenCalled();
+      mockGetAgent.mockResolvedValue({ ...paidKvm, sleep_state: "awake", sleep_generation: 6 });
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(composer).toHaveAttribute("data-guest-paused", "false"));
+      expect(composer).toHaveAttribute("data-prewake-on-open", "false");
+      expect(mockChatMounts).toHaveBeenCalledTimes(1);
+    });
+
     it("opens the surfaces and says how long the wake took once it is awake", async () => {
       mockWakeAgent.mockResolvedValue({ state: "awake", wakeMs: 1400 });
       mockGetAgent.mockResolvedValueOnce(napping).mockResolvedValue(awakeRow);
@@ -2946,6 +2961,7 @@ describe("AgentPage", () => {
       mockGetAgent.mockResolvedValue({ ...kvm, owner_chat_prewake: capability, sleep_state: "hibernated", sleep_generation: 7 });
       fireEvent(document, new Event("visibilitychange"));
       await waitFor(() => expect(composer).toHaveAttribute("data-guest-paused", "true"));
+      expect(composer).toHaveAttribute("data-prewake-on-open", "false");
       if (capability) expect(composer).toHaveAttribute("data-typing-wake-generation", "7");
       else expect(composer).not.toHaveAttribute("data-typing-wake-generation");
       expect(screen.getByText("Chat panel")).toBe(composer);

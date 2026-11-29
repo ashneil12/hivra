@@ -875,6 +875,39 @@ describe("HivraChat", () => {
       mockComposerInput?.({ isTrusted: true, nativeEvent: { inputType }, currentTarget: composer } as unknown as React.FormEvent<HTMLTextAreaElement>);
     }
 
+    it("waits for a visible owner chat and shares its one open wake and readiness with Send", async () => {
+      const visibility = jest.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      let finishCheck!: (result: string) => void;
+      const readiness = new Promise((resolve) => { finishCheck = resolve; });
+      (inspectChatReadiness as jest.Mock).mockReturnValue(readiness);
+      (wakeAgent as jest.Mock).mockResolvedValue({ state: "awake" });
+      const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const scope = createChatWakeReadiness();
+      try {
+        render(<HivraChat boxUrl="https://box.example.com" storageKey="open-wake" agentKind="codex" computerId="agent-1" guestPaused typingWakeGeneration={7} preWakeOnOpen wakeReadiness={scope} />);
+        expect(wakeAgent).not.toHaveBeenCalled();
+        visibility.mockReturnValue("visible");
+        await act(async () => {
+          fireEvent(document, new Event("visibilitychange"));
+          fireEvent(document, new Event("visibilitychange"));
+        });
+        expect(wakeAgent).toHaveBeenCalledTimes(1);
+        expect(wakeAgent).toHaveBeenCalledWith("agent-1", expect.any(AbortSignal), "chat-open");
+        expect(inspectChatReadiness).toHaveBeenCalledTimes(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await act(async () => { typeDraft("Send after the same wake"); });
+        fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+        expect(wakeAgent).toHaveBeenCalledTimes(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await act(async () => { finishCheck("native_connected"); });
+        expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+        expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/chat"))).toHaveLength(1);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
     it("wakes on the first trusted input after the chat pauses, before an owner row poll changes its generation", async () => {
       (wakeAgent as jest.Mock).mockResolvedValue({ state: "awake" });
       (inspectChatReadiness as jest.Mock).mockResolvedValue("provider_configured");

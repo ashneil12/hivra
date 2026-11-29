@@ -1236,12 +1236,13 @@ function AuthenticatedAgentPage() {
   // Chat turns are tied to the open request, so unmounting the chat would stop
   // every running conversation. Once opened, keep it mounted (hidden) while the
   // owner works in other surfaces so parallel chats keep doing their work.
-  const [openedChat, setOpenedChat] = useState<{ id: string; url: string; token: string | null | undefined } | null>(null);
+  const [openedChat, setOpenedChat] = useState<{ id: string; url: string; token: string | null | undefined; openWakeCycle?: number } | null>(null);
   const chatOpened = !!openedChat && agent?.id === id && agent.status === "running"
     && openedChat.id === id && openedChat.url === agent.chat_url && openedChat.token === agent.api_token;
   if (openedChat && !chatOpened && agent?.id === id) setOpenedChat(null);
-  const retainKvmChat = chatOpened && agentSleepUiEnabled() && agent?.deployment_mode === "hivra-managed"
+  const kvmChat = agentSleepUiEnabled() && agent?.deployment_mode === "hivra-managed"
     && agent.computer_substrate === "proxmox-kvm" && (agent.type === "claude-code" || agent.type === "codex");
+  const retainKvmChat = chatOpened && kvmChat;
   // Manage keeps unsaved edits (a resize selection, a model id, a destroy
   // confirmation) while the owner looks at another surface: once opened for
   // this agent, it stays mounted and hidden.
@@ -1259,7 +1260,7 @@ function AuthenticatedAgentPage() {
   // the sleep switch off, every agent reads as awake and none of this runs.
   const sleepView = agent?.id === id ? agentSleepView(agent) : "awake";
   const awake = sleepView === "awake";
-  const wake = useAgentWake(id, sleepView, agent?.id === id ? agent.sleep_state : undefined, () => setReloadKey((k) => k + 1), agent?.id === id, retainKvmChat && tab === "chat");
+  const wake = useAgentWake(id, sleepView, agent?.id === id ? agent.sleep_state : undefined, () => setReloadKey((k) => k + 1), agent?.id === id, retainKvmChat && tab === "chat", tab === "chat");
   // The surfaces start fresh after every wake: their connections died with the sleep.
   const wakeEpoch = agentSleepUiEnabled() && agent?.id === id ? sleepGenerationOf(agent) : 0;
   const surfaceEpoch = wakeEpoch ? `:g${wakeEpoch}` : "";
@@ -1673,8 +1674,10 @@ function AuthenticatedAgentPage() {
   const provisioning = agent.status === "provisioning";
   const chatSurfaceReady = !isDashboard && !isComputer && agent.status === "running" && Boolean(agent.chat_url)
     && chatReadiness !== "upgrade_required" && chatReadiness !== "unavailable" && loggedIn === true;
-  if (effectiveTab === "chat" && chatSurfaceReady && !chatOpened && agent.chat_url) {
-    setOpenedChat({ id, url: agent.chat_url, token: agent.api_token });
+  const openSleepingChat = kvmChat && (agent.sleep_state === "hibernated" || agent.sleep_state === "napping")
+    && agent.status === "running" && agent.owner_chat_prewake === true && Boolean(agent.api_token);
+  if (effectiveTab === "chat" && (chatSurfaceReady || openSleepingChat) && !chatOpened && agent.chat_url) {
+    setOpenedChat({ id, url: agent.chat_url, token: agent.api_token, openWakeCycle: openSleepingChat ? sleepClaimGeneration : undefined });
   }
   const showRetainedChat = retainKvmChat && (!awake || chatReadiness === null || chatSurfaceReady);
   const showChat = effectiveTab === "chat" && (chatSurfaceReady && awake || showRetainedChat);
@@ -1778,6 +1781,7 @@ function AuthenticatedAgentPage() {
             <HivraChat key={`${agent.id}:${agent.chat_url}:chat${retainKvmChat ? "" : surfaceEpoch}`} boxUrl={agent.chat_url} agentName={agent.name} accent={accent} agentKind={cliKind} storageKey={agent.id} token={agent.api_token} goal={agent.goal} context={agent.context} firstTask={agent.first_task} emoji={agent.emoji} instanceId={agent.id} modelLabel={agent.llm_config?.model} computerId={agent.id}
               guestPaused={retainKvmChat ? !awake || !chatSurfaceReady : undefined}
               typingWakeGeneration={showChat && retainKvmChat && agent.owner_chat_prewake === true ? wakeEpoch : undefined}
+              preWakeOnOpen={!awake && showChat && retainKvmChat && agent.owner_chat_prewake === true && openedChat?.openWakeCycle === sleepCycle}
               wakeReadiness={wakeReadiness}
               onConnectionServiceRestarted={() => setSurfaceSignInEpoch((epoch) => epoch + 1)} />
           </div>

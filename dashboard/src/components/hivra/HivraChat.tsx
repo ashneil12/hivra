@@ -16,7 +16,7 @@ import posthog from "posthog-js";
 import { PanelLeft, Plus, RotateCcw } from "lucide-react";
 
 import { agentSleepUiEnabled } from "@/lib/hivra/agent-sleep-ui";
-import { boxChatRunEventsUrl, listBoxChatRuns, listBoxSessions, readBoxSession, stampAgentFirstUsage, stopBoxChatRun, uploadBoxFile, wakeAgent, type BoxChatRun, type BoxMessage } from "@/lib/hivra/agent-api";
+import { boxChatRunEventsUrl, listBoxChatRuns, listBoxSessions, readBoxSession, stampAgentFirstUsage, stopBoxChatRun, uploadBoxFile, wakeAgent, type BoxChatRun, type BoxMessage, type ChatWakeSource } from "@/lib/hivra/agent-api";
 import { inspectChatReadiness } from "@/lib/hivra/chat-readiness";
 import type { ChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
 import { getGoal } from "@/lib/hivra/agent-identity";
@@ -156,6 +156,7 @@ export interface HivraChatProps {
  computerId?: string;
  guestPaused?: boolean;
  typingWakeGeneration?: number;
+ preWakeOnOpen?: boolean;
  wakeReadiness?: ChatWakeReadiness;
  /** The effort update restarted the computer's connection service. */
  onConnectionServiceRestarted?: () => void;
@@ -397,7 +398,7 @@ function saveActiveId(boxUrl: string, id: string) {
  try { window.localStorage.setItem(keyFor(boxUrl) + "_active", id); } catch { /* ignore */ }
 }
 
-export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "claude", storageKey, token, goal, context, firstTask, emoji, instanceId, modelLabel, computerId, guestPaused, typingWakeGeneration, wakeReadiness, onConnectionServiceRestarted }: HivraChatProps) {
+export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "claude", storageKey, token, goal, context, firstTask, emoji, instanceId, modelLabel, computerId, guestPaused, typingWakeGeneration, preWakeOnOpen, wakeReadiness, onConnectionServiceRestarted }: HivraChatProps) {
  const skey = storageKey || boxUrl;
  const retainAcrossSleep = guestPaused !== undefined;
  const preWakeOnTyping = typingWakeGeneration !== undefined;
@@ -1074,7 +1075,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  [agentKind, setSessionBusy],
  );
 
- const wakeChatGuest = useCallback(async (wakeId: string, caller: AbortSignal, source: "chat" | "chat-typing"): Promise<ChatWakeResult> => {
+ const wakeChatGuest = useCallback(async (wakeId: string, caller: AbortSignal, source: ChatWakeSource): Promise<ChatWakeResult> => {
  let failure: Extract<ChatWakeResult, { kind: "wake_failed" }> | undefined;
  const inspect = async (signal: AbortSignal) => {
  for (let step = 0; ; step++) {
@@ -1103,7 +1104,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  : failure ?? { kind: "wake_failed", reason: "Your computer woke up, but chat isn’t ready. Try again once it’s connected." };
  }, [agentKind, boxUrl, token, wakeReadiness]);
 
- const startSharedWake = useCallback((wakeId: string, source: "chat" | "chat-typing") => {
+ const startSharedWake = useCallback((wakeId: string, source: ChatWakeSource) => {
  if (chatWakeRef.current) return chatWakeRef.current;
  const controller = new AbortController();
  const wake: ChatWake = {
@@ -1119,6 +1120,19 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  chatWakeRef.current = wake;
  return wake;
  }, [wakeChatGuest]);
+
+ useEffect(() => {
+ const wakeId = computerId || instanceId;
+ if (!wakeId || !preWakeOnOpen || !preWakeOnTyping || !guestPaused || !wakeReadiness || !agentSleepUiEnabled()) return;
+ const wakeOnVisible = () => {
+ if (document.visibilityState !== "visible" || typedWakeRef.current) return;
+ typedWakeRef.current = true;
+ startSharedWake(wakeId, "chat-open");
+ };
+ wakeOnVisible();
+ document.addEventListener("visibilitychange", wakeOnVisible);
+ return () => document.removeEventListener("visibilitychange", wakeOnVisible);
+ }, [computerId, guestPaused, instanceId, preWakeOnOpen, preWakeOnTyping, startSharedWake, wakeReadiness]);
 
  const preWake = useCallback((event: FormEvent<HTMLTextAreaElement>) => {
  const inputType = (event.nativeEvent as InputEvent).inputType;
@@ -1946,7 +1960,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  textareaRef={composerRef}
  dockRef={composerDockRef}
  >
- {guestPaused && !busy ? <p role="status" className={chatStyles.retryRow}>Sending a message will wake your computer.</p> : null}
+ {guestPaused && !busy ? <p role="status" className={chatStyles.retryRow}>{preWakeOnOpen ? "You can start typing now." : "Sending a message will wake your computer."}</p> : null}
  {showLatest && messages.length > 0 ? (
  <JumpToLatest
  onJump={() => {

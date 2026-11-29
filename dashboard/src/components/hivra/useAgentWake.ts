@@ -72,6 +72,7 @@ export function useAgentWake(
    */
   loaded = true,
   sendOwnsWake = false,
+  waitForChatEligibility = false,
 ): AgentWake {
   const [failure, setFailure] = useState<string | null>(null);
   const [wokeMs, setWokeMs] = useState<number | null>(null);
@@ -97,10 +98,10 @@ export function useAgentWake(
   // beside the first read instead of after it. An agent that is awake answers at once.
   useEffect(() => {
     // Without the sleep screens every agent reads as awake, so the answer would only be thrown away.
-    if (loaded || sendOwnsWake || !agentSleepUiEnabled() || !isFastWakeEnabled("early_wake", process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE)) return;
+    if (loaded || sendOwnsWake || waitForChatEligibility || !agentSleepUiEnabled() || !isFastWakeEnabled("early_wake", process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE)) return;
     if (earlyRef.current?.agentId === agentId) return;
     earlyRef.current = { agentId, answer: wakeAgent(agentId) };
-  }, [agentId, loaded, sendOwnsWake]);
+  }, [agentId, loaded, sendOwnsWake, waitForChatEligibility]);
 
   // A page opened afresh (or left) starts without a hold from an earlier visit.
   useEffect(() => {
