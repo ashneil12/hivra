@@ -1717,7 +1717,7 @@ TRIES="$CTL_TRIES"
 if [ -n "$CTL_STEPS" ]; then STEPS="\${STEPS:+$STEPS,}$CTL_STEPS"; fi
 mark fixup "$STEP"
 [ "$CTL_OK" = true ] || finish false "$CTL_REASON" awake
-finish true "$WOKE_REASON" awake`}`;
+${hostIngress ? `ingress_undrain\n` : ""}finish true "$WOKE_REASON" awake`}`;
 }
 
 /**
