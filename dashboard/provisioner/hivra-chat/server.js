@@ -3244,10 +3244,11 @@ function openclawStrip() {
 const HERMES_MOUNT = "/hermes";
 const HERMES_SIGN_IN = "/hermes-sign-in";
 const HERMES_DESKTOP_MOUNT = "/hermes-desktop";
+const HERMES_SOCKET_TICKET = HERMES_MOUNT + "/api/webapp/socket-ticket";
 const HERMES_DROPPED_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-real-ip"];
 function hermesUnavailable(req, reason, port) {
   const operation = req.headers.upgrade ? "websocket"
-    : req.method === "POST" && req.url.split("?", 1)[0] === HERMES_MOUNT + "/api/webapp/socket-ticket" ? "socket_ticket" : "http";
+    : req.method === "POST" && req.url.split("?", 1)[0] === HERMES_SOCKET_TICKET ? "socket_ticket" : "http";
   const unit = port === HERMES_WEBAPP_PORT ? "hermes-gateway.service" : port === HERMES_PORT ? "bux-hermes.service" : undefined;
   const now = Date.now();
   if (!surfaceWatchdogProbe(req) && !hermesProxyFailures.some(event =>
@@ -3306,7 +3307,11 @@ function checkHermesWebapp(done) {
   probe.end();
 }
 if (AGENT_KIND === "hermes" && !ATTACHED) checkHermesWebapp();
-function hermesPort() {
+function hermesPort(req, pathname) {
+  if ((req.method === "POST" && (pathname === HERMES_SOCKET_TICKET || pathname === HERMES_MOUNT + "/webapp/window-session"))
+    || (req.method === "GET" && pathname === HERMES_MOUNT + "/webapp/launch")
+    || (pathname === HERMES_MOUNT + "/api/ws" && String(req.headers["sec-websocket-protocol"] || "").split(",")
+      .some(protocol => protocol.trim() === "hermes-gateway-v1"))) return HERMES_WEBAPP_PORT;
   if (Date.now() - hermesWebappCheckedAt > HERMES_WEBAPP_RECHECK_MS) checkHermesWebapp();
   return hermesWebappServing ? HERMES_WEBAPP_PORT : HERMES_PORT;
 }
@@ -3337,10 +3342,10 @@ function hermesSignIn(req, res) {
       });
   });
 }
-function hermesProxy(req, res) {
+function hermesProxy(req, res, pathname) {
   if (!authed(req)) return denyHtml(req, res);
   if (agentAppHold(req, res, "update_lock")) return;
-  const port = hermesPort();
+  const port = hermesPort(req, pathname);
   return proxyHttp(req, res, port, HERMES_MOUNT, false, hermesHeaders(Boolean(req.headers.origin), port));
 }
 
@@ -5260,7 +5265,7 @@ const server = http.createServer((req, res) => {
   if (u === "/agent-zero" || u.startsWith("/agent-zero/")) return a0Proxy(req, res);
   // Hermes's own web UI (the official one, unmodified), prefix stripped.
   if (AGENT_KIND === "hermes" && req.method === "GET" && u === HERMES_SIGN_IN) return hermesSignIn(req, res);
-  if (hermesMounted(u)) return hermesProxy(req, res);
+  if (hermesMounted(u)) return hermesProxy(req, res, u);
   res.writeHead(404); res.end("not found");
 });
 
@@ -5309,7 +5314,7 @@ server.on("upgrade", (req, socket, head) => {
   else if (u.startsWith("/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; } // Agent Zero WS (served at root)
   else if (a0BrowserUpgrade || a0SocketIoUpgrade) port = AGENT_ZERO_PORT;
   else if (hermesDesktopUpgrade) { port = HERMES_PORT; strip = HERMES_DESKTOP_MOUNT; }
-  else if (hermesMounted(u)) { port = hermesPort(); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
+  else if (hermesMounted(u)) { port = hermesPort(req, u); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
   else if (AGENT_KIND === "openbot" && !openbotGatewayPath(u)) port = OPENBOT_PORT; // OpenBot's WebSockets (served at the root)
   else if (AGENT_KIND === "nuphos" && !nuphosGatewayPath(u)) port = NUPHOS_PORT; // the runtime's /acp and console sockets
   else if (AGENT_KIND === "catalog-app" && CATALOG_APP && CATALOG_APP.hostPort && !catalogAppGatewayPath(u)) port = CATALOG_APP.hostPort; // universal catalog app WebSockets

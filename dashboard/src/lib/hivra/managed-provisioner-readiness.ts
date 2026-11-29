@@ -14,6 +14,7 @@ import hermesGuestPhaseRelease from "../../../provisioner-releases/2026.11.28.1.
 import canaryMemoryOvercommitRelease from "../../../provisioner-releases/2026.11.28.2.json";
 import canaryMemoryQaCloneRelease from "../../../provisioner-releases/2026.11.28.3.json";
 import singleRequestIngressRelease from "../../../provisioner-releases/2026.11.29.1.json";
+import hermesReconnectRelease from "../../../provisioner-releases/2026.11.29.2.json";
 import {
   PORTABLE_HIVRA_MODEL_SETTINGS_VERSIONS,
   PORTABLE_HIVRA_RUNTIME_MINIMUM_VERSIONS,
@@ -46,7 +47,7 @@ export type ManagedHivraHostReadinessResult =
 export type ManagedHivraHostReadinessPurpose = "provision" | "lifecycle" | "resize" | "runtime-update";
 type ManagedHivraHostEnvironment = Record<string, string | undefined>;
 
-const canaryLaunchSeals = new Map([previousCanaryRelease, digestPinRelease, hermesDiagnosticsRelease, hermesBakeRelease, admissionReaderRelease, guestBootRelease, hermesStandbyRelease, preparedRuntimeRelease, standbyDescriptionRelease, hermesGuestPhaseRelease, canaryMemoryOvercommitRelease, canaryMemoryQaCloneRelease, singleRequestIngressRelease].map(release => [
+const canaryLaunchSeals = new Map([previousCanaryRelease, digestPinRelease, hermesDiagnosticsRelease, hermesBakeRelease, admissionReaderRelease, guestBootRelease, hermesStandbyRelease, preparedRuntimeRelease, standbyDescriptionRelease, hermesGuestPhaseRelease, canaryMemoryOvercommitRelease, canaryMemoryQaCloneRelease, singleRequestIngressRelease, hermesReconnectRelease].map(release => [
   release.version,
   createHash("sha256").update([...release.files]
     .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
@@ -56,7 +57,7 @@ const canaryLaunchSeals = new Map([previousCanaryRelease, digestPinRelease, herm
 function managedCanaryProvisionerAllowsLaunch(version: string, requirePinnedCatalogDigest: boolean): boolean {
   return canaryLaunchSeals.has(version)
     && (canaryLaunchSealAllowed(version, requirePinnedCatalogDigest)
-      || (requirePinnedCatalogDigest && [hermesDiagnosticsRelease.version, hermesBakeRelease.version, admissionReaderRelease.version, guestBootRelease.version, hermesStandbyRelease.version, preparedRuntimeRelease.version, standbyDescriptionRelease.version, hermesGuestPhaseRelease.version, canaryMemoryOvercommitRelease.version, canaryMemoryQaCloneRelease.version, singleRequestIngressRelease.version].includes(version)));
+      || (requirePinnedCatalogDigest && [hermesDiagnosticsRelease.version, hermesBakeRelease.version, admissionReaderRelease.version, guestBootRelease.version, hermesStandbyRelease.version, preparedRuntimeRelease.version, standbyDescriptionRelease.version, hermesGuestPhaseRelease.version, canaryMemoryOvercommitRelease.version, canaryMemoryQaCloneRelease.version, singleRequestIngressRelease.version, hermesReconnectRelease.version].includes(version)));
 }
 
 export function managedCanaryLaunchSealScript(versions: readonly string[]): string {
@@ -117,7 +118,7 @@ grep -Fq 'BINDING_TAG="\${HIVRA_BINDING_TAG:-}"' "$PROVISION_SCRIPT" \\
   || { echo "Hivra provisioner lacks binding-tag enforcement" >&2; exit 1; }
 grep -Fq 'ALLOCATION_RECEIPT_FILE="/run/hivra-provision/\${VMID}.allocated"' "$PROVISION_SCRIPT" \\
   || { echo "Hivra provisioner lacks allocation receipts" >&2; exit 1; }
-if [ "$OBSERVED_VERSION" = ${shellQuote(hermesStandbyRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(preparedRuntimeRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(standbyDescriptionRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(hermesGuestPhaseRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(canaryMemoryOvercommitRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(canaryMemoryQaCloneRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(singleRequestIngressRelease.version)} ]; then
+if [ "$OBSERVED_VERSION" = ${shellQuote(hermesStandbyRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(preparedRuntimeRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(standbyDescriptionRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(hermesGuestPhaseRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(canaryMemoryOvercommitRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(canaryMemoryQaCloneRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(singleRequestIngressRelease.version)} ] || [ "$OBSERVED_VERSION" = ${shellQuote(hermesReconnectRelease.version)} ]; then
   grep -Fq 'TAGS="\${BINDING_TAG};\${OPERATION_TAG}"' "$PROVISION_SCRIPT" \\
     && grep -Fq -- '--tags "$TAGS"' "$PROVISION_SCRIPT" \\
     || { echo "Hivra provisioner lacks atomic ownership tagging" >&2; exit 1; }

@@ -61,7 +61,7 @@ describe("gateway Hermes mount", () => {
     lock: path.join(state, "agent-app-update.lock"),
   });
 
-  function boot(kind: string, env: Record<string, string> = {}): Promise<number> {
+  function boot(kind: string, env: Record<string, string> = {}, clock: Pick<DateConstructor, "now"> = Date): Promise<number> {
     fs.mkdirSync(path.join(home, ".hivra"), { recursive: true });
     fs.writeFileSync(path.join(home, ".hivra", "api-token"), TOKEN);
     fs.writeFileSync(path.join(home, ".hivra", "agent-kind"), `${kind}\n`);
@@ -118,7 +118,7 @@ describe("gateway Hermes mount", () => {
       },
       __dirname: path.dirname(SERVER_PATH),
       console: { log: () => undefined, warn: () => undefined, error: () => undefined },
-      Buffer, URL, URLSearchParams, setTimeout, clearTimeout, setImmediate,
+      Buffer, Date: clock, URL, URLSearchParams, setTimeout, clearTimeout, setImmediate,
     }, { filename: SERVER_PATH });
     if (!server) throw new Error("gateway did not create its HTTP server");
     const created = server;
@@ -130,14 +130,25 @@ describe("gateway Hermes mount", () => {
       : once(created, "listening").then(() => (created.address() as AddressInfo).port);
   }
 
-  async function upstream(page = { type: "text/plain", body: "hermes" }, resetTicket = false): Promise<{ port: number; http: Seen[]; ws: Seen[] }> {
+  async function upstream(page = { type: "text/plain", body: "hermes" }, resetTicket = false, sessionHeader?: string) {
     const seen = { http: [] as Seen[], ws: [] as Seen[] };
     const sockets = new Set<net.Socket>();
+    let sequence = 0;
+    const minted = new Set<string>();
     const app = http.createServer((req, res) => {
       seen.http.push({ url: req.url ?? "", headers: req.headers });
-      if (resetTicket && req.url?.startsWith("/api/webapp/socket-ticket")) {
-        req.socket.destroy();
-        return;
+      if (req.url?.split("?", 1)[0] === "/api/webapp/socket-ticket") {
+        if (resetTicket) return void req.socket.destroy();
+        if (page.type === "text/plain" || (sessionHeader && req.headers["x-hermes-session-token"] !== sessionHeader)) {
+          res.writeHead(401).end();
+          return;
+        }
+        if (sessionHeader) {
+          const ticket = `fixture-${++sequence}`;
+          minted.add(ticket);
+          res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket }));
+          return;
+        }
       }
       res.writeHead(200, { "Content-Type": page.type, "X-Frame-Options": "DENY",
         "Content-Security-Policy": "default-src 'none'; script-src 'self'; frame-ancestors 'none'" });
@@ -146,12 +157,19 @@ describe("gateway Hermes mount", () => {
     app.on("connection", (socket) => sockets.add(socket));
     app.on("upgrade", (req, socket) => {
       seen.ws.push({ url: req.url ?? "", headers: req.headers });
+      if (sessionHeader && !minted.delete(String(req.headers["sec-websocket-protocol"]).split(", ")[1]?.slice("hermes-gateway-ticket.".length))) {
+        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        return;
+      }
       socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
     });
     app.listen(0, "127.0.0.1");
     await once(app, "listening");
-    closers.push(async () => { for (const socket of sockets) socket.destroy(); await new Promise<void>((r) => app.close(() => r())); });
-    return { port: (app.address() as AddressInfo).port, ...seen };
+    const port = (app.address() as AddressInfo).port;
+    const stop = async () => { for (const socket of sockets) socket.destroy(); if (app.listening) await new Promise<void>((r) => app.close(() => r())); };
+    const start = async () => { minted.clear(); app.listen(port, "127.0.0.1"); await once(app, "listening"); };
+    closers.push(stop);
+    return { port, stop, start, ...seen };
   }
 
   // Nothing listens here: a computer whose Hermes gateway does not serve the Webapp.
@@ -367,13 +385,61 @@ describe("gateway Hermes mount", () => {
       const failures = report.json.proxyEvents as Array<{ operation: string }>;
       expect(failures.filter(event => event.operation === "socket_ticket")).toEqual([expect.objectContaining({
         type: "hermes_proxy_unavailable", operation: "socket_ticket", reason,
-        unit: reset ? "hermes-gateway.service" : "bux-hermes.service",
+        unit: "hermes-gateway.service",
       })]);
       expect(report.text).not.toContain("private-fixture-value");
       expect(report.text).not.toContain(TOKEN);
       expect((await request(port, "/api/surface-watchdog", {}, { auth: false })).status).toBe(401);
     },
   );
+
+  it("keeps an authenticated Webapp reconnect on the gateway through a restart, even after the dashboard fallback kicks in", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const dashboard = await upstream();
+    const sessionHeader = "fixture-webapp-session";
+    const web = await upstream({ type: "text/html", body: "<!doctype html><title>Hermes</title>" }, false, sessionHeader);
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await settle(port, web);
+    const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const cookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0];
+    if (!cookie) throw new Error("Expected Hivra surface cookie");
+    const ticket = "/hermes/api/webapp/socket-ticket?socket=gateway";
+    const origin = "https://box.hivra.test";
+    const mint = (authorized = true, token = sessionHeader) => request(port, ticket, {
+      ...(authorized ? { Cookie: cookie } : {}), Origin: origin, "X-Hermes-Session-Token": token,
+    }, { auth: false, method: "POST" });
+    const connect = (value: unknown, authorized = true) => upgrade(port, "/hermes/api/ws", {
+      ...(authorized ? { Cookie: cookie } : {}), Origin: origin,
+      "Sec-WebSocket-Protocol": `hermes-gateway-v1, hermes-gateway-ticket.${value}`,
+    });
+    const initial = await mint();
+    expect(initial.status).toBe(200);
+    expect(await connect(initial.json.ticket)).toMatch(/^HTTP\/1\.1 101/);
+
+    await web.stop();
+    now += 6_000;
+    await settle(port, dashboard);
+    expect((await mint()).status).toBe(503);
+    expect((await mint(false)).status).toBe(401);
+    expect(await connect(initial.json.ticket)).not.toMatch(/^HTTP\/1\.1 101/);
+
+    await web.start();
+    const renewed = await mint();
+    expect(renewed.status).toBe(200);
+    expect(renewed.json.ticket).not.toBe(initial.json.ticket);
+    expect(await connect(renewed.json.ticket, false)).toMatch(/^HTTP\/1\.1 401/);
+    expect(await connect(renewed.json.ticket)).toMatch(/^HTTP\/1\.1 101/);
+    expect((await mint(true, "wrong-native-credential")).status).toBe(401);
+    expect(web.http.filter(entry => entry.url === ticket.slice("/hermes".length)).map(entry => entry.headers["x-hermes-session-token"]))
+      .toEqual([sessionHeader, sessionHeader, "wrong-native-credential"]);
+    expect(web.ws).toHaveLength(2);
+    expect(dashboard.http.filter(entry => entry.url === ticket.slice("/hermes".length))).toEqual([]);
+    expect(dashboard.ws).toEqual([]);
+    expect(hermesCalls.some(args => args[0] === "webapp")).toBe(false);
+  });
 
   it("signs the owner in to the Webapp through Hermes's own one-use link, carried only in the fragment", async () => {
     const desk = await webapp();

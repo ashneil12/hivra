@@ -562,4 +562,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261129053800", name: "provider_release_admission_2026_11_29_1" },
   { version: "20261129070900", name: "ingress_scoped_wake_ssh_session" },
   { version: "20261129074200", name: "ingress_scoped_host_slot_release" },
+  { version: "20261129075300", name: "provider_release_admission_2026_11_29_2" },
 ];
