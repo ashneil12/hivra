@@ -110,11 +110,46 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it("waits out a brief edge outage before its only authenticated recovery read", async () => {
+  jest.useFakeTimers();
+  try {
+    const started = Date.now();
+    global.fetch = jest.fn(async () => {
+      if (Date.now() - started < 1000) throw new TypeError("Failed to fetch");
+      return reply({ loggedIn: true });
+    });
+    const readiness = inspectChatReadiness("https://box.test", "claude-code", "fixture", new AbortController().signal);
+    await jest.advanceTimersByTimeAsync(999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(readiness).resolves.toBe("native_connected");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("drops the scheduled recovery if the shared wake has been canceled", async () => {
+  jest.useFakeTimers();
+  try {
+    global.fetch = jest.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const owner = new AbortController();
+    const readiness = inspectChatReadiness("https://box.test", "claude-code", "fixture", owner.signal);
+    await jest.advanceTimersByTimeAsync(500);
+    owner.abort();
+    await expect(readiness).resolves.toBe("unavailable");
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it("rejects a late success against the original deadline, without granting the second GET a fresh budget", async () => {
   jest.useFakeTimers();
   try {
     global.fetch = jest.fn()
-      .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new TypeError("Failed to fetch")), 9500)))
+      .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new TypeError("Failed to fetch")), 8500)))
       .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(reply({ loggedIn: true })), 501)));
     const readiness = inspectChatReadiness("https://box.test", "claude-code", "fixture", new AbortController().signal);
     await jest.advanceTimersByTimeAsync(10001);

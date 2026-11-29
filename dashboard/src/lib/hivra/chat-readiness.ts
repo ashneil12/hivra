@@ -1,14 +1,27 @@
 export type ChatReadiness = "provider_configured" | "native_connected" | "sign_in_required" | "upgrade_required" | "unavailable";
 
+const WAKE_RECOVERY_DELAY_MS = 1000;
+
 async function readReadiness(url: string, options: RequestInit, recover: boolean) {
+  const { signal } = options;
   for (let attempt = 0; ; attempt++) {
-    if (options.signal?.aborted) return null;
+    if (signal?.aborted) return null;
     try {
       const response = await fetch(url, options);
       if (!recover || attempt !== 0 || ![502, 503, 504].includes(response.status)) return response;
     } catch (error) {
       if (!recover || attempt !== 0 || !(error instanceof TypeError)) throw error;
     }
+    if (signal?.aborted) return null;
+    await new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, WAKE_RECOVERY_DELAY_MS);
+      signal?.addEventListener("abort", done, { once: true });
+    });
   }
 }
 

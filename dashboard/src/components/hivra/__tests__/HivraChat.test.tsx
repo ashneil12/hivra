@@ -962,6 +962,9 @@ describe("HivraChat", () => {
         rerender(<OwnerRow awake scope={initial} token="fixture" />);
         expect(reads).not.toHaveBeenCalled();
         await act(async () => { wake.resolve({ state: "awake", wakeMs: null }); });
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(posts).not.toHaveBeenCalled();
+        await act(async () => { await jest.advanceTimersByTimeAsync(1000); });
         expect(reads).toHaveBeenCalledTimes(2);
         expect(posts).not.toHaveBeenCalled();
         if (scenario === "new sleep" || scenario === "new credential") {
