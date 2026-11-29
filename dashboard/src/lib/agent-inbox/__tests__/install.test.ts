@@ -7,6 +7,8 @@ jest.mock("@/lib/services/proxmox-instance-service", () => ({ runProxmoxHostScri
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { INSTALLED_MARKER, buildInboxInstallGuestScript, needsInstall, retryAfterMinutes, sweepInboxInstalls } from "../install";
@@ -30,7 +32,7 @@ describe("buildInboxInstallGuestScript", () => {
     expect(script).toContain('P="$H/.hermes/plugins/hivra-inbox"');
     expect(script).toContain('"$HERMES" plugins enable hivra-inbox');
     expect(script).not.toMatch(/\b(?:gateway|systemctl)\s+(?:restart|reload)\b/);
-    expect(script.indexOf('HIVRA_INBOX_RELOAD\necho')).toBeGreaterThan(script.indexOf('"$HERMES" plugins enable hivra-inbox'));
+    expect(script.indexOf('HIVRA_INBOX_RUNTIME\necho')).toBeGreaterThan(script.indexOf('"$HERMES" plugins enable hivra-inbox'));
     expect(script).toContain(`${INSTALLED_MARKER} ${INBOX_PLUGIN_VERSION}`);
     expect(script).toContain(Buffer.from("https://canary.example.com").toString("base64"));
     for (const name of Object.keys(INBOX_PLUGIN_FILES)) expect(script).toContain(`"$P/${name}"`);
@@ -68,6 +70,7 @@ def reload_plugins(home):
 
 control = types.ModuleType("gateway.control_socket")
 control.reload_gateway_plugins = reload_plugins
+sys.modules["hermes_bootstrap"] = types.ModuleType("hermes_bootstrap")
 sys.modules["gateway"] = types.ModuleType("gateway")
 sys.modules["gateway.control_socket"] = control
 sys.argv = ["-", "/home/fixture/.hermes"]
@@ -77,6 +80,52 @@ exec(code)
     expect(result.status).toBe(status);
     expect(result.stdout).toBe("");
     if (status) expect(result.stderr).toMatch(/^Hermes gateway did not confirm/);
+  });
+
+  it("uses the launcher’s published runtime even when there is no checkout virtualenv", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "hivra-hermes-"));
+    try {
+      const home = path.join(dir, ".hermes");
+      const repo = path.join(home, "hermes-agent");
+      const launcher = path.join(dir, "hermes");
+      const selected = path.join(dir, "managed runtime", "python3");
+      mkdirSync(path.join(repo, "gateway"), { recursive: true });
+      mkdirSync(path.dirname(selected));
+      symlinkSync(execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim(), selected);
+      writeFileSync(launcher, '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = --print-runtime-command ] || exit 2\nprintf "%s\\n" "$RUNTIME_COMMAND"\n', { mode: 0o700 });
+      writeFileSync(path.join(repo, "hermes_bootstrap.py"), "READY = True\n");
+      writeFileSync(path.join(repo, "gateway", "__init__.py"), "");
+      writeFileSync(path.join(repo, "gateway", "control_socket.py"), `
+import os, sys
+from hermes_bootstrap import READY
+
+def reload_gateway_plugins(home):
+    assert READY and sys.executable == os.environ["SELECTED_PYTHON"]
+    assert str(home) == os.environ["EXPECTED_HERMES_HOME"]
+    return {"reloaded": True, "activations": ${JSON.stringify([active])}}
+`);
+      const activation = script.slice(script.indexOf('HERMES_RELOAD="$('));
+      expect(script).not.toContain(".venv");
+      const run = (runtime: unknown) => spawnSync("bash", ["-c", `set -euo pipefail
+H="$1"
+HERMES="$2"
+ubux() { "$@"; }
+${activation}`, "activation-test", dir, launcher], {
+        timeout: 5_000,
+        encoding: "utf8",
+        env: { ...process.env, RUNTIME_COMMAND: JSON.stringify(runtime), SELECTED_PYTHON: selected, EXPECTED_HERMES_HOME: home },
+      });
+      expect(run([selected, "-I", "-c", "unused"])).toMatchObject({
+        status: 0, stdout: `${INSTALLED_MARKER} ${INBOX_PLUGIN_VERSION}\n`, stderr: "",
+      });
+      for (const rejected of [null, [], ["python3"], [path.join(dir, "missing")]]) {
+        expect(run(rejected)).toMatchObject({
+          status: 1, stdout: "", stderr: "Hermes launcher did not provide a usable runtime\n",
+        });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
