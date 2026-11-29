@@ -459,6 +459,26 @@ host("wake script against a stub host", () => {
   const fixups = (calls: string[]) => calls.filter((c) => c.startsWith("qga exec "));
   const FIXUP = /^qga exec date -s @(\d{10})\.(\d{9}) >\/dev\/null; systemctl kill -s SIGKILL hivra-cf-tunnel; systemctl restart hivra-cf-tunnel$/;
 
+  it.each([false, true])("releases the host ingress drain only after guest fixup succeeds (fixup failed=%s)", (failed) => {
+    const client = path.join(h.dir, "ingress-cli.py");
+    writeFileSync(client, [
+      "import os, sys",
+      "with open(os.path.join(os.environ['STUB_DIR'], 'calls.log'), 'a') as log:",
+      "    print('ingress ' + ' '.join(sys.argv[1:]), file=log)",
+    ].join("\n"));
+    const script = quick(buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), hostIngress: true }))
+      .replace(/^INGRESS_CLI=.*$/m, `INGRESS_CLI=${shellQuote(client)}`)
+      .replace(/^INGRESS_MARKER=.*$/m, `INGRESS_MARKER=${shellQuote(path.join(h.dir, "nap-marker"))}`);
+    const run = h.run(script, { ...HIBERNATED, ...(failed ? { execFailMatch: "date -s" } : {}) });
+    expect(receipt(run)).toMatchObject({ ok: !failed, to: "awake" });
+    const calls = run.calls.filter(c => c.startsWith("ingress "));
+    if (failed) expect(calls).toEqual([]);
+    else {
+      expect(calls).toEqual([`ingress ctl undrain ${VMID}`]);
+      expect(run.calls.indexOf(calls[0])).toBeGreaterThan(run.calls.findIndex(c => c.startsWith("qga exec ")));
+    }
+  });
+
   it("resumes a napping computer with QMP cont and runs the one fixup over the guest agent socket", () => {
     const before = Date.now();
     const run = h.run(wake(), NAPPING);
