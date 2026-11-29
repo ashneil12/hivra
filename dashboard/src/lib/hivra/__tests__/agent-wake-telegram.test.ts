@@ -320,18 +320,23 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
   });
 
   it.each([
-    ["confirmed", {}, { ok: true, steps: { slot_release: 0 } }, "awake", false, true],
-    ["no release receipt", {}, { ok: true, steps: {} }, "awake", true, true],
-    ["capacity denied", {}, { ok: false, to: "hibernated", reason: "capacity" }, "failed", true, true],
-    ["unconfirmed start", {}, { ok: false, to: "hibernated", reason: "start_unconfirmed" }, "failed", false, true],
-    ["old generation", { wake_host_slot_release_generation: 2 }, { ok: true }, "awake", true, false],
-  ])("releases a paid Canary restore's exact operation slot (%s)", async (_case, permit, reply, state, release, scoped) => {
+    ["confirmed", {}, { ok: true, steps: { slot_release: 0 } }, "awake", false, "inline_requested"],
+    ["no release receipt", {}, { ok: true, steps: {} }, "awake", true, "inline_requested"],
+    ["capacity denied", {}, { ok: false, to: "hibernated", reason: "capacity" }, "failed", true, "inline_requested"],
+    ["unconfirmed start", {}, { ok: false, to: "hibernated", reason: "start_unconfirmed" }, "failed", false, "inline_requested"],
+    ["no permit", { wake_host_slot_release_until: null }, { ok: true }, "awake", true, "permit_missing"],
+    ["old generation", { wake_host_slot_release_generation: 2 }, { ok: true }, "awake", true, "permit_generation_mismatch"],
+    ["expired permit", { wake_host_slot_release_until: "2000-01-01T00:00:00Z" }, { ok: true }, "awake", true, "permit_outside_window"],
+    ["retention enabled", {}, { ok: true }, "awake", true, "retention_enabled"],
+    ["short budget", {}, { ok: true }, "awake", true, "insufficient_budget"],
+  ])("releases a paid Canary restore's exact operation slot (%s)", async (_case, permit, reply, state, release, decision) => {
     Object.assign(process.env, {
       VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
       VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
       HIVRA_FAST_WAKE: "timing", HIVRA_HOST_INGRESS: "canary",
     });
     delete process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS;
+    if (decision === "retention_enabled") process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS = "7";
     mockChannelDb.insertRow("hivra_agent_ingress", {
       agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
       lease_id: null, last_error: null, generation: 3, wake_host_slot_release_generation: 3,
@@ -346,7 +351,9 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
       order.push("restore");
       return { ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored", ...reply }), stderr: "" };
     });
-    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", workDeadlineMs: Date.now() + 300_000, ...fast }))
+    const scoped = decision === "inline_requested";
+    const budget = decision === "insufficient_budget" ? 165_000 : 330_000;
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", workDeadlineMs: Date.now() + budget, ...fast }))
       .resolves.toMatchObject({ state });
     const operationId = mockClaim.mock.calls[0][0].operationId;
     expect(mockAcquire.mock.calls[0][1].operationId).toBe(scoped ? operationId : undefined);
@@ -354,9 +361,12 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     expect(order.indexOf("admission")).toBeLessThan(order.indexOf("restore"));
     expect(mockRelease).toHaveBeenCalledTimes(release ? 1 : 0);
     if (release) expect(mockRelease.mock.calls[0][1].operationId).toBe(scoped ? operationId : undefined);
-    if (scoped) expect(mockLogEvent).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ host_slot_release_requested: true, host_slot_release_confirmed: _case === "confirmed" }),
-    }));
+    const detail = mockLogEvent.mock.calls[0][0].detail;
+    expect(detail.host_slot_release_decision).toBe(decision);
+    if (scoped) expect(detail).toMatchObject({
+      host_slot_release_requested: true, host_slot_release_confirmed: _case === "confirmed",
+    });
+    else expect(detail).not.toHaveProperty("host_slot_release_requested");
   });
 
   it("keeps the bot armed when the host target cannot be resolved", async () => {
