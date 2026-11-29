@@ -1094,9 +1094,16 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const hermesReconnectDigest = createHash("sha256").update(JSON.stringify(hermesReconnectRows)).digest("hex");
     await db.exec(hermesReconnect);
+    const stockQga = migration("20261129083700_provider_release_admission_2026_11_29_3.sql");
+    const stockQgaRelease = require("../provisioner-releases/2026.11.29.3.json");
+    const stockQgaRows = stockQgaRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const stockQgaDigest = createHash("sha256").update(JSON.stringify(stockQgaRows)).digest("hex");
+    await db.exec(stockQga);
     const admittedPreparedRuntime = await admissionDefinitions();
     admittedPreparedRuntime.forEach((definition, index) => {
-      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest]]) {
+      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest]]) {
         assert.equal(occurrences(definition, `'${version}'`), 1);
         if (admissionFunctions[index].includes("identity_valid")) {
           assert.equal(occurrences(definition, `'bundleSha256'='${digest}' and p_identity->'bundle'->>'provisionerVersion'='${version}'`), 1);
@@ -1119,7 +1126,9 @@ async function main() {
     assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the one-request ingress admission changes nothing");
     await db.exec(hermesReconnect);
     assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the Hermes reconnect admission changes nothing");
-    await assertProductionHotfixAdmitted("after every 2026.11.17.x admission");
+    await db.exec(stockQga);
+    assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the stock guest-agent admission changes nothing");
+    await assertProductionHotfixAdmitted("after the stock guest-agent admission");
     const connection = "11111111-1111-4111-8111-111111111111";
     const order = "22222222-2222-4222-8222-222222222222";
     const attempt = "33333333-3333-4333-8333-333333333333";
@@ -1454,15 +1463,17 @@ async function main() {
     const historicalNativeIdentity = { ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
       provisionerVersion: "2026.08.31.3",
       bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" } };
-    const predecessorNativeIdentity = { ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
-      provisionerVersion: memoryOvercommitRelease.version, bundleSha256: memoryOvercommitDigest } };
     const nativeIdentityValid = identity => value(
       "select public.hivra_provider_native_identity_valid($1,$2,$3) as result", [identity, agent, op]);
     assert.equal(await nativeIdentityValid(nativeIdentity), true);
     assert.equal(await nativeIdentityValid(historicalNativeIdentity), true);
-    assert.equal(await nativeIdentityValid(predecessorNativeIdentity), true);
-    assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
-      bundleSha256: memoryOvercommitDigest } }), false);
+    for (const [provisionerVersion, bundleSha256] of [[memoryOvercommitRelease.version, memoryOvercommitDigest],
+      [hermesReconnectRelease.version, hermesReconnectDigest]]) {
+      assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
+        provisionerVersion, bundleSha256 } }), true);
+      assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
+        bundleSha256 } }), false);
+    }
     assert.equal(await nativeIdentityValid({ ...historicalNativeIdentity, bundle: { ...historicalNativeIdentity.bundle,
       bundleSha256: nativeIdentity.bundle.bundleSha256 } }), false);
     assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,

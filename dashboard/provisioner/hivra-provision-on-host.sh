@@ -385,10 +385,50 @@ runcmd:
     set -eu
     if [ ! -x /usr/sbin/qemu-ga ] || [ "$(dpkg-query -W -f='${db:Status-Status}' qemu-guest-agent 2>/dev/null)" != installed ]; then
       export DEBIAN_FRONTEND=noninteractive
-      apt-get -o Acquire::Retries=3 -o Acquire::Languages=none \
-        -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false \
-        -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false update
-      apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-guest-agent
+      qga_fetch() {
+        update_limit="$1" download_limit="$2"
+        shift 2
+        timeout -k 5 "$update_limit" apt-get "$@" -o Acquire::Retries=0 \
+          -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 \
+          -o APT::Update::Error-Mode=any -o Acquire::Languages=none \
+          -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false \
+          -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false update &&
+        timeout -k 5 "$download_limit" apt-get "$@" -o Acquire::Retries=0 \
+          -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 \
+          install --download-only -y --no-install-recommends qemu-guest-agent
+      }
+      set --
+      qga_apt_dir=
+      if ! qga_fetch 65 45; then
+        . /etc/os-release
+        [ "${ID:-}" = ubuntu ] && [ "${VERSION_CODENAME:-}" = jammy ] &&
+          [ "$(dpkg --print-architecture)" = amd64 ] || exit 1
+        echo 'HIVRA_QGA_BOOTSTRAP source=ubuntu_https_mirror'
+        qga_apt_dir="$(mktemp -d /tmp/hivra-qga-apt.XXXXXXXX)"
+        trap 'rm -rf -- "$qga_apt_dir"; if [ -n "${qga_new_sources:-}" ]; then rm -f -- "$qga_new_sources"; fi' EXIT
+        chmod 0755 "$qga_apt_dir"
+        mkdir -m 0755 "$qga_apt_dir/lists"
+        for suite in jammy jammy-updates jammy-security; do
+          echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://mirrors.mit.edu/ubuntu $suite main universe"
+        done > "$qga_apt_dir/sources.list"
+        set -- -o "Dir::Etc::sourcelist=$qga_apt_dir/sources.list" -o Dir::Etc::sourceparts=- \
+          -o "Dir::State::lists=$qga_apt_dir/lists" -o Acquire::AllowInsecureRepositories=false \
+          -o Acquire::AllowDowngradeToInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false
+        qga_fetch 120 75 "$@"
+      fi
+      apt-get "$@" -o DPkg::Lock::Timeout=30 install --no-download -y --no-install-recommends qemu-guest-agent
+      qga_sources=/etc/apt/sources.list
+      if [ -n "$qga_apt_dir" ] && [ -f "$qga_sources" ] && [ ! -L "$qga_sources" ] &&
+        [ "$(stat -c %u -- "$qga_sources")" = "$(id -u)" ]; then
+        qga_new_sources="$(mktemp "${qga_sources}.hivra.XXXXXXXX")"
+        sed -E 's@^([[:blank:]]*deb(-src)?[[:blank:]]+)https?://(archive|security)\.ubuntu\.com/ubuntu/?([[:blank:]])@\1[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://mirrors.mit.edu/ubuntu\4@' \
+          "$qga_sources" > "$qga_new_sources"
+        if ! cmp -s -- "$qga_sources" "$qga_new_sources"; then
+          chmod --reference="$qga_sources" "$qga_new_sources"
+          chown --reference="$qga_sources" "$qga_new_sources"
+          mv -T -- "$qga_new_sources" "$qga_sources"
+        fi
+      fi
     fi
     systemctl enable --now qemu-guest-agent.service
 HIVRA_QGA_VENDOR_DATA
