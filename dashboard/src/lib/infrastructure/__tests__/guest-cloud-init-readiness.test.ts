@@ -25,19 +25,22 @@ const attestStart = source.indexOf("prepare_guest_ssh_identity() {");
 const pause = source.slice(source.indexOf("guest_probe_pause() {"), attestStart);
 const attest = source.slice(attestStart, source.indexOf('log "attesting guest SSH'));
 const qgaCloudInit = source.split("<<'HIVRA_QGA_VENDOR_DATA'\n")[1].split("\nHIVRA_QGA_VENDOR_DATA")[0]
-  .split("  - |\n")[1].replace(/^    /gm, "").replace("/usr/sbin/qemu-ga", "$FIXTURE_BINARY");
+  .split("  - |\n")[1].replace(/^    /gm, "").replace("/usr/sbin/qemu-ga", "$FIXTURE_BINARY")
+  .replace(". /etc/os-release", "ID=ubuntu; VERSION_CODENAME=jammy");
 
 describe("QEMU Guest Agent boot path", () => {
   it.each([
     ["prepared", "installed", 0, ["systemctl"]],
-    ["stock", "absent", 0, ["apt-get", "apt-get", "systemctl"]],
-    ["stock", "unpacked", 0, ["apt-get", "apt-get", "systemctl"]],
+    ["stock", "absent", 0, ["apt-get", "apt-get", "apt-get", "systemctl"]],
+    ["stock", "unpacked", 0, ["apt-get", "apt-get", "apt-get", "systemctl"]],
     ["stock", "absent", 1, ["apt-get"]],
   ])("installs QGA only when needed (%s, %s, apt exits %s)", (image, state, failure, calls) => {
     const result = spawnSync("bash", ["--noprofile", "--norc", "-s"], {
       input: `
 FIXTURE_BINARY=${image === "prepared" || state === "unpacked" ? "/bin/bash" : "/does-not-exist"}
 dpkg-query() { printf '%s' "${state}"; }
+dpkg() { printf 'arm64'; }
+timeout() { [ "$1" = -k ] && [ "$2" = 5 ] || return 125; shift 3; "$@"; }
 apt-get() { echo apt-get; return ${failure}; }
 systemctl() { echo systemctl; }
 ${qgaCloudInit}
@@ -53,6 +56,7 @@ ${qgaCloudInit}
       input: `
 FIXTURE_BINARY=/does-not-exist
 dpkg-query() { return 1; }
+timeout() { [ "$1" = -k ] && [ "$2" = 5 ] || return 125; printf 'timeout %s\\n' "$3"; shift 3; "$@"; }
 apt-get() { printf '%s\\n' "$*"; }
 systemctl() { :; }
 ${qgaCloudInit}
@@ -61,8 +65,11 @@ ${qgaCloudInit}
     });
     expect(result.status).toBe(0);
     expect(result.stdout.trim().split("\n")).toEqual([
-      "-o Acquire::Retries=3 -o Acquire::Languages=none -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false update",
-      "-o Acquire::Retries=3 install -y --no-install-recommends qemu-guest-agent",
+      "timeout 65",
+      "-o Acquire::Retries=0 -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 -o APT::Update::Error-Mode=any -o Acquire::Languages=none -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false update",
+      "timeout 45",
+      "-o Acquire::Retries=0 -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 install --download-only -y --no-install-recommends qemu-guest-agent",
+      "-o DPkg::Lock::Timeout=30 install --no-download -y --no-install-recommends qemu-guest-agent",
     ]);
   });
 
