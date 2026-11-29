@@ -12,8 +12,8 @@ import { inboxAnswersEnabled } from "./prompts";
 /**
  * Puts the hivra-inbox plugin on running Hermes computers, once per plugin
  * version, and turns it on with Hermes's own `hermes plugins enable`. The
- * gateway picks it up through Hermes's graceful `hermes gateway restart`,
- * which lets running replies finish first.
+ * gateway reloads the plugin in place and confirms the inbox hooks before
+ * we record the version as installed.
  */
 
 const SOURCE = "agent-inbox-install";
@@ -42,6 +42,8 @@ id bux >/dev/null 2>&1 || { echo "no agent user" >&2; exit 3; }
 [ -s "$H/.hivra/api-token" ] || { echo "no box token" >&2; exit 3; }
 HERMES="$H/.local/bin/hermes"
 [ -x "$HERMES" ] || { echo "Hermes is not installed" >&2; exit 3; }
+HERMES_PYTHON="$H/.hermes/hermes-agent/.venv/bin/python3"
+[ -x "$HERMES_PYTHON" ] || { echo "Hermes live plugin activation is unavailable" >&2; exit 3; }
 P="$H/.hermes/plugins/${PLUGIN_NAME}"
 install -d -o bux -g bux -m 0755 "$H/.hermes" "$H/.hermes/plugins" "$P"
 ${writes.join("\n")}
@@ -57,7 +59,28 @@ ubux() {
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH="$H/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
 ubux "$HERMES" plugins enable ${PLUGIN_NAME} </dev/null >/dev/null
-ubux "$HERMES" gateway restart </dev/null >/dev/null 2>&1 || echo "gateway restart deferred" >&2
+ubux "$HERMES_PYTHON" -I -B - "$H/.hermes" >/dev/null <<'HIVRA_INBOX_RELOAD'
+import sys
+from pathlib import Path
+
+try:
+    from gateway.control_socket import reload_gateway_plugins
+    receipt = reload_gateway_plugins(Path(sys.argv[1]))
+except (ImportError, OSError, RuntimeError):
+    raise SystemExit("Hermes live plugin activation is unavailable") from None
+
+if not receipt or receipt.get("reloaded") is not True:
+    raise SystemExit("Hermes gateway did not confirm the plugin reload")
+
+required = {"pre_approval_request", "post_approval_response", "on_human_input_request", "on_human_input_resolved"}
+for entry in receipt.get("activations") or []:
+    if entry.get("name") != "${PLUGIN_NAME}" or entry.get("load_error") or entry.get("missing_dependencies"):
+        continue
+    if required.issubset((entry.get("activated_now") or {}).get("hooks") or []):
+        break
+else:
+    raise SystemExit("Hermes gateway did not confirm the Needs you hooks")
+HIVRA_INBOX_RELOAD
 echo ${INSTALLED_MARKER} ${version}
 `;
 }

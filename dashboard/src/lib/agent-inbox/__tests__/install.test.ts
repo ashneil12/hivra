@@ -6,7 +6,7 @@ jest.mock("@/lib/hivra/pinned-guest-seed", () => ({ buildPinnedGuestHostScript: 
 jest.mock("@/lib/services/proxmox-instance-service", () => ({ runProxmoxHostScript: jest.fn() }));
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 
 import { INSTALLED_MARKER, buildInboxInstallGuestScript, needsInstall, retryAfterMinutes, sweepInboxInstalls } from "../install";
@@ -29,7 +29,8 @@ describe("buildInboxInstallGuestScript", () => {
     expect(() => execFileSync("bash", ["-n"], { input: script })).not.toThrow();
     expect(script).toContain('P="$H/.hermes/plugins/hivra-inbox"');
     expect(script).toContain('"$HERMES" plugins enable hivra-inbox');
-    expect(script).toContain('"$HERMES" gateway restart');
+    expect(script).not.toMatch(/\b(?:gateway|systemctl)\s+(?:restart|reload)\b/);
+    expect(script.indexOf('HIVRA_INBOX_RELOAD\necho')).toBeGreaterThan(script.indexOf('"$HERMES" plugins enable hivra-inbox'));
     expect(script).toContain(`${INSTALLED_MARKER} ${INBOX_PLUGIN_VERSION}`);
     expect(script).toContain(Buffer.from("https://canary.example.com").toString("base64"));
     for (const name of Object.keys(INBOX_PLUGIN_FILES)) expect(script).toContain(`"$P/${name}"`);
@@ -42,6 +43,40 @@ describe("buildInboxInstallGuestScript", () => {
   it("refuses an address that is not a plain https origin", () => {
     expect(() => buildInboxInstallGuestScript("http://hivra.cloud")).toThrow();
     expect(() => buildInboxInstallGuestScript("https://hivra.cloud/x'; rm -rf /")).toThrow();
+  });
+
+  const liveHooks = ["pre_approval_request", "post_approval_response", "on_human_input_request", "on_human_input_resolved"];
+  const active = { name: "hivra-inbox", activated_now: { hooks: liveHooks } };
+  it.each([
+    { label: "the loaded add-on registered all four hooks", receipt: { reloaded: true, activations: [active] }, status: 0 },
+    { label: "no local gateway answered", receipt: null, status: 1 },
+    { label: "the live reload was refused", receipt: { reloaded: false, activations: [active] }, status: 1 },
+    { label: "only another add-on registered the hooks", receipt: { reloaded: true, activations: [{ ...active, name: "other" }] }, status: 1 },
+    { label: "the add-on was discovered but a hook is missing", receipt: { reloaded: true, activations: [{ ...active, activated_now: { hooks: liveHooks.slice(1) } }] }, status: 1 },
+    { label: "the add-on is missing a dependency", receipt: { reloaded: true, activations: [{ ...active, missing_dependencies: ["fixture-dep"] }] }, status: 1 },
+  ])("requires a successful owner-gateway activation receipt when $label", ({ receipt, status }) => {
+    const verifier = script.match(/<<'HIVRA_INBOX_RELOAD'\n([\s\S]+?)\nHIVRA_INBOX_RELOAD\n/)?.[1];
+    expect(verifier).toBeDefined();
+    const result = spawnSync("python3", ["-I", "-B", "-c", `
+import json, sys, types
+from pathlib import Path
+
+raw, code = sys.argv[1:]
+def reload_plugins(home):
+    assert home == Path("/home/fixture/.hermes")
+    return json.loads(raw)
+
+control = types.ModuleType("gateway.control_socket")
+control.reload_gateway_plugins = reload_plugins
+sys.modules["gateway"] = types.ModuleType("gateway")
+sys.modules["gateway.control_socket"] = control
+sys.argv = ["-", "/home/fixture/.hermes"]
+exec(code)
+`, JSON.stringify(receipt), verifier!], { encoding: "utf8", timeout: 5_000 });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(status);
+    expect(result.stdout).toBe("");
+    if (status) expect(result.stderr).toMatch(/^Hermes gateway did not confirm/);
   });
 });
 
