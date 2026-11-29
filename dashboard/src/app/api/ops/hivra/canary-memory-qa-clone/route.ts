@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 240;
 
+const QA_CLONE_SEAL_VERSIONS = [CANARY_MEMORY_QA_CLONE_PROVISIONER, "2026.11.29.3"];
+
 export async function POST(req: NextRequest) {
   if (!isCanonicalGitCanaryDeployment()) return apiError("Not found", 404);
   const secret = process.env.CRON_SECRET;
@@ -69,7 +71,7 @@ exec 8>>/run/lock/hivra-allocation.lock
 flock -x -w 40 8 || { echo "Hivra allocation lock is busy" >&2; exit 1; }
 ${allocationLockAcquired("canary-memory-qa-clone")}
 PROVISIONER_DIR=${shellQuote(dir)}
-${managedCanaryLaunchSealScript([CANARY_MEMORY_QA_CLONE_PROVISIONER])}
+${managedCanaryLaunchSealScript(QA_CLONE_SEAL_VERSIONS)}
 ${canaryMemoryOvercommitShell(grant)}bash "$PROVISIONER_DIR/hivra-canary-memory-qa-clone.sh" ${action} ${shellQuote(ownerId)} ${vmid} ${shellQuote(tag)} ${templateVmid}${startArgs}`, target.env, { timeoutMs: 210_000 });
     const receipt = action === "start" ? "RUNNING_FULL_CHARGE" : "QUALIFIED";
     if (!result.ok || !result.stdout.split("\n").includes(`HIVRA_CANARY_MEMORY_QA_${receipt} ${vmid} ${tag}`)) {
