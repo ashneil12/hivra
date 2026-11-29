@@ -23,6 +23,7 @@
 // receipt (reason script_error, state unknown) and keeps its non-zero exit.
 
 import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { operationWakeSlotKey, WAKE_SLOT_DIR } from "@/lib/proxmox/wake-slot-path";
 import { isIPv4 } from "node:net";
 import { buildProxmoxVmOwnedByInstanceCheck } from "@/lib/services/proxmox/script-builders";
 import { isSafeGatewayHostname } from "@/lib/services/proxmox-gateway-caddy-site";
@@ -1457,6 +1458,7 @@ export interface WakeHostScriptInput {
   vmid: number;
   bindingTag: string | null;
   admission: WakeAdmission;
+  slotOperationId?: string;
   /** The binding check reads the VM's config file instead of starting the qm CLI. Off by default. */
   fastConfigRead?: boolean;
   batchQemuAdmission?: boolean;
@@ -1566,7 +1568,7 @@ capacity_inputs() {
 }`;
 }
 
-function wakeBody(hostIngress = false, coldStart = false, classic = false, overcommit = false): string {
+function wakeBody(hostIngress = false, coldStart = false, classic = false, overcommit = false, scopedSlot = false): string {
   // What the restore branch expects to find: saved memory, or (cold start) whichever of the two it saw first.
   const expect = coldStart ? '"$EXPECT"' : "hibernated";
   const readCapacity = `    capacity_inputs || finish false capacity_inputs ${expect}
@@ -1629,7 +1631,10 @@ ${overcommit ? readCapacity : ""}${classic ? `    grep -Eq '^vmstate:[[:space:]]
     fi
     phase_mark hard_admission "$ADMIT"
     mark admission "$ADMIT"
-${overcommit ? `    WAKE_INTENT_DIR=/var/lib/hivra/provision-operations
+${scopedSlot ? `    [ -n "$(find "$WAKE_SLOT" -maxdepth 0 -type f -mmin -2 -print -quit 2>/dev/null)" ] \\
+      && touch -c -d '+3 minutes' -- "$WAKE_SLOT" && [ -f "$WAKE_SLOT" ] \\
+      || finish false wake_slot_lost ${expect}
+` : ""}${overcommit ? `    WAKE_INTENT_DIR=/var/lib/hivra/provision-operations
     WAKE_INTENT="$WAKE_INTENT_DIR/wake-$VMID.selected"
     [[ "$EXPECTED_BINDING_TAG" =~ ^hivra-bind-[a-f0-9]{32}$ ]] && [ -d "$WAKE_INTENT_DIR" ] && [ ! -L "$WAKE_INTENT_DIR" ] \\
       || finish false capacity_pilot ${expect}
@@ -1717,7 +1722,9 @@ TRIES="$CTL_TRIES"
 if [ -n "$CTL_STEPS" ]; then STEPS="\${STEPS:+$STEPS,}$CTL_STEPS"; fi
 mark fixup "$STEP"
 [ "$CTL_OK" = true ] || finish false "$CTL_REASON" awake
-${hostIngress ? `ingress_undrain\n` : ""}finish true "$WOKE_REASON" awake`}`;
+${hostIngress ? `ingress_undrain\n` : ""}${scopedSlot ? `phase_clock PHASE
+if rm -- "$WAKE_SLOT" 2>/dev/null; then phase_mark slot_release "$PHASE"; fi
+` : ""}finish true "$WOKE_REASON" awake`}`;
 }
 
 /**
@@ -1737,6 +1744,7 @@ ${hostIngress ? `ingress_undrain\n` : ""}finish true "$WOKE_REASON" awake`}`;
 export function buildWakeHostScript(input: WakeHostScriptInput): string {
   const tag = assertTarget(input.vmid, input.bindingTag);
   assertAdmission(input.admission);
+  const slot = input.slotOperationId === undefined ? null : `${WAKE_SLOT_DIR}/${operationWakeSlotKey(input.slotOperationId)}.slot`;
   return `set -euo pipefail
 VMID=${input.vmid}
 EXPECTED_BINDING_TAG=${shellQuote(tag)}
@@ -1757,7 +1765,9 @@ flock -x -w ${WAKE_LOCK_WAIT_SECONDS} 9 || { require_binding; observe; finish fa
 phase_clock PHASE
 require_binding
 phase_mark binding "$PHASE"
-${wakeBody(input.hostIngress === true, input.coldStart === true, false, Boolean(input.admission.overcommit))}
+${slot ? `WAKE_SLOT=${shellQuote(slot)}
+[ -f "$WAKE_SLOT" ] && [ ! -L "$WAKE_SLOT" ] || finish false wake_slot_lost
+` : ""}${wakeBody(input.hostIngress === true, input.coldStart === true, false, Boolean(input.admission.overcommit), slot !== null)}
 `;
 }
 

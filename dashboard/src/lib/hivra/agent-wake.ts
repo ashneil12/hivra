@@ -276,7 +276,7 @@ async function runHostScriptForWake(
 export async function runWakeHostScript(
   row: AgentRow,
   target: HivraLifecycleTarget,
-  options: { restore: boolean; killStaleSockets?: boolean; hostIngress?: boolean; deadlineMs?: number; session?: WakeHostSession },
+  options: { restore: boolean; killStaleSockets?: boolean; hostIngress?: boolean; deadlineMs?: number; session?: WakeHostSession; slotOperationId?: string },
 ): Promise<WakeScriptRun> {
   const startedAt = Date.now();
   // With memory drops switched on, a restore may meet a computer whose saved memory was dropped. The host's mark decides.
@@ -303,6 +303,7 @@ export async function runWakeHostScript(
       vmid: target.vmid,
       bindingTag: target.bindingTag,
       admission,
+      ...(options.slotOperationId ? { slotOperationId: options.slotOperationId } : {}),
       ...(fastQm ? { fastConfigRead: true } : {}),
       ...(batchQemuAdmission ? { batchQemuAdmission: true } : {}),
       // A wake that took a Telegram wake row back also drops the guest's dead long polls, so the bot polls again at once.
@@ -399,9 +400,9 @@ interface WakeOutcome {
 }
 
 /** Runs the wake, and puts channel arms it took down (a Telegram webhook, say) back in line when the wake fails. */
-async function performWake(row: AgentRow, agentId: string, workDeadlineMs: number): Promise<WakeOutcome> {
+async function performWake(row: AgentRow, agentId: string, operationId: string, workDeadlineMs: number): Promise<WakeOutcome> {
   const channels: { disarm: ChannelDisarms | null } = { disarm: null };
-  const outcome = await performWakeSteps(row, agentId, channels, workDeadlineMs);
+  const outcome = await performWakeSteps(row, agentId, operationId, channels, workDeadlineMs);
   if (outcome.result === "wake_failed" && channels.disarm) {
     await rearmChannelsAfterFailedWake(agentId, channels.disarm).catch(() => undefined);
   } else if (outcome.result === "awake" && channels.disarm) {
@@ -413,6 +414,7 @@ async function performWake(row: AgentRow, agentId: string, workDeadlineMs: numbe
 async function performWakeSteps(
   row: AgentRow,
   agentId: string,
+  operationId: string,
   channels: { disarm: ChannelDisarms | null },
   workDeadlineMs: number,
 ): Promise<WakeOutcome> {
@@ -429,12 +431,14 @@ async function performWakeSteps(
 
   let slotTarget: HivraLifecycleTarget | null = null;
   let slotRelease: Promise<void> | undefined;
+  let slotOperationId: string | undefined;
+  const scopedSlot = { canRelease: false };
   let session: WakeHostSession | null = null;
   let boundedRestore = false;
   let waitedForConcurrency = false;
   const releaseSlot = (target: HivraLifecycleTarget) => releaseHostWakeSlot(
     { vmid: target.vmid },
-    { instanceId: agentId, runHostScript: async (script) => {
+    { instanceId: agentId, ...(slotOperationId ? { operationId: slotOperationId } : {}), runHostScript: async (script) => {
       const started = performance.now();
       const result = session
         ? await session.run(script, WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS)
@@ -462,15 +466,25 @@ async function performWakeSteps(
     if (hostIngress) detail.host_ingress = true;
 
     if (restore) {
+      const waitUntil = Math.min(Date.now() + WAKE_TURN_WAIT_SECONDS * 1000,
+        workDeadlineMs - restoreBudgetMs - restoreHealthBudgetMs - WAKE_PHASE_HEADROOM_MS - WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS);
       if (isCanonicalGitCanaryDeployment()
         && target.executionContext?.kind === "managed" && target.executionContext.provisionerChannel === "canary") {
         const route = ingress.kind === "row" && ingress.state.acts ? ingress.state.row : null;
         const sshSessionExpiresAt = Date.parse(route?.wake_ssh_session_until ?? "");
         const now = Date.now();
-        const scoped = row.seat_funding === "paid" && row.computer_substrate === "proxmox-kvm"
+        const exactRoute = row.seat_funding === "paid" && row.computer_substrate === "proxmox-kvm"
           && route?.agent_id === agentId && route.lease_id === null && route.last_error === null
-          && route.wake_ssh_session_generation === route.generation && route.generation > 0
+          && route.generation > 0;
+        const scoped = exactRoute && route.wake_ssh_session_generation === route.generation
           && sshSessionExpiresAt > now && sshSessionExpiresAt - now <= 60 * 60_000;
+        const slotExpiresAt = Date.parse(route?.wake_host_slot_release_until ?? "");
+        if (exactRoute && fromState === "hibernated" && !mayColdStart && target.bindingTag && waitUntil - now >= 1000
+          && route.wake_host_slot_release_generation === route.generation
+          && slotExpiresAt > now && slotExpiresAt - now <= 60 * 60_000) {
+          slotOperationId = operationId;
+          detail.host_slot_release_requested = true;
+        }
         if (scoped || isFastWakeEnabled("ssh_session")) {
           session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs);
           detail.ssh_session_requested = true;
@@ -478,8 +492,6 @@ async function performWakeSteps(
       }
       // Reserve the existing restore and readiness budgets before waiting for a slot.
       slotTarget = target;
-      const waitUntil = Math.min(Date.now() + WAKE_TURN_WAIT_SECONDS * 1000,
-        workDeadlineMs - restoreBudgetMs - restoreHealthBudgetMs - WAKE_PHASE_HEADROOM_MS - WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS);
       const takeTurn = async () => {
         const start = performance.now();
         const waitForConcurrencySeconds = Math.max(0, Math.floor((waitUntil - Date.now()) / 1000));
@@ -488,6 +500,7 @@ async function performWakeSteps(
           { vmid: target.vmid },
           {
             instanceId: agentId,
+            ...(slotOperationId ? { operationId: slotOperationId } : {}),
             neededRamMb: normalizeWakeRamMb(row.ram),
             env: { ...process.env, HERMES_WAKE_MAX_CONCURRENT_PER_HOST: wakesAtOncePerHost() },
             waitForConcurrencySeconds,
@@ -498,6 +511,7 @@ async function performWakeSteps(
           },
         );
         waitedForConcurrency ||= answer.waitedForConcurrency === true;
+        if (slotOperationId && answer.admitted) scopedSlot.canRelease = true;
         detail.slot_admission_ms = Number(detail.slot_admission_ms ?? 0) + Math.round(performance.now() - start);
         return answer;
       };
@@ -563,13 +577,23 @@ async function performWakeSteps(
 
     // Any socket-based channel that was armed (Telegram's long poll included)
     // means the guest holds dead sockets: drop them, so it reconnects at once.
-    const runScript = () => runWakeHostScript(row, target, {
-      restore,
-      ...(session ? { session } : {}),
-      ...(boundedRestore ? { deadlineMs: workDeadlineMs - restoreHealthBudgetMs - WAKE_SETTLE_HEADROOM_MS } : {}),
-      ...(channels.disarm?.killStaleSockets ? { killStaleSockets: true } : {}),
-      ...(hostIngress ? { hostIngress: true } : {}),
-    });
+    const runScript = async () => {
+      if (slotOperationId) scopedSlot.canRelease = false;
+      const run = await runWakeHostScript(row, target, {
+        restore,
+        ...(session ? { session } : {}),
+        ...(slotOperationId ? { slotOperationId } : {}),
+        ...(boundedRestore ? { deadlineMs: workDeadlineMs - restoreHealthBudgetMs - WAKE_SETTLE_HEADROOM_MS } : {}),
+        ...(channels.disarm?.killStaleSockets ? { killStaleSockets: true } : {}),
+        ...(hostIngress ? { hostIngress: true } : {}),
+      });
+      if (slotOperationId && run.receipt) {
+        const released = run.receipt.ok && typeof run.receipt.steps.slot_release === "number";
+        scopedSlot.canRelease = !released && (run.receipt.ok || run.receipt.reason === "capacity" || run.receipt.reason === "capacity_pilot");
+        detail.host_slot_release_confirmed = released;
+      }
+      return run;
+    };
     let run = await runScript();
     // The server's own capacity check refused the start (it counts what running and napping
     // computers are promised): make room the same way, and ask the server again after each one.
@@ -612,7 +636,7 @@ async function performWakeSteps(
     }
     if (!run.receipt.ok) return failed(run.receipt.reason);
 
-    if (slotTarget) slotRelease = releaseSlot(slotTarget);
+    if (slotTarget && (!slotOperationId || detail.host_slot_release_confirmed !== true)) slotRelease = releaseSlot(slotTarget);
     const healthBudgetMs = run.receipt.reason === "cold_started" ? COLD_START_HEALTHZ_BUDGET_MS : WAKE_HEALTHZ_BUDGET_MS;
     const health = await pollPublicHealthz(row.cf_hostname, {
       ...(boundedRestore ? { deadlineMs: Math.min(workDeadlineMs - WAKE_SETTLE_HEADROOM_MS, Date.now() + healthBudgetMs) } : {}),
@@ -633,7 +657,7 @@ async function performWakeSteps(
     return failed("wake_error");
   } finally {
     try {
-      if (slotTarget) await (slotRelease ?? releaseSlot(slotTarget));
+      if (slotTarget && (!slotOperationId || scopedSlot.canRelease)) await (slotRelease ?? releaseSlot(slotTarget));
     } finally {
       session?.close();
     }
@@ -680,7 +704,7 @@ async function wakeUnderLease(
 ): Promise<EnsureAwakeResult> {
   const startedAt = Date.now();
   const fromState = String(row.sleep_state);
-  const outcome = await performWake(row, agentId, workDeadlineMs);
+  const outcome = await performWake(row, agentId, operationId, workDeadlineMs);
   const wakeMs = Date.now() - startedAt;
 
   // The lease is always given back before the answer.
