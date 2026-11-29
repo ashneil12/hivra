@@ -74,6 +74,7 @@ jobs:
           python3 -I -B dashboard/scripts/test-runtime-image-bake.py
           python3 -I -B dashboard/scripts/test-agent-zero-bake.py
           python3 -I -B dashboard/scripts/test-bux-runtime-bake.py
+          python3 -I -B dashboard/provisioner/test_hivra_qga_bootstrap.py
 
       - name: Guard exact Hermes standby host staging and claim boundaries
         run: |
