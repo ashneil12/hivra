@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { NextRequest } from "next/server";
 
 import release from "../../../../../../../provisioner-releases/2026.11.28.3.json";
+import stockQgaRelease from "../../../../../../../provisioner-releases/2026.11.29.3.json";
 import { CANARY_MEMORY_QA_CLONE_PROVISIONER } from "@/lib/infrastructure/host-capacity-policy";
 
 const mockGrant = jest.fn();
@@ -197,9 +198,13 @@ it("binds the exact sealed Canary wrapper to the host and template from the DB g
   const [script, env, options] = mockRunHostScript.mock.calls[0];
   expect(env).toBe(hostEnv);
   expect(options).toMatchObject({ timeoutMs: 210_000 });
-  const manifest = [...release.files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-    .map(file => `${file.sha256}  ${file.path}\n`).join("");
-  expect(script).toContain(createHash("sha256").update(manifest).digest("hex"));
+  const expectedSeals = [release, stockQgaRelease].map(bundle => {
+    const manifest = [...bundle.files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+      .map(file => `${file.sha256}  ${file.path}\n`).join("");
+    return `  '${bundle.version}') EXPECTED_MANIFEST_SHA='${createHash("sha256").update(manifest).digest("hex")}' ;;`;
+  });
+  expect(script.split("\n").filter((line: string) => line.includes(") EXPECTED_MANIFEST_SHA="))).toEqual(expectedSeals);
+  expect(script).toContain('*) echo "Hivra provisioner version mismatch" >&2; exit 1 ;;');
   expect(script).toContain("sha256sum -c --status BUNDLE.sha256");
   expect(script).toContain("hivra-canary-memory-qa-clone.sh");
   expect(script).toMatch(/exec 8>>\/run\/lock\/hivra-allocation\.lock[\s\S]*flock -x -w 40 8[\s\S]*sha256sum -c --status BUNDLE\.sha256[\s\S]*bash "\$PROVISIONER_DIR\/hivra-canary-memory-qa-clone\.sh"/);
@@ -214,6 +219,15 @@ it("binds the exact sealed Canary wrapper to the host and template from the DB g
   expect(script).not.toContain(TOKEN);
   expect(spawnSync("bash", ["-n"], { input: script, encoding: "utf8" })).toMatchObject({ status: 0, stderr: "" });
 });
+
+it.each(["hivra-canary-memory-qa-clone.sh", "hivra-host-capacity-admission"])(
+  "keeps the sealed successor's %s identical to the QA clone release",
+  path => {
+    const original = release.files.find(file => file.path === path);
+    expect(original?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(stockQgaRelease.files.find(file => file.path === path)?.sha256).toBe(original?.sha256);
+  },
+);
 
 it.each([
   { ok: false, stdout: `HIVRA_CANARY_MEMORY_QA_RUNNING ${body.vmid} ${body.tag}\n` },
