@@ -37,6 +37,7 @@ export const BLOG_TOPICS: readonly BlogTopic[] = [
       "codex-mcp",
       "claude-code-hooks",
       "claude-code-subagents",
+      "claude-code-sandbox",
     ],
   },
   {

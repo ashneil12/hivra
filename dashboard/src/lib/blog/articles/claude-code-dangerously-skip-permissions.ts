@@ -99,7 +99,7 @@ export const article: BlogArticle = {
     {
       heading: "Where should I run --dangerously-skip-permissions so a mistake can't touch my laptop?",
       paragraphs: [
-        "Inside a container, a VM or Anthropic's sandbox runtime. Anthropic puts the whole Claude Code process inside that boundary, because the sandboxed Bash tool alone leaves file tools, MCP servers and hooks outside it. The options below are from Anthropic's [sandbox environments page](https://code.claude.com/docs/en/sandbox-environments), plus one row of ours.",
+        "Inside a container, a VM or Anthropic's sandbox runtime. Anthropic puts the whole Claude Code process inside that boundary, because the sandboxed Bash tool alone leaves file tools, MCP servers and hooks outside it (our [Claude Code sandbox guide](/blog/claude-code-sandbox) covers what that built-in sandbox does and does not limit). The options below are from Anthropic's [sandbox environments page](https://code.claude.com/docs/en/sandbox-environments), plus one row of ours.",
         [
           "| Option | What it isolates | Worth knowing |",
           "|---|---|---|",
