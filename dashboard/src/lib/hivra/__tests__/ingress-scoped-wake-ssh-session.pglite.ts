@@ -24,11 +24,19 @@ it("keeps the existing route private and unpermitted on repeated migration appli
     );
     await db.exec(migration);
     await db.exec(migration);
+    const slotReleaseMigration = readFileSync(
+      "supabase/migrations/20261129074200_ingress_scoped_host_slot_release.sql", "utf8",
+    );
+    await db.exec(slotReleaseMigration);
+    await db.exec(slotReleaseMigration);
     const query = "select wake_ssh_session_until, wake_ssh_session_generation from public.hivra_agent_ingress";
+    const slotReleaseQuery = "select wake_host_slot_release_until, wake_host_slot_release_generation from public.hivra_agent_ingress";
     expect((await db.query(query)).rows).toEqual([{ wake_ssh_session_until: null, wake_ssh_session_generation: null }]);
+    expect((await db.query(slotReleaseQuery)).rows).toEqual([{ wake_host_slot_release_until: null, wake_host_slot_release_generation: null }]);
     for (const role of ["anon", "authenticated"]) {
       await db.exec(`set role ${role}`);
       await expect(db.query(query)).rejects.toMatchObject({ code: "42501" });
+      await expect(db.query(slotReleaseQuery)).rejects.toMatchObject({ code: "42501" });
       await db.exec("reset role");
     }
   } finally {
