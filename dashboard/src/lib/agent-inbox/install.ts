@@ -42,8 +42,6 @@ id bux >/dev/null 2>&1 || { echo "no agent user" >&2; exit 3; }
 [ -s "$H/.hivra/api-token" ] || { echo "no box token" >&2; exit 3; }
 HERMES="$H/.local/bin/hermes"
 [ -x "$HERMES" ] || { echo "Hermes is not installed" >&2; exit 3; }
-HERMES_PYTHON="$H/.hermes/hermes-agent/.venv/bin/python3"
-[ -x "$HERMES_PYTHON" ] || { echo "Hermes live plugin activation is unavailable" >&2; exit 3; }
 P="$H/.hermes/plugins/${PLUGIN_NAME}"
 install -d -o bux -g bux -m 0755 "$H/.hermes" "$H/.hermes/plugins" "$P"
 ${writes.join("\n")}
@@ -55,19 +53,22 @@ chown bux:bux "$H/.hivra/control-origin"
 chmod 0644 "$H/.hivra/control-origin"
 uid="$(id -u bux)"
 ubux() {
-  timeout -k 10 120 sudo -u bux -H env HOME="$H" XDG_RUNTIME_DIR="/run/user/$uid" \\
+  timeout -k 10 120 sudo -u bux -H env HOME="$H" HERMES_HOME="$H/.hermes" XDG_RUNTIME_DIR="/run/user/$uid" \\
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH="$H/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
 ubux "$HERMES" plugins enable ${PLUGIN_NAME} </dev/null >/dev/null
-ubux "$HERMES_PYTHON" -I -B - "$H/.hermes" >/dev/null <<'HIVRA_INBOX_RELOAD'
+HERMES_RELOAD="$(cat <<'HIVRA_INBOX_RELOAD'
 import sys
 from pathlib import Path
 
+home = Path(sys.argv[1])
 try:
+    sys.path.insert(0, str(home / "hermes-agent"))
+    import hermes_bootstrap
     from gateway.control_socket import reload_gateway_plugins
-    receipt = reload_gateway_plugins(Path(sys.argv[1]))
+    receipt = reload_gateway_plugins(home)
 except (ImportError, OSError, RuntimeError):
-    raise SystemExit("Hermes live plugin activation is unavailable") from None
+    raise SystemExit("Hermes live plugin control client is unavailable") from None
 
 if not receipt or receipt.get("reloaded") is not True:
     raise SystemExit("Hermes gateway did not confirm the plugin reload")
@@ -81,6 +82,25 @@ for entry in receipt.get("activations") or []:
 else:
     raise SystemExit("Hermes gateway did not confirm the Needs you hooks")
 HIVRA_INBOX_RELOAD
+)"
+ubux /usr/bin/python3 -I -B - "$HERMES" "$H/.hermes" "$HERMES_RELOAD" >/dev/null <<'HIVRA_INBOX_RUNTIME'
+import json
+import os
+import subprocess
+import sys
+
+launcher, home, reload_code = sys.argv[1:]
+try:
+    command = json.loads(subprocess.check_output(
+        [launcher, "--print-runtime-command"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+    ))
+    if not isinstance(command, list) or not command or not isinstance(command[0], str) or not os.path.isabs(command[0]):
+        raise ValueError
+    python = command[0]
+    os.execv(python, [python, "-I", "-B", "-c", reload_code, home])
+except (OSError, ValueError, subprocess.SubprocessError):
+    raise SystemExit("Hermes launcher did not provide a usable runtime") from None
+HIVRA_INBOX_RUNTIME
 echo ${INSTALLED_MARKER} ${version}
 `;
 }
