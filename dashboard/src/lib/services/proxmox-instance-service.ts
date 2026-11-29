@@ -226,6 +226,7 @@ export interface HostScriptResult {
   /** Only when asked for with reportTimings: milliseconds from the start of
    * the SSH connect until the session was ready. */
   sshReadyMs?: number;
+  sshSessionReused?: boolean;
   /**
    * How far the SSH attempt got before it ended — the same contract
    * hetzner/ssh's SshResult.stage carries, so a caller can tell "the script
@@ -1840,6 +1841,7 @@ async function runProxmoxHostInvocation(
           // ignore
         }
         const timed = reportTimings && sshReadyMs !== null ? { ...bounded, sshReadyMs } : bounded;
+        if (session && sshReadyMs !== null) timed.sshSessionReused = Boolean(reusable);
         resolve(sudoTransport ? withoutSudoSentinel(timed) : timed);
       };
 

@@ -289,13 +289,13 @@ describe("managed host script session", () => {
     try {
       execReplies.push(() => ({ stdout: "slot\n", code: 0 }), () => ({ stdout: "READY\n", code: 0 }),
         () => ({ stdout: "released\n", code: 0 }));
-      expect(await session.run("slot")).toMatchObject({ ok: true, stdout: "slot\n" });
+      expect(await session.run("slot")).toMatchObject({ ok: true, stdout: "slot\n", sshSessionReused: false });
       const options = clients[0].connect.mock.calls[0][0] as { hostVerifier: (fp: string) => boolean };
       expect(options.hostVerifier(FINGERPRINT_HEX)).toBe(true);
       expect(options.hostVerifier("cd".repeat(32))).toBe(false);
       expect(await session.run("restore", { earlyFinishMarker: "READY", earlyFinishOnLine: true, reportTimings: true }))
-        .toMatchObject({ ok: true, stdout: "READY\n", sshReadyMs: 0 });
-      expect(await session.run("release")).toMatchObject({ ok: true, stdout: "released\n" });
+        .toMatchObject({ ok: true, stdout: "READY\n", sshReadyMs: 0, sshSessionReused: true });
+      expect(await session.run("release")).toMatchObject({ ok: true, stdout: "released\n", sshSessionReused: true });
       expect(clients).toHaveLength(1);
       expect(clients[0].exec.mock.calls.map(([cmd]) => cmd)).toEqual(["bash -s", "bash -s", "bash -s"]);
       expect(clients[0].streams.map(stream => stream.write.mock.calls[0][0])).toEqual(["slot", "restore", "release"]);

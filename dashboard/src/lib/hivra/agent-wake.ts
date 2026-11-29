@@ -230,6 +230,7 @@ export interface WakeScriptRun {
   ms: number;
   /** With the timing switch on: when the SSH session to the host was ready. */
   sshReadyMs?: number;
+  sshSessionReused?: boolean;
 }
 
 type WakeHostSession = NonNullable<ReturnType<typeof createManagedProxmoxHostScriptSession>>;
@@ -322,7 +323,7 @@ export async function runWakeHostScript(
       // The receipt is the script's last word, so the answer can come back as
       // soon as its line is complete, without waiting for the session to close.
       ...(isFastWakeEnabled("early_finish") ? { earlyFinishMarker: WAKE_RESULT_PREFIX.trim(), earlyFinishOnLine: true } : {}),
-      ...(isFastWakeEnabled("timing") ? { reportTimings: true } : {}),
+      ...(options.session || isFastWakeEnabled("timing") ? { reportTimings: true } : {}),
     }, options.deadlineMs === undefined ? undefined : performance.now() + remaining, options.session);
     // The receipt is read even when the run reports an error: a script that
     // finished its work and then lost its connection still told us the answer.
@@ -332,6 +333,7 @@ export async function runWakeHostScript(
       runError: receipt || result?.ok ? null : "host_script_failed",
       ms: Date.now() - startedAt,
       ...(typeof result?.sshReadyMs === "number" ? { sshReadyMs: result.sshReadyMs } : {}),
+      ...(typeof result?.sshSessionReused === "boolean" ? { sshSessionReused: result.sshSessionReused } : {}),
     };
   } catch {
     return { receipt: null, runError: "host_script_threw", ms: Date.now() - startedAt };
@@ -432,9 +434,15 @@ async function performWakeSteps(
   let waitedForConcurrency = false;
   const releaseSlot = (target: HivraLifecycleTarget) => releaseHostWakeSlot(
     { vmid: target.vmid },
-    { instanceId: agentId, runHostScript: (script) => session
-      ? session.run(script, WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS)
-      : runProxmoxHostScript(script, target.env, WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS) },
+    { instanceId: agentId, runHostScript: async (script) => {
+      const started = performance.now();
+      const result = session
+        ? await session.run(script, WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS)
+        : await runProxmoxHostScript(script, target.env, WAKE_ADMISSION_TRANSPORT_ALLOWANCE_MS);
+      detail.slot_release_ms = Math.round(performance.now() - started);
+      if (typeof result.sshSessionReused === "boolean") detail.ssh_session_release_reused = result.sshSessionReused;
+      return result;
+    } },
   ).catch(() => undefined);
   try {
     const resolved = await resolveSleepTarget(row, LOG_SOURCE);
@@ -454,9 +462,19 @@ async function performWakeSteps(
     if (hostIngress) detail.host_ingress = true;
 
     if (restore) {
-      if (isFastWakeEnabled("ssh_session") && isCanonicalGitCanaryDeployment()
+      if (isCanonicalGitCanaryDeployment()
         && target.executionContext?.kind === "managed" && target.executionContext.provisionerChannel === "canary") {
-        session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs);
+        const route = ingress.kind === "row" && ingress.state.acts ? ingress.state.row : null;
+        const sshSessionExpiresAt = Date.parse(route?.wake_ssh_session_until ?? "");
+        const now = Date.now();
+        const scoped = row.seat_funding === "paid" && row.computer_substrate === "proxmox-kvm"
+          && route?.agent_id === agentId && route.lease_id === null && route.last_error === null
+          && route.wake_ssh_session_generation === route.generation && route.generation > 0
+          && sshSessionExpiresAt > now && sshSessionExpiresAt - now <= 60 * 60_000;
+        if (scoped || isFastWakeEnabled("ssh_session")) {
+          session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs);
+          detail.ssh_session_requested = true;
+        }
       }
       // Reserve the existing restore and readiness budgets before waiting for a slot.
       slotTarget = target;
@@ -570,6 +588,7 @@ async function performWakeSteps(
     if (hostIngress) detail.via = "ssh";
     detail.script_ms = run.ms;
     if (run.sshReadyMs !== undefined) detail.ssh_ready_ms = run.sshReadyMs;
+    if (detail.ssh_session_requested) detail.ssh_session_reused = run.sshSessionReused ?? false;
     if (!run.receipt) return failed(run.runError ?? "no_receipt");
     for (const [name, ms] of Object.entries(run.receipt.steps)) detail[`${name}_ms`] = ms;
     detail.host_from = run.receipt.from;

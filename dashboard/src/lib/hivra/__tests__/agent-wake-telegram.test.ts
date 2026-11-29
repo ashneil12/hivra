@@ -119,7 +119,7 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
   beforeEach(() => {
     jest.resetAllMocks();
     order.length = 0;
-    mockChannelDb = createSupabaseMemoryDb({ tables: ["hivra_agent_telegram_wake", "hivra_agent_channel_wake"] });
+    mockChannelDb = createSupabaseMemoryDb({ tables: ["hivra_agent_telegram_wake", "hivra_agent_channel_wake", "hivra_agent_ingress", "proxmox_hosts"] });
     mockLapsed.mockResolvedValue(false);
     mockClaim.mockResolvedValue("claimed");
     mockFinish.mockResolvedValue(true);
@@ -263,6 +263,59 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     } else {
       expect(mockCreateSession).not.toHaveBeenCalled();
       expect(mockRunScript).toHaveBeenCalledTimes(3);
+    }
+  });
+
+  it.each([
+    ["exact active route", {}, {}, {}, true],
+    ["expired permit", { wake_ssh_session_until: "2000-01-01T00:00:00Z" }, {}, {}, false],
+    ["unbounded permit", { wake_ssh_session_until: "2999-01-01T00:00:00Z" }, {}, {}, false],
+    ["rolled back", { mode: "guest", phase: "rolled_back" }, {}, {}, false],
+    ["rebound route", { vmid: VMID + 1 }, {}, {}, false],
+    ["different generation", { generation: 4 }, {}, {}, false],
+    ["unknown funding", {}, { seat_funding: null }, {}, false],
+    ["noncanonical", {}, {}, { VERCEL_GIT_COMMIT_REF: "main" }, false],
+  ])("scopes a pinned session to the expiring paid cutover permit (%s)", async (_case, permit, agent, deployment, reuse) => {
+    Object.assign(process.env, {
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_FAST_WAKE: "timing", HIVRA_HOST_INGRESS: "canary", ...deployment,
+    });
+    mockChannelDb.insertRow("hivra_agent_ingress", {
+      agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
+      lease_id: null, last_error: null, generation: 3, wake_ssh_session_generation: 3,
+      wake_ssh_session_until: new Date(Date.now() + 60_000).toISOString(), ...permit,
+    });
+    mockChannelDb.insertRow("proxmox_hosts", { id: "pve-fixture", ingress_mode: "canary" });
+    mockReadRow.mockResolvedValue({ data: row({ sleep_state: "hibernated", seat_funding: "paid", computer_substrate: "proxmox-kvm", ...agent }), error: null });
+    mockResolveTarget.mockResolvedValue({ ok: true, target: {
+      ...target, executionContext: { ...target.executionContext, host: "pve-fixture", kind: "managed", provisionerChannel: "canary" },
+    } });
+    const hostReply = { ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored" }), stderr: "" };
+    const run = jest.fn(async (script: string) => {
+      order.push(script === "slot" || script === "release" ? script : "restore");
+      return { ...hostReply, sshReadyMs: script === "slot" ? 1000 : 0, sshSessionReused: script !== "slot" };
+    });
+    const close = jest.fn();
+    mockRunScript.mockResolvedValue(hostReply);
+    mockCreateSession.mockReturnValue({ run, close });
+    mockAcquire.mockImplementation(async (_target, { runHostScript }) => {
+      await runHostScript("slot");
+      return { admitted: true, freeMb: 9000, activeWakes: 0 };
+    });
+    mockRelease.mockImplementation(async (_target, { runHostScript }) => { await runHostScript("release"); });
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", ...fast })).resolves.toMatchObject({ state: "awake" });
+    expect(mockCreateSession).toHaveBeenCalledTimes(reuse ? 1 : 0);
+    expect(mockRunScript).toHaveBeenCalledTimes(reuse ? 0 : 3);
+    if (reuse) {
+      expect(order.filter(step => step !== "disarm_done")).toEqual(["slot", "restore", "release"]);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(mockLogEvent).toHaveBeenCalledWith(expect.objectContaining({
+        detail: expect.objectContaining({
+          ssh_session_requested: true, ssh_session_reused: true, ssh_session_release_reused: true,
+          ssh_ready_ms: 0, slot_release_ms: expect.any(Number),
+        }),
+      }));
     }
   });
 

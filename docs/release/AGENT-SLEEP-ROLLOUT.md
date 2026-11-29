@@ -129,6 +129,14 @@ slot admission, restore and slot release. `all` does not enable it. Hosts
 without a configured fingerprint and self-managed hosts keep the one-shot
 transport.
 
+For a bounded Canary comparison, an operator can permit reuse on one paid KVM's
+active host-ingress row. The service-only `wake_ssh_session_until` must be
+within the next hour and `wake_ssh_session_generation` must match that exact
+cutover generation. Leave both unset for other computers, and clear them after
+the comparison. Expiry, rollback or a new generation ends the permit. There
+is no public request switch or production equivalent. Wake events record
+whether a session was requested and whether the restore command actually reused it.
+
 `timing` adds `host_ms` and `ssh_ready_ms` to each wake's `detail`, which
 splits host time from connection time.
 

@@ -22,11 +22,13 @@ export interface AgentIngressRow {
   lease_id: string | null;
   lease_expires_at: string | null;
   updated_at: string | null;
+  wake_ssh_session_until?: string | null;
+  wake_ssh_session_generation?: number | null;
 }
 
 export type IngressPatch = Partial<Pick<AgentIngressRow, "mode" | "phase" | "metrics_port" | "generation" | "last_error" | "vmid" | "host_id">>;
 
-const COLUMNS = "agent_id, vmid, host_id, mode, phase, metrics_port, generation, last_error, lease_id, lease_expires_at, updated_at";
+const COLUMNS = "agent_id, vmid, host_id, mode, phase, metrics_port, generation, last_error, lease_id, lease_expires_at, updated_at, wake_ssh_session_until, wake_ssh_session_generation";
 
 function db() {
   if (!supabaseAdmin) throw new Error("database_unavailable");
