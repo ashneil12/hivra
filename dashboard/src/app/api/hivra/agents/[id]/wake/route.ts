@@ -52,11 +52,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     if (!agent) return apiError("Agent not found", 404);
 
-    const chat = source === "chat" || source === "chat-typing";
+    const chatOpen = source === "chat-open";
+    const chat = source === "chat" || source === "chat-typing" || chatOpen;
     const requireChatGateway = chat && allowsOwnerChatPrewake(agent);
     if (source === "chat-typing" && !requireChatGateway) return apiError("Typing wake is unavailable for this computer.", 403);
+    if (chatOpen && !requireChatGateway) return apiError("Chat open wake is unavailable for this computer.", 403);
     const result = await ensureHivraAgentAwake(String(agent.id), {
-      trigger: chat ? "action" : "open",
+      trigger: chat && !chatOpen ? "action" : "open",
       portableOwnerId: userId,
       waitMs: WAKE_WAIT_MS,
       workDeadlineMs,

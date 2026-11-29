@@ -119,6 +119,17 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
     } finally { env.restore(); }
   });
 
+  it("counts chat open as owner open and requires authenticated gateway readiness", async () => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    try {
+      ownedWakeRow();
+      expect((await POST(request({}, { source: "chat-open" }), params)).status).toBe(200);
+      expect(mockEq).toHaveBeenCalledWith("user_id", "user-1");
+      expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({ trigger: "open", portableOwnerId: "user-1" }));
+      expect(mockPublicFetch).toHaveBeenCalledWith(`https://${hostname}/api/login/status`, expect.objectContaining({ method: "GET" }));
+    } finally { env.restore(); }
+  });
+
   it("does not acknowledge chat wake until the authenticated public gateway serves", async () => {
     const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
     jest.useFakeTimers();
@@ -246,11 +257,13 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
     ["self-managed", {}, { deployment_mode: "self-managed" }],
     ["Hermes", {}, { type: "hermes" }],
     ["stopped", {}, { status: "stopped" }],
-  ])("does not accept typing wake for %s even at the Canary request host", async (_reason, deployment, row) => {
+  ])("does not accept chat pre-wake for %s even at the Canary request host", async (_reason, deployment, row) => {
     const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY, ...deployment });
     try {
-      mockMaybeSingle.mockResolvedValueOnce({ data: { ...PAID_KVM, ...row }, error: null });
-      expect((await POST(request({}, { source: "chat-typing" }), params)).status).toBe(403);
+      for (const source of ["chat-open", "chat-typing"]) {
+        mockMaybeSingle.mockResolvedValueOnce({ data: { ...PAID_KVM, ...row }, error: null });
+        expect((await POST(request({}, { source }), params)).status).toBe(403);
+      }
       expect(mockEnsure).not.toHaveBeenCalled();
     } finally { env.restore(); }
   });
