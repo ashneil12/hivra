@@ -1080,9 +1080,16 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const memoryQaCloneDigest = createHash("sha256").update(JSON.stringify(memoryQaCloneRows)).digest("hex");
     await db.exec(memoryQaClone);
+    const singleRequestIngress = migration("20261129053800_provider_release_admission_2026_11_29_1.sql");
+    const singleRequestIngressRelease = require("../provisioner-releases/2026.11.29.1.json");
+    const singleRequestIngressRows = singleRequestIngressRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const singleRequestIngressDigest = createHash("sha256").update(JSON.stringify(singleRequestIngressRows)).digest("hex");
+    await db.exec(singleRequestIngress);
     const admittedPreparedRuntime = await admissionDefinitions();
     admittedPreparedRuntime.forEach((definition, index) => {
-      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest]]) {
+      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest]]) {
         assert.equal(occurrences(definition, `'${version}'`), 1);
         if (admissionFunctions[index].includes("identity_valid")) {
           assert.equal(occurrences(definition, `'bundleSha256'='${digest}' and p_identity->'bundle'->>'provisionerVersion'='${version}'`), 1);
@@ -1101,6 +1108,8 @@ async function main() {
     assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the memory-overcommit admission changes nothing");
     await db.exec(memoryQaClone);
     assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the memory QA clone admission changes nothing");
+    await db.exec(singleRequestIngress);
+    assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the one-request ingress admission changes nothing");
     await assertProductionHotfixAdmitted("after every 2026.11.17.x admission");
     const connection = "11111111-1111-4111-8111-111111111111";
     const order = "22222222-2222-4222-8222-222222222222";

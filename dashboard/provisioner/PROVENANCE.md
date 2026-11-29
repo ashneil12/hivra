@@ -92,3 +92,5 @@ the new behavior requires explicit policy and this sealed host release.
 Release `2026.11.28.3` seals the split Canary QA clone qualification and
 admission flow. The host capacity helper and workload assets are unchanged.
 The same release seals the operator wrapper for exact allowlisted QA clones.
+
+Release 2026.11.29.1 preserves the preceding bundle behavior except that the host wake proxy advertises closure for one-request HTTP responses.
