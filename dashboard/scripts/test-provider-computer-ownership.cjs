@@ -1087,9 +1087,16 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const singleRequestIngressDigest = createHash("sha256").update(JSON.stringify(singleRequestIngressRows)).digest("hex");
     await db.exec(singleRequestIngress);
+    const hermesReconnect = migration("20261129075300_provider_release_admission_2026_11_29_2.sql");
+    const hermesReconnectRelease = require("../provisioner-releases/2026.11.29.2.json");
+    const hermesReconnectRows = hermesReconnectRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const hermesReconnectDigest = createHash("sha256").update(JSON.stringify(hermesReconnectRows)).digest("hex");
+    await db.exec(hermesReconnect);
     const admittedPreparedRuntime = await admissionDefinitions();
     admittedPreparedRuntime.forEach((definition, index) => {
-      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest]]) {
+      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest]]) {
         assert.equal(occurrences(definition, `'${version}'`), 1);
         if (admissionFunctions[index].includes("identity_valid")) {
           assert.equal(occurrences(definition, `'bundleSha256'='${digest}' and p_identity->'bundle'->>'provisionerVersion'='${version}'`), 1);
@@ -1110,6 +1117,8 @@ async function main() {
     assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the memory QA clone admission changes nothing");
     await db.exec(singleRequestIngress);
     assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the one-request ingress admission changes nothing");
+    await db.exec(hermesReconnect);
+    assert.deepEqual(await admissionDefinitions(), admittedPreparedRuntime, "re-applying the Hermes reconnect admission changes nothing");
     await assertProductionHotfixAdmitted("after every 2026.11.17.x admission");
     const connection = "11111111-1111-4111-8111-111111111111";
     const order = "22222222-2222-4222-8222-222222222222";

@@ -31,15 +31,17 @@ it("refuses to declare the historical credential-leaking gateway ready", () => {
   historical.identity.bundle.bundleSha256 = "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec";
   expect(() => buildProviderNativeRuntimeProbe(historical)).toThrow("Invalid provider native runtime probe");
 });
-it("retains readiness for the immediately previous non-leaking native release", () => {
-  const f = fixture(), previous = structuredClone(f.input);
-  previous.identity.bundle.provisionerVersion = "2026.09.01.8" as "2026.09.02.8";
-  previous.identity.bundle.bundleSha256 = "d641a55cb724a59abf5f5453b44bd00a4078be923956b5b82f11a0fd2fbcb4e0";
+it.each([
+  ["2026.09.01.8", "d641a55cb724a59abf5f5453b44bd00a4078be923956b5b82f11a0fd2fbcb4e0", "e5141de9be583e23e9d002f290c09b1d5e9245e4fb8a3eb2b4ce528ff9d9cab4"],
+  ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", "57e588cac55072b68a408a722f58331e17ebc29251465a4d3ec970c87a86d52b"],
+] as const)("binds retained native runtime %s to its original gateway", (provisionerVersion, bundleSha256, gatewaySha256) => {
+  const f = fixture(), previous = { ...f.input, identity: { ...f.input.identity,
+    bundle: { ...f.input.identity.bundle, provisionerVersion, bundleSha256 } } };
   const plan = buildProviderNativeRuntimeProbe(previous);
   expect(plan.identity).toEqual(previous.identity);
   const decoded = JSON.parse(Buffer.from(plan.script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
   const server = decoded.gatewayRows.find((row: unknown[]) => row[0] === "server.js");
-  expect(server[1]).toBe("e5141de9be583e23e9d002f290c09b1d5e9245e4fb8a3eb2b4ce528ff9d9cab4");
+  expect(server[1]).toBe(gatewaySha256);
 });
 it("retains readiness for the older reviewed non-leaking native release", () => {
   const f = fixture(), older = structuredClone(f.input);

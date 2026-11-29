@@ -38,6 +38,7 @@ const encodedRequest = (script: string) => JSON.parse(Buffer.from(script.match(/
 
 describe("staged private native provider controller", () => {
   it.each([
+    ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", "47c67e884c2d48c7c8fb5ce0b240df2b1730c8f60b4c6060f897474b165cb085"],
     ["2026.11.28.1", "0b8a869f7690b010cf92033f8947ee625f311883677f9e8a63690e4733511b50", "3e6f9d451d2f62e22ccfb71caf98621acc371860f7e2398e7b0d4bc14c72e832"],
     ["2026.11.28.2", "dd1edf73e6bb8d5344ac8ef8e385e8cdbdb0efccdd32760ae99a9cdf502e0b27", "e2e2e50840f78364472900c1ac606c719e7d3936d04c8551fd46c3098645cb9c"],
   ])("keeps %s recovery on its sealed worker", (provisionerVersion, bundleSha256, workerSha256) => {

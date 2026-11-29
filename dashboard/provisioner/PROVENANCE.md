@@ -94,3 +94,5 @@ admission flow. The host capacity helper and workload assets are unchanged.
 The same release seals the operator wrapper for exact allowlisted QA clones.
 
 Release 2026.11.29.1 preserves the preceding bundle behavior except that the host wake proxy advertises closure for one-request HTTP responses.
+
+Release `2026.11.29.2` seals the Hermes guest gateway reconnect fix. The host wake proxy and admission helper are unchanged.
