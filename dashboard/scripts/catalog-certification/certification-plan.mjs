@@ -71,7 +71,8 @@ export function summarizeCatalog(manifests) {
 
 /** Load the checkout's real TypeScript manifest registry through the existing dump helper. */
 export function loadCatalog(dashboardDir) {
-  const dump = path.join(dashboardDir, "scripts/catalog-curator/dump-manifest.ts");
+  const resolvedDashboardDir = path.resolve(dashboardDir);
+  const dump = path.join(resolvedDashboardDir, "scripts/catalog-curator/dump-manifest.ts");
   if (!existsSync(dump)) throw planError(`missing ${dump}`);
   let output;
   const tempDir = mkdtempSync(path.join(tmpdir(), "hivra-catalog-dump-"));
@@ -85,7 +86,7 @@ export function loadCatalog(dashboardDir) {
     // able to run against older exact Canary revisions while bootstrapping.
     fd = openSync(outputFile, "w");
     execFileSync(process.execPath, ["-r", "ts-node/register/transpile-only", dump, "--all"], {
-      cwd: dashboardDir,
+      cwd: resolvedDashboardDir,
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
       env: {
