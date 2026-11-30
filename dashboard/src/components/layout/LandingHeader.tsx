@@ -22,6 +22,8 @@ interface LandingHeaderProps {
   isSignedIn?: boolean;
   /** Show the litepaper links (HIVRA_NEW_TOKEN_SURFACES, decided on the server). */
   tokenSurfaces?: boolean;
+  /** Show the Download link when at least one desktop installer is published. */
+  showDownloadLink?: boolean;
 }
 
 const CLERK_CLIENT_UAT = "__client_uat";
@@ -77,7 +79,7 @@ export function FunnelHeader({ trailing, homeHref }: { trailing?: ReactNode; hom
   );
 }
 
-export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurfaces = false }: LandingHeaderProps = {}) {
+export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurfaces = false, showDownloadLink = false }: LandingHeaderProps = {}) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -91,6 +93,7 @@ export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurface
     { label: "Agents", href: "/#agents" },
     { label: "Computers", href: "/#computers" },
     { label: copy.nav.pricing, href: "/#pricing" },
+    ...(showDownloadLink ? [{ label: "Download", href: "/download" }] : []),
     { label: "Docs", href: "/docs" },
     { label: "Blog", href: "/blog" },
     { label: "Ecosystem", href: "/ecosystem" },

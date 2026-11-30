@@ -221,6 +221,16 @@ describe("LandingHeader", () => {
     expect(screen.queryAllByRole("link", { name: /litepaper/i })).toHaveLength(0);
   });
 
+  it("shows a same-tab Download link in navigation only when desktop downloads are published", () => {
+    const view = render(<LandingHeader />);
+    expect(screen.queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
+    view.rerender(<LandingHeader showDownloadLink />);
+    const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
+    const download = nav.getByRole("link", { name: "Download" });
+    expect(download).toHaveAttribute("href", "/download");
+    expect(download).not.toHaveAttribute("target", "_blank");
+  });
+
   it("keeps the tablet menu order: page links, extras with the litepaper, then account actions", () => {
     render(<LandingHeader tokenSurfaces />);
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));

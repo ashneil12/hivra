@@ -116,3 +116,56 @@ export function resolveSidebarDesktopDownload(
     desktopDownload: { href: "/download", label: "Desktop app", shortLabel: "Desktop", external: false },
   };
 }
+
+export interface HeroDesktopDownload {
+  href: string;
+  label: string;
+  external: boolean;
+  secondaryHref: string;
+  secondaryLabel: string;
+}
+
+export function resolveHeroDesktopDownload(
+  downloads: DesktopDownloads,
+  detected: DesktopPlatform | null,
+): HeroDesktopDownload | null {
+  if (getPublishedDesktopPlatforms(downloads).length === 0) return null;
+
+  if (detected === "macos" && downloads.macos.status === "published") {
+    return {
+      href: downloads.macos.href,
+      label: "Download for Mac",
+      external: true,
+      secondaryHref: "/#downloads",
+      secondaryLabel: "Also on Windows & Linux",
+    };
+  }
+
+  if (detected === "windows" && downloads.windows.status === "published") {
+    return {
+      href: downloads.windows.href,
+      label: "Download for Windows",
+      external: true,
+      secondaryHref: "/#downloads",
+      secondaryLabel: "Also on Mac & Linux",
+    };
+  }
+
+  if (detected === "linux" && downloads.linux.status === "published") {
+    return {
+      href: "/#downloads",
+      label: "Download for Linux",
+      external: false,
+      secondaryHref: "/download",
+      secondaryLabel: "AppImage, .deb, Mac & Windows",
+    };
+  }
+
+  return {
+    href: "/#downloads",
+    label: "Download for Mac, Windows & Linux",
+    external: false,
+    secondaryHref: "/download",
+    secondaryLabel: "All downloads",
+  };
+}
