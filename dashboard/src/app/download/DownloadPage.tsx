@@ -47,16 +47,31 @@ export default function DownloadPage({
                 {release.status === "published" ? (
                   <div className={styles.state} data-state={release.status}>
                     <p id={`download-${id}-status`}>{release.label}</p>
-                    <a
-                      className={styles.stateButton}
-                      href={release.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-describedby={`download-${id}-status`}
-                    >
-                      Download for {downloadName}
-                      <Download size={17} aria-hidden="true" />
-                    </a>
+                    <div className={styles.stateActions}>
+                      <a
+                        className={styles.stateButton}
+                        href={release.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-describedby={`download-${id}-status`}
+                      >
+                        {release.actionLabel ?? `Download for ${downloadName}`}
+                        <Download size={17} aria-hidden="true" />
+                      </a>
+                      {release.alternates?.map((alternate) => (
+                        <a
+                          key={alternate.href}
+                          className={styles.stateButton}
+                          href={alternate.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-describedby={`download-${id}-status`}
+                        >
+                          {alternate.label}
+                          <Download size={17} aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   <p>Public download coming soon.</p>

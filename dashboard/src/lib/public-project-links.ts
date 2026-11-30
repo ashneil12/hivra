@@ -22,6 +22,11 @@ export type PublicRepository =
 
 export type DesktopPlatform = "macos" | "windows" | "linux";
 
+export type DesktopDownloadLink = Readonly<{
+  label: string;
+  href: `https://${string}`;
+}>;
+
 export type DesktopRelease =
   | Readonly<{ status: "pending"; href: null }>
   | Readonly<{
@@ -29,23 +34,82 @@ export type DesktopRelease =
       href: `https://${string}`;
       /** Public release label, including architecture when relevant. */
       label: string;
+      /** Optional primary button label override (defaults to "Download for <Platform>"). */
+      actionLabel?: string;
+      /** Additional package formats for the same platform (e.g., Linux .deb alongside AppImage). */
+      alternates?: readonly DesktopDownloadLink[];
     }>;
 
 export type DesktopDownloads = Readonly<Record<DesktopPlatform, DesktopRelease>>;
 
+function parsePublishedHttpsUrl(raw: string | undefined): `https://${string}` | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" ? (trimmed as `https://${string}`) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getPublishedDesktopPlatforms(downloads: DesktopDownloads): DesktopPlatform[] {
+  return (["macos", "windows", "linux"] as const).filter((platform) => downloads[platform].status === "published");
+}
+
 export function getDesktopDownloads(env: Record<string, string | undefined> = process.env): DesktopDownloads {
+  const desktopEnabled = desktopBrowserSignInEnabled(env) && env.HIVRA_AUTH_MODE?.trim().toLowerCase() !== "local";
+  if (!desktopEnabled) {
+    return {
+      macos: { status: "pending", href: null },
+      windows: { status: "pending", href: null },
+      linux: { status: "pending", href: null },
+    };
+  }
+
+  const windowsHref = parsePublishedHttpsUrl(env.HIVRA_WINDOWS_DOWNLOAD_URL);
+  const linuxAppImageHref = parsePublishedHttpsUrl(env.HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL);
+  const linuxDebHref = parsePublishedHttpsUrl(env.HIVRA_LINUX_DEB_DOWNLOAD_URL);
+
+  let linux: DesktopRelease = { status: "pending", href: null };
+  if (linuxAppImageHref && linuxDebHref) {
+    linux = {
+      status: "published",
+      href: linuxAppImageHref,
+      actionLabel: "Download AppImage",
+      label: "For 64-bit Linux (AppImage and Ubuntu/Debian .deb).",
+      alternates: [{ label: "Download .deb (Ubuntu / Debian)", href: linuxDebHref }],
+    };
+  } else if (linuxAppImageHref) {
+    linux = {
+      status: "published",
+      href: linuxAppImageHref,
+      actionLabel: "Download AppImage",
+      label: "For 64-bit Linux (AppImage).",
+    };
+  } else if (linuxDebHref) {
+    linux = {
+      status: "published",
+      href: linuxDebHref,
+      actionLabel: "Download .deb (Ubuntu / Debian)",
+      label: "For 64-bit Ubuntu and Debian (.deb).",
+    };
+  }
+
   return {
-    macos: desktopBrowserSignInEnabled(env) && env.HIVRA_AUTH_MODE?.trim().toLowerCase() !== "local"
+    macos: {
+      status: "published",
+      href: "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+      label: "For Apple silicon and Intel Macs, macOS 14 or newer.",
+    },
+    windows: windowsHref
       ? {
           status: "published",
-          href: "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
-          label: "For Apple silicon and Intel Macs, macOS 14 or newer.",
+          href: windowsHref,
+          label: "For Windows 10 and 11 (64-bit).",
         }
       : { status: "pending", href: null },
-    // Windows and Linux builds exist, but unsigned CI artifacts are not public
-    // downloads. Keep these pending until their release destinations exist.
-    windows: { status: "pending", href: null },
-    linux: { status: "pending", href: null },
+    linux,
   };
 }
 

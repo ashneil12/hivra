@@ -122,4 +122,44 @@ describe("/download", () => {
       env.restore();
     }
   });
+
+  it("renders Windows and both Linux package formats when published, while preserving copy rules", () => {
+    const { container } = render(
+      <DownloadPage
+        downloads={{
+          macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "For Apple silicon and Intel Macs, macOS 14 or newer." },
+          windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "For Windows 10 and 11 (64-bit)." },
+          linux: {
+            status: "published",
+            href: "https://releases.example.test/Hivra.AppImage",
+            actionLabel: "Download AppImage",
+            label: "For 64-bit Linux (AppImage and Ubuntu/Debian .deb).",
+            alternates: [{ label: "Download .deb (Ubuntu / Debian)", href: "https://releases.example.test/Hivra.deb" }],
+          },
+        }}
+      />,
+    );
+
+    const windows = screen.getByRole("region", { name: "Windows" });
+    const winLink = within(windows).getByRole("link", { name: "Download for Windows" });
+    expect(winLink).toHaveAttribute("href", "https://releases.example.test/Hivra-setup.exe");
+    expect(winLink).toHaveAttribute("target", "_blank");
+    expect(winLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(winLink).toHaveAccessibleDescription("For Windows 10 and 11 (64-bit).");
+
+    const linux = screen.getByRole("region", { name: "Linux" });
+    const appImageLink = within(linux).getByRole("link", { name: "Download AppImage" });
+    const debLink = within(linux).getByRole("link", { name: "Download .deb (Ubuntu / Debian)" });
+    expect(appImageLink).toHaveAttribute("href", "https://releases.example.test/Hivra.AppImage");
+    expect(appImageLink).toHaveAccessibleDescription("For 64-bit Linux (AppImage and Ubuntu/Debian .deb).");
+    expect(debLink).toHaveAttribute("href", "https://releases.example.test/Hivra.deb");
+    expect(debLink).toHaveAttribute("target", "_blank");
+    expect(debLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(debLink).toHaveAccessibleDescription("For 64-bit Linux (AppImage and Ubuntu/Debian .deb).");
+
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(DASH);
+    expect(text).not.toMatch(/\b(?:instances?|runtimes?|the box)\b/i);
+    expect(findBannedClaims(text).filter((hit) => hit.match !== "Windows")).toEqual([]);
+  });
 });

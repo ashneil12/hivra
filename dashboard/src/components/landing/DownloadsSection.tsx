@@ -26,7 +26,12 @@ export default function DownloadsSection({ downloads = getDesktopDownloads(), he
           <div className={styles.platformHeading}><Icon size={29} strokeWidth={1.4} aria-hidden="true" /><h3>For {name}</h3></div>
           <p id={`download-${id}-status`}>{release.status === "published" ? release.label : "Public download coming soon."}</p>
           {release.status === "published"
-            ? <a href={release.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton}>Download for {downloadName}<Download size={17} aria-hidden="true" /></a>
+            ? <div className={styles.downloadActions}>
+                <a href={release.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton}>{release.actionLabel ?? `Download for ${downloadName}`}<Download size={17} aria-hidden="true" /></a>
+                {release.alternates?.map((alternate) => (
+                  <a key={alternate.href} href={alternate.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton}>{alternate.label}<Download size={17} aria-hidden="true" /></a>
+                ))}
+              </div>
             : <button type="button" disabled aria-describedby={`download-${id}-status`} className={styles.downloadButton}>Download for {name}<span>Coming soon</span></button>}
         </article>;
       })}

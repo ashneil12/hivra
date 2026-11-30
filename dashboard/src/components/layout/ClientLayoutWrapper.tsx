@@ -6,7 +6,7 @@ import { Search } from 'lucide-react';
 import Link from '@/components/ui/NavigationLink';
 import { UserButton } from '@clerk/nextjs';
 import styles from './ClientLayoutWrapper.module.css';
-import { DashboardSidebar } from './DashboardSidebar';
+import { DashboardSidebar, type SidebarDesktopDownload } from './DashboardSidebar';
 import { PwaBottomNavigation } from '@/components/pwa/PwaBottomNavigation';
 import { WorkspaceModalLayerProvider } from '@/components/workspace/WorkspaceModalLayerContext';
 import InteractiveBackground from '@/components/InteractiveBackground';
@@ -26,6 +26,7 @@ interface ClientLayoutWrapperProps {
   resourceOwnerKey?: string;
   showOpsLink?: boolean;
   macDownloadHref?: string | null;
+  desktopDownload?: SidebarDesktopDownload | null;
 }
 
 const AGENT_VIEW_ROUTE_PATTERN = /^\/dashboard\/agent\/[^/]+\/?$/;
@@ -62,6 +63,7 @@ export function ClientLayoutWrapper({
   resourceOwnerKey,
   showOpsLink = false,
   macDownloadHref,
+  desktopDownload,
 }: ClientLayoutWrapperProps) {
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -153,6 +155,7 @@ export function ClientLayoutWrapper({
             onSwitcherOpenChange={setSwitcherOpen}
             showOpsLink={showOpsLink}
             macDownloadHref={macDownloadHref}
+            desktopDownload={desktopDownload}
             compact={compactRail}
           />
         </div>}

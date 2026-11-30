@@ -13,6 +13,7 @@ mod sign_in;
 
 use std::sync::Mutex;
 
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -67,6 +68,7 @@ fn connection() -> Url {
 /// Exec key. This deliberately conservative subset covers normal install and
 /// AppImage paths; unusual paths keep the plugin's spec-compliant quoting even
 /// though xdg-utils' generic opener mishandles that quoting.
+#[cfg(any(target_os = "linux", test))]
 fn can_use_unquoted_desktop_exec(exec: &str) -> bool {
     !exec.is_empty()
         && exec
@@ -74,6 +76,7 @@ fn can_use_unquoted_desktop_exec(exec: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b'+' | b'@'))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn repair_desktop_entry(contents: &str, exec: &str) -> Option<String> {
     let can_unquote_exec = can_use_unquoted_desktop_exec(exec);
     let quoted = format!("\"{exec}\" %u");
@@ -288,8 +291,37 @@ async fn exchange(connection: &Url, code: &str, verifier: &str) -> Result<Url, S
     sign_in::finish_url(connection, &ticket).ok_or_else(|| "That sign-in has expired. Please try again.".into())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewWindowAction {
+    NavigateMain,
+    OpenExternalBrowser,
+    AllowPopup,
+    Deny,
+}
+
+fn same_origin(left: &Url, right: &Url) -> bool {
+    left.scheme() == right.scheme()
+        && left.host_str() == right.host_str()
+        && left.port_or_known_default() == right.port_or_known_default()
+}
+
+fn new_window_action(url: &Url, connection: &Url) -> NewWindowAction {
+    if url.as_str() == "about:blank" {
+        return NewWindowAction::AllowPopup;
+    }
+    if url.scheme() != "https" && url.scheme() != "http" {
+        return NewWindowAction::Deny;
+    }
+    if same_origin(url, connection) {
+        NewWindowAction::NavigateMain
+    } else {
+        NewWindowAction::OpenExternalBrowser
+    }
+}
+
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let handle = app.clone();
+    let new_window_handle = app.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Hivra")
         .inner_size(1280.0, 820.0)
@@ -313,6 +345,24 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 return false;
             }
             true
+        })
+        .on_new_window(move |url, _features| {
+            let connection = new_window_handle.state::<Shell>().connection.clone();
+            match new_window_action(&url, &connection) {
+                NewWindowAction::AllowPopup => NewWindowResponse::Allow,
+                NewWindowAction::NavigateMain => {
+                    let handle = new_window_handle.clone();
+                    tauri::async_runtime::spawn(async move { navigate(&handle, url) });
+                    NewWindowResponse::Deny
+                }
+                NewWindowAction::OpenExternalBrowser => {
+                    if let Err(error) = new_window_handle.opener().open_url(url.as_str(), None::<&str>) {
+                        eprintln!("hivra: couldn't open external link in browser: {error}");
+                    }
+                    NewWindowResponse::Deny
+                }
+                NewWindowAction::Deny => NewWindowResponse::Deny,
+            }
         })
         .build()?;
     #[cfg(windows)]
@@ -486,6 +536,44 @@ mod tests {
         for exec in ["/tmp/Hivra with spaces.AppImage", "/tmp/Hivra%100.AppImage", "/tmp/Hivra\\path.AppImage", "/tmp/Hivra\"quoted\".AppImage"] {
             let contents = format!("Exec=\"{exec}\" %u");
             assert_eq!(repair_desktop_entry(&contents, exec), None);
+        }
+    }
+
+    #[test]
+    fn new_window_routes_same_origin_external_and_popups_safely() {
+        let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
+
+        assert_eq!(
+            new_window_action(&Url::parse("https://hivra.cloud/dashboard/agent/123").unwrap(), &connection),
+            NewWindowAction::NavigateMain
+        );
+        assert_eq!(
+            new_window_action(&Url::parse("https://hivra.cloud:8443/foo").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            new_window_action(&Url::parse("https://github.com/ashneil12/hivra").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            new_window_action(&Url::parse("http://example.com").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            new_window_action(&Url::parse("about:blank").unwrap(), &connection),
+            NewWindowAction::AllowPopup
+        );
+        for blocked in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hi",
+            "hivra://auth/callback?code=a&state=b",
+        ] {
+            assert_eq!(
+                new_window_action(&Url::parse(blocked).unwrap(), &connection),
+                NewWindowAction::Deny,
+                "expected {blocked} to be denied"
+            );
         }
     }
 }

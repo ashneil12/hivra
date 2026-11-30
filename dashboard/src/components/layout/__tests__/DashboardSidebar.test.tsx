@@ -81,6 +81,25 @@ describe('DashboardSidebar', () => {
     expect(screen.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', href);
   });
 
+  it('links to /download for multi-platform desktop downloads and hides the link inside the desktop app', () => {
+    const desktopDownload = { href: '/download', label: 'Desktop app', shortLabel: 'Desktop', external: false };
+    const view = render(<DashboardSidebar {...props} desktopDownload={desktopDownload} />);
+    expect(screen.getByRole('link', { name: 'Desktop app' })).toHaveAttribute('href', '/download');
+    view.unmount();
+
+    const originalUa = window.navigator.userAgent;
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 HivraDesktop/0.1.0',
+    });
+    try {
+      render(<DashboardSidebar {...props} desktopDownload={desktopDownload} />);
+      expect(screen.queryByRole('link', { name: 'Desktop app' })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUa });
+    }
+  });
+
   it('starts expanded for a new preference and keeps work above secondary destinations', () => {
     render(<DashboardSidebar {...props} />);
     expect(screen.getByTitle('Collapse Sidebar')).toHaveAttribute('aria-expanded', 'true');

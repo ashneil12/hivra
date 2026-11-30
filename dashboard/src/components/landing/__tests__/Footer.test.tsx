@@ -102,6 +102,24 @@ describe("Footer", () => {
     }
   });
 
+  it("links internally to /download when Windows or Linux installers are also published", () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
+      HIVRA_AUTH_MODE: "hosted",
+      HIVRA_WINDOWS_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+    });
+    try {
+      render(<Footer />);
+      const link = screen.getByRole("link", { name: "Download desktop app" });
+      expect(link).toHaveAttribute("href", "/download");
+      expect(link).not.toHaveAttribute("target", "_blank");
+      expect(screen.queryByRole("link", { name: "Download for Mac" })).not.toBeInTheDocument();
+    } finally {
+      env.restore();
+    }
+  });
+
   it("links the changelog next to the roadmap entry", () => {
     render(<Footer tokenSurfaces />);
 

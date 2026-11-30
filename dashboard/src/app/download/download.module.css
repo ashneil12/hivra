@@ -69,6 +69,12 @@
   color: var(--text-secondary);
 }
 
+.stateActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .stateButton {
   display: flex;
   align-items: center;

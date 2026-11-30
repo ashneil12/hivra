@@ -12,6 +12,7 @@
 .platformHeading svg { color:var(--public-text); flex-shrink:0; }
 .platformHeading h3 { font:550 27px/1.3 var(--public-font,sans-serif); letter-spacing:-.03em; margin:0; }
 .platform p { color:var(--public-muted); font:500 11px/1.7 var(--font-sans); margin:14px 0 21px; }
+.downloadActions { display:flex; flex-direction:column; gap:10px; }
 .downloadButton { display:flex; align-items:center; justify-content:space-between; gap:14px; width:100%; min-height:50px; border:1px solid var(--hg-stroke); border-radius:var(--hg-radius-md); padding:14px 17px; background:var(--hg-glass); backdrop-filter:blur(var(--hg-glass-blur)) saturate(1.3); -webkit-backdrop-filter:blur(var(--hg-glass-blur)) saturate(1.3); color:var(--public-text); font:550 12px/1.5 var(--public-font,sans-serif); text-decoration:none; text-align:left; transition:border-color .2s,background .2s; }
 .downloadButton:disabled { cursor:not-allowed; opacity:1; }
 .downloadButton > span { color:var(--public-muted); font:500 11px/1.5 var(--font-sans); white-space:nowrap; }

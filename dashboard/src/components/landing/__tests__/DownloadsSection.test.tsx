@@ -30,3 +30,20 @@ test("a published macOS release is linked with its label", () => {
   expect(mac).toHaveAttribute("rel", "noopener noreferrer");
   expect(mac).toHaveAccessibleDescription("1.0.0 · Apple silicon");
 });
+
+test("published Windows and dual-format Linux releases render all installer links", () => {
+  render(<DownloadsSection downloads={{
+    macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+    windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows 10 and 11 (64-bit)" },
+    linux: {
+      status: "published",
+      href: "https://releases.example.test/Hivra.AppImage",
+      actionLabel: "Download AppImage",
+      label: "64-bit Linux (AppImage and .deb)",
+      alternates: [{ label: "Download .deb (Ubuntu / Debian)", href: "https://releases.example.test/Hivra.deb" }],
+    },
+  }} />);
+  expect(screen.getByRole("link", { name: "Download for Windows" })).toHaveAttribute("href", "https://releases.example.test/Hivra-setup.exe");
+  expect(screen.getByRole("link", { name: "Download AppImage" })).toHaveAttribute("href", "https://releases.example.test/Hivra.AppImage");
+  expect(screen.getByRole("link", { name: "Download .deb (Ubuntu / Debian)" })).toHaveAttribute("href", "https://releases.example.test/Hivra.deb");
+});
