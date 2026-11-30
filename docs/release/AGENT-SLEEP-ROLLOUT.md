@@ -442,3 +442,13 @@ scheduled wake before opening the guest again. Measure actual allocated thin
 blocks, not nominal disk size; verify the native job ran and signed Files
 still return the same bytes. Then disarm only this scope, delete the fixture
 through the ordinary signed route and verify the owned artifacts are absent.
+
+
+## KVM Density & Fast-Wake Controls (Canary Rollout)
+
+The KVM density stack adds four independent, default-off-in-production controls:
+
+- **`HIVRA_IDLE_RAM_RECLAIM_ENABLED`** (`#985`, `#992`, default `false`): enables zero-downtime idle RAM reclaim inside `/api/cron/sleep-idle-agents` for awake, running managed Proxmox KVMs idle for at least 15 minutes (60-minute per-VM cooldown, bounded by `HIVRA_IDLE_RAM_RECLAIM_MAX_PER_SWEEP`, default `3`). Verifies `KSM=0`, low host I/O and memory PSI, and `free-page-reporting=on`, lowers `page_reporting_order` from `9` to `2`, and runs a one-shot clean page cache drop without changing the configured balloon minimum.
+- **`HIVRA_AUTO_HOST_INGRESS_ON_LAUNCH`** (`#987`, default `false` on production, `true` on canonical Git Canary): schedules non-blocking host-ingress enrollment after first provision on paid managed Proxmox KVMs, failing open to guest ingress if enrollment does not complete, and pairs with `#983` SSH session reuse + inline slot release and overlapped `/healthz` + chat gateway readiness checks.
+- **`HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED`** (`#990`, `#994`, default `false`): enables multi-wall density admission (`>= 8 GiB` `MemAvailable` reserve, `1.0x`/`1.5x`/`2.0x` reclaim ratio cap, physical CPU core cap, and LVM-thin data `<= 75%` + metadata `<= 60%` watermarks) and attaches per-host `densityReport` telemetry to `/api/cron/hivra-host-capacity`.
+- **Layered Cold-State & Universal Two-Disk Standby KVM** (`#986`, `#991`): declarative runtime profiles split immutable host-cached base images (`scsi0` + shared runtime cache) from portable user state (`scsi1` Tier-0 `<50 MiB` Startup Pack + Tier-1 background hydrate + Tier-2 ephemeral exclusions) across core and Universal Catalog runtimes.
