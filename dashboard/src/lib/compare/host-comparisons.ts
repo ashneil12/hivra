@@ -1,7 +1,8 @@
 import type { ComparePage } from "./types";
-import { ENTRY_PLAN_PRICE, formatPlanSize } from "@/lib/blog/plan-facts";
+import { HOSTED_COMPUTE_NEEDS_PLAN_SHORT, HOSTED_COMPUTE_PAID_PLANS_DEFAULT, ENTRY_PLAN_PRICE, formatPlanSize } from "@/lib/blog/plan-facts";
 import { CLI_RUN_LIFETIME, SERVER_SIDE_AGENTS_KEEP_WORKING } from "@/lib/blog/runtime-facts";
-import { COMPETITOR_FACTS, COMPETITOR_FACTS_CHECKED, formatCheckedMonth, type CompetitorSlug } from "./competitor-facts";
+import { SELF_HOST_QUICKSTART_URL } from "@/lib/public-project-links";
+import { COMPETITOR_FACTS, COMPETITOR_FACTS_CHECKED, HOSTINGER_FACTS_CHECKED, formatCheckedMonth, type CompetitorSlug } from "./competitor-facts";
 import {
   AI_ACCESS_CELL,
   AI_USAGE,
@@ -54,6 +55,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
         blocks: paragraphs(
           `Agent 37 and Hivra both give an agent a machine that does not depend on your laptop, and they charge for it in opposite ways. Agent 37's Cloud API is a meter: you fund a prepaid balance, and compute and disk draw it down by the minute, with no plan fee. Hivra is a monthly computer, ${ENTRY_PRICE_PROSE}, a fixed figure whether the agent is busy or idle. For a standard, shared sandbox with 2 vCPU, 4 GB and 4 GB of disk running 730 hours, Agent 37 states $4.76 and Hivra is ${ENTRY_PLAN_PRICE}.`,
           "It is not the whole story, because the two sell different things around the meter. Agent 37 is built for products and teams that create sandboxes through an API, and it also sells flat managed plans for individuals. Hivra is built for a developer or AI power user who wants a computer of its own for an agent, one you open and work in, and a bill that does not move. The useful question is what your agent does all month and whether you want the bill to follow it.",
+          "Shopping for a personal agent rather than a sandbox API? [Compare the Agent 37 Personal tiers](/compare/agent37) with Hivra Cloud by price, storage, uptime and included AI.",
         ),
       },
       {
@@ -62,7 +64,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
           `On Agent 37's metered Cloud API the rate card is $0.80 per vCPU, $0.70 per GB of RAM and $0.09 per GB of disk, per 730-hour month, metered by the minute. Its pricing page calls the entry figure an estimate, not a subscription: a standard 2 vCPU, 4 GB sandbox with 4 GB of persistent disk is $4.76 for 730 running hours, $0.36 of it disk, (figures as of ${formatCheckedMonth()}). The page shows no total for a larger shape: on our arithmetic from the rate card, a 4 vCPU, 8 GB sandbox with 6 GB of disk would be about $9.34 for the same hours. A standard sandbox shares host resources. A VM, which its pages describe as a whole Linux machine with its own kernel, costs 2.5 times the compute rate, and a Performance sandbox on dedicated cores costs 4 times. Disk stays the same price. By our arithmetic from its rate card, the 2 vCPU, 4 GB shape as a VM would be about $11.36 for 730 running hours, so compare like with like before you compare it with Hivra.`,
           "A meter bills what the machine does, so read what it bills while the agent waits. Compute stops when a sandbox sleeps, but disk keeps billing while it is retained, and Agent 37's terms say usage is metered against the balance including while an instance is stopped or sleeping. An awake instance pays for compute even when idle, so an agent that is asked for something once an hour gains little from being awake all month unless it is set to sleep. Deleting an instance stops the meter. Hosting also leaves out models and tools, which are metered from the same balance with a per-instance spend cap, or you bring your own keys.",
           "Three terms matter when you plan a month on a prepaid balance. Auto top-up is on by default after your first top-up. If the balance runs out, Agent 37 says it may pause your instances until you top up. And top-ups are non-refundable, outside the first-month subscription refund described below. None of these is unusual for a meter, so set a balance alert before you rely on it. New accounts also get a $5 starter credit after adding a card, which Hivra has no equivalent of, and the pricing page carries a price-match offer to refund the difference on a cheaper sandbox, with no published terms.",
-          `Hivra's price is a different shape. ${ENTRY_PRICE_PROSE} buys a computer for the agent, and ${formatPlanSize("larger")} buys more room. You split the plan's vCPU and RAM across your agents. ${AI_USAGE} AI usage is paid separately, so a Hivra month can move too. A Hivra account costs nothing and works with a server you connect yourself, while every Hivra Cloud computer is paid.`,
+          `Hivra's price is a different shape. ${ENTRY_PRICE_PROSE} buys a computer for the agent, and ${formatPlanSize("larger")} buys more room. You split the plan's vCPU and RAM across your agents. ${AI_USAGE} AI usage is paid separately, so a Hivra month can move too. A Hivra account costs nothing and works with a server you connect yourself. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT}`,
         ),
       },
       {
@@ -97,7 +99,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               {
                 criterion: "Always-on 2 vCPU, 4 GB",
                 hivra: `${formatPlanSize("entry", "compact")}`,
-                alternative: "$4.76/mo for 730 running hours on a standard, shared sandbox, including 4 GB of disk. A like-for-like VM is about $11.36 (our arithmetic from its rate card), above Hivra's $9.99 for 2 vCPU and 4 GB",
+                alternative: "$4.76/mo for 730 running hours on a standard, shared sandbox, including 4 GB of disk. A VM from Agent 37 with the same listed resources is about $11.36 by our arithmetic from its rate card",
               },
               {
                 criterion: "Always-on 4 vCPU, 8 GB (our arithmetic)",
@@ -193,7 +195,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               },
               {
                 lead: "Lena, a hobbyist who wants to try an agent before spending anything:",
-                text: "Start with Agent 37's free managed agent, which sleeps when idle and has 1 vCPU, 4 GB of RAM, 2 GB of storage and no messaging apps (those start on Basic). The Cloud API also gives a $5 starter credit after you add a card. A Hivra account costs nothing, but every Hivra Cloud computer is paid, so the free route on Hivra is a server you connect yourself.",
+                text: `Start with Agent 37's free managed agent, which sleeps when idle and has 1 vCPU, 4 GB of RAM, 2 GB of storage and no messaging apps (those start on Basic). The Cloud API also gives a $5 starter credit after you add a card. A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} A free account works with a server you connect yourself.`,
               },
               {
                 lead: "Raj, who already runs a Proxmox server at home:",
@@ -260,7 +262,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
     faqs: [
       {
         q: "Is Agent 37 cheaper than Hivra?",
-        a: `On raw compute, yes. An always-on 2 vCPU, 4 GB standard sandbox is $4.76 a month on Agent 37's metered Cloud API, against Hivra at ${ENTRY_PRICE_PROSE}. That price assumes a funded balance, includes 4 GB of disk and leaves out model usage. A like-for-like VM on Agent 37 costs 2.5 times the compute rate, about $11.36 on our arithmetic, above Hivra's $9.99 for 2 vCPU and 4 GB. The $4.76 is for a standard, shared sandbox with 4 GB of disk over 730 hours. For work that is mostly idle a meter is cheaper again, and for steady work you should add up a full month.`,
+        a: `Compare the machine as well as the bill. An always-on 2 vCPU, 4 GB standard sandbox is $4.76 a month on Agent 37's metered Cloud API, against Hivra at ${ENTRY_PRICE_PROSE}. That price assumes a funded balance, includes 4 GB of disk and leaves out model usage. A VM on Agent 37 costs 2.5 times the compute rate, about $11.36 by our arithmetic. The $4.76 is for a standard, shared sandbox with 4 GB of disk over 730 hours. For work that is mostly idle a meter costs less, and for steady work you should add up a full month.`,
       },
       {
         q: "Does Hivra include AI usage in the monthly price?",
@@ -288,7 +290,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
       },
       {
         q: "Is there a free option on each?",
-        a: "Agent 37 offers a free managed agent (1 vCPU, 4 GB of RAM and 2 GB of storage, with messaging apps only on Basic and above) that sleeps after 15 minutes idle, with a card on file and nothing charged. Its Cloud API also gives a $5 starter credit after you add a card. A Hivra account costs nothing and works with a server you connect yourself, but every Hivra Cloud computer is paid.",
+        a: `Agent 37 offers a free managed agent (1 vCPU, 4 GB of RAM and 2 GB of storage, with messaging apps only on Basic and above) that sleeps after 15 minutes idle, with a card on file and nothing charged. Its Cloud API also gives a $5 starter credit after you add a card. A Hivra account costs nothing and works with a server you connect yourself. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT}`,
       },
       {
         q: "Does Agent 37 have SOC 2, and does Hivra?",
@@ -310,39 +312,38 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
     slug: "vs-hostinger",
     browserTitle: "Hostinger vs Hivra: prepaid savings or managed agent computers | Hivra",
     h1: "Hostinger vs Hivra: prepaid savings or managed agent computers",
-    metaDescription: `Hostinger's prepaid 24-month sale price against Hivra at ${ENTRY_PRICE_PROSE}, and when its VPS wins. ${PRICES_AS_OF_STAMP}`,
+    metaDescription: "Compare Hostinger managed Hermes Agent APP 1 and KVM 2 VPS on prepaid 24-month terms with Hivra Cloud, connected Proxmox and the self-host preview.",
     sections: [
       {
         heading: "The real choice",
         tone: "lede",
         blocks: paragraphs(
-          `Hostinger can be the cheaper way to keep an agent running, especially if you accept a long prepaid term. Its managed Hermes Agent plans are sold on a 24-month term paid upfront, and the headline figure is a Black Friday sale price. Hivra is for people who would rather buy a computer for their agent one month at a time, at ${ENTRY_PRICE_PROSE}, and open it like a machine of their own.`,
-          "Both give an agent a place to run that does not depend on your laptop, so the choice is not about whether the agent stays up. It is about how you pay (a long prepaid term or a monthly bill), how much of the machine you want to touch, and what happens when the sale price ends. Hostinger also sells a general VPS, which is a different product and sometimes the better answer.",
+          `Hostinger offers [managed Hermes Agent](${sourcesFor("vs-hostinger")[0].href}) and [1-click OpenClaw](${sourcesFor("vs-hostinger")[1].href}). Its KVM 2 VPS is a separate, self-managed product. The managed price quoted below is for Hermes Agent APP 1, not for OpenClaw.`,
+          `With Hivra, choose [managed Hivra Cloud](/pricing) (${ENTRY_PRICE_PROSE} on the standard monthly plan), or [connect a compatible Proxmox VE server over SSH](/docs/connect-your-own-server) with a free Hivra account and run supported agents on your hardware. The hosted dashboard and database stay with Hivra in both cases. The separate [single-operator self-host preview](${SELF_HOST_QUICKSTART_URL}) runs the dashboard and database on your own machine without a Hivra Cloud account; it does not supply agent compute or model access.`,
         ),
       },
       {
         heading: "What you are actually paying for",
         blocks: paragraphs(
-          `Hostinger's managed-agent promotion is $4.99 a month on a 24-month commitment, renewing at $9.99 a month for APP 1, the smallest size. Its page shows that size as 1 vCPU, 4 GB of RAM and 25 GB of NVMe storage, with 2 TB of bandwidth. The $4.99 is not a rolling monthly subscription: it is $119.76 for 24 months, as Hostinger's page shows, paid upfront, and Hostinger labels it a Black Friday sale ("up to 67% off"), so it may not be there when you read this. Do not multiply the sale number by twelve and call it a yearly cost. Compare the whole term and the renewal.`,
-          `The larger sizes follow the same pattern on the same page, all as 24-month terms paid upfront. APP 2 is $6.99 a month (2 vCPU, 6 GB, 50 GB) and renews at $12.99. APP 3 is $9.99 a month (3 vCPU, 8 GB, 100 GB) and renews at $15.99. APP 4 is $11.99 a month (4 vCPU, 10 GB, 150 GB) and renews at $18.99. Against those renewals Hivra's monthly figure holds still: ${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}. At the sale price Hostinger is cheaper for each shape. At the same $9.99 a month, Hostinger's APP 3 lists 3 vCPU, 8 GB and 100 GB against Hivra's 2 vCPU and 4 GB, so Hostinger wins on raw hardware at sale prices. At renewal the gap closes: APP 1 renews at $9.99 a month for 1 vCPU and 4 GB, the same price as Hivra's 2 vCPU and 4 GB, and APP 4 at $18.99 is close to Hivra's $19.99 for 4 vCPU and 8 GB. You pay for two years up front, with a 30-day money-back guarantee stated on Hostinger's page, so decide inside that window.`,
-          "The managed plans bundle some AI credit, but Hostinger's pages do not state the amount. They describe access to 200+ models through OpenRouter, or directly through Anthropic, OpenAI and custom endpoints, with credit top-ups from the dashboard and an option to use your own OpenAI or Anthropic accounts. Budget model usage on both sides, because it is not the same line item as the machine.",
-          "Hostinger shows both the managed plan and the KVM 2 VPS at sale prices, so confirm the current figures before you compare. KVM 2 is 2 vCPU, 8 GB of RAM and 100 GB of NVMe at $8.79 a month on a 24-month term ($210.96 upfront), renewing at $14.99. It is a server you administer: updates and security are yours. Hostinger's page lists free weekly backups on every VPS plan.",
+          "Hostinger’s managed Hermes Agent APP 1 was listed on November 28, 2026 at a Black Friday rate of $4.99/mo, paid as $119.76 upfront for 24 months. It renews at $9.99/mo for the same 24-month term. APP 1 lists 1 vCPU, 4 GB RAM and 40 GB NVMe. The monthly rate is not a monthly bill.",
+          "Hostinger KVM 2 VPS was listed on the same date at $8.79/mo, paid as $210.96 upfront for 24 months, renewing at $14.99/mo for the same term. The VPS lists 2 vCPU, 8 GB RAM, 100 GB NVMe, root access and weekly backups. You administer the server and install the agent yourself.",
+          "Budget model usage separately from hosting. The managed Hermes page advertises promotional Hostinger Credits and lets you top up or connect your own provider. KVM 2 is a server; arrange model access for the agent you install. On Hivra, use your own account or key where supported, or pay with Hivra credits.",
         ),
       },
       {
         heading: "Where Hivra fits",
         blocks: paragraphs(
           `Hivra gives each agent a computer of its own, and you open it: a terminal, files, a browser and Git sit beside the agent in the dashboard. The agents are the ones people already use: ${HIVRA_AGENTS_CELL}. Claude Code and Codex are the vendors' own command line tools. Hivra is not affiliated with, endorsed by or a partner of Hostinger, Nous Research, Anthropic, OpenAI or the makers of any other agent it runs.`,
-          `The price is ${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}, billed monthly with a ${REFUND_LINKED}. ${STAYS_ON} There is no term to commit to and no renewal price to read in advance, because the price you see is the price you pay each month. ${AI_USAGE} A Hivra account costs nothing and works with a server you connect yourself, while every Hivra Cloud computer is paid.`,
-          "The trade is plain. Hostinger's managed plans are cheaper per month at their sale prices and list root access on every plan. Hivra asks for more per month, takes no long commitment and is built around opening the agent's computer rather than configuring a hosting product.",
+          `Hivra Cloud costs ${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}, on a standard monthly plan with a ${REFUND_LINKED}. ${HOSTED_COMPUTE_PAID_PLANS_DEFAULT} ${AI_USAGE}`,
+          "The trade is between a dated, prepaid Hostinger offer, a standard monthly Hivra Cloud plan and infrastructure you operate yourself.",
         ),
       },
       {
         heading: "When the alternative is worth choosing",
         tone: "callout",
         blocks: paragraphs(
-          "If you know Linux, plan to stay for two years and value root access, Hostinger can be a very sensible choice. At its sale price the managed plan costs less per month than Hivra, its sizes are published, and its pages list root access on every plan. If you would rather run your own server, KVM 2 gives you 2 vCPU, 8 GB of RAM and 100 GB of NVMe to install whatever you like, which Hivra does not offer as a general-purpose server.",
-          "Hostinger is also the better choice if you want one provider for an agent and for ordinary websites or other services, if you are happy to pay once for two years, or if its model access and chat channels (Telegram connected from the start, with Discord, Slack, WhatsApp, Signal and email listed) are what you want built in. Its pages also state a 30-day money-back guarantee on products, a longer window than Hivra's.",
+          "Hostinger can be a very sensible choice if you want managed Hermes or OpenClaw on a prepaid term, or a general-purpose VPS with root access. Hivra Cloud is built around opening and using an agent computer rather than running a general-purpose server.",
+          "Compare the upfront amount and the renewal for the exact product you want. Don’t assume a price, feature or refund term from one Hostinger product applies to another.",
           "If you want an agent computer on a monthly bill with no term, pick Hivra.",
         ),
       },
@@ -351,29 +352,24 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
         blocks: [
           {
             kind: "glance",
-            caption: "Hivra and Hostinger compared",
+            caption: "Hivra Cloud and Hostinger managed Hermes Agent compared",
             rows: [
               {
                 criterion: "Price model",
                 hivra: "Fixed monthly price for a computer",
-                alternative: "Prepaid 24-month terms on the managed agent plans. A sale price now, a higher renewal later",
+                alternative: "Managed Hermes Agent APP 1: prepaid 24-month introductory offer",
               },
               {
                 criterion: "Entry price",
                 hivra: `${formatPlanSize("entry", "compact")}`,
-                alternative: "$4.99/mo on a 24-month prepaid term for APP 1: 1 vCPU, 4 GB RAM, 25 GB NVMe. Black Friday sale price",
+                alternative: "Managed Hermes Agent APP 1: $4.99/mo equivalent ($119.76 upfront for 24 months); 1 vCPU, 4 GB RAM, 40 GB NVMe",
               },
-              { criterion: "Commitment", hivra: "Monthly", alternative: "Paid upfront for the term ($119.76 for 24 months, as Hostinger's page shows). Its page says cancel anytime" },
-              { criterion: "Renewal", hivra: "The listed monthly price", alternative: "$9.99/mo for APP 1, $12.99 for APP 2, $15.99 for APP 3 and $18.99 for APP 4, for the same 24-month term" },
-              {
-                criterion: "Larger sizes",
-                hivra: `${formatPlanSize("larger", "compact")}`,
-                alternative: "APP 2: 2 vCPU, 6 GB, 50 GB. APP 3: 3 vCPU, 8 GB, 100 GB. APP 4: 4 vCPU, 10 GB, 150 GB",
-              },
+              { criterion: "Commitment", hivra: "Monthly", alternative: "Managed Hermes Agent APP 1: $119.76 paid upfront for 24 months" },
+              { criterion: "Renewal", hivra: "The listed monthly price", alternative: "Managed Hermes Agent APP 1: $9.99/mo equivalent on renewal for the same 24-month term" },
               {
                 criterion: "What you get and how you reach it",
                 hivra: "A computer of its own: you open the agent with a terminal, files, a browser and Git beside it",
-                alternative: "Managed Hermes Agent with a visual UI, the Hermes CLI, an AI web console and chat channels such as Telegram, Discord, Slack, WhatsApp, Signal and email. Root access listed on every plan",
+                alternative: "Managed Hermes Agent with a web console and supported messaging channels",
               },
               {
                 criterion: "What stays on",
@@ -383,13 +379,13 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               {
                 criterion: "Persistence",
                 hivra: "Files, sessions and login stay on the computer while it runs. Hivra does not promise backups",
-                alternative: "Its pages say skills, session history and memories are kept through restarts and upgrades. Backups are marked coming soon on the managed plans",
+                alternative: "Its pages say skills, session history and memories are kept through restarts and upgrades. Check the managed Hermes product page for its current backup terms",
               },
               { criterion: "Agents hosted", hivra: HIVRA_AGENTS_CELL, alternative: "Hermes Agent on the managed page, OpenClaw on its OpenClaw pages, and Agent Zero, Paperclip and n8n templates on its VPS page" },
               {
                 criterion: "Models and AI cost",
                 hivra: AI_ACCESS_CELL,
-                alternative: "Some AI credit is bundled, amount not published. 200+ models through OpenRouter, or Anthropic, OpenAI and custom endpoints, with top-ups or your own accounts",
+                alternative: "Managed Hermes advertises promotional Hostinger Credits. Top up or use your own provider; don't treat the promotion as ongoing model usage",
               },
               {
                 criterion: "Setup effort",
@@ -404,20 +400,20 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               {
                 criterion: "Data and security",
                 hivra: "Each agent runs on its own private VM. No external attestation claimed",
-                alternative: "Each agent runs in an isolated container with a custom security gateway, and Hostinger says data and conversations are kept private. Its pages do not state data center locations",
+                alternative: "See Hostinger's managed Hermes product page for its security and privacy claims",
               },
-              { criterion: "VPS alternative", hivra: "No general-purpose server", alternative: "KVM 2 at $8.79/mo: 2 vCPU, 8 GB, 100 GB NVMe, renewing at $14.99. You administer it, weekly backups listed" },
+              { criterion: "VPS alternative", hivra: "No general-purpose server", alternative: "Self-managed KVM 2 VPS: $8.79/mo equivalent ($210.96 upfront for 24 months); $14.99/mo equivalent at renewal for the same term. Model usage separate" },
               {
                 criterion: "Refund",
                 hivra: REFUND_LINKED,
-                alternative: "30-day money-back guarantee on its product pages. Its refund policy does not name the managed agent plans, excludes AI and Hostinger credits, and has VPS conditions",
+                alternative: "The managed Hermes and VPS pages advertise a 30-day guarantee. Check the linked refund policy for product eligibility and exclusions",
               },
               {
                 criterion: "Exit and portability",
                 hivra: "Your files are on the computer you can open. Copy out what you need",
-                alternative: "Root access is listed, so you can copy files out. Its pages do not describe an export tool",
+                alternative: "Check what you can export from the managed product before relying on it",
               },
-              { criterion: "Open source platform", hivra: "Apache-2.0 source. Self-hosting the whole platform is a preview", alternative: "Not applicable: a hosted service" },
+              { criterion: "Open source platform", hivra: "Open source. Running the dashboard and database yourself is a single-operator preview", alternative: "Not applicable: a hosted service" },
               {
                 criterion: "Best for",
                 hivra: "A monthly bill with no term and a machine you open and keep using",
@@ -435,7 +431,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
             items: [
               {
                 lead: "Marta, a backend developer who is comfortable with Linux and wants the lowest bill for the next two years:",
-                text: "Pick Hostinger. At the sale price a managed plan or a KVM 2 costs less per month than Hivra, and root access is listed. Read the renewal price first, because it is higher.",
+                text: "Consider Hostinger KVM 2 if you want root access and will operate the server yourself. Compare the total for your term and the renewal before paying.",
               },
               {
                 lead: "Jonas, who runs several small sites and wants a personal agent on the same account:",
@@ -470,7 +466,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               { lead: "Pick one real workload.", text: "An ordinary task, a scheduled task and a task that writes a file. Use the same agent on both so the comparison is about the host." },
               {
                 lead: "Run it on Hostinger.",
-                text: "Read the term, the upfront total and the renewal before you pay, because the managed plans are billed for 24 months. Its 30-day guarantee is the window to decide, and its policy does not name the managed agent plans, so ask support before you rely on it.",
+                text: "Check the exact product, upfront total, renewal term and refund conditions before paying.",
               },
               {
                 lead: "Run it on Hivra.",
@@ -508,25 +504,23 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
           },
         ],
       },
-      cautionSection(COMPETITOR_FACTS_CHECKED),
+      cautionSection(HOSTINGER_FACTS_CHECKED),
     ],
     sources: priceSources(sourcesFor("vs-hostinger"), [
-      `Hostinger's [Docker OpenClaw page](https://www.hostinger.com/vps/docker/openclaw) shows the same APP 1 to APP 4 plans, and its [OpenClaw hosting page](https://www.hostinger.com/vps/openclaw-hosting) lists a separate AI automation apps plan at $4.99 a month for 24 months, renewing at $11.99, with shorter terms at higher monthly prices. That page shows no specs or limits.`,
-      "The managed plan prices are a Black Friday sale ('up to 67% off') and the KVM 2 price is a sale price too, so both may change. The $119.76 and $210.96 totals are the figures on Hostinger's pages for 24 months, and the 24-month totals for Hivra are not stated anywhere on this page. Nothing quoted here sits behind a sign-in.",
-      "Hostinger shows no end date for the Black Friday sale. Only APP 1 is 67% off, and APP 3 and APP 4 are 60% off. Tax is not included in the figures shown. Hostinger's pages do not state data center locations, the amount of bundled AI credit or a monthly billing option on the managed Hermes page, and its refund policy does not list the managed agent plans.",
-    ], false, COMPETITOR_FACTS_CHECKED),
+      "The 24-month prices shown are US-dollar listings from November 28, 2026. The managed Hermes and KVM 2 offers may change; use the linked product pages to confirm the upfront total, renewal and any taxes. Hostinger has a separate 1-click OpenClaw product page; this comparison does not quote its prices.",
+    ], false, HOSTINGER_FACTS_CHECKED),
     faqs: [
       {
         q: "Why does the Hostinger headline price look lower than Hivra?",
-        a: "The $4.99 is a sale price on a 24-month term paid upfront, for a plan of 1 vCPU, 4 GB of RAM and 25 GB of NVMe. It renews at $9.99 a month for that size. Check the upfront total, the renewal and the exact size before you compare it with a monthly price.",
+        a: "Managed Hermes Agent APP 1 was advertised at $4.99/mo, equivalent to $119.76 paid upfront for 24 months, not a monthly bill. The renewal shown was $9.99/mo equivalent for the same term.",
       },
       {
-        q: "How much does Hostinger's managed agent plan cost after the sale?",
-        a: "On Hostinger's managed Hermes page, the 24-month renewal is $9.99 a month for APP 1, $12.99 for APP 2, $15.99 for APP 3 and $18.99 for APP 4, as of November 2026. The page labels the sale prices as a Black Friday promotion, so they may not last.",
+        q: "How much does managed Hermes Agent APP 1 cost after the sale?",
+        a: "Hostinger listed managed Hermes Agent APP 1 at $9.99/mo equivalent for a 24-month renewal on November 28, 2026. Check the exact product and size for current renewal terms.",
       },
       {
         q: "Can I use Hostinger and Hivra together?",
-        a: "Yes. Nothing ties an account on one to the other. A common split is a Hostinger VPS or managed plan for sites and long-term services, and a Hivra computer for the agent you open and use every day.",
+        a: "You can use both separately. Connecting a server to Hivra requires a compatible host: supported agents such as OpenClaw need compatible Proxmox VE over SSH. The Ubuntu one-command connection only runs Linux Sandbox.",
       },
       {
         q: "Can I keep an agent running 24/7 on each?",
@@ -534,7 +528,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
       },
       {
         q: "Does Hostinger give me root access?",
-        a: "Hostinger's managed agent pages list root access on every plan, and a KVM VPS is a server you administer. Hivra does not give you a general-purpose server, but you open the agent's terminal and files on its own computer.",
+        a: "Hostinger lists root access for its KVM 2 VPS. Check the managed product separately; don't assume the VPS terms apply to managed Hermes Agent or 1-click OpenClaw.",
       },
       {
         q: "What happens to my data if I leave Hostinger or Hivra?",
@@ -542,15 +536,15 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
       },
       {
         q: "Does Hostinger include AI usage in the price?",
-        a: "Hostinger's managed plans include some AI credit, but its pages do not state the amount, and you can top up or use your own accounts. Hivra does not include AI usage in the plan. Bring your own account or key where the agent supports it, or pay with Hivra credits.",
+        a: "The managed Hermes page advertises promotional Hostinger Credits. Check the current offer and budget separately for model use beyond it. A Hivra Cloud plan pays for compute, not model usage; bring your own account or key where supported, or buy Hivra credits.",
       },
       {
         q: "Which is better for a beginner who wants a personal AI agent?",
-        a: "If you want the lowest price and are happy to pay for two years upfront, Hostinger's managed plan is worth a look. If you would rather start month to month and open a computer of your own for the agent, Hivra is the simpler commitment, with a 7-day money-back guarantee on card payments.",
+        a: "If you want a specific managed agent and are happy to prepay, check Hostinger's offer for that product. If you want a monthly agent computer with a terminal and files, compare the standard Hivra Cloud plans.",
       },
       {
         q: "Which is better if I want a general VPS?",
-        a: "Hostinger. Its KVM 2 plan is 2 vCPU, 8 GB of RAM and 100 GB of NVMe at $8.79 a month on a 24-month sale term, renewing at $14.99, and you control the server. Hivra is built around agent computers, not general-purpose servers.",
+        a: "Hostinger offers a self-managed KVM 2 VPS. Its November 28, 2026 listing was $210.96 upfront for 24 months ($8.79/mo equivalent), renewing at $14.99/mo equivalent for the same term. Hivra Cloud is built around agent computers, not general-purpose servers.",
       },
     ],
     closing: CLOSING,
@@ -584,7 +578,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
           `xCloud lists "OpenClaw in Cloud VPS 6GB" at $24.99 a month: 6 GB of RAM, 4 vCPU, 100 GB of NVMe storage and 30 TB of bandwidth, described as one always-on agent (figures as of ${formatCheckedMonth(COMPETITOR_FACTS_CHECKED)}). Its 16 GB size is $59.99 a month with 6 vCPU and 200 GB of NVMe, which its pages describe as room for tooling and browser work. Paperclip is sold on the same sizes. xCloud's OpenClaw and pricing pages show prices only for 6 GB and 16 GB. Its Paperclip page shows 24 GB at $84.99 a month with 8 vCPU and 300 GB of NVMe, and xCloud states that every agent uses the same sizes and prices. The 48, 64 and 120 GB sizes are listed without a price. The 16 GB size lists unlimited agents, while Hivra's plan compute is shared by the agent computers on one account, so weigh how many agents you will run.`,
           "Billing is monthly, or you can pick 12 or 24 months and save, but the discounted amounts are not stated on the pages we read. xCloud says there are no contracts or commitments. Its pages show no promotional price and no renewal price for agent hosting, so the figure you see is the figure we use. If a promotion appears later, compare the price after it ends, not the first month.",
           `What the xCloud price leaves out is the model. You supply your own provider key or account: its page lists Anthropic (an API key or a Claude Code CLI token), OpenAI (an API key or a ChatGPT sign-in for Codex), Google Gemini, OpenRouter, Z.AI and Moonshot AI now, with Groq, xAI and Mistral marked as coming soon. Paperclip's model costs are paid to your provider separately. Hivra's plan does not include AI usage either: ${AI_USAGE} Either way, add the model bill to the hosting bill to get a real month.`,
-          `Hivra's price is for a computer. ${ENTRY_PRICE_PROSE} buys one computer for the agent, ${formatPlanSize("larger")} buys more room, and the plan's compute is shared by the agent computers on one account. For comparison, Hivra's larger plan is ${formatPlanSize("larger")}, which is below xCloud's $24.99 entry price. Hivra does not publish a disk figure for either plan. A Hivra account costs nothing and works with a server you connect yourself, while every Hivra Cloud computer is paid.`,
+          `Hivra's price is for a computer. ${ENTRY_PRICE_PROSE} buys one computer for the agent, ${formatPlanSize("larger")} buys more room, and the plan's compute is shared by the agent computers on one account. For comparison, Hivra's larger plan is ${formatPlanSize("larger")}, which is below xCloud's $24.99 entry price. Hivra does not publish a disk figure for either plan. A Hivra account costs nothing and works with a server you connect yourself. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT}`,
         ),
       },
       {
@@ -723,7 +717,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               },
               {
                 lead: "Raj, who runs a Proxmox server at home:",
-                text: "Pick Hivra with a free account and connect that server, so the agents run on hardware you own. A Hivra account costs nothing, while every Hivra Cloud computer is paid.",
+                text: `Pick Hivra with a free account and connect that server, so the agents run on hardware you own. A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT}`,
               },
             ],
           },
@@ -854,7 +848,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
           `Nous has two routes, and its pages describe both (figures as of ${formatCheckedMonth()}). The first is credit. Cloud agents are charged from your Nous credit once a day, in arrears, on actual use: while an agent runs, compute is metered to the second plus storage, and while it is stopped you pay storage only. Inference and tool usage are billed separately from the same credit balance. Its page asks for at least $2 in credits, or an active subscription, to deploy a cloud agent. Top-ups are $10, $20, $50, $100 or $200, and the pages state no minimum top-up.`,
           `Nous's public pages do not list per-size prices. They say instance prices are per day, exclude inference and tool usage, and are shown only in the Portal deploy screen, so this page quotes no daily figure. Read the rate for the size you want there before you confirm, and compare on what is public: the plan prices and RAM and disk below, and the $2 credit minimum.`,
           `The second route is a plan. Nous lists Plus at $20 a month with one cloud agent (4 GB of RAM and 25 GB of disk), Super at $100 a month with five times Plus usage and one cloud agent (4 GB of RAM and 100 GB of disk), and Ultra at $200 a month with ten times Plus usage and one cloud agent (8 GB of RAM and 100 GB of disk). Its pages say bigger sizes and extra agents use credits, billed by the day. The pages we read do not state a vCPU count for these plans, and a plan's price covers more than hosting, because it includes Nous model usage.`,
-          `Hivra's price is a different shape. ${ENTRY_PRICE_PROSE} buys a computer for the agent, and ${formatPlanSize("larger")} buys more room. ${AI_USAGE} A Hivra account costs nothing, but every Hivra Cloud computer is paid, and Hermes runs only on Hivra Cloud. A Proxmox server you connect yourself runs OpenClaw, Agent Zero, Claude Code, Codex and Aeon, not Hermes.`,
+          `Hivra's price is a different shape. ${ENTRY_PRICE_PROSE} buys a computer for the agent, and ${formatPlanSize("larger")} buys more room. ${AI_USAGE} A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} Hermes runs on Hivra Cloud only. A Proxmox server you connect yourself runs OpenClaw, Agent Zero, Claude Code, Codex and Aeon, not Hermes.`,
         ),
       },
       {
@@ -929,7 +923,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               },
               {
                 lead: "Lena, a hobbyist who wants to try an agent before spending anything:",
-                text: "A Hivra account costs nothing, but every Hivra Cloud computer is paid, and Hermes needs a paid Hivra Cloud computer. Pick Nous's $2 minimum if you only want to see Hermes run, knowing that fee is non-refundable. Pick Hivra's $9.99 entry plan (2 vCPU and 4 GB) if you want a refundable month on a card payment.",
+                text: `A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} Hermes runs on Hivra Cloud only. Pick Nous's $2 minimum if you only want to see Hermes run, knowing that fee is non-refundable. Pick Hivra's $9.99 entry plan (2 vCPU and 4 GB) if you want a refundable month on a card payment.`,
               },
               {
                 lead: "Raj, who already runs a Proxmox server at home:",

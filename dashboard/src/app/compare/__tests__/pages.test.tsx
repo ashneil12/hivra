@@ -4,9 +4,11 @@ import React from "react";
 import { cleanup, render, within } from "@testing-library/react";
 
 import ComparePage, { metadata as compareMetadata } from "../page";
-import ComparisonPage, { generateMetadata, generateStaticParams } from "../[slug]/page";
+import ComparisonPage, { generateMetadata } from "../[slug]/page";
+import { COMPARE_PAGE_SLUGS } from "@/lib/compare/pages";
+import { HOSTED_COMPETITORS } from "@/lib/compare/hosted-competitors";
 import { COMPARE_DIRECTORY } from "@/lib/compare/directory";
-import { COMPETITOR_FACTS, COMPETITOR_FACTS_CHECKED, formatCheckedMonth } from "@/lib/compare/competitor-facts";
+import { COMPETITOR_FACTS, COMPETITOR_FACTS_CHECKED, HOSTINGER_FACTS_CHECKED, formatCheckedMonth } from "@/lib/compare/competitor-facts";
 import { PRODUCT_COMPARISON_SLUGS } from "@/lib/compare/product-comparisons";
 import { PRODUCT_FACTS_CHECKED } from "@/lib/compare/products/checked";
 import { AGENT_SEO_SLUGS } from "@/lib/hivra/agent-seo-catalog";
@@ -42,7 +44,6 @@ jest.mock("next/link", () => {
 // Titles are the copy's own, except Nous: the copy's title is 76 characters and the rule for a finished title is 70.
 const STANDARD = ["The real choice", "What you are actually paying for", "Where Hivra fits", "When the alternative is worth choosing"];
 const TAIL = ["At a glance", "Things a comparison chart cannot tell you"];
-const DECISION = ["How to make the decision"];
 const SOURCES = "Where these numbers come from";
 const END = ["Common questions", "Ready to give your agent a computer?", "Related"];
 
@@ -88,7 +89,7 @@ const PAGES: Record<string, { title: string; h1: string; description: string; he
   "vs-hostinger": {
     title: "Hostinger vs Hivra: prepaid savings or managed agent computers | Hivra",
     h1: "Hostinger vs Hivra: prepaid savings or managed agent computers",
-    description: `Hostinger's prepaid 24-month sale price against Hivra at ${ENTRY}, and when its VPS wins. ${STAMP}`,
+    description: "Compare Hostinger managed Hermes Agent APP 1 and KVM 2 VPS on prepaid 24-month terms with Hivra Cloud, connected Proxmox and the self-host preview.",
     headings: [...STANDARD, "At a glance", "Who should pick which", "How to try both", "What survives, and for how long", TAIL[1], SOURCES, ...END],
   },
   "vs-nous-hermes-cloud": {
@@ -160,6 +161,7 @@ const PAGES: Record<string, { title: string; h1: string; description: string; he
 };
 
 const DIRECTORY_HEADINGS = [
+  "Compare personal agent hosting by plan",
   ...STANDARD,
   "Hosts for the same agents",
   "Agent products from the model makers",
@@ -171,7 +173,7 @@ const DIRECTORY_HEADINGS = [
   "Ready to give your agent a computer?",
 ];
 
-const SLUGS = generateStaticParams().map(({ slug }) => slug);
+const SLUGS = COMPARE_PAGE_SLUGS;
 const BLOG_SLUGS = new Set(BLOG_ARTICLES_LIST.map((article) => article.slug));
 const FEATURE_SLUGS = new Set(["openclaw-alternative", "persistent-memory"]);
 const AGENT_SLUGS = new Set<string>(AGENT_SEO_SLUGS);
@@ -180,6 +182,7 @@ const SITE_ROUTES = new Set(["/pricing", "/agents", "/features", "/compare", "/t
 
 /** The month a page's vendor figures were collected: the product pages have their own check day. */
 function checkedFor(slug: string): string {
+  if (slug === "vs-hostinger") return HOSTINGER_FACTS_CHECKED;
   return PRODUCT_SLUGS.includes(slug) ? PRODUCT_FACTS_CHECKED : COMPETITOR_FACTS_CHECKED;
 }
 
@@ -344,7 +347,7 @@ describe("comparison pages follow the supplied copy", () => {
       if (/^https:\/\//.test(href) || href.startsWith("#") || href === "/") continue;
       const known =
         SITE_ROUTES.has(href) ||
-        (href.startsWith("/compare/") && SLUGS.includes(href.slice("/compare/".length))) ||
+        (href.startsWith("/compare/") && [...SLUGS, ...HOSTED_COMPETITORS.map((provider) => provider.slug)].includes(href.slice("/compare/".length))) ||
         (href.startsWith("/blog/") && BLOG_SLUGS.has(href.slice("/blog/".length))) ||
         (href.startsWith("/agents/") && AGENT_SLUGS.has(href.slice("/agents/".length))) ||
         (href.startsWith("/docs/") && DOC_SLUGS.has(href.slice("/docs/".length))) ||
@@ -425,10 +428,12 @@ describe("comparison pages follow the supplied copy", () => {
   it("shows Hostinger's re-read sale prices and Nous's last published price in the /compare price table", () => {
     const { container } = render(<ComparePage />);
     const table = (container.querySelector('table[aria-label="Price table"]') as HTMLElement).textContent ?? "";
-    expect(table).toContain("$4.99/mo for 1 vCPU, 4 GB RAM and 25 GB NVMe (APP 1)");
-    expect(table).toContain("Renews at $9.99/mo");
-    expect(table).toContain("$119.76, as Hostinger's page shows");
-    expect(table).toContain("$8.79/mo for 2 vCPU and 8 GB RAM");
+    expect(table).toContain("Hostinger managed Hermes Agent APP 1");
+    expect(table).toContain("$4.99/mo equivalent for 1 vCPU, 4 GB RAM and 40 GB NVMe");
+    expect(table).toContain("Renews at $9.99/mo equivalent for the same term");
+    expect(table).toContain("$119.76 paid upfront for 24 months");
+    expect(table).toContain("$210.96 paid upfront for 24 months");
+    expect(table).toContain("$8.79/mo equivalent for 2 vCPU and 8 GB RAM");
     expect(table).toContain("Last published: $0.56/day running for 4 vCPU and 2 GB RAM");
     expect(table).toContain("only after you sign in to its Portal");
     for (const stale of ["$5.99", "$143.76", "$8.99"]) expect(table).not.toContain(stale);
@@ -450,7 +455,7 @@ describe("comparison pages follow the supplied copy", () => {
       const { container } = await renderComparison(slug);
       const section = container.querySelector("#fact-sources") as HTMLElement;
       expect(section).not.toBeNull();
-      expect(section.querySelector("time")?.getAttribute("datetime")).toBe(COMPETITOR_FACTS_CHECKED);
+      expect(section.querySelector("time")?.getAttribute("datetime")).toBe(checkedFor(slug));
       const hrefs = [...section.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
       for (const pattern of patterns) expect([slug, hrefs.some((href) => pattern.test(href))]).toEqual([slug, true]);
       for (const href of hrefs) expect(href).toMatch(/^https:\/\//);

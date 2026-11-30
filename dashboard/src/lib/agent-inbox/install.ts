@@ -12,8 +12,8 @@ import { inboxAnswersEnabled } from "./prompts";
 /**
  * Puts the hivra-inbox plugin on running Hermes computers, once per plugin
  * version, and turns it on with Hermes's own `hermes plugins enable`. The
- * gateway picks it up through Hermes's graceful `hermes gateway restart`,
- * which lets running replies finish first.
+ * gateway reloads the plugin in place and confirms the inbox hooks before
+ * we record the version as installed.
  */
 
 const SOURCE = "agent-inbox-install";
@@ -53,11 +53,54 @@ chown bux:bux "$H/.hivra/control-origin"
 chmod 0644 "$H/.hivra/control-origin"
 uid="$(id -u bux)"
 ubux() {
-  timeout -k 10 120 sudo -u bux -H env HOME="$H" XDG_RUNTIME_DIR="/run/user/$uid" \\
+  timeout -k 10 120 sudo -u bux -H env HOME="$H" HERMES_HOME="$H/.hermes" XDG_RUNTIME_DIR="/run/user/$uid" \\
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH="$H/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
 ubux "$HERMES" plugins enable ${PLUGIN_NAME} </dev/null >/dev/null
-ubux "$HERMES" gateway restart </dev/null >/dev/null 2>&1 || echo "gateway restart deferred" >&2
+HERMES_RELOAD="$(cat <<'HIVRA_INBOX_RELOAD'
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+try:
+    sys.path.insert(0, str(home / "hermes-agent"))
+    import hermes_bootstrap
+    from gateway.control_socket import reload_gateway_plugins
+    receipt = reload_gateway_plugins(home)
+except (ImportError, OSError, RuntimeError):
+    raise SystemExit("Hermes live plugin control client is unavailable") from None
+
+if not receipt or receipt.get("reloaded") is not True:
+    raise SystemExit("Hermes gateway did not confirm the plugin reload")
+
+required = {"pre_approval_request", "post_approval_response", "on_human_input_request", "on_human_input_resolved"}
+for entry in receipt.get("activations") or []:
+    if entry.get("name") != "${PLUGIN_NAME}" or entry.get("load_error") or entry.get("missing_dependencies"):
+        continue
+    if required.issubset((entry.get("activated_now") or {}).get("hooks") or []):
+        break
+else:
+    raise SystemExit("Hermes gateway did not confirm the Needs you hooks")
+HIVRA_INBOX_RELOAD
+)"
+ubux /usr/bin/python3 -I -B - "$HERMES" "$H/.hermes" "$HERMES_RELOAD" >/dev/null <<'HIVRA_INBOX_RUNTIME'
+import json
+import os
+import subprocess
+import sys
+
+launcher, home, reload_code = sys.argv[1:]
+try:
+    command = json.loads(subprocess.check_output(
+        [launcher, "--print-runtime-command"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+    ))
+    if not isinstance(command, list) or not command or not isinstance(command[0], str) or not os.path.isabs(command[0]):
+        raise ValueError
+    python = command[0]
+    os.execv(python, [python, "-I", "-B", "-c", reload_code, home])
+except (OSError, ValueError, subprocess.SubprocessError):
+    raise SystemExit("Hermes launcher did not provide a usable runtime") from None
+HIVRA_INBOX_RUNTIME
 echo ${INSTALLED_MARKER} ${version}
 `;
 }
