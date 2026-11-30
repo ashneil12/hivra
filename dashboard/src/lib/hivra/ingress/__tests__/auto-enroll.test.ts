@@ -60,7 +60,7 @@ function ingressRow(overrides: Partial<AgentIngressRow> = {}): AgentIngressRow {
   return {
     agent_id: AGENT_ID,
     vmid: 9310,
-    host_id: "pve19",
+    host_id: "pve-test-1",
     mode: "guest",
     phase: "none",
     metrics_port: null,
