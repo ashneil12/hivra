@@ -1157,8 +1157,37 @@ function textFromContent(content) {
   if (Array.isArray(content)) return content.filter((b) => b && b.type === "text" && b.text).map((b) => b.text).join("\n");
   return "";
 }
+const SESSION_TITLE_HEAD_BYTES = 64 * 1024;
+const SESSION_TITLE_CACHE_MAX = 500;
+const SESSION_LIST_SCAN_LIMIT = 150;
+const sessionTitleCache = new Map();
+
+function readHeadLines(file, maxBytes) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead).toString("utf8").split("\n");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function cachedSessionTitle(full, mtimeMs, parseTitle) {
+  const hit = sessionTitleCache.get(full);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.title;
+  let title = "";
+  try { title = parseTitle(full) || ""; } catch {}
+  if (sessionTitleCache.size >= SESSION_TITLE_CACHE_MAX) {
+    const oldestKey = sessionTitleCache.keys().next().value;
+    if (oldestKey !== undefined) sessionTitleCache.delete(oldestKey);
+  }
+  sessionTitleCache.set(full, { mtimeMs, title });
+  return title;
+}
+
 function parseClaudeJsonl(file, titleOnly) {
-  const lines = fs.readFileSync(file, "utf8").split("\n");
+  const lines = titleOnly ? readHeadLines(file, SESSION_TITLE_HEAD_BYTES) : fs.readFileSync(file, "utf8").split("\n");
   const messages = [];
   let title = "";
   for (const line of lines) {
@@ -1195,7 +1224,7 @@ function codexIdFromFile(f) {
 // the real prompt — filter those so the title/history is the actual conversation.
 const CODEX_INJECT_RE = /^#*\s*(AGENTS\.md|CLAUDE\.md)\s+instructions|<INSTRUCTIONS>|<environment_context>|<user_instructions>|<permissions/i;
 function parseCodexRollout(file, titleOnly) {
-  const lines = fs.readFileSync(file, "utf8").split("\n");
+  const lines = titleOnly ? readHeadLines(file, SESSION_TITLE_HEAD_BYTES) : fs.readFileSync(file, "utf8").split("\n");
   const messages = [];
   let title = "";
   for (const line of lines) {
@@ -1217,17 +1246,14 @@ function parseCodexRollout(file, titleOnly) {
 
 function handleSessionsList(res) {
   try {
-    const out = [];
+    const candidates = [];
     if (AGENT_KIND === "codex") {
       const files = []; walkJsonl(SESS_DIR, files, 0);
       for (const full of files) {
         const id = codexIdFromFile(full);
         if (!id) continue;
         let st; try { st = fs.statSync(full); } catch { continue; }
-        let title = "Session";
-        try { title = parseCodexRollout(full, true).title || "Session"; } catch {}
-        if (title === "Session") continue; // skip empty/instruction-only rollouts
-        out.push({ id, title, updatedAt: Math.floor(st.mtimeMs) });
+        candidates.push({ id, full, updatedAt: Math.floor(st.mtimeMs) });
       }
     } else {
       let dirs = []; try { dirs = fs.readdirSync(SESS_DIR); } catch {}
@@ -1237,14 +1263,25 @@ function handleSessionsList(res) {
         for (const f of files) {
           const full = path.join(sub, f);
           let st; try { st = fs.statSync(full); } catch { continue; }
-          let title = "Session";
-          try { title = parseClaudeJsonl(full, true).title || "Session"; } catch {}
-          out.push({ id: f.replace(/\.jsonl$/, ""), title, updatedAt: Math.floor(st.mtimeMs) });
+          candidates.push({ id: f.replace(/\.jsonl$/, ""), full, updatedAt: Math.floor(st.mtimeMs) });
         }
       }
     }
-    out.sort((a, b) => b.updatedAt - a.updatedAt);
-    jsonRes(res, 200, { sessions: out.slice(0, 100) });
+    candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+    const out = [];
+    const scanLimit = Math.min(candidates.length, SESSION_LIST_SCAN_LIMIT);
+    for (let i = 0; i < scanLimit && out.length < 100; i++) {
+      const c = candidates[i];
+      if (AGENT_KIND === "codex") {
+        const title = cachedSessionTitle(c.full, c.updatedAt, (f) => parseCodexRollout(f, true).title) || "Session";
+        if (title === "Session") continue; // skip empty/instruction-only rollouts
+        out.push({ id: c.id, title, updatedAt: c.updatedAt });
+      } else {
+        const title = cachedSessionTitle(c.full, c.updatedAt, (f) => parseClaudeJsonl(f, true).title) || "Session";
+        out.push({ id: c.id, title, updatedAt: c.updatedAt });
+      }
+    }
+    jsonRes(res, 200, { sessions: out });
   } catch (e) { jsonRes(res, 500, { error: String((e && e.message) || e) }); }
 }
 function handleSessionRead(res, id) {
