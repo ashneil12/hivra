@@ -1,0 +1,143 @@
+import AuthenticationServices
+import ClerkKit
+import Foundation
+import HivraIOSCore
+
+@Observable
+@MainActor
+final class AuthService {
+    enum EmailCodeFlow {
+        case signIn(SignIn)
+        case signUp(SignUp)
+    }
+
+    private(set) var isLoaded = false
+    private(set) var isSignedIn = false
+    private(set) var userEmail: String?
+    private(set) var userDisplayName: String?
+    private(set) var isBusy = false
+    private(set) var errorMessage: String?
+
+    private var activeEmailFlow: EmailCodeFlow?
+
+    var isAwaitingEmailCode: Bool {
+        activeEmailFlow != nil
+    }
+
+    func configure(environment: HivraEnvironment) async {
+        Clerk.configure(publishableKey: environment.clerkPublishableKey)
+        // Allow Clerk's initial session restoration to settle.
+        try? await Task.sleep(for: .milliseconds(150))
+        syncFromClerk()
+        isLoaded = true
+    }
+
+    func syncFromClerk() {
+        let user = Clerk.shared.user
+        let session = Clerk.shared.session
+        isSignedIn = (user != nil && session != nil)
+        userEmail = user?.primaryEmailAddress?.emailAddress
+        let full = [user?.firstName, user?.lastName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        userDisplayName = full.isEmpty ? userEmail : full
+    }
+
+    func getBearerToken() async throws -> String? {
+        try await Clerk.shared.auth.getToken()
+    }
+
+    func signInWithApple() async -> Bool {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            _ = try await Clerk.shared.auth.signInWithApple()
+            syncFromClerk()
+            HivraHaptics.success()
+            return isSignedIn
+        } catch let authErr as ASAuthorizationError where authErr.code == .canceled {
+            return false
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func startEmailCode(email: String) async -> Bool {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.contains("@"), trimmed.contains(".") else {
+            errorMessage = "Enter a valid email address."
+            return false
+        }
+
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            let signIn = try await Clerk.shared.auth.signInWithEmailCode(emailAddress: trimmed)
+            activeEmailFlow = .signIn(signIn)
+            return true
+        } catch {
+            // If no account exists yet, fall through cleanly to sign-up with email OTP.
+            do {
+                let signUp = try await Clerk.shared.auth.signUp(emailAddress: trimmed)
+                let prepared = try await signUp.sendEmailCode()
+                activeEmailFlow = .signUp(prepared)
+                return true
+            } catch let signUpError {
+                errorMessage = signUpError.localizedDescription
+                return false
+            }
+        }
+    }
+
+    func verifyEmailCode(_ code: String) async -> Bool {
+        let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count >= 4 else {
+            errorMessage = "Enter the verification code sent to your email."
+            return false
+        }
+        guard let flow = activeEmailFlow else {
+            errorMessage = "Start by entering your email address."
+            return false
+        }
+
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            switch flow {
+            case .signIn(let signIn):
+                _ = try await signIn.verifyCode(cleaned)
+            case .signUp(let signUp):
+                _ = try await signUp.verifyEmailCode(cleaned)
+            }
+            activeEmailFlow = nil
+            syncFromClerk()
+            HivraHaptics.success()
+            return isSignedIn
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func cancelEmailCodeFlow() {
+        activeEmailFlow = nil
+        errorMessage = nil
+    }
+
+    func signOut() async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        try? await Clerk.shared.auth.signOut()
+        activeEmailFlow = nil
+        syncFromClerk()
+    }
+}
