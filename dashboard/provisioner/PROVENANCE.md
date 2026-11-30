@@ -98,3 +98,5 @@ Release 2026.11.29.1 preserves the preceding bundle behavior except that the hos
 Release `2026.11.29.2` seals the Hermes guest gateway reconnect fix. The host wake proxy and admission helper are unchanged.
 
 Release `2026.11.29.3` seals the stock Ubuntu Jammy guest-agent package bootstrap fix. The host wake proxy, admission helper, and guest runtime assets are unchanged.
+
+Release `2026.11.30.1` seals guest runtime performance improvements in `hivra-chat/server.js`, `hivra-chat/chat-runs.cjs`, `hivra-chat/guarded-files.cjs`, and `local-browser-keeper.py` (head-only cached session title scanning, cached run metadata and throttled stream reconciliation, sized file read buffers, and bounded Chromium disk cache). The host wake proxy and admission helper are unchanged.
