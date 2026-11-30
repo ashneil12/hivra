@@ -87,7 +87,7 @@ ${probe}
     });
   });
 
-  it("admits the new reviewed launch seal without dropping the preceding Canary seals", () => {
+  it("keeps the reviewed Canary launch seals separate from the stock boot backport", () => {
     const provision = managedHivraHostReadinessScript("canary", "provision");
     const pinned = managedHivraHostReadinessScript("canary", "provision", false, "catalog-app", true);
     const update = managedHivraHostReadinessScript("canary", "runtime-update");
@@ -96,12 +96,14 @@ ${probe}
     expect(provision).toContain("PROVISIONER_DIR='/root/hivra-provisioner-canary'");
     expect(provision).toContain("  '2026.11.26.1') EXPECTED_MANIFEST_SHA=");
     expect(provision).toContain("  '2026.11.25.2') EXPECTED_MANIFEST_SHA=");
-    expect(provision).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}') EXPECTED_MANIFEST_SHA=`);
+    expect(provision).toContain("  '2026.11.27.3') EXPECTED_MANIFEST_SHA=");
+    expect(provision).not.toContain("'2026.11.29.5'");
     expect(pinned).not.toContain("'2026.11.25.2'");
     expect(pinned).toContain("  '2026.11.26.1') EXPECTED_MANIFEST_SHA=");
     expect(pinned).toContain("  '2026.11.27.1') EXPECTED_MANIFEST_SHA=");
     expect(pinned).toContain("  '2026.11.27.2') EXPECTED_MANIFEST_SHA=");
-    expect(pinned).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}') EXPECTED_MANIFEST_SHA=`);
+    expect(pinned).toContain("  '2026.11.27.3') EXPECTED_MANIFEST_SHA=");
+    expect(pinned).not.toContain("'2026.11.29.5'");
     expect(update).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}'`);
     expect(update).not.toContain("'2026.11.25.2'");
     expect(update).not.toContain("'2026.11.26.1'");
@@ -121,12 +123,25 @@ ${probe}
       .resolves.toMatchObject({ ok: false });
     await expect(checkManagedHivraHostReadiness({ ...candidate, requirePinnedCatalogDigest: true }, runner("HIVRA_HOST_READY 2026.11.25.2\n")))
       .resolves.toMatchObject({ ok: false });
-    for (const version of ["2026.11.26.1", "2026.11.27.1", "2026.11.27.2", PORTABLE_HIVRA_PROVISIONER_VERSION]) {
+    for (const version of ["2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3"]) {
       await expect(checkManagedHivraHostReadiness({ ...candidate, requirePinnedCatalogDigest: true },
         runner(`HIVRA_HOST_READY ${version}\n`)))
         .resolves.toEqual({ ok: true, provisionerVersion: version });
     }
+    await expect(checkManagedHivraHostReadiness(candidate, runner("HIVRA_HOST_READY 2026.11.29.5\n")))
+      .resolves.toMatchObject({ ok: false });
   });
+
+  it.each(["provision", "lifecycle", "resize", "runtime-update"] as const)(
+    "checks default-lane readiness during mixed-version rollout: %s", purpose => {
+      const script = managedHivraHostReadinessScript("default", purpose, true, "claude");
+      const start = script.indexOf('case "$OBSERVED_VERSION" in'), end = script.indexOf("\nesac", start);
+      for (const [version, status] of [["2026.11.27.3", purpose === "runtime-update" ? 1 : 0], ["2026.11.29.5", 0], ["2026.11.29.4", 1]] as const) {
+        expect(spawnSync("bash", ["--noprofile", "--norc", "-s"], { input: script.slice(start, end + 6),
+          env: { PATH: "/usr/bin:/bin", NODE_ENV: "test", OBSERVED_VERSION: version }, timeout: 3_000 }).status).toBe(status);
+      }
+    },
+  );
 
   it("rechecks the selected seal and rejects swapped versions, changed manifests and mismatched bytes", () => {
     const fs = jest.requireActual<typeof import("node:fs")>("node:fs");
@@ -271,13 +286,13 @@ describe("managed readiness per runtime", () => {
   it("lets only hosts on the release that ships linux-server take it, and keeps Linux Desktop on older hosts", () => {
     for (const purpose of ["provision", "runtime-update"] as const) {
       expect(versionsIn(managedHivraHostReadinessScript("default", purpose, false, "linux-server"))).toEqual(
-        purpose === "provision" ? ["2026.11.10.4", "2026.11.10.5", "2026.11.11.1", "2026.11.11.2", "2026.11.11.3", "2026.11.11.4", "2026.11.11.5", "2026.11.11.6", "2026.11.11.7", "2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.15.8", "2026.11.17.1", "2026.11.17.2", "2026.11.17.3", "2026.11.17.4", "2026.11.17.5", "2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", PORTABLE_HIVRA_PROVISIONER_VERSION] : [PORTABLE_HIVRA_PROVISIONER_VERSION]);
+        purpose === "provision" ? ["2026.11.10.4", "2026.11.10.5", "2026.11.11.1", "2026.11.11.2", "2026.11.11.3", "2026.11.11.4", "2026.11.11.5", "2026.11.11.6", "2026.11.11.7", "2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.15.8", "2026.11.17.1", "2026.11.17.2", "2026.11.17.3", "2026.11.17.4", "2026.11.17.5", "2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", PORTABLE_HIVRA_PROVISIONER_VERSION] : [PORTABLE_HIVRA_PROVISIONER_VERSION]);
       // DeepSeek Harness needs the release that seeds its launch-time model.
       expect(versionsIn(managedHivraHostReadinessScript("default", purpose, false, "deepseek-harness"))).toEqual(
-        purpose === "provision" ? ["2026.11.10.5", "2026.11.11.1", "2026.11.11.2", "2026.11.11.3", "2026.11.11.4", "2026.11.11.5", "2026.11.11.6", "2026.11.11.7", "2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.15.8", "2026.11.17.1", "2026.11.17.2", "2026.11.17.3", "2026.11.17.4", "2026.11.17.5", "2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", PORTABLE_HIVRA_PROVISIONER_VERSION] : [PORTABLE_HIVRA_PROVISIONER_VERSION]);
+        purpose === "provision" ? ["2026.11.10.5", "2026.11.11.1", "2026.11.11.2", "2026.11.11.3", "2026.11.11.4", "2026.11.11.5", "2026.11.11.6", "2026.11.11.7", "2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.15.8", "2026.11.17.1", "2026.11.17.2", "2026.11.17.3", "2026.11.17.4", "2026.11.17.5", "2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", PORTABLE_HIVRA_PROVISIONER_VERSION] : [PORTABLE_HIVRA_PROVISIONER_VERSION]);
     }
     // Hermes is placed only from the release that lets Hivra set its own model (2026.11.12.1) on.
-    expect(versionsIn(managedHivraHostReadinessScript("default", "provision", false, "hermes"))).toEqual(["2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.15.8", "2026.11.17.1", "2026.11.17.2", "2026.11.17.3", "2026.11.17.4", "2026.11.17.5", "2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", PORTABLE_HIVRA_PROVISIONER_VERSION]);
+    expect(versionsIn(managedHivraHostReadinessScript("default", "provision", false, "hermes"))).toEqual(["2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.15.8", "2026.11.17.1", "2026.11.17.2", "2026.11.17.3", "2026.11.17.4", "2026.11.17.5", "2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", PORTABLE_HIVRA_PROVISIONER_VERSION]);
     const desktop = versionsIn(managedHivraHostReadinessScript("default", "provision", false, "linux-desktop"));
     expect(desktop).toContain("2026.11.10.3");
     expect(desktop).toContain(PORTABLE_HIVRA_PROVISIONER_VERSION);

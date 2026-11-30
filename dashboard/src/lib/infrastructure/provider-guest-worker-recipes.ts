@@ -610,6 +610,11 @@ const recipes = Object.freeze({
     workerSha256: "af0165e37957ed653691ea5eab4d7e52060f299f04983f7d8fefbb392439793a",
     workerSize: 45216,
   }),
+  "2026.11.29.5": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "1035bcb325638a3aab5903b11ebeb08d6f18ee0fa4f8a4bad0010728429fb77b",
+    workerSize: 45216,
+  }),
   "2026.11.27.3": Object.freeze({
     protocol: "v1" as const,
     workerSha256: "0b6bf6d183eb8fd4e7233895e54c663f945572e822cb18c2a886b28d36b588be",

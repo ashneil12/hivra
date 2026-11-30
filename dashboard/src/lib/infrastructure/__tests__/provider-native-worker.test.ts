@@ -37,6 +37,15 @@ const previousRecovery = () => {
 const encodedRequest = (script: string) => JSON.parse(Buffer.from(script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
 
 describe("staged private native provider controller", () => {
+  it("retains the .27.3 native identity and worker after the stock boot release", () => {
+    const request = recovery();
+    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.11.27.3" as const,
+      bundleSha256: "db5527a2e26b32897a5c7719acb3f428eb2619ea472820a7c9169f064c49c87d" } };
+    const plan = buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock);
+    expect(plan.identity).toEqual(prior);
+    expect(plan.script).toContain("0b6bf6d183eb8fd4e7233895e54c663f945572e822cb18c2a886b28d36b588be");
+    expect(() => parseProviderNativeWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
+  });
   it("keeps .06.3 recovery on its sealed worker after prepared-image release", () => {
     const request = recovery(), prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
       provisionerVersion: "2026.09.06.3", bundleSha256: "5ea99797e6a1f7b105d1af07c191585c386df5590bd65a3389f045a41466dbef" } });
