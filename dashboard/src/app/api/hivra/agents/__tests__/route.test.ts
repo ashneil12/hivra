@@ -5244,6 +5244,151 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
       mockPosthogCapture.mock.calls.filter(([p]) => p?.event === "box_created")
     ).toHaveLength(1);
   });
+
+  it("overlaps post-row tunnel provisioning, VMID ledger lookup, and telemetry flush on POST", async () => {
+    let active = 0;
+    let peakActive = 0;
+    let releaseAll!: () => void;
+    const allStarted = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    const track = async <T,>(value: T): Promise<T> => {
+      active += 1;
+      peakActive = Math.max(peakActive, active);
+      if (active === 3) releaseAll();
+      await allStarted;
+      active -= 1;
+      return value;
+    };
+
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockImplementation(() => track({
+      tunnelId: "tun-overlap-1",
+      token: "tok-overlap-1",
+      hostname: "box-overlap-1.hermesos.cloud",
+      url: "https://box-overlap-1.hermesos.cloud",
+      dnsRecordId: "dns-overlap-1",
+    }));
+    mockGetReservedProxmoxVmidsForNode.mockImplementation(() => track([]));
+    mockPosthogFlush.mockImplementation(() => track(undefined));
+
+    let isolatedPost!: typeof POST;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      isolatedPost = require("../route").POST;
+    });
+
+    const res = await isolatedPost(makeRequest({
+      type: "codex",
+      name: "OVERLAP_ROUTE_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+    }) as never);
+
+    expect(res.status).toBe(201);
+    // Barrier can only release when tunnel, VMID ledger, and PostHog flush are active simultaneously.
+    expect(peakActive).toBe(3);
+  });
+
+  it("cleans up a newly provisioned tunnel and skips VM allocation if VMID ledger fails concurrently", async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockImplementation(async () => {
+      await sleep(10);
+      return {
+        tunnelId: "tun-orphan-guard",
+        token: "tok-orphan-guard",
+        hostname: "box-orphan-guard.hermesos.cloud",
+        url: "https://box-orphan-guard.hermesos.cloud",
+        dnsRecordId: "dns-orphan-guard",
+      };
+    });
+    mockGetReservedProxmoxVmidsForNode.mockImplementation(async () => {
+      await sleep(25);
+      throw new Error("VMID ledger unavailable");
+    });
+
+    const res = await POST(makeRequest({
+      type: "codex",
+      name: "SIBLING_FAIL_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+    }) as never);
+
+    expect(res.status).toBe(502);
+    expect(mockDeleteBoxTunnel).toHaveBeenCalledWith({
+      tunnelId: "tun-orphan-guard",
+      hostname: "box-orphan-guard.hermesos.cloud",
+    });
+    expect(mockRecordHivraAgentOperationFailure).toHaveBeenCalled();
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  it("enforces duplicate-launch idempotency when a concurrent POST arrives during overlapped preparation", async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const requestId = "33333333-3333-4333-8333-333333333333";
+    let reserved = false;
+
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockImplementation(async () => {
+      await sleep(50);
+      return {
+        tunnelId: "tun-idem-1",
+        token: "tok-idem-1",
+        hostname: "box-idem-1.hermesos.cloud",
+        url: "https://box-idem-1.hermesos.cloud",
+        dnsRecordId: "dns-idem-1",
+      };
+    });
+    mockOperationLookup.mockImplementation(async (_userId, reqId) => {
+      if (reqId === requestId && reserved) {
+        return { existing: { state: "reconciling", phase: "reserved", requestId } };
+      }
+      return { existing: null };
+    });
+    mockOperationReserve.mockImplementation(async (admission) => {
+      if (reserved) {
+        return {
+          created: false,
+          existing: { state: "reconciling", phase: "reserved", requestId: admission.requestId },
+          operation: null,
+        };
+      }
+      reserved = true;
+      return {
+        created: true,
+        existing: null,
+        operation: {
+          id: "op-row-idem",
+          operationId: admission.operationId,
+          requestId: admission.requestId,
+          phase: "reserved",
+        },
+      };
+    });
+
+    const body = {
+      type: "codex",
+      name: "IDEMPOTENT_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+      launchRequestId: requestId,
+    };
+
+    const firstPromise = POST(makeRequest(body) as never);
+    await sleep(15);
+    const duplicateRes = await POST(makeRequest(body) as never);
+    const firstRes = await firstPromise;
+
+    expect(duplicateRes.status).toBe(202);
+    expect(firstRes.status).toBe(201);
+    expect(mockCreateBoxTunnel).toHaveBeenCalledTimes(1);
+    expect(mockGetReservedProxmoxVmidsForNode).toHaveBeenCalledTimes(1);
+    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("GET /api/hivra/agents", () => {

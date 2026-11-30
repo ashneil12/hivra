@@ -79,16 +79,32 @@ describe("createBoxTunnel — failed-provision cleanup", () => {
   it("logs a failed cleanup delete instead of swallowing it, and still deletes the tunnel", async () => {
     const fetchSpy = jest
       .spyOn(global, "fetch")
-      // 1) GET zone → apex name + account
-      .mockResolvedValueOnce(json({ success: true, result: { name: "hermesos.cloud", account: { id: "acct123" } } }))
-      // 2) POST tunnel → created
-      .mockResolvedValueOnce(json({ success: true, result: { id: TUNNEL_ID, token: "tok_test" } }))
-      // 3) PUT tunnel configuration → fails, so provisioning enters cleanup
-      .mockResolvedValueOnce(json({ success: false, errors: [{ code: 1000, message: "config rejected" }] }, 500))
-      // 4) DELETE stale connections → fails during cleanup
-      .mockResolvedValueOnce(json({ success: false, errors: [{ code: 1001, message: "connections busy" }] }, 500))
-      // 5) DELETE tunnel → succeeds
-      .mockResolvedValueOnce(json({ success: true, result: {} }));
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url.endsWith(`/zones/${CFG.zoneId}`)) {
+          return json({ success: true, result: { name: "hermesos.cloud", account: { id: "acct123" } } });
+        }
+        if (url.endsWith("/cfd_tunnel") && method === "POST") {
+          return json({ success: true, result: { id: TUNNEL_ID, token: "tok_test" } });
+        }
+        if (url.endsWith("/configurations") && method === "PUT") {
+          return json({ success: false, errors: [{ code: 1000, message: "config rejected" }] }, 500);
+        }
+        if (url.endsWith("/dns_records") && method === "POST") {
+          return json({ success: true, result: { id: "dns_rec_1" } });
+        }
+        if (url.endsWith("/dns_records/dns_rec_1") && method === "DELETE") {
+          return json({ success: true, result: {} });
+        }
+        if (url.endsWith(`/cfd_tunnel/${TUNNEL_ID}/connections`) && method === "DELETE") {
+          return json({ success: false, errors: [{ code: 1001, message: "connections busy" }] }, 500);
+        }
+        if (url.endsWith(`/cfd_tunnel/${TUNNEL_ID}`) && method === "DELETE") {
+          return json({ success: true, result: {} });
+        }
+        throw new Error(`unexpected fetch: ${method} ${url}`);
+      });
 
     const result = await createBoxTunnel("box-abc123", { configOverride: CFG });
 
@@ -97,9 +113,60 @@ describe("createBoxTunnel — failed-provision cleanup", () => {
       "cloudflare tunnel cleanup: stale connection delete failed",
       expect.objectContaining({ tunnelId: TUNNEL_ID, error: expect.stringContaining("connections busy") }),
     );
+    const dnsDelete = fetchSpy.mock.calls.find(
+      ([url, init]) => String(url).endsWith("/dns_records/dns_rec_1") && init?.method === "DELETE",
+    );
+    expect(dnsDelete).toBeDefined();
     const tunnelDelete = fetchSpy.mock.calls.find(
       ([url, init]) => String(url).endsWith(`/cfd_tunnel/${TUNNEL_ID}`) && init?.method === "DELETE",
     );
     expect(tunnelDelete).toBeDefined();
+  });
+
+  it("overlaps ingress configuration and DNS record creation in parallel", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let releaseBoth!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      releaseBoth = resolve;
+    });
+
+    jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith(`/zones/${CFG.zoneId}`)) {
+        return json({ success: true, result: { name: "hermesos.cloud", account: { id: "acct123" } } });
+      }
+      if (url.endsWith("/cfd_tunnel") && method === "POST") {
+        return json({ success: true, result: { id: TUNNEL_ID, token: "tok_test" } });
+      }
+      if (url.endsWith("/configurations") && method === "PUT") {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (inFlight === 2) releaseBoth();
+        await bothStarted;
+        inFlight -= 1;
+        return json({ success: true, result: {} });
+      }
+      if (url.endsWith("/dns_records") && method === "POST") {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (inFlight === 2) releaseBoth();
+        await bothStarted;
+        inFlight -= 1;
+        return json({ success: true, result: { id: "dns_parallel_1" } });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    });
+
+    const result = await createBoxTunnel("box-parallel", { configOverride: CFG });
+
+    expect(result).toMatchObject({
+      tunnelId: TUNNEL_ID,
+      dnsRecordId: "dns_parallel_1",
+      hostname: "box-parallel.hermesos.cloud",
+    });
+    // Barrier can only release when PUT /configurations and POST /dns_records are in flight simultaneously.
+    expect(maxInFlight).toBe(2);
   });
 });
