@@ -47,3 +47,21 @@ test("published Windows and dual-format Linux releases render all installer link
   expect(screen.getByRole("link", { name: "Download AppImage" })).toHaveAttribute("href", "https://releases.example.test/Hivra.AppImage");
   expect(screen.getByRole("link", { name: "Download .deb (Ubuntu / Debian)" })).toHaveAttribute("href", "https://releases.example.test/Hivra.deb");
 });
+
+test("floats the detected published OS first with a recommendation label and skips pending platforms", () => {
+  const view = render(<DownloadsSection detectedPlatform="windows" downloads={{
+    macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+    windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows" },
+    linux: { status: "pending", href: null },
+  }} />);
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["For Windows", "For macOS", "For Linux"]);
+  expect(screen.getByText("Recommended for this computer")).toBeInTheDocument();
+
+  view.rerender(<DownloadsSection detectedPlatform="linux" downloads={{
+    macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+    windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows" },
+    linux: { status: "pending", href: null },
+  }} />);
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["For macOS", "For Windows", "For Linux"]);
+  expect(screen.queryByText("Recommended for this computer")).not.toBeInTheDocument();
+});

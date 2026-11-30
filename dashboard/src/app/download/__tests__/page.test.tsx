@@ -8,6 +8,10 @@ import { findBannedClaims } from "@/lib/tools/copy-rules";
 import DownloadRoute, { metadata } from "../page";
 import DownloadPage from "../DownloadPage";
 
+const mockHeaders = jest.fn();
+jest.mock("next/headers", () => ({
+  headers: () => mockHeaders(),
+}));
 jest.mock("next/link", () => {
   const MockLink = ({ href, children, ...rest }: { href: string; children: React.ReactNode; [key: string]: unknown }) => (
     <a href={href} {...rest}>
@@ -31,6 +35,11 @@ const PUBLISHED: DesktopDownloads = {
 };
 
 describe("/download", () => {
+  beforeEach(() => {
+    mockHeaders.mockReset();
+    mockHeaders.mockResolvedValue(new Headers());
+  });
+
   it("offers browser access without a download promise when desktop sign-in is disabled", () => {
     expect(getDesktopDownloads({}).macos.status).toBe("pending");
     render(<DownloadPage />);
@@ -161,5 +170,47 @@ describe("/download", () => {
     expect(text).not.toMatch(DASH);
     expect(text).not.toMatch(/\b(?:instances?|runtimes?|the box)\b/i);
     expect(findBannedClaims(text).filter((hit) => hit.match !== "Windows")).toEqual([]);
+  });
+
+  it("puts the visitor's published OS first with a recommendation badge, and never recommends a pending OS", () => {
+    const allPublished: DesktopDownloads = {
+      macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+      windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows" },
+      linux: { status: "published", href: "https://releases.example.test/Hivra.AppImage", label: "Linux" },
+    };
+
+    const view = render(<DownloadPage downloads={allPublished} detectedPlatform="windows" />);
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.slice(0, 3)).toEqual(["Windows", "macOS", "Linux"]);
+    const windows = screen.getByRole("region", { name: "Windows" });
+    expect(within(windows).getByText("Recommended for this computer")).toBeInTheDocument();
+
+    // Pending Linux must not be recommended or reordered to the top.
+    view.rerender(<DownloadPage downloads={PUBLISHED} detectedPlatform="linux" />);
+    const pendingHeadings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(pendingHeadings.slice(0, 3)).toEqual(["macOS", "Windows", "Linux"]);
+    expect(screen.queryByText("Recommended for this computer")).not.toBeInTheDocument();
+  });
+
+  it("detects a Linux visitor from request headers on the /download route", async () => {
+    mockHeaders.mockResolvedValue(new Headers({ "sec-ch-ua-platform": '"Linux"' }));
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
+      HIVRA_AUTH_MODE: "hosted",
+      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+    });
+    try {
+      render(await DownloadRoute());
+      const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+      expect(headings.slice(0, 3)).toEqual(["Linux", "macOS", "Windows"]);
+      const linux = screen.getByRole("region", { name: "Linux" });
+      expect(within(linux).getByText("Recommended for this computer")).toBeInTheDocument();
+      expect(within(linux).getByRole("link", { name: "Download AppImage" })).toBeInTheDocument();
+      expect(within(linux).getByRole("link", { name: "Download .deb (Ubuntu / Debian)" })).toBeInTheDocument();
+    } finally {
+      env.restore();
+    }
   });
 });

@@ -8,7 +8,8 @@ import { PostHogIdentify } from "@/app/providers/PostHogProvider";
 import { AuthClerkProvider } from "@/components/auth/AuthClerkProvider";
 import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n";
 import { isOpsAdminUser, verifiedPrimaryEmailOf } from "@/lib/ops-access";
-import { getDesktopDownloads, getPublishedDesktopPlatforms } from "@/lib/public-project-links";
+import { detectDesktopPlatformFromHeaders, resolveSidebarDesktopDownload } from "@/lib/desktop/detect-platform";
+import { getDesktopDownloads } from "@/lib/public-project-links";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -35,11 +36,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   });
 
   const downloads = getDesktopDownloads();
-  const publishedDesktop = getPublishedDesktopPlatforms(downloads);
-  const macOnlyDownload = publishedDesktop.length === 1 && publishedDesktop[0] === "macos";
-  const desktopDownload = publishedDesktop.length === 0 || macOnlyDownload
-    ? null
-    : { href: "/download", label: "Desktop app", shortLabel: "Desktop", external: false };
+  const detectedPlatform = detectDesktopPlatformFromHeaders(headerStore);
+  const { macDownloadHref, desktopDownload } = resolveSidebarDesktopDownload(downloads, detectedPlatform);
 
   return (
     <AuthClerkProvider>
@@ -50,7 +48,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           userEmail={userEmail}
           resourceOwnerKey={userId || user?.id || undefined}
           showOpsLink={showOpsLink}
-          macDownloadHref={macOnlyDownload ? downloads.macos.href : null}
+          macDownloadHref={macDownloadHref}
           desktopDownload={desktopDownload}
         >
           {children}
