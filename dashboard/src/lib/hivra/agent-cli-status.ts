@@ -194,7 +194,7 @@ export function parseAgentCliMeta(value: unknown, expected: AgentSoftwareName): 
  * update is refused), computers and every other kind of computer are not
  * covered.
  */
-export const AGENT_SOFTWARE_TYPES = ["claude-code", "codex", "aeon", "openclaw", "agent-zero", "hermes", "openbot", "nuphos", ...UNIVERSAL_CATALOG_IDS] as const;
+export const AGENT_SOFTWARE_TYPES = ["claude-code", "codex", "aeon", "openclaw", "agent-zero", "hermes", "openbot", "nuphos", "github-app", ...UNIVERSAL_CATALOG_IDS] as const;
 export type AgentSoftwareType = (typeof AGENT_SOFTWARE_TYPES)[number];
 
 const UNIVERSAL_GATEWAY_KINDS = Object.fromEntries(
@@ -211,6 +211,7 @@ const GATEWAY_KIND: Record<AgentSoftwareType, string> = {
   hermes: "hermes",
   openbot: "openbot",
   nuphos: "nuphos",
+  "github-app": "catalog-app",
   ...UNIVERSAL_GATEWAY_KINDS,
 };
 

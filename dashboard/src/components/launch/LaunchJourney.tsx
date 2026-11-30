@@ -45,6 +45,7 @@ import { LaunchCapacitySheet } from "./LaunchCapacitySheet";
 import { AttachEntryLink } from "./AttachEntryLink";
 import { fetchCatalogOrder } from "./catalog-claims-client";
 import { LaunchCatalogPage, LaunchCatalogToolbar } from "./LaunchCatalog";
+import { GitHubDeployPanel } from "./GitHubDeployPanel";
 import { CLAUDE_SANDBOX_TILE, COMPUTER_TILES, offeredAgentTiles, type ChooseTile } from "./launch-tiles";
 import catalogStyles from "./LaunchCatalog.module.css";
 import { agentLaunchWatchRow } from "@/lib/agent-computers/agent-surfaces";
@@ -61,6 +62,7 @@ import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
 import { getCatalogAppManifest, isCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests";
+import { describeGitHubRuntimeImages, isGithubDeployEnabled } from "@/lib/hivra/github-deploy";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import {
   HERMES_NAME_MAX_LENGTH,
@@ -71,6 +73,7 @@ import {
   runsOnHivraCloudOnly,
   type LaunchCapacityChoice,
   type LaunchDraft,
+  type LaunchGitHubDeployDraft,
   type LaunchModelAccess,
   type LaunchProfileId,
   type LaunchResourceKind,
@@ -1774,6 +1777,39 @@ export function LaunchJourney(
     });
     setRestoredDestinationFor(null);
   };
+  const chooseGitHubDeploy = (selection: {
+    name: string;
+    resources: { cpu: number; ram: number };
+    githubDeploy: LaunchGitHubDeployDraft;
+  }) => {
+    pushStage("review");
+    const details = PROFILE_DETAILS["github-app"];
+    const fresh = createLaunchDraft();
+    autoNameRef.current = null;
+    setWhereExpanded(false);
+    setCustomizeOpen(false);
+    setSizeExpanded(false);
+    setDraft({
+      ...fresh,
+      capacity: freshDraftCapacity(destination.choice),
+      stage: "review",
+      resourceKind: details.resourceKind,
+      profileId: "github-app",
+      name: selection.name.slice(0, LAUNCH_NAME_MAX_LENGTH),
+      browser: false,
+      browserSource: "recommended",
+      resources: {
+        cpu: selection.resources.cpu,
+        ram: selection.resources.ram,
+        maximumCpu: selection.resources.cpu,
+        maximumRam: selection.resources.ram,
+        source: "recommended",
+      },
+      modelAccess: { ...freshModelAccess(), mode: "native" },
+      githubDeploy: selection.githubDeploy,
+    });
+    setRestoredDestinationFor(null);
+  };
   const chooseDigitalOcean = (targetId: string) => {
     setWindowsDownloadTask(null);
     updateDraft({ capacity: { mode: "digitalocean", targetId } });
@@ -2549,6 +2585,9 @@ export function LaunchJourney(
               jobs={catalogJobCounts(agentTiles)}
             />
           ) : null}
+          {isGithubDeployEnabled() ? (
+            <GitHubDeployPanel onSelectGitHubDeploy={chooseGitHubDeploy} />
+          ) : null}
           {requestedKindParam === "computer" ? [computerSection, agentSection] : [agentSection, computerSection]}
           {catalogFiltered && !agentSection && !computerSection ? (
             <p className={catalogStyles.empty} role="status">
@@ -2611,6 +2650,29 @@ export function LaunchJourney(
               <h2 id="launch-settings-heading">{advancedForced ? "Your launch" : "Settings"}</h2>
             </div>
             <div id="launch-settings" className={styles.planCard} role="group" aria-label="Launch settings">
+              {draft.profileId === "github-app" && draft.githubDeploy ? (
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>GitHub repo</span>
+                  <span className={styles.planValue}>
+                    <span className={styles.planSummary}>
+                      <strong>{draft.githubDeploy.repoFullName}</strong>
+                      <small>
+                        {describeGitHubRuntimeImages(draft.githubDeploy.runtime).join(", ")} · License:{" "}
+                        {draft.githubDeploy.licenseSpdx && draft.githubDeploy.licenseSpdx !== "NOASSERTION"
+                          ? draft.githubDeploy.licenseSpdx
+                          : "Custom / Source-available"}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.inlineAction}
+                      onClick={() => updateDraft({ stage: "choose" })}
+                    >
+                      Change repo
+                    </button>
+                  </span>
+                </div>
+              ) : null}
               {draft.profileId !== "windows" ? (
                 <div className={styles.planRow}>
                   <span className={styles.planLabel}>Where it runs</span>
@@ -2929,7 +2991,8 @@ export function LaunchJourney(
             </span>
           </div> : null}
           {footer(primary(launchLabel, () => void submit(), Boolean(capacityBlocker
-            || (digitalOceanLane ? !digitalOceanTarget : !destination.deployment) || nameProblem || modelProblem)))}
+            || (digitalOceanLane ? !digitalOceanTarget : !destination.deployment) || nameProblem || modelProblem
+            || (draft.profileId === "github-app" && (!draft.githubDeploy?.licenseAccepted || !draft.githubDeploy?.runtime)))))}
         </section>
       ) : null}
 

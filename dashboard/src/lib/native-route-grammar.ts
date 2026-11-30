@@ -66,7 +66,7 @@ const TEMPLATE_REFERENCE = matching(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const RESOURCE_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
 export const NATIVE_LAUNCH_PROFILES = everyMember<LaunchProfileId>()([
-  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness",
+  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness", "github-app",
   "ubuntu-desktop", "ubuntu-server", "linux-terminal", "claude-code-sandbox", "omarchy", "windows",
   ...UNIVERSAL_CATALOG_IDS,
 ]);

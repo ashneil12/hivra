@@ -10,6 +10,7 @@ import {
   type LaunchCapacityChoice,
   type LaunchDraft,
   type LaunchDraftTemplate,
+  type LaunchGitHubDeployDraft,
   type LaunchDeploymentSnapshot,
   type LaunchDigitalOceanChoice,
   type LaunchErrorAction,
@@ -20,6 +21,7 @@ import {
   type LaunchStage,
   type LaunchState,
 } from "./contracts";
+import { GitHubDeployRuntimeSchema, parseGitHubRepoUrl } from "@/lib/hivra/github-deploy";
 import { launchProfileForTemplate, safeTemplateRef } from "./launch-template";
 
 /** Drafts live in this browser's localStorage under this prefix plus the
@@ -77,6 +79,7 @@ export function createLaunchDraft(): LaunchDraft {
     modelAccess: { ...DEFAULT_MODEL_ACCESS },
     sendMemoryKey: false,
     template: null,
+    githubDeploy: null,
     submittedDeployment: null,
     submittedAt: null,
     launchState: "idle",
@@ -219,6 +222,39 @@ function safeSubmittedDeployment(value: unknown): LaunchDeploymentSnapshot | nul
   return null;
 }
 
+function safeGitHubDeploy(value: unknown, profileId: LaunchProfileId | null): LaunchGitHubDeployDraft | null {
+  if (profileId !== "github-app" || !value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const parsedUrl = typeof input.sourceUrl === "string" ? parseGitHubRepoUrl(input.sourceUrl) : null;
+  if (!parsedUrl) return null;
+  const parsedRuntime = GitHubDeployRuntimeSchema.safeParse(input.runtime);
+  if (!parsedRuntime.success) return null;
+  const licenseCategory = input.licenseCategory === "osi-approved" ? "osi-approved" : "source-available-or-custom";
+  const detectionSource =
+    input.detectionSource === "compose" ||
+    input.detectionSource === "readme-docker-run" ||
+    input.detectionSource === "dockerfile-image"
+      ? input.detectionSource
+      : "manual";
+  return {
+    sourceUrl: parsedUrl.normalizedUrl,
+    repoFullName: parsedUrl.fullName,
+    licenseSpdx: typeof input.licenseSpdx === "string" && input.licenseSpdx.trim() ? input.licenseSpdx.trim().slice(0, 64) : null,
+    licenseName: typeof input.licenseName === "string" && input.licenseName.trim() ? input.licenseName.trim().slice(0, 120) : null,
+    licenseUrl: typeof input.licenseUrl === "string" && input.licenseUrl.startsWith("https://github.com/")
+      ? input.licenseUrl.slice(0, 512)
+      : `${parsedUrl.normalizedUrl}/blob/main/LICENSE`,
+    licenseCategory,
+    licenseAccepted: input.licenseAccepted === true,
+    detectionSource,
+    detectedFile: typeof input.detectedFile === "string" ? input.detectedFile.slice(0, 120) : null,
+    warnings: Array.isArray(input.warnings)
+      ? input.warnings.filter((w): w is string => typeof w === "string").slice(0, 12).map((w) => w.slice(0, 240))
+      : [],
+    runtime: parsedRuntime.data,
+  };
+}
+
 function safeDraft(value: unknown): LaunchDraft | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
@@ -328,6 +364,7 @@ function safeDraft(value: unknown): LaunchDraft | null {
     // Consent to send a saved memory key is Hermes' only, and only ever true.
     sendMemoryKey: profileId === "hermes" && input.sendMemoryKey === true,
     template: safeTemplate(input.template, profileId),
+    githubDeploy: safeGitHubDeploy(input.githubDeploy, profileId),
     submittedDeployment: safeSubmittedDeployment(input.submittedDeployment),
     submittedAt: safeTimestamp(input.submittedAt),
     launchState,

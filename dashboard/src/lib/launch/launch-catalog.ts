@@ -285,6 +285,14 @@ export const LAUNCH_CATALOG: Record<LaunchProfileId, CatalogEntry> = {
     firstTasks: [],
     cover: computerCover("windows", "A Windows desktop on a monitor"),
   },
+  "github-app": {
+    jobs: ["self-hosted", "automation"],
+    keywords: ["github", "docker", "compose", "self-hosted", "custom", "repo", "byo"],
+    talk: "In the app's own web interface behind Hivra's authenticated gateway.",
+    sourceUrl: null,
+    firstTasks: [],
+    cover: null,
+  },
   ...(Object.fromEntries(
     UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
       manifest.id,
