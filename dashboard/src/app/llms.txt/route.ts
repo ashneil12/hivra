@@ -35,7 +35,7 @@ export async function GET(request: Request) {
     restricted,
     tokenSurfaces,
     entryMonthlyCents: getCardTrialOffer()?.monthlyCents,
-    paidSleep: paidKvmSleepAvailable(),
+    paidSleep: await paidKvmSleepAvailable(),
   });
 
   return new Response(body, {
