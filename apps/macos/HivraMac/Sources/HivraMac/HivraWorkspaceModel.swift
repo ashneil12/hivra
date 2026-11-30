@@ -262,7 +262,9 @@ final class HivraWorkspaceSession: ObservableObject, Identifiable {
                     for tab in tabs {
                         if tab.pendingResourceUID == nil {
                             if let resource = resourcesByUID[tab.resource.uid] {
-                                tab.resource = resource
+                                if tab.resource != resource {
+                                    tab.resource = resource
+                                }
                             } else if update.ownerKey != nil, !update.loading, update.errors[tab.resource.source] == nil {
                                 close(tab)
                                 continue

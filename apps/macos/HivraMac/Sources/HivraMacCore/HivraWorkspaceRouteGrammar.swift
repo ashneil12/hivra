@@ -102,7 +102,13 @@ enum HivraWorkspaceRouteGrammar {
     }
 
     private static func isParameterName(_ name: String) -> Bool {
-        name.range(of: "^[A-Za-z][A-Za-z0-9_]{0,63}$", options: .regularExpression) != nil
+        let bytes = Array(name.utf8)
+        guard !bytes.isEmpty, bytes.count <= 64 else { return false }
+        let first = bytes[0]
+        let isLetter = (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(first)
+            || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(first)
+        guard isLetter else { return false }
+        return bytes.dropFirst().allSatisfy { isAlphanumeric($0) || $0 == UInt8(ascii: "_") }
     }
 }
 
