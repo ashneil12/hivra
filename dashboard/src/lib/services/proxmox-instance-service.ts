@@ -2116,7 +2116,11 @@ export async function runProxmoxHostScript(
   );
 }
 
-export function createManagedProxmoxHostScriptSession(env: EnvLike, deadlineMs: number): {
+export function createManagedProxmoxHostScriptSession(
+  env: EnvLike,
+  deadlineMs: number,
+  options?: { allowUnpinnedManaged?: boolean },
+): {
   run: (script: string, timeout?: HostScriptTimeoutOverride) => Promise<HostScriptResult>;
   close: () => void;
 } | null {
@@ -2125,7 +2129,7 @@ export function createManagedProxmoxHostScriptSession(env: EnvLike, deadlineMs: 
     || envValue(resolved, "HIVRA_USER_INFRA_CONNECTION").toLowerCase() === "true"
     || envValue(resolved, "PROXMOX_EXEC_MODE", "ssh") !== "ssh"
     || envValue(resolved, "PROXMOX_SSH_TRANSPORT") === "connector"
-    || !envValue(resolved, "PROXMOX_SSH_HOST_FINGERPRINT")) return null;
+    || (!options?.allowUnpinnedManaged && !envValue(resolved, "PROXMOX_SSH_HOST_FINGERPRINT"))) return null;
   const lifetimeMs = deadlineMs - Date.now();
   if (!Number.isFinite(lifetimeMs) || lifetimeMs <= 0 || lifetimeMs > 2_147_483_647) return null;
   const session: ManagedHostSession = { deadline: performance.now() + lifetimeMs, closed: false };

@@ -267,25 +267,29 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
   });
 
   it.each([
-    ["exact active route", {}, {}, {}, true],
-    ["expired permit", { wake_ssh_session_until: "2000-01-01T00:00:00Z" }, {}, {}, false],
-    ["unbounded permit", { wake_ssh_session_until: "2999-01-01T00:00:00Z" }, {}, {}, false],
-    ["rolled back", { mode: "guest", phase: "rolled_back" }, {}, {}, false],
+    ["host-ingress cutover without permit", { wake_ssh_session_until: null }, {}, {}, true],
+    ["guest-ingress fresh VM (no ingress row)", null, {}, {}, true],
+    ["rolled back clean guest route", { mode: "guest", phase: "rolled_back", wake_ssh_session_until: null }, {}, {}, true],
+    ["active ingress lease", { lease_id: "lease-1" }, {}, {}, false],
+    ["ingress last_error", { last_error: "cutover_failed" }, {}, {}, false],
+    ["interrupted cutover", { phase: "forwarder" }, {}, {}, false],
     ["rebound route", { vmid: VMID + 1 }, {}, {}, false],
-    ["different generation", { generation: 4 }, {}, {}, false],
+    ["wake_failed retry without permit", { wake_ssh_session_until: null }, { sleep_state: "wake_failed" }, {}, false],
     ["unknown funding", {}, { seat_funding: null }, {}, false],
     ["noncanonical", {}, {}, { VERCEL_GIT_COMMIT_REF: "main" }, false],
-  ])("scopes a pinned session to the expiring paid cutover permit (%s)", async (_case, permit, agent, deployment, reuse) => {
+  ])("reuses a managed SSH session for paid Canary KVM hibernated restores (%s)", async (_case, ingressRow, agent, deployment, reuse) => {
     Object.assign(process.env, {
       VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
       VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
       HIVRA_FAST_WAKE: "timing", HIVRA_HOST_INGRESS: "canary", ...deployment,
     });
-    mockChannelDb.insertRow("hivra_agent_ingress", {
-      agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
-      lease_id: null, last_error: null, generation: 3, wake_ssh_session_generation: 3,
-      wake_ssh_session_until: new Date(Date.now() + 60_000).toISOString(), ...permit,
-    });
+    if (ingressRow !== null) {
+      mockChannelDb.insertRow("hivra_agent_ingress", {
+        agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
+        lease_id: null, last_error: null, generation: 3, wake_ssh_session_generation: 3,
+        wake_ssh_session_until: new Date(Date.now() + 60_000).toISOString(), ...ingressRow,
+      });
+    }
     mockChannelDb.insertRow("proxmox_hosts", { id: "pve-fixture", ingress_mode: "canary" });
     mockReadRow.mockResolvedValue({ data: row({ sleep_state: "hibernated", seat_funding: "paid", computer_substrate: "proxmox-kvm", ...agent }), error: null });
     mockResolveTarget.mockResolvedValue({ ok: true, target: {
@@ -308,6 +312,7 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     expect(mockCreateSession).toHaveBeenCalledTimes(reuse ? 1 : 0);
     expect(mockRunScript).toHaveBeenCalledTimes(reuse ? 0 : 3);
     if (reuse) {
+      expect(mockCreateSession).toHaveBeenCalledWith(target.env, expect.any(Number), { allowUnpinnedManaged: true });
       expect(order.filter(step => step !== "disarm_done")).toEqual(["slot", "restore", "release"]);
       expect(close).toHaveBeenCalledTimes(1);
       expect(mockLogEvent).toHaveBeenCalledWith(expect.objectContaining({
@@ -319,20 +324,74 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     }
   });
 
+  it("falls back cleanly to one-shot SSH and records telemetry when managed session creation returns null", async () => {
+    Object.assign(process.env, {
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_FAST_WAKE: "timing",
+    });
+    mockReadRow.mockResolvedValue({ data: row({ sleep_state: "hibernated", seat_funding: "paid", computer_substrate: "proxmox-kvm" }), error: null });
+    mockResolveTarget.mockResolvedValue({ ok: true, target: {
+      ...target, executionContext: { ...target.executionContext, host: "pve-fixture", kind: "managed", provisionerChannel: "canary" },
+    } });
+    mockCreateSession.mockReturnValue(null);
+    mockRunScript.mockResolvedValue({
+      ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored", steps: { slot_release: 1 } }), stderr: "", sshReadyMs: 1045,
+    });
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", workDeadlineMs: Date.now() + 330_000, ...fast })).resolves.toMatchObject({ state: "awake" });
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockRunScript).toHaveBeenCalledTimes(1);
+    expect(mockRelease).not.toHaveBeenCalled();
+    expect(mockLogEvent).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({
+        ssh_session_requested: true,
+        ssh_session_unavailable: true,
+        ssh_session_reused: false,
+        host_slot_release_requested: true,
+        host_slot_release_confirmed: true,
+      }),
+    }));
+  });
+
+  it("closes the reused session and preserves the scoped slot on post-dispatch timeout/no-receipt failure", async () => {
+    Object.assign(process.env, {
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_FAST_WAKE: "timing",
+    });
+    mockReadRow.mockResolvedValue({ data: row({ sleep_state: "hibernated", seat_funding: "paid", computer_substrate: "proxmox-kvm" }), error: null });
+    mockResolveTarget.mockResolvedValue({ ok: true, target: {
+      ...target, executionContext: { ...target.executionContext, host: "pve-fixture", kind: "managed", provisionerChannel: "canary" },
+    } });
+    const run = jest.fn(async (script: string) => {
+      if (script === "slot") return { ok: true, stdout: "HERMES_WAKE_ADMISSION ADMIT active=0 cap=4 free_mb=9000\n", stderr: "", sshSessionReused: false };
+      return { ok: false, stdout: "", stderr: "", error: "Proxmox SSH operation timed out after 120000ms", stage: "command", sshSessionReused: true };
+    });
+    const close = jest.fn();
+    mockCreateSession.mockReturnValue({ run, close });
+    mockAcquire.mockImplementation(async (_target, { runHostScript }) => {
+      await runHostScript("slot");
+      return { admitted: true, freeMb: 9000, activeWakes: 0 };
+    });
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", workDeadlineMs: Date.now() + 330_000, ...fast })).resolves.toEqual({ state: "failed", reason: "host_script_failed" });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockRelease).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["confirmed", {}, { ok: true, steps: { slot_release: 0 } }, "awake", false, "inline_requested"],
-    ["no release receipt", {}, { ok: true, steps: {} }, "awake", true, "inline_requested"],
-    ["capacity denied", {}, { ok: false, to: "hibernated", reason: "capacity" }, "failed", true, "inline_requested"],
-    ["unconfirmed start", {}, { ok: false, to: "hibernated", reason: "start_unconfirmed" }, "failed", false, "inline_requested"],
-    ["no permit", { wake_host_slot_release_until: null }, { ok: true }, "awake", true, "permit_missing"],
-    ["old generation", { wake_host_slot_release_generation: 2 }, { ok: true }, "awake", true, "permit_generation_mismatch"],
-    ["expired permit", { wake_host_slot_release_until: "2000-01-01T00:00:00Z" }, { ok: true }, "awake", true, "permit_outside_window"],
+    ["confirmed on host ingress", {}, { ok: true, steps: { slot_release: 0 } }, "awake", false, "inline_requested"],
+    ["confirmed on fresh guest ingress (no ingress row)", null, { ok: true, steps: { slot_release: 0 } }, "awake", false, "inline_requested"],
+    ["no release receipt falls back", {}, { ok: true, steps: {} }, "awake", true, "inline_requested"],
+    ["capacity denied releases scoped slot", {}, { ok: false, to: "hibernated", reason: "capacity" }, "failed", true, "inline_requested"],
+    ["unconfirmed start keeps slot until TTL", {}, { ok: false, to: "hibernated", reason: "start_unconfirmed" }, "failed", false, "inline_requested"],
+    ["active ingress lease skips inline", { lease_id: "lease-1" }, { ok: true }, "awake", true, "route_ineligible"],
+    ["interrupted cutover skips inline", { phase: "forwarder" }, { ok: true }, "awake", true, "route_ineligible"],
     ["retention enabled and saved state present", {}, { ok: true, steps: { slot_release: 0 } }, "awake", false, "inline_requested"],
     ["retention enabled and disk booted", {}, { ok: true, from: "cold", reason: "cold_started" }, "awake", true, "disk_boot"],
     ["retention enabled and unmarked stopped VM", {}, { ok: false, from: "cold", to: "cold", reason: "cold" }, "cold", true, "inline_requested"],
     ["retention enabled and disks stored", {}, { ok: false, from: "cold", to: "cold", reason: "stored" }, "failed", true, "inline_requested"],
     ["short budget", {}, { ok: true }, "awake", true, "insufficient_budget"],
-  ])("releases a paid Canary restore's exact operation slot (%s)", async (_case, permit, reply, state, release, decision) => {
+  ])("releases a paid Canary restore's exact operation slot (%s)", async (_case, ingressRow, reply, state, release, decision) => {
     Object.assign(process.env, {
       VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
       VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
@@ -340,16 +399,19 @@ describe("ensureHivraAgentAwake with a Telegram wake webhook", () => {
     });
     delete process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS;
     if (_case.startsWith("retention enabled")) process.env.HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS = "7";
-    mockChannelDb.insertRow("hivra_agent_ingress", {
-      agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
-      lease_id: null, last_error: null, generation: 3, wake_host_slot_release_generation: 3,
-      wake_host_slot_release_until: new Date(Date.now() + 60_000).toISOString(), ...permit,
-    });
+    if (ingressRow !== null) {
+      mockChannelDb.insertRow("hivra_agent_ingress", {
+        agent_id: AGENT_ID, vmid: VMID, host_id: "pve-fixture", mode: "host", phase: "cutover",
+        lease_id: null, last_error: null, generation: 3, wake_host_slot_release_generation: 3,
+        wake_host_slot_release_until: new Date(Date.now() + 60_000).toISOString(), ...ingressRow,
+      });
+    }
     mockChannelDb.insertRow("proxmox_hosts", { id: "pve-fixture", ingress_mode: "canary" });
     mockReadRow.mockResolvedValue({ data: row({ sleep_state: "hibernated", seat_funding: "paid", computer_substrate: "proxmox-kvm" }), error: null });
     mockResolveTarget.mockResolvedValue({ ok: true, target: {
       ...target, executionContext: { ...target.executionContext, host: "pve-fixture", kind: "managed", provisionerChannel: "canary" },
     } });
+    mockCreateSession.mockReturnValue(null);
     mockRunScript.mockImplementation(async () => {
       order.push("restore");
       return { ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored", ...reply }), stderr: "" };

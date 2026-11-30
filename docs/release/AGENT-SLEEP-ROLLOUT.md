@@ -123,11 +123,17 @@ agent that is asleep.
 | `HIVRA_FAST_WAKE` | server env | comma list of `timing`, `fast_healthz`, `fast_qm`, `early_finish`, `deferred_log`, or `all` |
 | `NEXT_PUBLIC_HIVRA_FAST_WAKE` | build env | `early_wake`: the page sends its wake beside its first read |
 
-On canonical Git Canary only, naming `ssh_session` in `HIVRA_FAST_WAKE`
-lets a managed disk restore reuse one host-key-pinned SSH connection for
-slot admission, restore and slot release. `all` does not enable it. Hosts
-without a configured fingerprint and self-managed hosts keep the one-shot
-transport.
+On canonical Git Canary only, paid managed Proxmox KVM hibernate restores
+reuse one managed SSH connection across slot admission, restore and any
+fallback slot release, and claim an operation-scoped wake slot that the
+restore script releases inline after confirmed saved-state restore, guest
+fixup and ingress undrain. Managed hosts with a configured
+`PROXMOX_SSH_HOST_FINGERPRINT` remain strictly pinned; managed hosts without
+a configured fingerprint still reuse the single managed connection, while
+self-managed/BYO hosts, connectors, local mode, interrupted or leased ingress
+routes, disk boots, and production (`main`) keep their existing standalone
+paths. Naming `ssh_session` in `HIVRA_FAST_WAKE` also enables managed SSH
+session reuse for other Canary managed restores (`all` does not enable it).
 
 For a bounded Canary comparison, an operator can permit reuse on one paid KVM's
 active host-ingress row. The service-only `wake_ssh_session_until` must be
