@@ -20,6 +20,15 @@ import {
 import {
   buildHostCapacityScript, parseHostCapacityOutput, parseVmMemoryLines, type HostCapacityProbe, type VmMemorySample,
 } from "@/lib/hivra/capacity/host-probe";
+import {
+  DEFAULT_SLOT_PROFILE_4GIB,
+  DEFAULT_SLOT_PROFILE_8GIB,
+  computeServerDensityReport,
+  type DensityHostSnapshot,
+  type DensitySeatSummary,
+  type SeatSleepTier,
+  type ServerDensityReport,
+} from "@/lib/hivra/capacity/density-admission";
 import { agentMemorySamplingEnabled, recordHostMemorySamples } from "@/lib/hivra/capacity/memory-use";
 
 /**
@@ -46,6 +55,8 @@ const START_NO_HOST_AFTER_MS = 60_000;
 const HOSTS_IN_PARALLEL = 4;
 const AGENT_PAGE = 1000;
 const AGENT_PAGES_MAX = 20;
+/** Conservative physical CPU core baseline when host probe telemetry omits core count. */
+const DEFAULT_HOST_PHYSICAL_CORES = 6;
 
 /** What is stored in proxmox_hosts.capacity_reading. */
 export type StoredCapacityReading = {
@@ -63,6 +74,8 @@ export type StoredCapacityReading = {
   pool: HostCapacityProbe["pool"];
   vms: HostCapacityProbe["vms"];
   agents: AgentTotals;
+  /** Live multi-tier KVM density report for this host when computable. */
+  densityReport?: ServerDensityReport;
 };
 
 type AgentTotals = {
@@ -87,6 +100,8 @@ export type HostCapacitySweepSummary = {
   errors: number;
   /** Agents whose memory use was recorded (HIVRA_AGENT_MEMORY_SAMPLING=1). Absent when sampling is off. */
   memorySamples?: number;
+  /** Per-host density reports keyed by host ID for probed hosts where computation succeeded. */
+  densityByHost?: Record<string, ServerDensityReport>;
 };
 
 export type HostCapacitySweepDeps = {
@@ -95,6 +110,7 @@ export type HostCapacitySweepDeps = {
   now?: () => number;
   runHostScript?: typeof runProxmoxHostScript;
   report?: (event: OpsEventInput) => Promise<unknown>;
+  computeDensityReport?: typeof computeServerDensityReport;
 };
 
 type HostRow = { id: string; wake_headroom_ram_mb: number | null; capacity_reading: unknown; capacity_reading_at: string | null };
@@ -112,9 +128,70 @@ export function readStoredCapacity(value: unknown): StoredCapacityReading | null
   return r as StoredCapacityReading;
 }
 
+type HostAgentInventory = {
+  totalsByHost: Map<string, AgentTotals>;
+  seatsByHost: Map<string, DensitySeatSummary[]>;
+};
+
+function seatTierFromSleepState(sleepState: string | null | undefined): SeatSleepTier {
+  const normalized = typeof sleepState === "string" ? sleepState.trim().toLowerCase() : "";
+  if (normalized === "hibernated") return "hibernated-nvme";
+  if (
+    normalized === "cold" ||
+    normalized === "cold_offloaded" ||
+    normalized === "cold-offloaded" ||
+    normalized === "offloaded"
+  ) {
+    return "cold-offloaded";
+  }
+  return "awake-stock";
+}
+
+function buildHostDensitySnapshot(
+  hostId: string,
+  probe: HostCapacityProbe,
+  seats: readonly DensitySeatSummary[],
+): DensityHostSnapshot {
+  let awakeSeats = 0;
+  let awakeCommittedRamMib = 0;
+  for (const seat of seats) {
+    if (seat.tier === "awake-stock" || seat.tier === "awake-reclaimed") {
+      awakeSeats += 1;
+      awakeCommittedRamMib += seat.ramMib;
+    }
+  }
+  return {
+    hostId,
+    memTotalMib: probe.memTotalMb,
+    memAvailableMib: probe.memAvailableMb,
+    awakeCommittedRamMib,
+    ksmRun: 0,
+    idleReclaimActive: false,
+    pressure: {
+      swapOutPages: 0,
+      oomKills: 0,
+      memPsiFullAvg10: 0,
+      memPsiSomeAvg10: 0,
+    },
+    cpu: {
+      physicalCores: DEFAULT_HOST_PHYSICAL_CORES,
+      activeVcpuLoad: awakeSeats * DEFAULT_SLOT_PROFILE_4GIB.vcpus * DEFAULT_SLOT_PROFILE_4GIB.activeVcpuWeight,
+    },
+    thinPool: probe.pool
+      ? {
+          name: probe.pool.name,
+          sizeGib: probe.pool.sizeMb / 1024,
+          dataUsedPercent: probe.pool.usedPercent,
+          metadataUsedPercent: 0,
+        }
+      : null,
+  };
+}
+
 /** Hivra-managed agents on Proxmox, by host: every row that exists holds its memory when awake. */
-async function loadAgentTotals(db: Db): Promise<Map<string, AgentTotals> | null> {
-  const byHost = new Map<string, AgentTotals>();
+async function loadAgentTotals(db: Db): Promise<HostAgentInventory | null> {
+  const totalsByHost = new Map<string, AgentTotals>();
+  const seatsByHost = new Map<string, DensitySeatSummary[]>();
   for (let page = 0; page < AGENT_PAGES_MAX; page += 1) {
     const { data, error } = await db
       .from("hivra_agents")
@@ -129,7 +206,8 @@ async function loadAgentTotals(db: Db): Promise<Map<string, AgentTotals> | null>
     const rows = (data ?? []) as Array<{ proxmox_host: string | null; ram: number | null; ram_max: number | null; sleep_state: string | null }>;
     for (const row of rows) {
       const host = resolveHivraProxmoxHost(row.proxmox_host).toLowerCase();
-      const totals = byHost.get(host) ?? emptyTotals();
+      const totals = totalsByHost.get(host) ?? emptyTotals();
+      const seats = seatsByHost.get(host) ?? [];
       // The VM's memory is its maximum (ram_max, GB) when one is set, else ram (GB).
       const gb = Math.max(Number(row.ram) || 0, Number(row.ram_max) || 0);
       const ramMb = Math.round(gb * 1024);
@@ -141,11 +219,25 @@ async function loadAgentTotals(db: Db): Promise<Map<string, AgentTotals> | null>
         totals.hibernatedRamMb += ramMb;
         totals.largestHibernatedRamMb = Math.max(totals.largestHibernatedRamMb, ramMb);
       }
-      byHost.set(host, totals);
+      totalsByHost.set(host, totals);
+
+      const tier = seatTierFromSleepState(row.sleep_state);
+      const nvmeDiskGib = tier === "cold-offloaded"
+        ? 0
+        : ramMb >= DEFAULT_SLOT_PROFILE_8GIB.ramMib
+          ? DEFAULT_SLOT_PROFILE_8GIB.diskGib
+          : DEFAULT_SLOT_PROFILE_4GIB.diskGib;
+      seats.push({
+        ramMib: ramMb,
+        vcpus: DEFAULT_SLOT_PROFILE_4GIB.vcpus,
+        nvmeDiskGib,
+        tier,
+      });
+      seatsByHost.set(host, seats);
     }
-    if (rows.length < AGENT_PAGE) return byHost;
+    if (rows.length < AGENT_PAGE) return { totalsByHost, seatsByHost };
   }
-  return byHost;
+  return { totalsByHost, seatsByHost };
 }
 
 async function inParallel<T>(items: T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
@@ -183,6 +275,7 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
 
   const now = deps.now ?? Date.now;
   const runHostScript = deps.runHostScript ?? runProxmoxHostScript;
+  const computeDensityReport = deps.computeDensityReport ?? computeServerDensityReport;
   const report = async (event: OpsEventInput) => {
     try {
       await (deps.report ?? reportOpsEvent)(event);
@@ -202,13 +295,14 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
     });
     return { ...summary, errors: 1, failed: true, reason: "hosts_query_failed" };
   }
-  const agentTotals = await loadAgentTotals(db);
-  if (!agentTotals) {
+  const agentInventory = await loadAgentTotals(db);
+  if (!agentInventory) {
     log.error("host capacity: failed to load agents", new Error("hivra_agents query failed"), {
       source: LOG_SOURCE, failureType: "host_capacity_agents_query_failed",
     });
     return { ...summary, errors: 1, failed: true, reason: "agents_query_failed" };
   }
+  const { totalsByHost: agentTotals, seatsByHost: agentSeats } = agentInventory;
 
   // Only hosts this deployment is told to read (if a list is set) and can reach: a registry row without connection settings is not probed.
   const only = hostCapacityHostFilter(env);
@@ -280,6 +374,7 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
     }
 
     const agents = agentTotals.get(hostId.toLowerCase()) ?? emptyTotals();
+    const seats = agentSeats.get(hostId.toLowerCase()) ?? [];
     const wakeHeadroomMb = Math.max(0, Number(row.wake_headroom_ram_mb) || 0);
     const verdict = classifyHostCapacity({
       memTotalMb: probe.memTotalMb,
@@ -290,6 +385,18 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       hibernatedRamMb: agents.hibernatedRamMb,
       largestHibernatedRamMb: agents.largestHibernatedRamMb,
     }, thresholds);
+    let densityReport: ServerDensityReport | undefined;
+    try {
+      const snapshot = buildHostDensitySnapshot(hostId, probe, seats);
+      densityReport = computeDensityReport(snapshot, seats, { env });
+    } catch (err) {
+      log.warn("host capacity: failed to compute density report", {
+        source: LOG_SOURCE,
+        failureType: "host_capacity_density_report_failed",
+        proxmoxHost: hostId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     const at = new Date(now()).toISOString();
     const reading: StoredCapacityReading = {
       v: 1,
@@ -305,8 +412,13 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       pool: probe.pool,
       vms: probe.vms,
       agents,
+      ...(densityReport ? { densityReport } : {}),
     };
     readings.set(hostId, reading);
+    if (densityReport) {
+      if (!summary.densityByHost) summary.densityByHost = {};
+      summary.densityByHost[hostId] = densityReport;
+    }
     summary.read += 1;
     summary.levels[reading.level] += 1;
 
@@ -347,6 +459,7 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
     by_host: Object.fromEntries([...readings].map(([id, r]) => [id, {
       level: r.level, reasons: r.reasons, at: r.at, mem_available_mb: r.memAvailableMb, wake_headroom_mb: r.wakeHeadroomMb,
       pool_used_percent: r.pool?.usedPercent ?? null, oversubscription_ratio: r.oversubscriptionRatio,
+      ...(r.densityReport ? { density_report: r.densityReport } : {}),
     }])),
   };
   const storedBefore = hosts.map(({ row }) => readStoredCapacity(row.capacity_reading)).filter((reading) => reading !== null);
