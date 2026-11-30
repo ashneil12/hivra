@@ -7,6 +7,8 @@ import { log } from "@/lib/logger";
 import { runSleepIdleSweep } from "@/lib/hivra/sleep-idle-sweep";
 import { runManagedGvisorIdlePilot } from "@/lib/hivra/gvisor-computer-service";
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
+import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
+import { runIdleRamReclaimSweep } from "@/lib/hivra/idle-ram-reclaim-sweep";
 
 /**
  * Cron-triggered agent sleep sweep. Wakes agents ahead of their scheduled jobs,
@@ -66,9 +68,27 @@ export async function GET(req: NextRequest) {
         }
       })(),
     ]);
+    const reclaimSummary = await runIdleRamReclaimSweep().catch((error: unknown) => {
+      log.error("Idle RAM reclaim sweep failed", error instanceof Error ? error : new Error(String(error)), {
+        source: "sleep-idle-agents",
+        failureType: "idle_ram_reclaim_sweep_failed",
+      });
+      return {
+        enabled: isIdleRamReclaimEnabled(),
+        attempted: 0,
+        reclaimed: 0,
+        skipped: 0,
+        failed: 1,
+        beforePssKibTotal: 0,
+      };
+    });
     // Stamp only a real run without errors; a skipped run touches nothing.
     if (!summary.skipped && summary.errors === 0 && !portableWakeFailed) await recordCronHeartbeat("sleep-idle-agents");
-    return apiSuccess(gvisorPilot === "disabled" ? summary : { ...summary, gvisorPilot });
+    return apiSuccess({
+      ...summary,
+      ...(gvisorPilot === "disabled" ? {} : { gvisorPilot }),
+      reclaimSummary,
+    });
   } catch (error) {
     log.error("sleep-idle-agents sweep failed", error instanceof Error ? error : new Error(String(error)), {
       source: "sleep-idle-agents",
