@@ -446,7 +446,7 @@ describe("GetStartedPage", () => {
     expect(posthog.capture).not.toHaveBeenCalled();
   });
 
-  it("renders the setup flow in Chinese when the saved site language is Chinese", () => {
+  it("renders the setup flow in Chinese when the saved site language is Chinese", async () => {
     document.cookie = "hermes_locale=zh-CN; path=/";
     mockUseAuth.mockReturnValue({
       isLoaded: true,
@@ -455,7 +455,7 @@ describe("GetStartedPage", () => {
 
     render(<GetStartedPage />);
 
-    expect(screen.getByText("创建你的账户。")).toBeInTheDocument();
+    expect(await screen.findByText("创建你的账户。")).toBeInTheDocument();
     expect(screen.getByText("最佳适合")).toBeInTheDocument();
     expect(
       screen.getByText(`较大的规格（${PLANS.fleet.totalCpu} vCPU 和 ${LARGER_GB} GB 内存）最适合多 Agent 工作流`, { exact: false }),
@@ -639,11 +639,12 @@ describe("the translated sign-up pages follow the English page", () => {
 
   it.each(Object.keys(CARD_PAYMENTS))(
     "%s: names the plans by size, lists the English bullets and limits the guarantee to card payments",
-    (locale) => {
+    async (locale) => {
       document.cookie = `hermes_locale=${locale}; path=/`;
       mockGet.mockImplementation((key: string) => (key === "plan" ? "operator" : null));
 
       const { container } = render(<GetStartedPage />);
+      await screen.findAllByText(CARD_PAYMENTS[locale], { exact: false });
       const entry = container.textContent ?? "";
       fireEvent.click(screen.getByRole("button", { name: /More room/ }));
       const larger = container.textContent ?? "";
