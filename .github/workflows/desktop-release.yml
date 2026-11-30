@@ -102,7 +102,9 @@ jobs:
               echo "Both HIVRA_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY must be configured together." >&2
               exit 1
             fi
-            config_args+=(--config tauri.release.conf.json)
+            updater_conf="$RUNNER_TEMP/tauri.updater.conf.json"
+            node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.HIVRA_UPDATER_PUBKEY.trim() } } }));' "$updater_conf"
+            config_args+=(--config "$updater_conf")
             echo "UPDATER_SIGNED=true" >> "$GITHUB_ENV"
           else
             unset HIVRA_UPDATER_PUBKEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
@@ -193,7 +195,7 @@ jobs:
           fi
 
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --latest=false "${prerelease_args[@]}" \
+            gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --latest=false "${prerelease_args[@]}" \
               --title "Hivra for Windows $HIVRA_VERSION" \
               --notes "$notes"
           fi
@@ -274,7 +276,9 @@ jobs:
               echo "Both HIVRA_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY must be configured together." >&2
               exit 1
             fi
-            config_args+=(--config tauri.release.conf.json)
+            updater_conf="$RUNNER_TEMP/tauri.updater.conf.json"
+            node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.HIVRA_UPDATER_PUBKEY.trim() } } }));' "$updater_conf"
+            config_args+=(--config "$updater_conf")
             echo "UPDATER_SIGNED=true" >> "$GITHUB_ENV"
           else
             unset HIVRA_UPDATER_PUBKEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
@@ -351,7 +355,7 @@ jobs:
           fi
 
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --latest=false "${prerelease_args[@]}" \
+            gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --latest=false "${prerelease_args[@]}" \
               --title "Hivra for Linux $HIVRA_VERSION" \
               --notes "$notes"
           fi
