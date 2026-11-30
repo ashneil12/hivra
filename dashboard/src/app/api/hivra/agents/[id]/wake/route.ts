@@ -63,6 +63,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       waitMs: WAKE_WAIT_MS,
       workDeadlineMs,
       onBackground: (work) => after(() => work),
+      ...(requireChatGateway ? {
+        chatGateway: {
+          signal: req.signal,
+          deadlineMs: startMs + WAKE_WAIT_MS,
+          expected: {
+            chat_url: agent.chat_url,
+            cf_hostname: agent.cf_hostname,
+            api_token: agent.api_token,
+          },
+        },
+      } : {}),
     });
 
     if (result.state === "cold") {
@@ -82,10 +93,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           .eq("user_id", userId)
           .maybeSingle();
         const deadline = Math.min(startMs + WAKE_WAIT_MS, Date.now() + CHAT_GATEWAY_WAIT_MS);
+        const alreadyVerified = result.chatGatewayReady === true && !req.signal.aborted && Date.now() < deadline;
         if (readError || !current || !allowsOwnerChatPrewake(current) || current.type !== agent.type ||
             current.chat_url !== agent.chat_url || current.cf_hostname !== agent.cf_hostname || current.api_token !== agent.api_token ||
             (current.sleep_state != null && current.sleep_state !== "awake") || current.operation_kind === "delete" ||
-            !(await waitForPublicChatGateway(current, deadline, req.signal))) {
+            (!alreadyVerified && !(await waitForPublicChatGateway(current, deadline, req.signal)))) {
           return apiError("Your computer woke up, but chat couldn’t reach it. Try again in a moment.", 503, undefined, {
             state: "failed", reason: "public_chat_not_ready",
           });

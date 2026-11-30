@@ -16,7 +16,8 @@ export async function waitForPublicChatGateway(agent: {
   chat_url?: unknown;
   cf_hostname?: unknown;
   api_token?: unknown;
-}, deadline: number, caller: AbortSignal): Promise<boolean> {
+}, deadline: number, caller: AbortSignal, options: { pollMs?: number } = {}): Promise<boolean> {
+  const pollMs = Math.max(10, options.pollMs ?? POLL_MS);
   const { cf_hostname: hostname, api_token: token } = agent;
   if (typeof hostname !== "string" || !MANAGED_TUNNEL.test(hostname) ||
       typeof token !== "string" || !GATEWAY_TOKEN.test(token)) return false;
@@ -60,14 +61,14 @@ export async function waitForPublicChatGateway(agent: {
     } catch {
       if (caller.aborted) return false;
     }
-    if (caller.aborted || Date.now() + POLL_MS >= deadline) return false;
+    if (caller.aborted || Date.now() + pollMs >= deadline) return false;
     await new Promise<void>(resolve => {
       const done = () => {
         clearTimeout(timer);
         caller.removeEventListener("abort", done);
         resolve();
       };
-      const timer = setTimeout(done, POLL_MS);
+      const timer = setTimeout(done, pollMs);
       caller.addEventListener("abort", done, { once: true });
     });
   }
