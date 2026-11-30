@@ -4,11 +4,22 @@ import { GET } from "../route";
 import { recordCronHeartbeat } from "@/lib/cron-heartbeat";
 import { runSleepIdleSweep } from "@/lib/hivra/sleep-idle-sweep";
 import { runManagedGvisorIdlePilot } from "@/lib/hivra/gvisor-computer-service";
+import { runIdleRamReclaimSweep } from "@/lib/hivra/idle-ram-reclaim-sweep";
 
 jest.mock("@/lib/hivra/sleep-idle-sweep", () => ({ runSleepIdleSweep: jest.fn() }));
 jest.mock("@/lib/hivra/gvisor-computer-service", () => ({ runManagedGvisorIdlePilot: jest.fn() }));
+jest.mock("@/lib/hivra/idle-ram-reclaim-sweep", () => ({ runIdleRamReclaimSweep: jest.fn() }));
 jest.mock("@/lib/cron-heartbeat", () => ({ recordCronHeartbeat: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
+
+const disabledReclaimSummary = {
+  enabled: false,
+  attempted: 0,
+  reclaimed: 0,
+  skipped: 0,
+  failed: 0,
+  beforePssKibTotal: 0,
+};
 
 const summary = (over: Record<string, unknown> = {}) => ({
   mode: "canary",
@@ -33,6 +44,7 @@ describe("GET /api/cron/sleep-idle-agents", () => {
     process.env = { ...originalEnv, CRON_SECRET: "cron-secret" };
     (runSleepIdleSweep as jest.Mock).mockResolvedValue(summary());
     (runManagedGvisorIdlePilot as jest.Mock).mockResolvedValue("disabled");
+    (runIdleRamReclaimSweep as jest.Mock).mockResolvedValue(disabledReclaimSummary);
   });
   afterEach(() => {
     process.env = originalEnv;
@@ -83,7 +95,60 @@ describe("GET /api/cron/sleep-idle-agents", () => {
   it("reports an opt-in gVisor result without changing the Proxmox sweep", async () => {
     (runManagedGvisorIdlePilot as jest.Mock).mockResolvedValueOnce("stopped");
     const response = await GET(req("Bearer cron-secret"));
-    expect((await response.json()).data).toMatchObject({ gvisorPilot: "stopped", nap: { slept: 1 } });
+    expect((await response.json()).data).toMatchObject({
+      gvisorPilot: "stopped",
+      nap: { slept: 1 },
+      reclaimSummary: disabledReclaimSummary,
+    });
+    expect(recordCronHeartbeat).toHaveBeenCalledWith("sleep-idle-agents");
+  });
+
+  it("attaches reclaimSummary after the sleep sweep finishes", async () => {
+    const order: string[] = [];
+    (runSleepIdleSweep as jest.Mock).mockImplementationOnce(async () => {
+      order.push("sleep");
+      return summary();
+    });
+    const enabledSummary = {
+      enabled: true,
+      attempted: 2,
+      reclaimed: 2,
+      skipped: 1,
+      failed: 0,
+      beforePssKibTotal: 900_000,
+    };
+    (runIdleRamReclaimSweep as jest.Mock).mockImplementationOnce(async () => {
+      order.push("reclaim");
+      return enabledSummary;
+    });
+
+    const response = await GET(req("Bearer cron-secret"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({
+      mode: "canary",
+      reclaimSummary: enabledSummary,
+    });
+    expect(order).toEqual(["sleep", "reclaim"]);
+    expect(recordCronHeartbeat).toHaveBeenCalledWith("sleep-idle-agents");
+  });
+
+  it("isolates idle RAM reclaim errors so the sleep cron still succeeds and records heartbeat", async () => {
+    process.env.HIVRA_IDLE_RAM_RECLAIM_ENABLED = "1";
+    (runIdleRamReclaimSweep as jest.Mock).mockRejectedValueOnce(new Error("reclaim exploded"));
+
+    const response = await GET(req("Bearer cron-secret"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({
+      mode: "canary",
+      reclaimSummary: {
+        enabled: true,
+        attempted: 0,
+        reclaimed: 0,
+        skipped: 0,
+        failed: 1,
+        beforePssKibTotal: 0,
+      },
+    });
     expect(recordCronHeartbeat).toHaveBeenCalledWith("sleep-idle-agents");
   });
 });
