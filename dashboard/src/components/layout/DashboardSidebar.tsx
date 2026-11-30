@@ -21,6 +21,7 @@ import {
   labelForNavigationItem,
   type DashboardNavigationItem,
 } from '@/lib/dashboard-navigation';
+import { isDesktopApp } from '@/lib/desktop-shell';
 import { listRecents, recentHref, visitHref } from '@/lib/workspace/recents';
 import { needsOwnerAttention } from '@/lib/hivra/resource-attention';
 import { StatusText } from '@/components/ui/StatusText';
@@ -28,6 +29,13 @@ import { DashboardResourceSwitcher } from './DashboardResourceSwitcher';
 import { resourceMatchesPath, type DashboardResource } from './dashboard-resources';
 import { useDashboardResources } from './useDashboardResources';
 import styles from './DashboardSidebar.module.css';
+
+export interface SidebarDesktopDownload {
+  href: string;
+  label: string;
+  shortLabel: string;
+  external: boolean;
+}
 
 interface DashboardSidebarProps {
   userName: string;
@@ -42,6 +50,7 @@ interface DashboardSidebarProps {
   onSwitcherOpenChange?: (open: boolean) => void;
   showOpsLink?: boolean;
   macDownloadHref?: string | null;
+  desktopDownload?: SidebarDesktopDownload | null;
   /**
    * A page that draws its own sidebar next to the rail (the agent view) keeps
    * the rail as icons only. Its toggle opens the full rail over the page, as it
@@ -64,7 +73,7 @@ const COMPACT_RAIL_QUERY = '(min-width: 768px) and (max-width: 1023px)';
 
 export const DashboardSidebar = React.memo(function DashboardSidebar({
   userName, userEmail, accountCode, resourceOwnerKey, onAttentionCountChange,
-  switcherOpen: controlledSwitcherOpen, onSwitcherOpenChange, macDownloadHref, compact = false,
+  switcherOpen: controlledSwitcherOpen, onSwitcherOpenChange, macDownloadHref, desktopDownload, compact = false,
 }: DashboardSidebarProps) {
   const owner = resourceOwnerKey ?? userEmail;
   const pathname = usePathname();
@@ -235,11 +244,29 @@ export const DashboardSidebar = React.memo(function DashboardSidebar({
           <nav aria-label="Manage" data-navigation-group="secondary" className={styles.navigation}>{filterDashboardNavigation(DASHBOARD_SECONDARY_NAVIGATION).map(renderNavigationItem)}</nav>
           <nav aria-label="Applications and help" className={styles.navigation}>
             {DASHBOARD_UTILITY_NAVIGATION.map(renderNavigationItem)}
-            {macDownloadHref && <a href={macDownloadHref} className={styles.navItem}
-              aria-label="Download for Mac" title={!effectivelyExpanded ? "Download for Mac" : undefined}>
-              <Download size={17} aria-hidden />
-              {effectivelyExpanded ? <span>Download for Mac</span> : <span className={styles.railLabel} aria-hidden>Mac</span>}
-            </a>}
+            {(() => {
+              const downloadEntry = desktopDownload ?? (macDownloadHref
+                ? { href: macDownloadHref, label: 'Download for Mac', shortLabel: 'Mac', external: true }
+                : null);
+              if (!downloadEntry || (mounted && isDesktopApp())) return null;
+              const content = (
+                <>
+                  <Download size={17} aria-hidden />
+                  {effectivelyExpanded ? <span>{downloadEntry.label}</span> : <span className={styles.railLabel} aria-hidden>{downloadEntry.shortLabel}</span>}
+                </>
+              );
+              return downloadEntry.external ? (
+                <a href={downloadEntry.href} className={styles.navItem}
+                  aria-label={downloadEntry.label} title={!effectivelyExpanded ? downloadEntry.label : undefined}>
+                  {content}
+                </a>
+              ) : (
+                <Link href={downloadEntry.href} className={styles.navItem} onClick={closeNavigation}
+                  aria-label={downloadEntry.label} title={!effectivelyExpanded ? downloadEntry.label : undefined}>
+                  {content}
+                </Link>
+              );
+            })()}
           </nav>
           <div className={styles.account}>
             {mounted ? <UserButton /> : <span className={styles.userPlaceholder} />}

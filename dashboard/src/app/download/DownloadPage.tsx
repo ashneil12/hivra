@@ -2,17 +2,18 @@ import type { ReactNode } from "react";
 import { Download } from "lucide-react";
 
 import { ActionLinks } from "@/components/public-editorial/ActionLinks";
-import { getDesktopDownloads, PUBLIC_PROJECT_LINKS, type DesktopDownloads } from "@/lib/public-project-links";
+import { orderDesktopPlatforms, resolveRecommendedDesktopPlatform } from "@/lib/desktop/detect-platform";
+import { getDesktopDownloads, PUBLIC_PROJECT_LINKS, type DesktopDownloads, type DesktopPlatform } from "@/lib/public-project-links";
 import editorial from "../../components/public-editorial/secondary-site.module.css";
 import styles from "./download.module.css";
 
 const SUPPORT_EMAIL = "info@hivra.cloud";
 
-const PLATFORMS = [
-  { id: "macos", name: "macOS", downloadName: "Mac" },
-  { id: "windows", name: "Windows", downloadName: "Windows" },
-  { id: "linux", name: "Linux", downloadName: "Linux" },
-] as const;
+const PLATFORM_META: Record<DesktopPlatform, { name: string; downloadName: string }> = {
+  macos: { name: "macOS", downloadName: "Mac" },
+  windows: { name: "Windows", downloadName: "Windows" },
+  linux: { name: "Linux", downloadName: "Linux" },
+};
 
 /**
  * Published installers are shown only when desktop sign-in is available; pending
@@ -22,11 +23,16 @@ export default function DownloadPage({
   downloads = getDesktopDownloads(),
   browserHref = PUBLIC_PROJECT_LINKS.browser,
   paidSleep = false,
+  detectedPlatform = null,
 }: {
   downloads?: DesktopDownloads;
   browserHref?: string;
   paidSleep?: boolean;
+  detectedPlatform?: DesktopPlatform | null;
 }): ReactNode {
+  const recommended = resolveRecommendedDesktopPlatform(downloads, detectedPlatform);
+  const orderedPlatforms = orderDesktopPlatforms(recommended);
+
   return (
     <main className={editorial.main} id="main-content">
       <header className={editorial.masthead}>
@@ -38,25 +44,49 @@ export default function DownloadPage({
       </header>
 
       <div className={styles.sections}>
-        {PLATFORMS.map(({ id, name, downloadName }) => {
+        {orderedPlatforms.map((id) => {
+          const { name, downloadName } = PLATFORM_META[id];
           const release = downloads[id];
+          const isRecommended = id === recommended;
           return (
             <section key={id} className={styles.section} aria-labelledby={`download-${id}-heading`}>
               <h2 id={`download-${id}-heading`}>{name}</h2>
               <div className={styles.body}>
                 {release.status === "published" ? (
-                  <div className={styles.state} data-state={release.status}>
+                  <div
+                    className={styles.state}
+                    data-state={release.status}
+                    data-recommended={isRecommended ? "true" : undefined}
+                  >
+                    {isRecommended ? (
+                      <span className={styles.recommended}>Recommended for this computer</span>
+                    ) : null}
                     <p id={`download-${id}-status`}>{release.label}</p>
-                    <a
-                      className={styles.stateButton}
-                      href={release.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-describedby={`download-${id}-status`}
-                    >
-                      Download for {downloadName}
-                      <Download size={17} aria-hidden="true" />
-                    </a>
+                    <div className={styles.stateActions}>
+                      <a
+                        className={styles.stateButton}
+                        href={release.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-describedby={`download-${id}-status`}
+                      >
+                        {release.actionLabel ?? `Download for ${downloadName}`}
+                        <Download size={17} aria-hidden="true" />
+                      </a>
+                      {release.alternates?.map((alternate) => (
+                        <a
+                          key={alternate.href}
+                          className={styles.stateButton}
+                          href={alternate.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-describedby={`download-${id}-status`}
+                        >
+                          {alternate.label}
+                          <Download size={17} aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   <p>Public download coming soon.</p>

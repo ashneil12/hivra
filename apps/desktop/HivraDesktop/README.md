@@ -25,6 +25,10 @@ The app adds what a browser tab can't:
   written by Tauri's runtime registration, so the app rewrites simple safe
   paths unquoted and reapplies the MIME default; unusual paths keep the
   specification-compliant form.
+- **External links and pop-ups.** Clicking a `target="_blank"` link on the
+  connection's own origin stays inside the Hivra window. External `http://` and
+  `https://` links open in the system's default browser. `about:blank` pop-ups
+  are allowed for script-driven auth flows; non-HTTP(S) schemes are denied.
 - **Updates** through Tauri's updater, only in builds made with
   `HIVRA_UPDATER_PUBKEY` (the public key update files are signed with). Windows
   and Linux use separate `windows-updates` and `linux-updates` GitHub release
@@ -74,19 +78,50 @@ that a real `Hivra` window is created and painted, and verifies registration as
 the default `hivra://` handler. That smoke test proves the native shell and
 operating-system registration, not the interactive sign-in journey.
 
-## Before a public release
+## Publishing a release
 
-- **Windows code signing.** Unsigned installers trigger Windows SmartScreen
-  warnings. The release needs an Authenticode certificate, for example from
-  Azure Trusted Signing, wired into the build's `bundle.windows.signCommand`.
-- **Update signing.** A Tauri updater key pair (`tauri signer generate`): the
-  private key signs update files in the release build
-  (`TAURI_SIGNING_PRIVATE_KEY`, with `createUpdaterArtifacts` on), the public
-  key goes in `HIVRA_UPDATER_PUBKEY`.
-- **Real desktop validation.** CI can compile and smoke-test the shell, but
-  release acceptance still needs a person to complete the browser hand-off on a
-  real Windows PC and a real Linux desktop, including an AppImage/deep-link run
-  outside the development environment.
-- **The download buttons.** Publish Windows and Linux download addresses only
-  when the appropriate artifacts exist, then configure the public download
-  surfaces in `dashboard/src/lib/public-project-links.ts`.
+The **Desktop release** workflow (`.github/workflows/desktop-release.yml`)
+verifies that `tauri.conf.json`, `Cargo.toml`, and any release tag agree on the
+same version, runs unit tests and platform smoke tests, builds the Windows NSIS
+installer and Linux `.AppImage` / `.deb` packages, generates `SHA256SUMS.txt`
+and Tauri updater `latest.json` manifests, and publishes to GitHub Releases.
+
+1. **Generate the Tauri updater keypair (once):**
+
+   ```bash
+   npx @tauri-apps/cli@2.12.4 signer generate -w ~/.tauri/hivra.key
+   ```
+
+   Store the private key in the repository's GitHub Actions secret
+   `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if
+   password-protected), and store the public key in the repository variable (or
+   secret) `HIVRA_UPDATER_PUBKEY`. Both must be set together for updater
+   signing; if neither is set, builds succeed without the updater plugin.
+
+2. **Optional Windows Authenticode signing:**
+
+   Unsigned Windows installers trigger SmartScreen warnings. To sign release
+   builds automatically, set the `HIVRA_WINDOWS_SIGN_COMMAND` GitHub Actions
+   secret to the signing command (for example, an Azure Trusted Signing or
+   `signtool.exe` command using `%1` as the file placeholder). When unset, the
+   workflow still builds and notes the unsigned status in the release notes.
+
+3. **Dry-run or publish:**
+
+   - **Dry-run (no GitHub Release mutation):** trigger **Desktop release** via
+     `workflow_dispatch` with `publish=false` and download the staged artifacts.
+   - **Publish both platforms:** push a tag matching the version in
+     `tauri.conf.json` and `Cargo.toml` (for example `desktop-v0.1.0`), or push
+     a single-platform tag (`windows-v0.1.0` / `linux-v0.1.0`), or trigger
+     `workflow_dispatch` with `publish=true`. This publishes `windows-v<version>`
+     and `linux-v<version>` releases and updates `windows-updates` /
+     `linux-updates` (`latest.json`) when updater keys are configured.
+
+4. **Real desktop validation and website download links:**
+
+   Complete the browser sign-in hand-off on a real Windows PC and a real Linux
+   desktop (including `.AppImage` deep-link delivery outside a dev shell). Once
+   verified, expose the published URLs via `HIVRA_WINDOWS_DOWNLOAD_URL`,
+   `HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL`, and `HIVRA_LINUX_DEB_DOWNLOAD_URL` (or
+   pin the verified URLs in `dashboard/src/lib/public-project-links.ts`) and
+   update `docs/STATUS.md`.

@@ -8,6 +8,7 @@ import { PostHogIdentify } from "@/app/providers/PostHogProvider";
 import { AuthClerkProvider } from "@/components/auth/AuthClerkProvider";
 import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n";
 import { isOpsAdminUser, verifiedPrimaryEmailOf } from "@/lib/ops-access";
+import { detectDesktopPlatformFromHeaders, resolveSidebarDesktopDownload } from "@/lib/desktop/detect-platform";
 import { getDesktopDownloads } from "@/lib/public-project-links";
 
 export const metadata: Metadata = {
@@ -34,6 +35,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
     email: verifiedPrimaryEmailOf(user),
   });
 
+  const downloads = getDesktopDownloads();
+  const detectedPlatform = detectDesktopPlatformFromHeaders(headerStore);
+  const { macDownloadHref, desktopDownload } = resolveSidebarDesktopDownload(downloads, detectedPlatform);
+
   return (
     <AuthClerkProvider>
       <PostHogIdentify />
@@ -43,7 +48,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
           userEmail={userEmail}
           resourceOwnerKey={userId || user?.id || undefined}
           showOpsLink={showOpsLink}
-          macDownloadHref={getDesktopDownloads().macos.href}
+          macDownloadHref={macDownloadHref}
+          desktopDownload={desktopDownload}
         >
           {children}
         </ClientLayoutWrapper>

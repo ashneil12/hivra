@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import PublicSite from "@/components/public-site/PublicSite";
+import { detectDesktopPlatformFromHeaders } from "@/lib/desktop/detect-platform";
 import { absoluteTitle, buildWebsiteMetadata } from "@/lib/metadata";
 import { paidKvmSleepAvailable } from "@/lib/hivra/paid-kvm-sleep-availability";
 import editorial from "../../components/public-editorial/secondary-site.module.css";
@@ -20,10 +22,11 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function DownloadRoute() {
-  const paidSleep = await paidKvmSleepAvailable();
+  const [paidSleep, headerStore] = await Promise.all([paidKvmSleepAvailable(), headers()]);
+  const detectedPlatform = detectDesktopPlatformFromHeaders(headerStore);
   return (
     <PublicSite className={editorial.page} data-page="download">
-      <DownloadPage paidSleep={paidSleep} />
+      <DownloadPage paidSleep={paidSleep} detectedPlatform={detectedPlatform} />
     </PublicSite>
   );
 }

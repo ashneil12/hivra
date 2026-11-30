@@ -138,7 +138,7 @@ The one-command Ubuntu connect gives Linux Sandbox only. The agents above, and U
 
 ## Desktop client
 
-Hivra for Mac 0.3.0 is available as a signed, notarized [Mac installer](https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg) for Apple silicon and Intel on macOS 14 or later. The website and dashboard advertise it where desktop browser sign-in is enabled. Browser sign-in and return are verified on Canary; production acceptance is separate. This is a client for Hivra, not a hosted macOS computer. No Windows or Linux desktop installer is publicly offered.
+Hivra for Mac 0.3.0 is available as a signed, notarized [Mac installer](https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg) for Apple silicon and Intel on macOS 14 or later. The website and dashboard advertise it where desktop browser sign-in is enabled. Browser sign-in and return are verified on Canary; production acceptance is separate. This is a client for Hivra, not a hosted macOS computer. No Windows or Linux desktop installer is publicly offered yet; the cross-platform Tauri shell (`apps/desktop/HivraDesktop`) has CI smoke checks and a release workflow ready, pending release publication and real-desktop acceptance.
 
 ## Computers
 
