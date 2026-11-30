@@ -181,8 +181,13 @@ export class HostRelay extends DurableObject<Env> {
     return this.acceptStream(request, master, connectionId, match[3]);
   }
 
+  private cachedMinGeneration: number | null = null;
+
   private async minGeneration(): Promise<number> {
-    return (await this.ctx.storage.get<number>("minGeneration")) ?? 1;
+    if (this.cachedMinGeneration !== null) return this.cachedMinGeneration;
+    const stored = (await this.ctx.storage.get<number>("minGeneration")) ?? 1;
+    this.cachedMinGeneration = stored;
+    return stored;
   }
 
   private async verifyConnector(request: Request, master: string, kind: "agent" | "stream", connectionId: string, streamId: string): Promise<number | null> {
@@ -212,6 +217,7 @@ export class HostRelay extends DurableObject<Env> {
     }
     const next = Math.max(await this.minGeneration(), minGeneration);
     await this.ctx.storage.put("minGeneration", next);
+    this.cachedMinGeneration = next;
     for (const socket of this.ctx.getWebSockets("agent")) {
       const tag = this.ctx.getTags(socket).find((value) => value.startsWith("gen:"));
       if (Number(tag?.slice(4)) < next) retireAgent(socket, 4001, "revoked");
@@ -324,10 +330,14 @@ export class HostRelay extends DurableObject<Env> {
     const replayed = await runExclusive(async () => {
       if (await this.ctx.storage.get(replayKey)) return true;
       await this.ctx.storage.put(replayKey, payload.exp);
-      await this.forgetExpiredTickets(now);
       return false;
     });
     if (replayed) return json(401, { error: "unauthorized" });
+    if (typeof this.ctx.waitUntil === "function") {
+      this.ctx.waitUntil(this.forgetExpiredTickets(now));
+    } else {
+      void this.forgetExpiredTickets(now);
+    }
 
     const agent = this.liveAgent();
     if (!agent) return json(503, { error: "host_offline" });
