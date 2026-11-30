@@ -9,11 +9,13 @@ import { SITE_DESCRIPTION } from "@/lib/brand-description";
 import { absoluteTitle, buildWebsiteMetadata } from "@/lib/metadata";
 import { getTokenSurfaceView, tokenSurfacesVisible } from "@/lib/compliance/token-surface-view";
 import { OG_IMAGE } from "@/lib/og-meta";
-import { officialProfileLinks } from "@/lib/public-project-links";
+import { detectDesktopPlatformFromHeaders, resolveHeroDesktopDownload } from "@/lib/desktop/detect-platform";
+import { getDesktopDownloads, getPublishedDesktopPlatforms, officialProfileLinks } from "@/lib/public-project-links";
 import { SITE_URL } from "@/lib/seo-urls";
 import { ENTRY_PLAN_PRICE, LARGER_PLAN_PRICE } from "@/lib/blog/plan-facts";
 import { HOSTED_SIZES } from "@/app/pricing/pricing-content";
 
+import DownloadsSection from "@/components/landing/DownloadsSection";
 import { HomeMotion } from "@/components/landing/home/motion";
 import Hero from "@/components/landing/home/Hero";
 import Agents from "@/components/landing/home/Agents";
@@ -196,17 +198,22 @@ export default async function LandingPage(_props: { searchParams?: Promise<{ lan
   // sentence on the page about tokens is in it, and only when the token
   // surfaces are on and this viewer is not geo-blocked.
   const faq = homepageFaq(tokenSurfacesVisible(tokenView));
+  const downloads = getDesktopDownloads();
+  const hasDesktopDownloads = getPublishedDesktopPlatforms(downloads).length > 0;
+  const detectedPlatform = hasDesktopDownloads ? detectDesktopPlatformFromHeaders(headerStore) : null;
+  const heroDesktopDownload = resolveHeroDesktopDownload(downloads, detectedPlatform);
 
   return (
     <PublicSite variant="home" isSignedIn={userId ? true : undefined} tokenSurfaces={tokenSurfacesVisible(tokenView)}>
       <StructuredData schema={buildHomepageSchema(faq)} />
       <main id="main-content" className={styles.home}>
         <HomeMotion>
-          <Hero agentsDeployed={agentsDeployed} />
+          <Hero agentsDeployed={agentsDeployed} desktopDownload={heroDesktopDownload} />
           <Separate />
           <Agents />
           <Steps />
           <Pricing />
+          {hasDesktopDownloads ? <DownloadsSection downloads={downloads} detectedPlatform={detectedPlatform} /> : null}
           {SHOW_FOUNDER_SECTION ? <Founder /> : null}
           <Faq items={faq} />
           <Closing />

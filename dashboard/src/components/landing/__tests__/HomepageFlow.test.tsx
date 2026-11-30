@@ -7,8 +7,9 @@ import DownloadPage from "@/app/download/page";
 import { AGENTS_SECTION, AGENT_LAUNCH_HREF, CLOSING, HOMEPAGE_FAQ, HOME_AGENTS, PRICING, SHOW_FOUNDER_SECTION, STEPS, homepageFaq } from "@/components/landing/home/content";
 import { MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
 
+const mockHeaders = jest.fn();
 jest.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: null }) }));
-jest.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => ({ get: () => null }) }));
+jest.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => mockHeaders() }));
 jest.mock("@/components/public-site/PublicSite", () => ({ __esModule: true, default: ({ children }: { children: ReactNode }) => <>{children}</> }));
 
 // The live count is read on the server and cached; the page test hands it in.
@@ -30,6 +31,8 @@ const surfacesBefore = process.env.HIVRA_NEW_TOKEN_SURFACES;
 beforeEach(() => {
   mockCount.mockReset();
   mockCount.mockResolvedValue({ total: 2517, asOf: "2026-10-20" });
+  mockHeaders.mockReset();
+  mockHeaders.mockReturnValue({ get: () => null });
 });
 afterEach(() => {
   if (surfacesBefore === undefined) delete process.env.HIVRA_NEW_TOKEN_SURFACES;
@@ -172,6 +175,37 @@ test("browser access still works when the installer link is hidden", async () =>
     expect(screen.queryByRole("link", { name: /Download for (Mac|Windows)/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Download for (Mac|Windows)/i })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Hivra" })).toHaveAttribute("href", "/dashboard");
+  } finally {
+    env.restore();
+  }
+});
+
+test("advertises OS-recommended desktop downloads in the hero and #downloads section when desktop sign-in is enabled", async () => {
+  mockHeaders.mockReturnValue(new Headers({ "sec-ch-ua-platform": '"Windows"' }));
+  const env = jest.replaceProperty(process, "env", {
+    ...process.env,
+    HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
+    HIVRA_AUTH_MODE: "hosted",
+  });
+  try {
+    await renderHome();
+    const hero = within(document.querySelector("#home-title")?.closest("section") as HTMLElement);
+    expect(hero.getByRole("link", { name: "Download for Windows" })).toHaveAttribute(
+      "href",
+      "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+    );
+    expect(hero.getByRole("link", { name: "Also on Mac & Linux" })).toHaveAttribute("href", "/#downloads");
+
+    const downloads = within(document.getElementById("downloads") as HTMLElement);
+    expect(downloads.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "For Windows",
+      "For macOS",
+      "For Linux",
+    ]);
+    expect(downloads.getByText("Recommended for this computer")).toBeInTheDocument();
+    expect(downloads.getByRole("link", { name: "Download for Mac" })).toBeInTheDocument();
+    expect(downloads.getByRole("link", { name: "Download AppImage" })).toBeInTheDocument();
+    expect(downloads.getByRole("link", { name: "Download .deb (Ubuntu / Debian)" })).toBeInTheDocument();
   } finally {
     env.restore();
   }

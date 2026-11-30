@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { ArrowRight, Cloud, KeyRound, Monitor } from "lucide-react";
+import { ArrowRight, Cloud, Download, KeyRound, Monitor } from "lucide-react";
 import AgentsDeployedStat from "@/components/landing/AgentsDeployedStat";
+import type { HeroDesktopDownload } from "@/lib/desktop/detect-platform";
 import type { AgentsDeployedSnapshot } from "./agents-deployed-format";
 import { AGENT_LAUNCH_HREF, HERO } from "./content";
 import HeroScene from "./HeroScene";
@@ -20,7 +21,13 @@ const PROOF_ICONS = [Monitor, KeyRound, Cloud];
  * `agentsDeployed` is the live count, read and cached on the server by the
  * page. Without it (the lookup failed, or the count is zero) no stat shows.
  */
-export default function Hero({ agentsDeployed }: { agentsDeployed?: AgentsDeployedSnapshot | null }) {
+export default function Hero({
+  agentsDeployed,
+  desktopDownload,
+}: {
+  agentsDeployed?: AgentsDeployedSnapshot | null;
+  desktopDownload?: HeroDesktopDownload | null;
+}) {
   return (
     <section className={styles.hero} aria-labelledby="home-title">
       <div className={styles.heroBackdrop} aria-hidden="true" />
@@ -52,6 +59,34 @@ export default function Hero({ agentsDeployed }: { agentsDeployed?: AgentsDeploy
               );
             })}
           </ul>
+          {desktopDownload ? (
+            <div className={styles.heroDownload}>
+              {desktopDownload.external ? (
+                <a
+                  href={desktopDownload.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.heroDownloadLink}
+                  data-cta="hero-desktop-download"
+                >
+                  <Download size={15} aria-hidden="true" />
+                  <span>{desktopDownload.label}</span>
+                </a>
+              ) : (
+                <a
+                  href={desktopDownload.href}
+                  className={styles.heroDownloadLink}
+                  data-cta="hero-desktop-download"
+                >
+                  <Download size={15} aria-hidden="true" />
+                  <span>{desktopDownload.label}</span>
+                </a>
+              )}
+              <a href={desktopDownload.secondaryHref} className={styles.heroDownloadAll}>
+                {desktopDownload.secondaryLabel}
+              </a>
+            </div>
+          ) : null}
           {agentsDeployed ? (
             <div className={styles.heroStat}>
               <AgentsDeployedStat total={agentsDeployed.total} asOf={agentsDeployed.asOf} />

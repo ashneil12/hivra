@@ -3,6 +3,7 @@ import {
   detectDesktopPlatform,
   detectDesktopPlatformFromHeaders,
   orderDesktopPlatforms,
+  resolveHeroDesktopDownload,
   resolveRecommendedDesktopPlatform,
   resolveSidebarDesktopDownload,
 } from "../detect-platform";
@@ -171,6 +172,43 @@ describe("resolveSidebarDesktopDownload", () => {
     expect(resolveSidebarDesktopDownload(MAC_ONLY, "windows")).toEqual({
       macDownloadHref: MAC_ONLY.macos.href,
       desktopDownload: null,
+    });
+  });
+});
+
+describe("resolveHeroDesktopDownload", () => {
+  it("returns null when no desktop downloads are published", () => {
+    expect(resolveHeroDesktopDownload(NONE_PUBLISHED, "macos")).toBeNull();
+  });
+
+  it("tailors the hero download CTA to macOS, Windows, Linux, or unknown devices", () => {
+    expect(resolveHeroDesktopDownload(ALL_PUBLISHED, "macos")).toEqual({
+      href: ALL_PUBLISHED.macos.href,
+      label: "Download for Mac",
+      external: true,
+      secondaryHref: "/#downloads",
+      secondaryLabel: "Also on Windows & Linux",
+    });
+    expect(resolveHeroDesktopDownload(ALL_PUBLISHED, "windows")).toEqual({
+      href: ALL_PUBLISHED.windows.href,
+      label: "Download for Windows",
+      external: true,
+      secondaryHref: "/#downloads",
+      secondaryLabel: "Also on Mac & Linux",
+    });
+    expect(resolveHeroDesktopDownload(ALL_PUBLISHED, "linux")).toEqual({
+      href: "/#downloads",
+      label: "Download for Linux",
+      external: false,
+      secondaryHref: "/download",
+      secondaryLabel: "AppImage, .deb, Mac & Windows",
+    });
+    expect(resolveHeroDesktopDownload(ALL_PUBLISHED, null)).toEqual({
+      href: "/#downloads",
+      label: "Download for Mac, Windows & Linux",
+      external: false,
+      secondaryHref: "/download",
+      secondaryLabel: "All downloads",
     });
   });
 });
