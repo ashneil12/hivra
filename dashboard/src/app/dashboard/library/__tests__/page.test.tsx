@@ -150,8 +150,8 @@ describe("LibraryPage", () => {
       </LocaleProvider>
     );
 
-    expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("提示词库。");
-    expect(screen.getByRole("button", { name: "返回控制中心" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "返回控制中心" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("提示词库。");
     expect(screen.getByPlaceholderText("按名称或描述搜索模板...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "全部" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "营销" })).toBeInTheDocument();
@@ -171,8 +171,8 @@ describe("LibraryPage", () => {
       </LocaleProvider>
     );
 
-    expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("Biblioteca de prompts.");
-    expect(screen.getByRole("button", { name: "Volver al centro de comando" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Volver al centro de comando" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Biblioteca de prompts.");
     expect(screen.getByPlaceholderText("Buscar plantillas por nombre o descripción...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Todo" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Marketing" })).toBeInTheDocument();
