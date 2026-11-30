@@ -32,6 +32,10 @@ import { selectAvailableProxmoxProvisionTarget } from "@/lib/services/instance-s
 import { proxmoxPlacementRpcPolicy } from "@/lib/proxmox/placement-policy";
 import { BoxTunnelProvisionError, deleteBoxTunnel, isTunnelConfigured } from "@/lib/services/cloudflare-tunnel";
 import { provisionHivraAgentTunnel } from "@/lib/hivra/agent-tunnel-provisioning";
+import {
+  overlapPostRowLaunchPreparation,
+  overlapPreRowLaunchSetup,
+} from "@/lib/hivra/launch-prep-overlap";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { getOrCreatePoolId } from "@/lib/pools/pool-service";
 import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
@@ -1867,13 +1871,45 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     let llmModel: string | null = null;
     // Codex's recoverable path keeps encrypted intent in the precursor until
     // guest readiness. It never mints or bakes an active-looking key here.
-    if (resolvedLlmInput && !launchAdmission) {
-      if (resolvedLlmInput.mode === "managed") {
-        const proxyKey = await createManagedVeniceProxyKey({
-          userId,
-          name: `${name} (${type}) managed Venice`,
-          defaultWalletType: resolvedLlmInput.walletType,
+    // Overlap independent pre-row setup calls (managed Venice proxy key minting,
+    // managed pool resolution, and plan slot lookup). If a sibling fails after a
+    // managed proxy key was minted, overlapPreRowLaunchSetup revokes the key
+    // before rethrowing so no key leaks.
+    const {
+      proxyKey: mintedManagedProxyKey,
+      poolId,
+      slotPlan,
+    } = await overlapPreRowLaunchSetup({
+      mintManagedProxyKey:
+        resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode === "managed"
+          ? () => createManagedVeniceProxyKey({
+              userId,
+              name: `${name} (${type}) managed Venice`,
+              defaultWalletType: resolvedLlmInput.walletType,
+            })
+          : null,
+      revokeManagedProxyKey: async (proxyKey) => {
+        await revokeManagedVeniceProxyKey({ userId, keyId: proxyKey.id }).catch((revokeError) => {
+          log.error("managed Venice proxy key revoke failed after a launch failure", revokeError, {
+            source: "hivra/agents",
+            failureType: "managed_venice_key_release_failed",
+            userId,
+            keyId: proxyKey.id,
+          });
         });
+      },
+      resolvePoolId: () => deployment.mode === "hivra-managed" && !qaHolderDeadline
+        ? getOrCreatePoolId(userId, "hermesos")
+        : Promise.resolve(null),
+      resolveSlotPlan: () => qaHolderDeadline
+        ? Promise.resolve({ agentLimit: 1, planName: CANARY_QA_HOLDER_NAME })
+        : deployment.mode === "hivra-managed"
+          ? resolvePlanAgentSlots(userId)
+          : Promise.resolve(null),
+    });
+    if (resolvedLlmInput && !launchAdmission) {
+      if (resolvedLlmInput.mode === "managed" && mintedManagedProxyKey) {
+        const proxyKey = mintedManagedProxyKey;
         llmConfig = {
           provider: "venice",
           mode: "managed",
@@ -1938,12 +1974,6 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     // not a template fork or there's nothing to seed.
     const templateSkillsColumn = templateSkills.length > 0 ? templateSkills : null;
 
-    // Managed Hivra boxes keep the existing pool behavior. A self-managed box
-    // belongs to the user's selected infrastructure target instead, so it must
-    // never be charged against or scheduled through Hivra's managed pool.
-    const poolId = deployment.mode === "hivra-managed" && !qaHolderDeadline
-      ? await getOrCreatePoolId(userId, "hermesos")
-      : null;
     if (hermesStandby) {
       const { data: pool, error: poolError } = poolId
         ? await supabaseAdmin.from("pools").select("priority").eq("id", poolId).maybeSingle()
@@ -1973,9 +2003,6 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     // The database counts the plan's agent slots again under the owner's slot
     // lock before it writes a Hivra-managed row (T35), so a launch racing an
     // attach or another launch cannot pass the limit the gate above checked.
-    const slotPlan = qaHolderDeadline
-      ? { agentLimit: 1, planName: CANARY_QA_HOLDER_NAME }
-      : deployment.mode === "hivra-managed" ? await resolvePlanAgentSlots(userId) : null;
     if (deployment.mode === "hivra-managed" && !slotPlan) {
       await releaseLlmKeyOnFailure();
       return apiError(`Plan access is required before launching ${def.name}.`, 403);
@@ -2166,73 +2193,122 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       }
       checkpointLaunchTiming("standbyClaimedMs");
     }
-    if (launchOperations && launchOperationAdmission) {
-      // Once the row is durably owner-bound it is an accepted resource, even
-      // while access and VM kickoff continue. Replay can safely expose it and a
-      // later successful kickoff upgrades the receipt from HTTP 202 to 201.
-      await launchOperations.bindAgent(launchOperationAdmission, String(agent.id));
-      await launchOperations.accept(launchOperationAdmission, String(agent.id), 202);
-    }
-    await logHivraAgentEvent({ userId, event: "launch_requested", agentId: agent.id, agentType: type, detail: { cpu, ram, goal, ...(qaHolderDeadline ? { canaryQaHolder: true } : {}) } });
-    if (deployment.mode === "hivra-managed" && !qaHolderDeadline) await applyCardTrialSleep(userId, String(agent.id));
-
-    // box_created (server-side funnel event) for the hivra lane. The Hermes lane
-    // (/api/instances) has emitted this since #353's fix, but claude-code / codex /
-    // aeon / openclaw / agent-zero deploys were invisible to the signup→box→use
-    // funnel — the only completion signal was the client-side
-    // welcome_box_launch_succeeded, which dies with the tab. Mirrors
-    // captureBoxCreatedOnce in instance-service.ts: once-per-id claim-before-
-    // capture, $insert_id for the cross-process tail, Clerk userId as distinctId
-    // so the event merges onto the same person the client identifies. Best-effort:
-    // telemetry must never fail a launch.
-    try {
-      if (!qaHolderDeadline && !emittedBoxCreatedAgentIds.has(agent.id)) {
-        emittedBoxCreatedAgentIds.add(agent.id);
-        posthogClient.capture({
-          distinctId: userId,
-          event: "box_created",
-          properties: {
-            lane: "hivra",
-            agent_type: type,
-            instance_id: agent.id,
-            cpu,
-            ram,
-            managed_venice: managedVenice,
-            llm_mode: llmConfig?.mode ?? null,
-            from_template: Boolean(template),
-            $insert_id: `box_created_${agent.id}`,
-            $set_once: { hermes_user_id: userId },
-          },
-        });
-        await posthogClient.flush();
-      }
-    } catch (captureErr) {
-      log.warn(
-        "failed to capture hivra box_created",
-        {
-          source: "hivra/agents",
-          failureType: "box_created_capture_failed",
-          userId,
-          agentId: agent.id,
-        },
-        captureErr
-      );
-    }
-
-    // Stable per-box URL: provision a CloudFlare named tunnel for this box. Gated
-    // on a Tunnel-scoped token. A configured named-tunnel failure stops launch;
-    // its durable intent must not be hidden behind an ephemeral quick tunnel.
+    // Overlap independent post-row / pre-allocation preparation steps:
+    // Cloudflare named tunnel provisioning, cross-plane VMID reference ledger,
+    // Canary memory overcommit policy lookup, launch-operation bind/202 accept,
+    // and best-effort lifecycle/telemetry side effects. All started branches
+    // settle via Promise.allSettled before any allocation or failure cleanup
+    // runs so no late write can race cancellation or error compensation.
     let tunnelToken = "";
     let tunnelUrl = "";
     let cfTunnelId = "";
     let cfHostname = "";
+    const shouldReadMemoryOvercommit = managedGitCanary && canaryProvisionerVersion != null
+      && CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS.includes(canaryProvisionerVersion) && seatFunding === "paid"
+      && !hermesStandby && !qaHolderDeadline && !options?.moveFromInstanceId && !portableRuntime
+      && (type === "hermes" || type === "claude-code");
     checkpointLaunchTiming("routeStartedMs");
-    if (isTunnelConfigured()) {
-      let t;
-      try {
-        t = await provisionHivraAgentTunnel({ userId, agentId: String(agent.id), operationId: provisionOperationId });
-        if ((launchAdmission || seatFunding === "holder") && !t?.hostname) throw new Error("Named computer access was not confirmed");
-      } catch (tunnelError) {
+    const postRowPrep = await overlapPostRowLaunchPreparation({
+      provisionTunnel: isTunnelConfigured()
+        ? async () => {
+            const provisioned = await provisionHivraAgentTunnel({
+              userId,
+              agentId: String(agent.id),
+              operationId: provisionOperationId,
+            });
+            if ((launchAdmission || seatFunding === "holder") && !provisioned?.hostname) {
+              throw new Error("Named computer access was not confirmed");
+            }
+            return provisioned;
+          }
+        : null,
+      buildVmidLedger: async (): Promise<{ reservedVmids: number[]; vmidLedger: VmidReferenceLedger | null }> =>
+        deployment.mode === "hivra-managed"
+          ? buildProxmoxVmidReferenceLedger({
+              proxmoxNode: host,
+              excludeInstanceId: agent.id,
+              lane: "hivra",
+            })
+          : { reservedVmids: [], vmidLedger: null },
+      readMemoryOvercommit: () => shouldReadMemoryOvercommit && canaryProvisionerVersion != null
+        ? readCanaryMemoryOvercommit({
+            host,
+            ownerId: userId,
+            channel: managedProvisionerChannel,
+            bundleVersion: canaryProvisionerVersion,
+          })
+        : Promise.resolve(null),
+      bindLaunchOperation: launchOperations && launchOperationAdmission
+        ? async () => {
+            // Once the row is durably owner-bound it is an accepted resource, even
+            // while access and VM kickoff continue. Replay can safely expose it and a
+            // later successful kickoff upgrades the receipt from HTTP 202 to 201.
+            await launchOperations.bindAgent(launchOperationAdmission, String(agent.id));
+            await launchOperations.accept(launchOperationAdmission, String(agent.id), 202);
+          }
+        : null,
+      postRowSideEffects: [
+        () => logHivraAgentEvent({
+          userId,
+          event: "launch_requested",
+          agentId: agent.id,
+          agentType: type,
+          detail: { cpu, ram, goal, ...(qaHolderDeadline ? { canaryQaHolder: true } : {}) },
+        }),
+        ...(deployment.mode === "hivra-managed" && !qaHolderDeadline
+          ? [() => applyCardTrialSleep(userId, String(agent.id))]
+          : []),
+        // box_created (server-side funnel event) for the hivra lane. Best-effort:
+        // telemetry must never fail a launch.
+        async () => {
+          try {
+            if (!qaHolderDeadline && !emittedBoxCreatedAgentIds.has(agent.id)) {
+              emittedBoxCreatedAgentIds.add(agent.id);
+              posthogClient.capture({
+                distinctId: userId,
+                event: "box_created",
+                properties: {
+                  lane: "hivra",
+                  agent_type: type,
+                  instance_id: agent.id,
+                  cpu,
+                  ram,
+                  managed_venice: managedVenice,
+                  llm_mode: llmConfig?.mode ?? null,
+                  from_template: Boolean(template),
+                  $insert_id: `box_created_${agent.id}`,
+                  $set_once: { hermes_user_id: userId },
+                },
+              });
+              await posthogClient.flush();
+            }
+          } catch (captureErr) {
+            log.warn(
+              "failed to capture hivra box_created",
+              {
+                source: "hivra/agents",
+                failureType: "box_created_capture_failed",
+                userId,
+                agentId: agent.id,
+              },
+              captureErr
+            );
+          }
+        },
+      ],
+      cleanupTunnelOnSiblingFailure: async (createdTunnel) => {
+        if (createdTunnel && (createdTunnel.tunnelId || createdTunnel.hostname)) {
+          await deleteBoxTunnel({
+            tunnelId: createdTunnel.tunnelId,
+            hostname: createdTunnel.hostname,
+          });
+        }
+      },
+    });
+
+    if (!postRowPrep.ok) {
+      if (postRowPrep.failedBranch === "tunnel") {
+        const tunnelError = postRowPrep.error;
         let cleanupVerified = tunnelError instanceof BoxTunnelProvisionError && tunnelError.cleanupVerified;
         let message = cleanupVerified
           ? "Secure access setup failed before launch. No VM was allocated; you can retry."
@@ -2267,13 +2343,41 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         }
         return apiError(message, 502);
       }
-      if (t) {
-        tunnelToken = t.token;
-        tunnelUrl = t.url;
-        cfTunnelId = t.tunnelId;
-        cfHostname = t.hostname;
+
+      // A sibling required branch failed (launch operation bind, VMID ledger,
+      // or Canary overcommit lookup). Tunnel cleanup already ran inside
+      // overlapPostRowLaunchPreparation; also revoke any minted Venice key and
+      // retain or fail the operation before propagating.
+      await releaseLlmKeyOnFailure();
+      const operation = { userId, agentId: String(agent.id), operationId: provisionOperationId };
+      if (postRowPrep.failedBranch === "launch_operation_bind") {
+        await recordHivraAgentOperationFailure({
+          ...operation,
+          error: "Launch operation binding failed before VM allocation.",
+        }).catch(() => false);
+        throw postRowPrep.error;
       }
+      const siblingMessage = postRowPrep.siblingTunnelCleanupOk
+        ? "Launch preparation failed before VM allocation. No VM was allocated; you can retry."
+        : "Launch preparation failed before VM allocation. Recorded access identity must be reconciled before retrying.";
+      let finalized = false;
+      if (postRowPrep.siblingTunnelCleanupOk && !postRowPrep.createdTunnel) {
+        finalized = await failHivraAgentBeforeAllocation({ ...operation, error: siblingMessage }).catch(() => false);
+      }
+      if (!finalized) {
+        await recordHivraAgentOperationFailure({ ...operation, error: siblingMessage }).catch(() => false);
+      }
+      return apiError(siblingMessage, 502);
     }
+
+    if (postRowPrep.tunnel) {
+      tunnelToken = postRowPrep.tunnel.token;
+      tunnelUrl = postRowPrep.tunnel.url;
+      cfTunnelId = postRowPrep.tunnel.tunnelId;
+      cfHostname = postRowPrep.tunnel.hostname;
+    }
+    const { reservedVmids, vmidLedger } = postRowPrep.vmidLedger;
+    const memoryOvercommit = postRowPrep.memoryOvercommit;
 
     checkpointLaunchTiming("routePreparedMs");
 
@@ -2349,17 +2453,6 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       return { rollback, deleted };
     };
 
-    // The host-side allocator reads `qm list`, which is authoritative for a
-    // user-owned target. Managed reservations still include in-flight database
-    // rows because those launches share Hivra's allocator. A target-scoped DB
-    // uniqueness constraint protects the final self-managed write.
-    const { reservedVmids, vmidLedger } = deployment.mode === "hivra-managed"
-      ? await buildProxmoxVmidReferenceLedger({
-          proxmoxNode: host,
-          excludeInstanceId: agent.id,
-          lane: "hivra",
-        })
-      : { reservedVmids: [] as number[], vmidLedger: null };
     if (hermesStandby && (!vmidLedger?.plane || !vmidLedger.references || reservedVmids.includes(hermesStandby.vmid))) {
       await retainAmbiguousProvisionOperation("The Hermes standby VMID could not be reserved across managed launch lanes.");
       return apiError("The Canary Hermes standby VMID needs reconciliation. Do not retry this launch yet.", 502);
@@ -2410,12 +2503,6 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         controlOriginConfigured: activityControlOrigin() !== null,
       });
     }
-    const memoryOvercommit = managedGitCanary && canaryProvisionerVersion != null
-      && CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS.includes(canaryProvisionerVersion) && seatFunding === "paid"
-      && !hermesStandby && !qaHolderDeadline && !options?.moveFromInstanceId && !portableRuntime
-      && (type === "hermes" || type === "claude-code")
-      ? await readCanaryMemoryOvercommit({ host, ownerId: userId, channel: managedProvisionerChannel, bundleVersion: canaryProvisionerVersion })
-      : null;
     checkpointLaunchTiming("allocationStartedMs");
     const result = await runProxmoxHostScript(phase1Script({
       cpu: provisionCores,

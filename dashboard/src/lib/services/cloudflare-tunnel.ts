@@ -222,32 +222,45 @@ export async function createBoxTunnel(
     await opts.journal?.created({ tunnelId, hostname });
     if (typeof tunnel.token !== "string" || !tunnel.token) throw new Error("Cloudflare returned no tunnel credential");
 
-    await cf(cfg, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
-      method: "PUT",
-      signal,
-      body: JSON.stringify({
-        config: {
-          ingress: [
-            { hostname, service: `http://localhost:${port}` },
-            { service: "http_status:404" },
-          ],
-        },
+    // Ingress configuration and proxied CNAME creation both depend only on the
+    // journaled tunnelId, so run them concurrently to cut one Cloudflare RTT
+    // off every box launch. Capture dnsRecordId before rethrowing if either
+    // rejects so unjournaled cleanup deletes any created DNS record as well.
+    const [configResult, dnsResult] = await Promise.allSettled([
+      cf(cfg, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
+        method: "PUT",
+        signal,
+        body: JSON.stringify({
+          config: {
+            ingress: [
+              { hostname, service: `http://localhost:${port}` },
+              { service: "http_status:404" },
+            ],
+          },
+        }),
       }),
-    });
-
-    const dns = await cf<{ id: string }>(cfg, `/zones/${cfg.zoneId}/dns_records`, {
-      method: "POST",
-      signal,
-      body: JSON.stringify({
-        type: "CNAME",
-        name: hostname,
-        content: `${tunnelId}.cfargotunnel.com`,
-        proxied: true,
-        ttl: 1,
-        comment: `hivra box ${safeSlug}`,
+      cf<{ id: string }>(cfg, `/zones/${cfg.zoneId}/dns_records`, {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          type: "CNAME",
+          name: hostname,
+          content: `${tunnelId}.cfargotunnel.com`,
+          proxied: true,
+          ttl: 1,
+          comment: `hivra box ${safeSlug}`,
+        }),
       }),
-    });
-    dnsRecordId = dns.id;
+    ]);
+    if (dnsResult.status === "fulfilled") {
+      dnsRecordId = dnsResult.value.id;
+    }
+    if (configResult.status === "rejected") {
+      throw configResult.reason;
+    }
+    if (dnsResult.status === "rejected") {
+      throw dnsResult.reason;
+    }
 
     log.info("cloudflare tunnel provisioned", { source: LOG_SOURCE, hostname, tunnelId });
     return { tunnelId, token: tunnel.token, hostname, url: `https://${hostname}`, dnsRecordId };
