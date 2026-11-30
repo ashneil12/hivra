@@ -280,6 +280,126 @@ describe("runHostCapacitySweep", () => {
     report.mockRejectedValue(new Error("ops down"));
     expect(await run()).toMatchObject({ read: 1, errors: 2 });
   });
+
+  describe("density report wiring", () => {
+    it("attaches tiered densityReport to stored reading and sweep summary", async () => {
+      const { run, db } = setup({
+        proxmox_hosts: [host("pve-test-1")],
+        hivra_agents: [
+          agent("pve-test-1", 4, "awake"),
+          agent("pve-test-1", 8, "napping"),
+          agent("pve-test-1", 8, "hibernated"),
+          agent("pve-test-1", 4, "cold_offloaded"),
+        ],
+      }, { "pve-test-1": out(64_000, 40, 128_000) });
+
+      const summary = await run();
+      const report = summary.densityByHost?.["pve-test-1"];
+      expect(report).toBeDefined();
+      expect(report).toMatchObject({
+        hostId: "pve-test-1",
+        mode: "stock",
+        effectiveOvercommitRatio: 1.0,
+        tiers: {
+          awakeStock: { count: 2, committedRamMib: 12_288, physicalRamMib: 12_288, nvmeDiskGib: 32 },
+          awakeReclaimed: { count: 0, committedRamMib: 0, physicalRamMib: 0, nvmeDiskGib: 0 },
+          hibernatedNvme: { count: 1, committedRamMib: 0, physicalRamMib: 0, nvmeDiskGib: 20 },
+          coldOffloaded: { count: 1, committedRamMib: 0, physicalRamMib: 0, nvmeDiskGib: 0 },
+          totalSeats: 4,
+          totalAwakeSeats: 2,
+          totalAwakeCommittedRamMib: 12_288,
+          totalLocalNvmeGib: 52,
+        },
+      });
+      // 64000 - 8192 = 55808 MiB -> 13 x 4 GiB RAM slots, 6 x 8 GiB RAM slots;
+      // CPU budget = 6 - 1.0 = 5.0 -> 10 slots; NVMe = 35% of 878.9 GiB -> 25 x 4 GiB, 15 x 8 GiB.
+      expect(report?.slots4Gib.remainingSlots).toBe(10);
+      expect(report?.slots4Gib.byWall).toMatchObject({ ram: 13, cpu: 10, nvmeData: 25, pressureBlocked: false });
+      expect(report?.slots8Gib.remainingSlots).toBe(6);
+      expect(report?.slots8Gib.firstBottleneckWall).toBe("ram");
+      expect(report?.firstBottleneckWall).toBe("cpu");
+
+      const storedReading = db.updates[0].patch.capacity_reading as StoredCapacityReading;
+      expect(storedReading.densityReport).toEqual(report);
+    });
+
+    it("detects RAM, NVMe-data, CPU, and unmeasured thin-pool bottleneck walls", async () => {
+      // RAM bottleneck: tight MemAvailable (20 GiB -> 2 x 4 GiB slots)
+      const ramRun = setup(
+        { proxmox_hosts: [host("pve-test-1")] },
+        { "pve-test-1": out(20_000, 20, 128_000) },
+      );
+      const ramSummary = await ramRun.run();
+      expect(ramSummary.densityByHost?.["pve-test-1"]).toMatchObject({
+        firstBottleneckWall: "ram",
+        slots4Gib: { remainingSlots: 2, firstBottleneckWall: "ram", blockingWall: "none" },
+        slots8Gib: { remainingSlots: 1, firstBottleneckWall: "ram", blockingWall: "none" },
+      });
+
+      // NVMe-data bottleneck: thin pool at 74% (1% headroom = ~8.79 GiB -> 0 x 12 GiB slots)
+      const nvmeRun = setup(
+        { proxmox_hosts: [host("example-host")] },
+        { "example-host": out(96_000, 74, 128_000) },
+      );
+      const nvmeSummary = await nvmeRun.run();
+      expect(nvmeSummary.densityByHost?.["example-host"]).toMatchObject({
+        firstBottleneckWall: "nvme-data",
+        slots4Gib: { remainingSlots: 0, firstBottleneckWall: "nvme-data", blockingWall: "nvme-data" },
+        slots8Gib: { remainingSlots: 0, firstBottleneckWall: "nvme-data", blockingWall: "nvme-data" },
+      });
+
+      // Unmeasured pool fails closed on nvme-meta without breaking the sweep
+      const noPoolRun = setup(
+        { proxmox_hosts: [host("example-host")] },
+        {
+          "example-host": {
+            ok: true,
+            stderr: "",
+            stdout: "HIVRA_CAPACITY mem total_mb=128000 available_mb=96000\nHIVRA_CAPACITY vms running=1 paused=0 stopped=0",
+          },
+        },
+      );
+      const noPoolSummary = await noPoolRun.run();
+      expect(noPoolSummary).toMatchObject({ read: 1, errors: 0 });
+      expect(noPoolSummary.densityByHost?.["example-host"]).toMatchObject({
+        firstBottleneckWall: "nvme-meta",
+        slots4Gib: { remainingSlots: 0, blockingWall: "nvme-meta" },
+      });
+    });
+
+    it("fails open when density computation throws without breaking alerts, DB writes, or sweep summary", async () => {
+      const db = fakeDb({ proxmox_hosts: [host("pve-test-1")] });
+      const report = jest.fn().mockResolvedValue(null);
+      const runHostScript = jest.fn(async () => out(4000, 40, 128_000));
+      const computeDensityReport = jest.fn(() => {
+        throw new Error("unexpected density math failure");
+      });
+
+      const summary = await runHostCapacitySweep({
+        db,
+        env: ON,
+        now: () => NOW,
+        report,
+        runHostScript: runHostScript as never,
+        computeDensityReport: computeDensityReport as never,
+      });
+
+      expect(computeDensityReport).toHaveBeenCalledTimes(1);
+      expect(summary).toMatchObject({
+        skipped: false,
+        hosts: 1,
+        read: 1,
+        probeFailed: 0,
+        levels: { ok: 0, warn: 0, critical: 1 },
+        fleetFull: true,
+        errors: 0,
+      });
+      expect(summary.densityByHost).toBeUndefined();
+      expect(db.updates).toHaveLength(1);
+      expect((db.updates[0].patch.capacity_reading as StoredCapacityReading).densityReport).toBeUndefined();
+      expect(report).toHaveBeenCalled();
+    });
+  });
 });
 
 describe("readStoredCapacity", () => {
