@@ -343,14 +343,14 @@ describe("LandingHeader", () => {
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
   });
 
-  it("renders Chinese navigation and a language selector when the locale is Chinese", () => {
+  it("renders Chinese navigation and a language selector when the locale is Chinese", async () => {
     render(
       <LocaleProvider initialLocale="zh-CN">
         <LandingHeader />
       </LocaleProvider>
     );
 
-    expect(screen.getAllByRole("link", { name: "价格" })[0]).toHaveAttribute("href", "/#pricing");
+    expect((await screen.findAllByRole("link", { name: "价格" }))[0]).toHaveAttribute("href", "/#pricing");
     expect(screen.getByRole("link", { name: "Computers" })).toHaveAttribute("href", "/#computers");
     expect(screen.getAllByRole("link", { name: "Agents" })[0]).toHaveAttribute("href", "/#agents");
     expect(screen.getAllByRole("link", { name: /登录/i })[0]).toHaveAttribute("href", "/sign-in");
@@ -363,14 +363,14 @@ describe("LandingHeader", () => {
     expect(screen.getByRole("option", { name: /简体中文/i })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("renders newly supported Spanish navigation and the full shared language menu", () => {
+  it("renders newly supported Spanish navigation and the full shared language menu", async () => {
     render(
       <LocaleProvider initialLocale="es">
         <LandingHeader />
       </LocaleProvider>
     );
 
-    expect(screen.getAllByRole("link", { name: "Precios" })[0]).toHaveAttribute("href", "/#pricing");
+    expect((await screen.findAllByRole("link", { name: "Precios" }))[0]).toHaveAttribute("href", "/#pricing");
     expect(screen.queryByRole("link", { name: "Open source" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Agents" })[0]).toHaveAttribute("href", "/#agents");
     expect(screen.getAllByRole("link", { name: /Iniciar sesión/i })[0]).toHaveAttribute("href", "/sign-in");
@@ -392,7 +392,7 @@ describe("LandingHeader", () => {
     fireEvent.click(screen.getByRole("option", { name: "日本語" }));
 
     expect(screen.queryByRole("dialog", { name: "Idioma" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "言語" })[0]).toHaveTextContent("日本語");
+    expect((await screen.findAllByRole("button", { name: "言語" }))[0]).toHaveTextContent("日本語");
     expect(document.documentElement).toHaveAttribute("lang", "ja");
   });
 });

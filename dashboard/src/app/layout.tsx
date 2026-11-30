@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 
 import { DeferredGTM } from "@/components/DeferredGTM";
-import { cookies, headers } from "next/headers";
 import Script from "next/script";
 import { ThemeProvider } from "@/components/theme-provider";
 import { PreloadHandler } from "@/components/PreloadHandler";
@@ -12,7 +11,6 @@ import { CookieConsentDockProvider } from "@/components/consent/CookieConsentDoc
 import { ServiceWorkerRegistration } from "@/components/pwa/ServiceWorkerRegistration";
 import { HERMES_RUNTIME_CONFIG_BOOTSTRAP } from "@/lib/client/runtime-config-bootstrap";
 import { DESKTOP_SHELL_BOOTSTRAP } from "@/lib/desktop-shell";
-import { LOCALE_COOKIE_NAME, localeToHtmlLang, resolveRequestLocale } from "@/lib/i18n";
 import { SITE_URL } from "@/lib/seo-urls";
 import { OG_IMAGE } from "@/lib/og-meta";
 import { isLocalAuthMode } from "@/lib/self-host/config";
@@ -123,29 +121,14 @@ export const metadata: Metadata = {
   },
 };
 
-async function getRootLocale() {
-  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
-  return resolveRequestLocale({
-    cookieLocale: cookieStore.get(LOCALE_COOKIE_NAME)?.value,
-    acceptLanguage: headerStore.get("accept-language"),
-  });
-}
-
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const locale = await getRootLocale();
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   const selfHosted = isLocalAuthMode();
 
   return (
-    <html lang={localeToHtmlLang(locale)} data-scroll-behavior="smooth" suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
         {/* First in <head>: marks a desktop app's web view before anything paints. */}
         <script id="hivra-desktop-shell" dangerouslySetInnerHTML={{ __html: DESKTOP_SHELL_BOOTSTRAP }} />
-        {!selfHosted ? (
-          <>
-            <link rel="preconnect" href="https://clerk.hermesos.cloud" crossOrigin="anonymous" />
-            <link rel="dns-prefetch" href="https://clerk.hermesos.cloud" />
-          </>
-        ) : null}
       </head>
       <body suppressHydrationWarning className="antialiased bg-[var(--vellum-bg)] text-[var(--ink-black)] preload">
         <Script

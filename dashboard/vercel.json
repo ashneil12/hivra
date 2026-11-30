@@ -22,23 +22,23 @@
     },
     {
       "path": "/api/cron/purge-expired",
-      "schedule": "0 0 * * *"
+      "schedule": "7 0 * * *"
     },
     {
       "path": "/api/cron/sync-connectors",
-      "schedule": "0 */12 * * *"
+      "schedule": "13 */12 * * *"
     },
     {
       "path": "/api/cron/seed-standing-tasks",
-      "schedule": "30 8 * * *"
+      "schedule": "34 8 * * *"
     },
     {
       "path": "/api/cron/seed-daily-brief",
-      "schedule": "0 7 * * *"
+      "schedule": "11 7 * * *"
     },
     {
       "path": "/api/cron/managed-venice-reconciliation",
-      "schedule": "0 9 * * *"
+      "schedule": "14 9 * * *"
     },
     {
       "path": "/api/cron/managed-venice-hold-sweep",

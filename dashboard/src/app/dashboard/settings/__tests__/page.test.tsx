@@ -392,14 +392,14 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("shows the site language preference on this device", () => {
+  it("shows the site language preference on this device", async () => {
     render(
       <LocaleProvider initialLocale="zh-CN">
         <SettingsPage />
       </LocaleProvider>
     );
 
-    const device = group("此设备");
+    const device = within(await screen.findByRole("region", { name: "此设备" }));
     expect(device.getByText("网站语言")).toBeInTheDocument();
     expect(device.getByText(/Hivra 使用的语言/)).toBeInTheDocument();
     const languageButton = device.getByRole("button", { name: "语言" });
@@ -411,7 +411,7 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("option", { name: "简体中文" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("translates the settings surface immediately when the language changes", () => {
+  it("translates the settings surface immediately when the language changes", async () => {
     render(
       <LocaleProvider initialLocale="en">
         <SettingsPage />
@@ -423,7 +423,7 @@ describe("SettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Language" }));
     fireEvent.click(screen.getByRole("option", { name: "简体中文" }));
 
-    expect(screen.getByRole("heading", { level: 1, name: "设置" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "设置" })).toBeInTheDocument();
     expect(groupHeadings()).toEqual(["账户", "计划与账单", "密钥与连接", "Agent 工具箱", "此设备", "应用与帮助", "重置此浏览器"]);
     expect(screen.getByRole("link", { name: "账单" })).toHaveAttribute("href", "/dashboard/billing");
     expect(screen.getByText("网站语言")).toBeInTheDocument();

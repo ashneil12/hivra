@@ -121,6 +121,20 @@ const nextConfig: NextConfig = {
   htmlLimitedBots: htmlLimitedBotsWithAiCrawlers(HTML_LIMITED_BOT_UA_RE),
   compress: false, // Disable built-in gzip — it buffers entire responses, defeating SSE streaming
   crossOrigin: "anonymous",
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
+  experimental: {
+    optimizePackageImports: [
+      "framer-motion",
+      "lucide-react",
+      "viem",
+      "nostr-tools",
+      "posthog-js",
+      "react-syntax-highlighter",
+      "@clerk/nextjs",
+    ],
+  },
   allowedDevOrigins: [localLiveAuthHost, `*.${localLiveAuthHost}`],
   productionBrowserSourceMaps: true, // Upload to PostHog after builds so minified client errors resolve to source.
   serverExternalPackages: ["ssh2", "ws"],
@@ -472,6 +486,18 @@ const nextConfig: NextConfig = {
       {
         source: "/roofing.html",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      {
+        source: "/fonts/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/images/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/brand/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       // After the document rule so this path keeps its own enforced policy.
       clerkAssetHeaders,

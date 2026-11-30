@@ -511,13 +511,13 @@ describe('DashboardSidebar', () => {
     expect(screen.queryByRole('link', { name: /billing & access/i })).not.toBeInTheDocument();
   });
 
-  it.each(['zh-CN', 'es', 'ja'] as const)('names the Billing link in the viewer\'s language (%s)', (locale) => {
+  it.each(['zh-CN', 'es', 'ja'] as const)('names the Billing link in the viewer\'s language (%s)', async (locale) => {
     const expected = MARKETING_COPY[locale].dashboard.nav.billing;
     // A real translation, so a fixed English label cannot pass by accident.
     expect(expected).not.toBe(MARKETING_COPY.en.dashboard.nav.billing);
     render(<LocaleProvider initialLocale={locale}><DashboardSidebar {...props} /></LocaleProvider>);
     const manage = within(screen.getByRole('navigation', { name: 'Manage' }));
-    expect(manage.getByRole('link', { name: expected })).toHaveAttribute('href', '/dashboard/billing');
+    expect(await manage.findByRole('link', { name: expected })).toHaveAttribute('href', '/dashboard/billing');
     expect(manage.queryByRole('link', { name: 'Billing' })).not.toBeInTheDocument();
   });
 

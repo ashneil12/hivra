@@ -114,19 +114,8 @@ async function fetchPages<T>(
 }
 
 /** YYYY-MM-DD in UTC — matches the Hermes lane's day-key convention. */
-export function utcDayKey(value: string | Date): string {
-  const d = value instanceof Date ? value : new Date(value);
-  return d.toISOString().slice(0, 10);
-}
-
-/** The last n UTC day keys (oldest → newest), ending on `now`'s UTC day. */
-export function lastNDayKeys(n: number, now: Date): string[] {
-  const out: string[] = [];
-  for (let k = n - 1; k >= 0; k--) {
-    out.push(utcDayKey(new Date(now.getTime() - k * 86_400_000)));
-  }
-  return out;
-}
+import { utcDayKey, lastNDayKeys } from "@/lib/date-keys";
+export { utcDayKey, lastNDayKeys };
 
 export interface HivraEventRow {
   id?: string | null;

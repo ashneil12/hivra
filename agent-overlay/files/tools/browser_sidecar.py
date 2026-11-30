@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import threading
+import time
 from typing import Any, Dict, Optional
 
 import requests
@@ -59,9 +60,13 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT = 60  # most primitives are sub-second; 60s covers slow flows
 _DEFAULT_IDENTITY = "vex"
 _DEFAULT_URL = "http://browser-sidecar:8789"
+_HEALTH_CACHE_TTL_S = 15.0
 
 _session_lock = threading.Lock()
 _active_session_id: Optional[str] = None
+_http_session = requests.Session()
+_health_cache_lock = threading.Lock()
+_health_cache: tuple[str, float, bool] | None = None
 
 
 def _base_url() -> str:
@@ -80,14 +85,27 @@ def _auth_headers() -> Dict[str, str]:
 
 def _is_sidecar_available() -> bool:
     """check_fn for toolset gating. True when /health returns 200 and tier_ok."""
+    global _health_cache
+    base_url = _base_url()
+    now = time.monotonic()
+    with _health_cache_lock:
+        if _health_cache is not None:
+            cached_url, cached_at, cached_ok = _health_cache
+            if cached_url == base_url and (now - cached_at) < _HEALTH_CACHE_TTL_S:
+                return cached_ok
+
+    ok = False
     try:
-        resp = requests.get(f"{_base_url()}/health", headers=_auth_headers(), timeout=3)
-        if resp.status_code != 200:
-            return False
-        data = resp.json()
-        return bool(data.get("ok") and data.get("tier_ok") is not False)
+        resp = _http_session.get(f"{base_url}/health", headers=_auth_headers(), timeout=3)
+        if resp.status_code == 200:
+            data = resp.json()
+            ok = bool(data.get("ok") and data.get("tier_ok") is not False)
     except Exception:
-        return False
+        ok = False
+
+    with _health_cache_lock:
+        _health_cache = (base_url, now, ok)
+    return ok
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +120,7 @@ def _post(path: str, body: Dict[str, Any], timeout: int = _DEFAULT_TIMEOUT) -> A
     """
     url = f"{_base_url()}{path}"
     try:
-        resp = requests.post(url, json=body, headers=_auth_headers(), timeout=timeout)
+        resp = _http_session.post(url, json=body, headers=_auth_headers(), timeout=timeout)
     except requests.RequestException as exc:
         # Transport failure - sidecar is unreachable. Treat as BLOCKED, same
         # as SESSION_EXPIRED. This catches the mid-session tier-downgrade case

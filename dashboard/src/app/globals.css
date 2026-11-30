@@ -308,7 +308,12 @@ select,
 /* Sidebar line indicator */
 .sidebar-item {
     position: relative;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+@keyframes interactiveBgFadeIn {
+    from { opacity: 0; }
+    to { opacity: var(--interactive-bg-opacity, 0.4); }
 }
 .sidebar-item.active::after {
     content: '';

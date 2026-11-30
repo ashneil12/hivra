@@ -107,10 +107,8 @@ export function isPaidPlan(plan: string | null | undefined): boolean {
 }
 
 /** YYYY-MM-DD in UTC for a timestamp. */
-export function utcDayKey(value: string | Date): string {
-  const d = value instanceof Date ? value : new Date(value);
-  return d.toISOString().slice(0, 10);
-}
+import { utcDayKey, lastNDayKeys } from "@/lib/date-keys";
+export { utcDayKey, lastNDayKeys };
 
 /** YYYY-MM-DD of the UTC Monday of the timestamp's week. */
 export function utcWeekStartKey(value: string | Date): string {
@@ -125,15 +123,6 @@ export function lastNWeekStarts(n: number, now: Date): string[] {
   const out: string[] = [];
   for (let k = n - 1; k >= 0; k--) {
     out.push(utcDayKey(new Date(currentStart - k * 7 * DAY_MS)));
-  }
-  return out;
-}
-
-/** The last n UTC day keys (oldest → newest), ending today. */
-export function lastNDayKeys(n: number, now: Date): string[] {
-  const out: string[] = [];
-  for (let k = n - 1; k >= 0; k--) {
-    out.push(utcDayKey(new Date(now.getTime() - k * DAY_MS)));
   }
   return out;
 }

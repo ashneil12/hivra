@@ -25,6 +25,10 @@ interface Session {
 // pointing at the same identity will conflict. That's intentional — we run one
 // sidecar per VM.
 // SCRIPTURE_ANCHOR: session-stewards | 1 Peter 4:10 | Verse: As each has received a gift, employ it in serving one another as good managers of grace.
+const MAX_ACTIVE_SESSIONS = 16;
+const IDLE_SESSION_TTL_MS = 15 * 60 * 1000;
+const IDLE_REAP_INTERVAL_MS = 60 * 1000;
+
 export class SessionManager {
   private contexts = new Map<string, BrowserContext>();
   // Launches still in progress, keyed by identity. Concurrent starts for one
@@ -32,11 +36,27 @@ export class SessionManager {
   // same userDataDir and the second one's lock cleanup would break the first.
   private launching = new Map<string, Promise<BrowserContext>>();
   private sessions = new Map<string, Session>();
+  private reapTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly config: Config,
     private readonly logger: Logger,
-  ) {}
+  ) {
+    this.reapTimer = setInterval(() => {
+      void this.reapIdleSessions();
+    }, IDLE_REAP_INTERVAL_MS);
+    this.reapTimer.unref?.();
+  }
+
+  private async reapIdleSessions(): Promise<void> {
+    const cutoff = Date.now() - IDLE_SESSION_TTL_MS;
+    for (const [session_id, session] of this.sessions) {
+      if (session.last_used_at < cutoff) {
+        this.logger.info({ session_id, identity: session.identity }, "reaping idle browser session");
+        await this.end(session_id).catch(() => {});
+      }
+    }
+  }
 
   activeCount(): number {
     return this.sessions.size;
@@ -49,6 +69,12 @@ export class SessionManager {
   async start(identity: string): Promise<{ session_id: string }> {
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(identity)) {
       throw new Error("identity must match /^[a-z0-9][a-z0-9_-]{0,63}$/i");
+    }
+    if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
+      await this.reapIdleSessions();
+      if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
+        throw new Error(`Too many active browser sessions (max ${MAX_ACTIVE_SESSIONS})`);
+      }
     }
 
     const ctx = await this.getOrCreateContext(identity);
@@ -66,6 +92,11 @@ export class SessionManager {
       created_at: now,
       last_used_at: now,
     });
+    if (typeof page.on === "function") {
+      page.on("close", () => {
+        this.sessions.delete(session_id);
+      });
+    }
     return { session_id };
   }
 
@@ -230,6 +261,10 @@ export class SessionManager {
         /* logged in end(); context close below reaps the page */
       }
     }
+    if (this.reapTimer) {
+      clearInterval(this.reapTimer);
+      this.reapTimer = null;
+    }
     for (const [identity, ctx] of this.contexts) {
       try {
         await ctx.close();
@@ -295,6 +330,18 @@ export class SessionManager {
     // destination, so a page can't redirect itself somewhere /goto refuses.
     await installNavigationRouteGuard(ctx);
 
+    if (typeof ctx.on === "function") {
+      ctx.on("close", () => {
+        if (this.contexts.get(identity) === ctx) {
+          this.contexts.delete(identity);
+        }
+        for (const [sid, session] of this.sessions) {
+          if (session.identity === identity) {
+            this.sessions.delete(sid);
+          }
+        }
+      });
+    }
     this.contexts.set(identity, ctx);
     this.logger.info({ identity, dir }, "persistent context opened");
     return ctx;

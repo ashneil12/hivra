@@ -1,7 +1,20 @@
 import "server-only";
 
-import { log } from "@/lib/logger";
 import { SITE_URL } from "@/lib/seo-urls";
+
+function warnFatalAdminTransport(message: string, context: Record<string, unknown>): void {
+  // Emit structured JSON directly instead of importing `@/lib/logger`, which
+  // imports `reportOpsEvent` -> `sendOpsFatalAdminAlert` (breaking the cycle).
+  // eslint-disable-next-line no-console
+  console.warn(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: "warn",
+      msg: message,
+      ...context,
+    }),
+  );
+}
 
 // Generic admin-paging transport for FATAL ops events. Mirrors the wiring
 // of email/resource-watchdog-admin.ts (same RESEND_API_KEY / RESEND_FROM_EMAIL
@@ -109,7 +122,7 @@ async function sendEmail(input: OpsFatalAdminAlertInput): Promise<boolean> {
       { idempotencyKey: `ops-fatal/${input.fingerprint}` },
     );
     if (error) {
-      log.warn("ops-fatal admin email send failed", {
+      warnFatalAdminTransport("ops-fatal admin email send failed", {
         source: "ops-fatal-admin",
         failureType: "resend_send_failed",
         opsSource: input.source,
@@ -120,7 +133,7 @@ async function sendEmail(input: OpsFatalAdminAlertInput): Promise<boolean> {
     }
     return true;
   } catch (err) {
-    log.warn("ops-fatal admin email threw", {
+    warnFatalAdminTransport("ops-fatal admin email threw", {
       source: "ops-fatal-admin",
       failureType: "resend_send_threw",
       opsSource: input.source,
@@ -155,7 +168,7 @@ async function sendTelegram(input: OpsFatalAdminAlertInput): Promise<boolean> {
         signal: controller.signal,
       });
       if (!res.ok) {
-        log.warn("ops-fatal admin telegram send failed", {
+        warnFatalAdminTransport("ops-fatal admin telegram send failed", {
           source: "ops-fatal-admin",
           failureType: "telegram_send_failed",
           opsSource: input.source,
@@ -168,7 +181,7 @@ async function sendTelegram(input: OpsFatalAdminAlertInput): Promise<boolean> {
       clearTimeout(timer);
     }
   } catch (err) {
-    log.warn("ops-fatal admin telegram threw", {
+    warnFatalAdminTransport("ops-fatal admin telegram threw", {
       source: "ops-fatal-admin",
       failureType: "telegram_send_threw",
       opsSource: input.source,

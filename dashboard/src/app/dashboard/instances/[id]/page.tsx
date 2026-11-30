@@ -662,18 +662,32 @@ export default function InstanceDetailPage() {
 
   useEffect(() => {
     fetchInstance(true);
+  }, [fetchInstance, id]);
 
-    // Poll instance status if provisioning or redeploying
+  const instanceStatus = instance?.status;
+  useEffect(() => {
+    if (
+      instanceStatus !== "provisioning" &&
+      instanceStatus !== "redeploying" &&
+      instanceStatus !== "error"
+    ) {
+      return;
+    }
+
+    // Poll instance status only while transitioning or recovering, and only when the tab is visible.
     const iv = setInterval(() => {
-      // When polling, allow sync from Hetzner
-      if (
-        instance?.status === "provisioning" ||
-        instance?.status === "redeploying" ||
-        instance?.status === "error"
-      ) fetchInstance(false);
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      fetchInstance(false);
     }, 8000);
-    return () => clearInterval(iv);
-  }, [fetchInstance, instance?.status, id]);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") fetchInstance(false);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [fetchInstance, instanceStatus]);
 
   useEffect(() => {
     if (!instance?.id || instance.id !== id) return;

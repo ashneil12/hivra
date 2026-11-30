@@ -8,7 +8,7 @@ import StructuredData from "@/components/StructuredData";
 import { LocaleProvider } from "@/components/i18n/LocaleProvider";
 import { absoluteTitle, buildWebsiteMetadata } from "@/lib/metadata";
 import { SITE_URL } from "@/lib/seo-urls";
-import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n-core";
 import { getTokenSurfaceView } from "@/lib/compliance/token-surface-view";
 
 import StatsPageContent from "@/components/stats/StatsPageContent.client";
