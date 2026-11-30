@@ -312,6 +312,43 @@ describe("managed host script session", () => {
     expect(clients).toHaveLength(0);
   });
 
+  it("allows unpinned managed reuse only when opted in, while keeping user/connector/local refusal and pinning when configured", async () => {
+    for (const env of [userEnv("sudo"), { ...managed, PROXMOX_SSH_TRANSPORT: "connector" },
+      { ...managed, PROXMOX_EXEC_MODE: "local" }]) {
+      expect(createManagedProxmoxHostScriptSession(env, Date.now() + 5_000, { allowUnpinnedManaged: true })).toBeNull();
+    }
+    expect(createManagedProxmoxHostScriptSession(
+      { ...managed, PROXMOX_SSH_HOST_FINGERPRINT: undefined }, Date.now() - 1, { allowUnpinnedManaged: true },
+    )).toBeNull();
+    expect(clients).toHaveLength(0);
+
+    const unpinned = createManagedProxmoxHostScriptSession(
+      { ...managed, PROXMOX_SSH_HOST_FINGERPRINT: undefined }, Date.now() + 5_000, { allowUnpinnedManaged: true },
+    )!;
+    expect(unpinned).not.toBeNull();
+    try {
+      execReplies.push(() => ({ stdout: "slot\n", code: 0 }), () => ({ stdout: "READY\n", code: 0 }));
+      expect(await unpinned.run("slot")).toMatchObject({ ok: true, stdout: "slot\n", sshSessionReused: false });
+      expect(await unpinned.run("restore", { earlyFinishMarker: "READY", earlyFinishOnLine: true, reportTimings: true }))
+        .toMatchObject({ ok: true, stdout: "READY\n", sshReadyMs: 0, sshSessionReused: true });
+      expect(clients).toHaveLength(1);
+      expect((clients[0].connect.mock.calls[0][0] as { hostVerifier?: unknown }).hostVerifier).toBeUndefined();
+    } finally { unpinned.close(); }
+    expect(clients[0].destroy).toHaveBeenCalledTimes(1);
+
+    const pinned = createManagedProxmoxHostScriptSession(managed, Date.now() + 5_000, { allowUnpinnedManaged: true })!;
+    try {
+      autoReady = false;
+      const pending = pinned.run("slot");
+      const record = clients[1];
+      const options = record.connect.mock.calls[0][0] as { hostVerifier: (fp: string) => boolean };
+      expect(options.hostVerifier("cd".repeat(32))).toBe(false);
+      record.emit("error", new Error("Handshake failed: host key verification failed"));
+      expect(await pending).toMatchObject({ ok: false, stage: "connect", presentedHostFingerprintSha256: "cd".repeat(32) });
+      expect(record.exec).not.toHaveBeenCalled();
+    } finally { pinned.close(); }
+  });
+
   it("does not dispatch when a managed host presents the wrong key", async () => {
     const session = open();
     try {

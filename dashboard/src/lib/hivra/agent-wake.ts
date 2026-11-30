@@ -473,17 +473,19 @@ async function performWakeSteps(
         const route = ingress.kind === "row" && ingress.state.acts ? ingress.state.row : null;
         const sshSessionExpiresAt = Date.parse(route?.wake_ssh_session_until ?? "");
         const now = Date.now();
-        const exactRoute = row.seat_funding === "paid" && row.computer_substrate === "proxmox-kvm"
+        const paidCanaryKvm = row.seat_funding === "paid" && row.computer_substrate === "proxmox-kvm";
+        const exactRoute = paidCanaryKvm
           && route?.agent_id === agentId && route.lease_id === null && route.last_error === null
           && route.generation > 0;
+        const routeClean = ingress.kind === "none"
+          || (ingress.kind === "row" && !ingress.state.interrupted && ingress.state.row.agent_id === agentId
+            && ingress.state.row.lease_id === null && ingress.state.row.last_error === null
+            && (!ingress.state.hostIngress || (ingress.state.acts && ingress.state.row.generation > 0)));
+        const paidCanaryHibernate = paidCanaryKvm && fromState === "hibernated" && routeClean;
         const scoped = exactRoute && route.wake_ssh_session_generation === route.generation
           && sshSessionExpiresAt > now && sshSessionExpiresAt - now <= 60 * 60_000;
-        const slotExpiresAt = Date.parse(route?.wake_host_slot_release_until ?? "");
-        if (fromState === "hibernated" && hostIngress) {
-          const decision = !exactRoute ? "route_ineligible"
-            : route.wake_host_slot_release_until == null ? "permit_missing"
-            : route.wake_host_slot_release_generation !== route.generation ? "permit_generation_mismatch"
-            : !(slotExpiresAt > now && slotExpiresAt - now <= 60 * 60_000) ? "permit_outside_window"
+        if (fromState === "hibernated" && (hostIngress || paidCanaryKvm)) {
+          const decision = !paidCanaryKvm || !routeClean ? "route_ineligible"
             : !target.bindingTag ? "binding_missing"
             : !(waitUntil - now >= 1000) ? "insufficient_budget"
             : "inline_requested";
@@ -493,9 +495,10 @@ async function performWakeSteps(
             detail.host_slot_release_requested = true;
           }
         }
-        if (scoped || isFastWakeEnabled("ssh_session")) {
-          session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs);
+        if (paidCanaryHibernate || scoped || isFastWakeEnabled("ssh_session")) {
+          session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs, { allowUnpinnedManaged: true });
           detail.ssh_session_requested = true;
+          if (!session) detail.ssh_session_unavailable = true;
         }
       }
       // Reserve the existing restore and readiness budgets before waiting for a slot.
