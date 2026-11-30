@@ -57,6 +57,20 @@ export function getPublishedDesktopPlatforms(downloads: DesktopDownloads): Deskt
   return (["macos", "windows", "linux"] as const).filter((platform) => downloads[platform].status === "published");
 }
 
+const DEFAULT_WINDOWS_DOWNLOAD_URL =
+  "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe" as const;
+const DEFAULT_LINUX_APPIMAGE_DOWNLOAD_URL =
+  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage" as const;
+const DEFAULT_LINUX_DEB_DOWNLOAD_URL =
+  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb" as const;
+
+function resolveReleaseUrl(
+  override: string | undefined,
+  fallback: `https://${string}`,
+): `https://${string}` | null {
+  return override !== undefined ? parsePublishedHttpsUrl(override) : fallback;
+}
+
 export function getDesktopDownloads(env: Record<string, string | undefined> = process.env): DesktopDownloads {
   const desktopEnabled = desktopBrowserSignInEnabled(env) && env.HIVRA_AUTH_MODE?.trim().toLowerCase() !== "local";
   if (!desktopEnabled) {
@@ -67,9 +81,9 @@ export function getDesktopDownloads(env: Record<string, string | undefined> = pr
     };
   }
 
-  const windowsHref = parsePublishedHttpsUrl(env.HIVRA_WINDOWS_DOWNLOAD_URL);
-  const linuxAppImageHref = parsePublishedHttpsUrl(env.HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL);
-  const linuxDebHref = parsePublishedHttpsUrl(env.HIVRA_LINUX_DEB_DOWNLOAD_URL);
+  const windowsHref = resolveReleaseUrl(env.HIVRA_WINDOWS_DOWNLOAD_URL, DEFAULT_WINDOWS_DOWNLOAD_URL);
+  const linuxAppImageHref = resolveReleaseUrl(env.HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL, DEFAULT_LINUX_APPIMAGE_DOWNLOAD_URL);
+  const linuxDebHref = resolveReleaseUrl(env.HIVRA_LINUX_DEB_DOWNLOAD_URL, DEFAULT_LINUX_DEB_DOWNLOAD_URL);
 
   let linux: DesktopRelease = { status: "pending", href: null };
   if (linuxAppImageHref && linuxDebHref) {
