@@ -34,6 +34,7 @@ import {
   type ChannelDisarms,
 } from "./channel-wake/lifecycle";
 import { loadAgentIngressState, wakeViaIngress, type LoadedIngressState } from "./ingress/wake-client";
+import { waitForPublicChatGateway } from "./public-chat-wake";
 
 /**
  * Wake an agent that is asleep, and say when it can be used.
@@ -90,12 +91,27 @@ export function isStuckTransient(row: AgentRow, nowMs: number): boolean {
 
 export type EnsureAwakeState = "awake" | "waking" | "failed" | "cold";
 
+export interface WakeChatGatewayCheck {
+  /** Caller abort signal (e.g. HTTP request signal). Never aborts the physical wake itself. */
+  signal: AbortSignal;
+  /** Absolute deadline for the overlapped chat gateway check. */
+  deadlineMs: number;
+  /** Expected coordinates from the caller's owner-scoped read; overlap runs only when the wake row matches. */
+  expected?: {
+    chat_url: unknown;
+    cf_hostname: unknown;
+    api_token: unknown;
+  };
+}
+
 export interface EnsureAwakeResult {
   state: EnsureAwakeState;
   /** Milliseconds from the start of the wake to a healthy computer. Only when this call woke it. */
   wakeMs?: number;
   /** A short code: why it is not awake, or how it woke. */
   reason?: string;
+  /** True when the authenticated public chat gateway was already confirmed ready during this wake. */
+  chatGatewayReady?: boolean;
 }
 
 export interface EnsureAwakeOptions {
@@ -112,12 +128,23 @@ export interface EnsureAwakeOptions {
   onBackground?: (work: Promise<unknown>) => void;
   /** Absolute deadline provided by a caller that keeps work alive after its response. */
   workDeadlineMs?: number;
+  /** Optional chat gateway readiness probe to overlap with public /healthz on host-ingress wakes. */
+  chatGateway?: WakeChatGatewayCheck;
 }
 
 export type AgentRow = Record<string, unknown>;
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, Math.max(0, ms));
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 
 /** The full agent row, or null when there is none. Throws when the read itself fails. */
@@ -354,10 +381,13 @@ export async function pollPublicHealthz(
     intervalMs?: number;
     /** Poll every 150 ms for the first 3 s, then at the normal interval. */
     fastStart?: boolean;
+    /** Optional cancellation signal (e.g. when a stronger readiness probe already succeeded). */
+    signal?: AbortSignal;
     fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
   } = {},
 ): Promise<{ up: boolean; ms: number; attempts: number }> {
   const startedAt = Date.now();
+  if (options.signal?.aborted) return { up: false, ms: 0, attempts: 0 };
   if (typeof hostname !== "string" || !HOSTNAME.test(hostname)) return { up: false, ms: 0, attempts: 0 };
   const budgetMs = options.budgetMs ?? WAKE_HEALTHZ_BUDGET_MS;
   const intervalMs = options.intervalMs ?? HEALTHZ_INTERVAL_MS;
@@ -365,29 +395,170 @@ export async function pollPublicHealthz(
   const url = `https://${hostname.toLowerCase()}/healthz`;
   let attempts = 0;
   for (;;) {
+    if (options.signal?.aborted) return { up: false, ms: Date.now() - startedAt, attempts };
     const remaining = options.deadlineMs === undefined ? HEALTHZ_REQUEST_TIMEOUT_MS : options.deadlineMs - Date.now();
     if (remaining <= 0) return { up: false, ms: Date.now() - startedAt, attempts };
     const attemptTimeout = options.fastStart && Date.now() - startedAt < HEALTHZ_FAST_WINDOW_MS
       ? HEALTHZ_FAST_REQUEST_TIMEOUT_MS : HEALTHZ_REQUEST_TIMEOUT_MS;
+    const timeoutSignal = AbortSignal.timeout(Math.min(remaining, attemptTimeout));
+    const requestSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
     attempts += 1;
     try {
       const response = await fetchImpl(url, {
         method: "GET",
         cache: "no-store",
         redirect: "manual",
-        signal: AbortSignal.timeout(Math.min(remaining, attemptTimeout)),
+        signal: requestSignal,
       });
       if (response.status >= 100 && response.status < 500) return { up: true, ms: Date.now() - startedAt, attempts };
     } catch {
+      if (options.signal?.aborted) return { up: false, ms: Date.now() - startedAt, attempts };
       // Not answering yet.
     }
+    if (options.signal?.aborted) return { up: false, ms: Date.now() - startedAt, attempts };
     const elapsed = Date.now() - startedAt;
     const wait = options.fastStart && elapsed < HEALTHZ_FAST_WINDOW_MS ? Math.min(intervalMs, HEALTHZ_FAST_INTERVAL_MS) : intervalMs;
     if (elapsed + wait >= budgetMs || (options.deadlineMs !== undefined && Date.now() + wait >= options.deadlineMs)) {
       return { up: false, ms: Date.now() - startedAt, attempts };
     }
-    await delay(wait);
+    await delay(wait, options.signal);
   }
+}
+
+export interface WakeReadinessResult {
+  health: { up: boolean; ms: number; attempts: number };
+  chatGatewayOverlapped: boolean;
+  chatGatewayReady: boolean;
+  chatGatewayMs?: number;
+  healthShortCircuitedByChatGateway?: boolean;
+}
+
+function matchesExpectedChatGateway(row: AgentRow, expected: WakeChatGatewayCheck["expected"]): boolean {
+  if (!expected) return true;
+  return row.cf_hostname === expected.cf_hostname
+    && row.chat_url === expected.chat_url
+    && row.api_token === expected.api_token;
+}
+
+/**
+ * Waits for public wake readiness after the host script reports the VM is up.
+ *
+ * On host-ingress wakes (where the host connector is already connected to the
+ * edge), enables fast initial polling and, when the caller also requires
+ * authenticated public chat gateway readiness, overlaps `/api/login/status`
+ * with `/healthz` so the caller does not pay a second serial edge round-trip.
+ * Preserves all timeout, cancellation, and error semantics: a failed or aborted
+ * chat probe never fails the physical wake, and a `/healthz` timeout aborts the
+ * overlapped chat probe cleanly.
+ */
+export async function waitForWakeReadiness(input: {
+  row: AgentRow;
+  hostIngress: boolean;
+  coldStarted: boolean;
+  budgetMs: number;
+  deadlineMs?: number;
+  fastStart?: boolean;
+  chatGateway?: WakeChatGatewayCheck;
+  pollHealthzImpl?: typeof pollPublicHealthz;
+  waitChatGatewayImpl?: typeof waitForPublicChatGateway;
+}): Promise<WakeReadinessResult> {
+  const pollHealthz = input.pollHealthzImpl ?? pollPublicHealthz;
+  const waitChatGateway = input.waitChatGatewayImpl ?? waitForPublicChatGateway;
+  const fastStart = input.fastStart ?? (input.hostIngress || isFastWakeEnabled("fast_healthz"));
+
+  const shouldOverlapChat = input.hostIngress
+    && !input.coldStarted
+    && Boolean(input.chatGateway)
+    && !input.chatGateway!.signal.aborted
+    && Date.now() < input.chatGateway!.deadlineMs
+    && matchesExpectedChatGateway(input.row, input.chatGateway!.expected);
+
+  if (!shouldOverlapChat) {
+    const health = await pollHealthz(input.row.cf_hostname, {
+      ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
+      ...(fastStart ? { fastStart: true } : {}),
+      budgetMs: input.budgetMs,
+    });
+    return { health, chatGatewayOverlapped: false, chatGatewayReady: false };
+  }
+
+  const chatCheck = input.chatGateway!;
+  const healthAbort = new AbortController();
+  const chatAbort = new AbortController();
+  const chatSignal = AbortSignal.any([chatCheck.signal, chatAbort.signal]);
+  const chatDeadlineMs = input.deadlineMs !== undefined
+    ? Math.min(chatCheck.deadlineMs, input.deadlineMs)
+    : chatCheck.deadlineMs;
+
+  const healthPromise = pollHealthz(input.row.cf_hostname, {
+    ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
+    fastStart: true,
+    budgetMs: input.budgetMs,
+    signal: healthAbort.signal,
+  });
+
+  const chatStartedAt = Date.now();
+  const chatPromise = waitChatGateway(
+    {
+      chat_url: input.row.chat_url,
+      cf_hostname: input.row.cf_hostname,
+      api_token: input.row.api_token,
+    },
+    chatDeadlineMs,
+    chatSignal,
+    { pollMs: HEALTHZ_FAST_INTERVAL_MS },
+  )
+    .catch(() => false)
+    .then((ok) => {
+      if (ok) healthAbort.abort();
+      return { ok, ms: Date.now() - chatStartedAt };
+    });
+
+  const first = await Promise.race([
+    healthPromise.then((health) => ({ kind: "health" as const, health })),
+    chatPromise.then((chat) => ({ kind: "chat" as const, chat })),
+  ]);
+
+  if (first.kind === "chat") {
+    if (first.chat.ok) {
+      await healthPromise.catch(() => undefined);
+      return {
+        health: { up: true, ms: first.chat.ms, attempts: 1 },
+        chatGatewayOverlapped: true,
+        chatGatewayReady: true,
+        chatGatewayMs: first.chat.ms,
+        healthShortCircuitedByChatGateway: true,
+      };
+    }
+    // Chat probe returned false (e.g. caller aborted or non-200): let /healthz
+    // decide whether the VM wake itself succeeded.
+    const health = await healthPromise;
+    return {
+      health,
+      chatGatewayOverlapped: true,
+      chatGatewayReady: false,
+      chatGatewayMs: first.chat.ms,
+    };
+  }
+
+  // /healthz settled first.
+  if (!first.health.up) {
+    chatAbort.abort();
+    await chatPromise.catch(() => undefined);
+    return {
+      health: first.health,
+      chatGatewayOverlapped: true,
+      chatGatewayReady: false,
+    };
+  }
+
+  const chat = await chatPromise;
+  return {
+    health: first.health,
+    chatGatewayOverlapped: true,
+    chatGatewayReady: chat.ok,
+    chatGatewayMs: chat.ms,
+  };
 }
 
 type WakeDetail = Record<string, number | string | boolean | null>;
@@ -397,12 +568,19 @@ interface WakeOutcome {
   reason: string;
   cold: boolean;
   detail: WakeDetail;
+  chatGatewayReady?: boolean;
 }
 
 /** Runs the wake, and puts channel arms it took down (a Telegram webhook, say) back in line when the wake fails. */
-async function performWake(row: AgentRow, agentId: string, operationId: string, workDeadlineMs: number): Promise<WakeOutcome> {
+async function performWake(
+  row: AgentRow,
+  agentId: string,
+  operationId: string,
+  workDeadlineMs: number,
+  chatGateway?: WakeChatGatewayCheck,
+): Promise<WakeOutcome> {
   const channels: { disarm: ChannelDisarms | null } = { disarm: null };
-  const outcome = await performWakeSteps(row, agentId, operationId, channels, workDeadlineMs);
+  const outcome = await performWakeSteps(row, agentId, operationId, channels, workDeadlineMs, chatGateway);
   if (outcome.result === "wake_failed" && channels.disarm) {
     await rearmChannelsAfterFailedWake(agentId, channels.disarm).catch(() => undefined);
   } else if (outcome.result === "awake" && channels.disarm) {
@@ -417,6 +595,7 @@ async function performWakeSteps(
   operationId: string,
   channels: { disarm: ChannelDisarms | null },
   workDeadlineMs: number,
+  chatGateway?: WakeChatGatewayCheck,
 ): Promise<WakeOutcome> {
   const fromState = String(row.sleep_state);
   // Only a nap is known to be a quick resume. A hibernation, and a wake that
@@ -652,17 +831,32 @@ async function performWakeSteps(
     if (!run.receipt.ok) return failed(run.receipt.reason);
 
     if (slotTarget && (!slotOperationId || detail.host_slot_release_confirmed !== true)) slotRelease = releaseSlot(slotTarget);
-    const healthBudgetMs = run.receipt.reason === "cold_started" ? COLD_START_HEALTHZ_BUDGET_MS : WAKE_HEALTHZ_BUDGET_MS;
-    const health = await pollPublicHealthz(row.cf_hostname, {
-      ...(boundedRestore ? { deadlineMs: Math.min(workDeadlineMs - WAKE_SETTLE_HEADROOM_MS, Date.now() + healthBudgetMs) } : {}),
-      ...(isFastWakeEnabled("fast_healthz") ? { fastStart: true } : {}),
-      // A boot from disk brings the agent's own services up from nothing.
+    const coldStarted = run.receipt.reason === "cold_started";
+    const healthBudgetMs = coldStarted ? COLD_START_HEALTHZ_BUDGET_MS : WAKE_HEALTHZ_BUDGET_MS;
+    const readiness = await waitForWakeReadiness({
+      row,
+      hostIngress,
+      coldStarted,
       budgetMs: healthBudgetMs,
+      ...(boundedRestore ? { deadlineMs: Math.min(workDeadlineMs - WAKE_SETTLE_HEADROOM_MS, Date.now() + healthBudgetMs) } : {}),
+      ...(chatGateway ? { chatGateway } : {}),
     });
-    detail.healthz_ms = health.ms;
-    detail.healthz_attempts = health.attempts;
-    if (!health.up) return failed("public_healthz_timeout");
-    return { result: "awake", reason: run.receipt.reason, cold: false, detail };
+    detail.healthz_ms = readiness.health.ms;
+    detail.healthz_attempts = readiness.health.attempts;
+    if (readiness.chatGatewayOverlapped) {
+      detail.chat_gateway_overlapped = true;
+      detail.chat_gateway_ready = readiness.chatGatewayReady;
+      if (readiness.chatGatewayMs !== undefined) detail.chat_gateway_ms = readiness.chatGatewayMs;
+      if (readiness.healthShortCircuitedByChatGateway) detail.healthz_short_circuited = true;
+    }
+    if (!readiness.health.up) return failed("public_healthz_timeout");
+    return {
+      result: "awake",
+      reason: run.receipt.reason,
+      cold: false,
+      detail,
+      ...(readiness.chatGatewayReady ? { chatGatewayReady: true } : {}),
+    };
   } catch (error) {
     log.error("agent wake failed unexpectedly", error instanceof Error ? error : new Error(String(error)), {
       source: LOG_SOURCE,
@@ -716,10 +910,11 @@ async function wakeUnderLease(
   trigger: AgentSleepEventTrigger,
   workDeadlineMs: number,
   deferWork?: DeferWork,
+  chatGateway?: WakeChatGatewayCheck,
 ): Promise<EnsureAwakeResult> {
   const startedAt = Date.now();
   const fromState = String(row.sleep_state);
-  const outcome = await performWake(row, agentId, operationId, workDeadlineMs);
+  const outcome = await performWake(row, agentId, operationId, workDeadlineMs, chatGateway);
   const wakeMs = Date.now() - startedAt;
 
   // The lease is always given back before the answer.
@@ -742,12 +937,14 @@ async function wakeUnderLease(
       failureType: "agent_wake_finish_not_recorded",
       instanceId: agentId,
     });
-    if (after && isAgentAwake(after)) return { state: "awake", wakeMs, reason: outcome.reason };
+    if (after && isAgentAwake(after)) {
+      return { state: "awake", wakeMs, reason: outcome.reason, ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}) };
+    }
     return { state: "failed", reason: "finish_not_recorded" };
   }
   if (outcome.result === "wake_failed") return { state: "failed", reason: outcome.reason };
   if (outcome.cold) return { state: "cold", reason: "cold" };
-  return { state: "awake", wakeMs, reason: outcome.reason };
+  return { state: "awake", wakeMs, reason: outcome.reason, ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}) };
 }
 
 /**
@@ -859,7 +1056,7 @@ export async function ensureHivraAgentAwake(
         return true;
       }
     : undefined;
-  const work = wakeUnderLease(row, agentId, operationId, options.trigger, workDeadlineMs, deferWork).catch((error): EnsureAwakeResult => {
+  const work = wakeUnderLease(row, agentId, operationId, options.trigger, workDeadlineMs, deferWork, options.chatGateway).catch((error): EnsureAwakeResult => {
     log.error("agent wake threw after its lease was taken", error instanceof Error ? error : new Error(String(error)), {
       source: LOG_SOURCE,
       failureType: "agent_wake_lease_error",

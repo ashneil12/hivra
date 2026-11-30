@@ -24,6 +24,7 @@ import {
   releaseHivraAgentOperation,
 } from "@/lib/hivra/agent-operation-store";
 import { verifiedDestroyHivraVmScript } from "@/lib/hivra/delete-hivra-agent";
+import { scheduleAutoHostIngressEnrollment } from "@/lib/hivra/ingress/auto-enroll";
 import { verifyLinuxServerPublicRuntime } from "@/lib/hivra/linux-server-readiness";
 import { shellQuote } from "@/lib/hivra/proxmox-target";
 import { log } from "@/lib/logger";
@@ -547,6 +548,9 @@ fi` : ""}`;
                   agentId: current.id,
                   errorMessage: walletError instanceof Error ? walletError.message : String(walletError),
                 });
+              }
+              if (isFirstProvision) {
+                scheduleAutoHostIngressEnrollment(current, { trigger: "provision" });
               }
             }
           } else if (j.ready === false) {

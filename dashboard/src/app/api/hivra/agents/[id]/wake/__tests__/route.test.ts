@@ -125,8 +125,32 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
       ownedWakeRow();
       expect((await POST(request({}, { source: "chat-open" }), params)).status).toBe(200);
       expect(mockEq).toHaveBeenCalledWith("user_id", "user-1");
-      expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({ trigger: "open", portableOwnerId: "user-1" }));
+      expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({
+        trigger: "open",
+        portableOwnerId: "user-1",
+        chatGateway: expect.objectContaining({
+          expected: { chat_url: PAID_KVM.chat_url, cf_hostname: hostname, api_token: token },
+        }),
+      }));
       expect(mockPublicFetch).toHaveBeenCalledWith(`https://${hostname}/api/login/status`, expect.objectContaining({ method: "GET" }));
+    } finally { env.restore(); }
+  });
+
+  it("skips the redundant serial chat gateway probe when the wake already confirmed it, while still re-checking ownership and coordinates", async () => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, ...CANARY });
+    try {
+      ownedWakeRow();
+      mockEnsure.mockResolvedValueOnce({ state: "awake", wakeMs: 4200, chatGatewayReady: true });
+      const okRes = await POST(request({}, { source: "chat" }), params);
+      expect(okRes.status).toBe(200);
+      expect(mockPublicFetch).not.toHaveBeenCalled();
+
+      mockMaybeSingle.mockResolvedValueOnce({ data: PAID_KVM, error: null })
+        .mockResolvedValueOnce({ data: { ...PAID_KVM, api_token: "b".repeat(64) }, error: null });
+      mockEnsure.mockResolvedValueOnce({ state: "awake", wakeMs: 4200, chatGatewayReady: true });
+      const rotatedRes = await POST(request({}, { source: "chat" }), params);
+      expect(rotatedRes.status).toBe(503);
+      expect(mockPublicFetch).not.toHaveBeenCalled();
     } finally { env.restore(); }
   });
 
