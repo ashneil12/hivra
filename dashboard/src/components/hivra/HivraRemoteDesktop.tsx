@@ -1306,7 +1306,10 @@ export function HivraRemoteDesktop({
         if (!stopped) setMessage("Desktop is connected, but its runtime proof could not be refreshed.");
       }
     };
-    const interval = window.setInterval(() => { void refreshCapability(); }, CAPABILITY_REFRESH_INTERVAL_MS);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void refreshCapability();
+    }, CAPABILITY_REFRESH_INTERVAL_MS);
     return () => {
       stopped = true;
       window.clearInterval(interval);

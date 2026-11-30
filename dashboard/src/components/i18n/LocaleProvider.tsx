@@ -6,25 +6,30 @@ import { Check, ChevronDown, Languages, X } from "lucide-react";
 import {
   DEFAULT_LOCALE,
   LOCALE_COOKIE_NAME,
-  MARKETING_COPY,
+  LOCALE_LABELS,
   SUPPORTED_LOCALES,
   type Locale,
   localeToHtmlLang,
   normalizeLocale,
   resolveAcceptLanguageLocale,
-} from "@/lib/i18n";
+} from "@/lib/i18n-core";
+import { EN_MARKETING_COPY } from "@/lib/i18n/en";
+import { getCachedLocaleCopy, loadLocaleCopy } from "@/lib/i18n/loader";
+import type { BaseMarketingCopy } from "@/lib/i18n/merge";
 import { clientLog } from "@/lib/client/logger";
+
+const EN_COPY = EN_MARKETING_COPY as unknown as BaseMarketingCopy;
 
 type LocaleContextValue = {
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  copy: (typeof MARKETING_COPY)[Locale];
+  copy: BaseMarketingCopy;
 };
 
 const DEFAULT_CONTEXT: LocaleContextValue = {
   locale: DEFAULT_LOCALE,
   setLocale: () => {},
-  copy: MARKETING_COPY[DEFAULT_LOCALE],
+  copy: EN_COPY,
 };
 
 const LocaleContext = createContext<LocaleContextValue>(DEFAULT_CONTEXT);
@@ -90,22 +95,43 @@ export function LocaleProvider({
   initialLocale?: Locale;
 }) {
   const [locale, setLocaleState] = useState<Locale>(() => initialLocale ?? resolveBrowserLocale());
+  const [loadedCopy, setLoadedCopy] = useState<{ locale: Locale; copy: BaseMarketingCopy }>(() => ({
+    locale: DEFAULT_LOCALE,
+    copy: getCachedLocaleCopy(initialLocale ?? DEFAULT_LOCALE) ?? EN_COPY,
+  }));
 
   useEffect(() => {
     persistLocale(locale);
+  }, [locale]);
+
+  useEffect(() => {
+    if (getCachedLocaleCopy(locale)) {
+      return;
+    }
+    let cancelled = false;
+    void loadLocaleCopy(locale).then((resolved) => {
+      if (!cancelled) {
+        setLoadedCopy({ locale, copy: resolved });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [locale]);
 
   const setLocale = useCallback((nextLocale: Locale) => {
     setLocaleState(nextLocale);
   }, []);
 
+  const activeCopy = getCachedLocaleCopy(locale) ?? (loadedCopy.locale === locale ? loadedCopy.copy : EN_COPY);
+
   const value = useMemo<LocaleContextValue>(
     () => ({
       locale,
       setLocale,
-      copy: MARKETING_COPY[locale],
+      copy: activeCopy,
     }),
-    [locale, setLocale],
+    [locale, setLocale, activeCopy],
   );
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
@@ -131,7 +157,7 @@ export function LanguageSwitcher({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listboxId = useId();
   const dialogId = useId();
-  const selectedLocaleLabel = MARKETING_COPY[locale].localeLabel;
+  const selectedLocaleLabel = LOCALE_LABELS[locale];
   const isModal = presentation === "modal";
 
   useEffect(() => {
@@ -166,7 +192,7 @@ export function LanguageSwitcher({
 
   const localeOptions = SUPPORTED_LOCALES.map((localeOption) => {
     const isSelected = localeOption === locale;
-    const localeLabel = MARKETING_COPY[localeOption].localeLabel;
+    const localeLabel = LOCALE_LABELS[localeOption];
 
     return (
       <button
