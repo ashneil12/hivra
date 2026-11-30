@@ -27,7 +27,11 @@
  * showing anything, so one account's list is never shown to another after a
  * switch.
  */
-import { asRecord } from "@/lib/workspace/release-capability-matrix";
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 
 export type InventorySource = "hermes" | "hivra" | "attached";
