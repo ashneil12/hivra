@@ -565,4 +565,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261129074200", name: "ingress_scoped_host_slot_release" },
   { version: "20261129075300", name: "provider_release_admission_2026_11_29_2" },
   { version: "20261129083700", name: "provider_release_admission_2026_11_29_3" },
+  { version: "20261130220000", name: "perf_hot_path_indexes" },
 ];
