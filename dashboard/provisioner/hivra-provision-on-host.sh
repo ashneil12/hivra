@@ -1,23 +1,6 @@
 #!/usr/bin/env bash
-# hivra-provision-on-host.sh — run ON a Proxmox host as root.
-#
-# Creates a fresh Ubuntu VM, provisions the selected agent or Linux computer
-# profile through provision-claude-code-box.sh, opens a cloudflared http2 tunnel
-# to its authenticated access gateway, and prints a single JSON result line.
-# This is the host-side primitive the Hivra dashboard SSHes in to invoke.
-#
-# Usage: hivra-provision-on-host.sh VMID LAST_OCTET [CORES] [MEM_MB] [AGENT_KIND] [CPU_LIMIT]
-#   VMID        Proxmox VM id (e.g. 1098)
-#   LAST_OCTET  guest IP last octet on the prepared Hivra /24
-#   CORES       vCPUs (default 4)        <- the dashboard "Advanced" CPU choice
-#   MEM_MB      RAM in MB (default 8192) <- the dashboard "Advanced" RAM choice
-#   AGENT_KIND  claude | codex | aeon | openclaw | agent-zero | hermes | openbot | nuphos | deepseek-harness | linux-desktop | linux-server (default claude) <- which runtime the box runs
-#               (aeon + openclaw + agent-zero + hermes + openbot + nuphos host a web dashboard/Control UI instead of a chat CLI)
-#
-# Result (stdout, last line):
-#   {"vmid":1098,"ip":"10.250.20.241","cores":4,"mem_mb":8192,"agent_kind":"claude","chat_url":"https://x.trycloudflare.com","ready":true}
-#
-# Prereqs on the host are installed by prepare-proxmox-host.sh.
+# Creates a Proxmox Ubuntu VM, provisions its runtime and prints a JSON receipt.
+# Usage: hivra-provision-on-host.sh VMID LAST_OCTET [CORES=4] [MEM_MB=8192] [AGENT_KIND=claude] [CPU_LIMIT]
 set -euo pipefail
 umask 077
 
@@ -27,10 +10,7 @@ CORES="${3:-4}"
 MEM_MB="${4:-8192}"
 AGENT_KIND="${5:-claude}"
 CPU_LIMIT="${6:-$CORES}"
-# empty: make the computer's place on this host (number, address, blank disk,
-# settings) and stop there. Used to bring a stored computer back on a host other
-# than the one it left: its disks are then written from the storage box. No
-# guest is booted and no installer runs.
+# Empty mode allocates an unbooted VM for restoration.
 PROVISION_MODE="${HIVRA_PROVISION_MODE:-install}"
 case "$PROVISION_MODE" in install|empty) ;; *)
   echo "[hivra-prov] unsupported provision mode" >&2
@@ -129,9 +109,7 @@ fi
 [ -f "$IMG" ] || { echo "ubuntu image $IMG missing" >&2; exit 1; }
 hermes_stage image_verified
 
-# Cloud-init authorized keys: the VM-orchestrator pub (host->guest) plus any
-# optional operator key configured explicitly for direct access. The guest
-# must authorize a key the HOST holds privately so we can drive it below.
+# Authorize the host-to-guest key and any explicitly configured operator key.
 CIKEYS="$(mktemp "/run/hivra-ci-keys-${VMID}.XXXXXX.pub")"
 CREATED=0
 release_allocation_lock() {
@@ -195,9 +173,7 @@ cleanup() {
       log "cleanup verification failed: could not inspect storage $STORAGE"
     fi
   fi
-  # Keep FD8 through ownership checks, destroy retries, and absence/storage
-  # verification. Releasing it earlier would let a concurrent allocator reuse
-  # this VMID while cleanup was still deciding what it owned.
+  # Hold FD8 through verified cleanup so the VMID cannot be reused.
   release_allocation_lock
   if [ "$status" -ne 0 ]; then
     rm -f -- "$ALLOCATION_RECEIPT_FILE"
@@ -226,8 +202,7 @@ if [ -n "$SECRET_ENV_FILE" ]; then
     [[ "$encoded" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] || fail "secret input contains invalid base64"
     printf '%s' "$encoded" | base64 -d || fail "secret input could not be decoded"
   }
-  # Dashboards that predate agent-run reporting never write this key; its
-  # absence means "no credential", not a malformed handoff.
+  # Older dashboards omit the optional reporter credential.
   read_optional_secret_b64() {
     grep -q -m1 -E "^$1=" "$SECRET_ENV_FILE" 2>/dev/null || return 0
     read_secret_b64 "$1"
@@ -250,8 +225,7 @@ else
   HIVRA_ACTIVITY_TELEMETRY="${HIVRA_ACTIVITY_TELEMETRY:-}"
   HIVRA_CATALOG_APP="${HIVRA_CATALOG_APP:-}"
 fi
-# The reporter credential and catalog app spec reach the guest only inside the
-# stdin launch document; no child process of this script inherits them.
+# Pass reporter credentials and catalog specs only in the stdin launch document.
 export -n HIVRA_ACTIVITY_TELEMETRY HIVRA_CATALOG_APP
 HIVRA_COMPUTER_ID="${HIVRA_COMPUTER_ID:-}"
 HIVRA_CONTROL_ORIGIN="${HIVRA_CONTROL_ORIGIN:-}"
@@ -263,9 +237,7 @@ validate_named_tunnel_input() {
 }
 validate_named_tunnel_input
 validate_linux_desktop_input() {
-  # linux-server is the same computer shape without the desktop: it keeps the
-  # named tunnel, computer UUID and control origin of the Linux Desktop launch.
-  # An empty computer takes no launch input: it is filled from the storage box.
+  # Linux Server reuses Linux Desktop identity and tunnel; empty mode takes no launch input.
   [ "${PROVISION_MODE:-install}" != empty ] || return 0
   [ "$AGENT_KIND" = "linux-desktop" ] || [ "$AGENT_KIND" = "linux-server" ] || return 0
   [ -n "${HIVRA_TUNNEL_TOKEN:-}" ] && [ -n "${HIVRA_TUNNEL_URL:-}" ] \
@@ -298,13 +270,7 @@ if [ -n "${HIVRA_OPERATOR_PUBLIC_KEY_PATH:-}" ] && [ -f "${HIVRA_OPERATOR_PUBLIC
   cat "${HIVRA_OPERATOR_PUBLIC_KEY_PATH}" >> "$CIKEYS"
 fi
 
-# The stock Ubuntu cloud image does not consistently include QEMU Guest Agent.
-# Install it through VMID-owned vendor data so the hypervisor channel can
-# attest the guest SSH key before any network connection carries credentials.
-# apt runs from runcmd, not cloud-config's package_update/packages: on Ubuntu
-# that module also runs `snap refresh`, so an unreachable snap store (its IPv4
-# front ends refusing connections, our guests are IPv4 only) failed cloud-init
-# and with it every launch, though nothing here needs a snap.
+# Install QGA via VM-owned vendor data before attesting SSH. Avoid the cloud-init package module, which also refreshes snaps.
 if [ "$PROVISION_MODE" = install ] && [ -z "$HERMES_IMAGE_SHA256" ]; then
 install -d -o root -g root -m 0700 "$CLOUD_INIT_SNIPPET_DIR"
 CLOUD_INIT_SNIPPET="$CLOUD_INIT_SNIPPET_DIR/hivra-qga-${VMID}-${OPERATION_ID}.yaml"
@@ -312,9 +278,56 @@ CLOUD_INIT_SNIPPET="$CLOUD_INIT_SNIPPET_DIR/hivra-qga-${VMID}-${OPERATION_ID}.ya
   cat > "$CLOUD_INIT_SNIPPET" <<'HIVRA_QGA_VENDOR_DATA'
 #cloud-config
 runcmd:
-  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, -o, Acquire::Retries=3, update]
-  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, -o, Acquire::Retries=3, install, -y, --no-install-recommends, qemu-guest-agent]
-  - [systemctl, enable, --now, qemu-guest-agent.service]
+  - |
+    set -eu
+    if [ ! -x /usr/sbin/qemu-ga ] || [ "$(dpkg-query -W -f='${db:Status-Status}' qemu-guest-agent 2>/dev/null)" != installed ]; then
+      export DEBIAN_FRONTEND=noninteractive
+      qga_fetch() {
+        update_limit="$1" download_limit="$2"
+        shift 2
+        timeout -k 5 "$update_limit" apt-get "$@" -o Acquire::Retries=0 \
+          -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 \
+          -o APT::Update::Error-Mode=any -o Acquire::Languages=none \
+          -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false \
+          -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false update &&
+        timeout -k 5 "$download_limit" apt-get "$@" -o Acquire::Retries=0 \
+          -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 \
+          install --download-only -y --no-install-recommends qemu-guest-agent
+      }
+      set --
+      qga_apt_dir=
+      if ! qga_fetch 65 45; then
+        . /etc/os-release
+        [ "${ID:-}" = ubuntu ] && [ "${VERSION_CODENAME:-}" = jammy ] &&
+          [ "$(dpkg --print-architecture)" = amd64 ] || exit 1
+        echo 'HIVRA_QGA_BOOTSTRAP source=ubuntu_https_mirror'
+        qga_apt_dir="$(mktemp -d /tmp/hivra-qga-apt.XXXXXXXX)"
+        trap 'rm -rf -- "$qga_apt_dir"; if [ -n "${qga_new_sources:-}" ]; then rm -f -- "$qga_new_sources"; fi' EXIT
+        chmod 0755 "$qga_apt_dir"
+        mkdir -m 0755 "$qga_apt_dir/lists"
+        for suite in jammy jammy-updates jammy-security; do
+          echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://mirrors.mit.edu/ubuntu $suite main universe"
+        done > "$qga_apt_dir/sources.list"
+        set -- -o "Dir::Etc::sourcelist=$qga_apt_dir/sources.list" -o Dir::Etc::sourceparts=- \
+          -o "Dir::State::lists=$qga_apt_dir/lists" -o Acquire::AllowInsecureRepositories=false \
+          -o Acquire::AllowDowngradeToInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false
+        qga_fetch 120 75 "$@"
+      fi
+      apt-get "$@" -o DPkg::Lock::Timeout=30 install --no-download -y --no-install-recommends qemu-guest-agent
+      qga_sources=/etc/apt/sources.list
+      if [ -n "$qga_apt_dir" ] && [ -f "$qga_sources" ] && [ ! -L "$qga_sources" ] &&
+        [ "$(stat -c %u -- "$qga_sources")" = "$(id -u)" ]; then
+        qga_new_sources="$(mktemp "${qga_sources}.hivra.XXXXXXXX")"
+        sed -E 's@^([[:blank:]]*deb(-src)?[[:blank:]]+)https?://(archive|security)\.ubuntu\.com/ubuntu/?([[:blank:]])@\1[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://mirrors.mit.edu/ubuntu\4@' \
+          "$qga_sources" > "$qga_new_sources"
+        if ! cmp -s -- "$qga_sources" "$qga_new_sources"; then
+          chmod --reference="$qga_sources" "$qga_new_sources"
+          chown --reference="$qga_sources" "$qga_new_sources"
+          mv -T -- "$qga_new_sources" "$qga_sources"
+        fi
+      fi
+    fi
+    systemctl enable --now qemu-guest-agent.service
 HIVRA_QGA_VENDOR_DATA
 ) 2>/dev/null || fail "could not create operation-scoped QEMU Guest Agent vendor data"
 chmod 0600 "$CLOUD_INIT_SNIPPET"
@@ -327,9 +340,7 @@ qm create "$VMID" --name "hivra-cc-${VMID}" --memory "$MEM_MB" --cores "$CORES" 
   --net0 "virtio,bridge=${BRIDGE}" --scsihw virtio-scsi-single --serial0 socket --vga serial0 \
   --ostype l26 --agent enabled=1 >/dev/null
 CREATED=1
-# This receipt is emitted only after atomic VM creation stamped both ownership
-# tags. The dashboard never persists or rolls back a VMID merely observed in a
-# stale inventory snapshot; it waits for this exact operation/binding proof.
+# Emit the allocation receipt only after both ownership tags are stamped.
 install -d -m 0755 /run/hivra-provision
 ALLOCATION_RECEIPT_TMP="${ALLOCATION_RECEIPT_FILE}.tmp.$$"
 install -m 0600 /dev/null "$ALLOCATION_RECEIPT_TMP"
@@ -337,16 +348,14 @@ printf 'operation_id=%s\nbinding_tag=%s\nvmid=%s\n' \
   "$OPERATION_ID" "$BINDING_TAG" "$VMID" > "$ALLOCATION_RECEIPT_TMP"
 mv "$ALLOCATION_RECEIPT_TMP" "$ALLOCATION_RECEIPT_FILE"
 if [ "$PROVISION_MODE" = empty ]; then
-  # A blank disk of the asked size; the storage box fills it. The guest already
-  # carries its agent and guest agent, so no vendor data is attached.
+  # The stored guest already carries QGA; its restored disk needs no vendor data.
   qm set "$VMID" --scsi0 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
   qm set "$VMID" --ide2 "${STORAGE}:cloudinit" >/dev/null
   qm set "$VMID" --ciupgrade 0 >/dev/null 2>&1 || true
   qm set "$VMID" --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS" >/dev/null
   qm set "$VMID" --ipconfig0 "ip=${IP}/24,gw=${GW}" >/dev/null
   qm set "$VMID" --nameserver "$NAMESERVERS" >/dev/null
-  # The stored mark goes down before the lock is released: a computer whose disk
-  # is blank must never read as bootable. Bringing it back swaps it for the cold mark.
+  # Mark stored before unlocking so the blank disk is never bootable.
   install -d -m 0755 /var/lib/hivra-sleep
   STORED_MARK_TMP="/var/lib/hivra-sleep/stored-${VMID}.tmp.$$"
   printf '%s\n' "$BINDING_TAG" > "$STORED_MARK_TMP"
@@ -364,12 +373,7 @@ qm set "$VMID" --scsi0 "${STORAGE}:0,import-from=${IMG},discard=on,ssd=1" >/dev/
 hermes_stage disk_imported
 qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
 qm set "$VMID" --ide2 "${STORAGE}:cloudinit" >/dev/null
-# Proxmox's generated user-data carries `package_upgrade: true` unless
-# ciupgrade is off. That runs a full apt upgrade and, on Ubuntu, `snap refresh`
-# at first boot: an unreachable snap store then fails cloud-init and the launch.
-# The guest still takes Ubuntu's security updates from its daily
-# unattended-upgrades run. Hosts older than Proxmox VE 8.1 have no ciupgrade
-# option, so a refusal there is ignored and the VM behaves as before.
+# Disable first-boot upgrade and snap refresh; unattended updates still run. Older Proxmox may lack ciupgrade.
 qm set "$VMID" --ciupgrade 0 >/dev/null 2>&1 || true
 qm set "$VMID" --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS" >/dev/null
 qm set "$VMID" --ipconfig0 "ip=${IP}/24,gw=${GW}" >/dev/null
@@ -377,12 +381,10 @@ if [ -n "$CLOUD_INIT_SNIPPET" ]; then
   qm set "$VMID" --cicustom "vendor=${CLOUD_INIT_SNIPPET_STORAGE}:snippets/$(basename "$CLOUD_INIT_SNIPPET")" >/dev/null
 fi
 qm set "$VMID" --nameserver "$NAMESERVERS" >/dev/null
-# qm forks a long-lived kvm child; without 8>&- and 9>&- it would inherit the
-# allocation-lock fds and pin the lock open for the whole VM lifetime.
+# Do not let the long-lived QEMU child inherit our allocation locks.
 qm start "$VMID" 8>&- 9>&- >/dev/null
 hermes_stage vm_started
-# Keep capacity, VMID, and IP allocation serialized until the new guest is an
-# active member of the inventory. Guest setup continues concurrently afterward.
+# Release allocation locks only after the VM joins inventory.
 release_allocation_lock
 
 guest_boot_uptime() {
@@ -451,9 +453,7 @@ wait_for_guest_cloud_init() {
   rm -f -- "${CLOUD_INIT_KEEP_DIR:-/root}/hivra-prov-${VMID}.cloud-init.txt"
   started="$(guest_boot_uptime)" || fail "guest boot clock is unavailable"
   deadline=$((started + 600))
-  # SSH and cloud-init are expected to be unavailable/running during first
-  # boot. Poll their read-only state; never mask a completed failure as ready.
-  # Each probe is killable, and late success cannot outlive the overall budget.
+  # Bound each SSH/cloud-init probe; a completed failure is never readiness.
   for attempt in $(seq 1 60); do
     now="$(guest_boot_uptime)" || fail "guest boot clock is unavailable"
     remaining=$((deadline - now))
@@ -482,8 +482,7 @@ wait_for_guest_cloud_init() {
       *) log_guest_cloud_init_failure
          fail "guest cloud-init check failed (exit ${exit_code}); inspect cloud-init status and logs before retrying" ;;
     esac
-    # Guest diagnostics can contain user-data. Log only the classified reason,
-    # not command output. The caller's existing EXIT trap owns VM cleanup.
+    # Guest diagnostics may contain user-data; log only the classified reason.
     pause=$((deadline - now))
     [ "$pause" -le 8 ] || pause=8
     sleep "$pause"
@@ -491,10 +490,7 @@ wait_for_guest_cloud_init() {
   fail "guest boot timed out (${last_state}); runtime installation was not started"
 }
 
-# The failed guest is removed by the EXIT trap, taking its logs with it. Keep
-# cloud-init's own account of why it stopped in a root-only file on this host
-# (never in the host log, which carries only the classified reason): the
-# status summary and the tail of its output, capped. Overwritten on VMID reuse.
+# Capture capped cloud-init diagnostics in a root-only host file before cleanup.
 log_guest_cloud_init_failure() {
   local keep="${CLOUD_INIT_KEEP_DIR:-/root}/hivra-prov-${VMID}.cloud-init.txt"
   if ( umask 077; timeout --kill-after=2s 20s "${GSSH[@]}" \
@@ -512,9 +508,7 @@ log "waiting for guest ssh + cloud-init"
 wait_for_guest_cloud_init
 hermes_stage cloud_init_ready
 
-# The package and generated SSH host key now live on the guest disk. Remove the
-# operation-scoped vendor-data reference and host file so no bootstrap material
-# survives or can be replayed by a later VMID reuse.
+# Remove operation-scoped vendor data once QGA and the SSH key persist.
 if [ -n "$CLOUD_INIT_SNIPPET" ]; then
   qm set "$VMID" --delete cicustom >/dev/null
   rm -f -- "$CLOUD_INIT_SNIPPET"
@@ -523,9 +517,7 @@ fi
 
 copy_prepared_desktop_image() {
   [ "$AGENT_KIND" = "linux-desktop" ] || return 0
-  # Optional operator-owned sibling cache, never part of the recursive bundle
-  # copy or required for self-hosted source builds. Keep these pins aligned with
-  # remote-desktop/install-guest.py; the guest independently hashes before load.
+  # Optional sibling cache; match the guest installer’s independently verified pins.
   local image_sha=08e5d4f557da6f037ada4630bcd4ba9bf96083cbe11f98c84105bcf08e4b8578
   local cache_dir="${PROV_DIR}.desktop-images"
   local archive="${cache_dir}/${image_sha}.tar"
@@ -551,10 +543,7 @@ copy_prepared_desktop_image
 log "copying provisioner + running it (kind=${AGENT_KIND}, this takes several minutes)"
 GUEST_PROVISIONER=/tmp/hivra-provisioner
 if [ "$AGENT_KIND" = "deepseek-harness" ]; then
-  # Native modules are imported under root authority and deliberately reject
-  # an agent-writable /tmp handoff. Stream only this reviewed root-owned bundle
-  # into a fresh non-listable root directory; no guest user may replace it
-  # between validation and import.
+  # Import the reviewed native bundle from a fresh root-only directory.
   command -v tar >/dev/null 2>&1 || fail "tar is required for the native provisioner handoff"
   [ -z "$(find "$PROV_DIR" -xdev ! -user root -print -quit)" ] \
     || fail "native provisioner source is not root-owned"
@@ -573,9 +562,7 @@ else
     || fail "copying the provisioner into the guest failed or timed out"
 fi
 hermes_stage guest_bundle_transferred
-# Model and tunnel credentials travel only through stdin. The shared guest
-# entrypoint owns runtime selection, strict decoding and named-tunnel setup;
-# the host retains VM allocation, public reachability and result convergence.
+# Send credentials on stdin; the guest owns decoding and named-tunnel setup.
 guest_launch_document() {
   printf '%s\0' "$AGENT_KIND" "${HIVRA_WANT_BROWSER:-}" "$HIVRA_MODEL_KEY" \
     "$HIVRA_MODEL_BASE_URL" "$HIVRA_HERMES_MODEL" "${HIVRA_TUNNEL_TOKEN:-}" "${HIVRA_TUNNEL_URL:-}" \
@@ -657,10 +644,7 @@ except Exception:
     sys.exit(1)
 '
 }
-# The install runs for minutes (packages, CLIs, images). Keepalives detect a
-# dead host-to-guest path, and the outer bound stops a half-open session from
-# holding the launch in "provisioning" forever; either way the EXIT trap
-# reports ready:false and cleans up instead.
+# Keepalives and a hard installer deadline prevent stuck provisioning.
 guest_launch_document | timeout --kill-after=30s 2700s "${GSSH[@]}" \
   -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "ubuntu@${IP}" \
   "sudo -n /usr/bin/python3 -I -B ${GUEST_PROVISIONER}/hivra-install-agent.py" >&2 \
@@ -668,8 +652,7 @@ guest_launch_document | timeout --kill-after=30s 2700s "${GSSH[@]}" \
 hermes_stage guest_runtime_installed
 
 TUNNEL=""
-# The shared guest entrypoint has configured the reboot-safe named tunnel.
-# Observe it from outside the guest before returning a successful launch.
+# Verify the reboot-safe tunnel from outside before returning success.
 if [ -n "${HIVRA_TUNNEL_TOKEN:-}" ] && [ -n "${HIVRA_TUNNEL_URL:-}" ]; then
   log "checking CloudFlare NAMED tunnel -> ${HIVRA_TUNNEL_URL}"
   NAMED_READY=0

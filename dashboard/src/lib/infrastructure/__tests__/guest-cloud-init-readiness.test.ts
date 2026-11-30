@@ -11,7 +11,7 @@ const timingEnd = source.indexOf('\n}\n', timingStart) + 2;
 if (timingStart < 0 || timingEnd <= timingStart) throw new Error("Hermes stage logger not found");
 const stageLogger = source.slice(timingStart, timingEnd);
 const start = source.indexOf("wait_for_guest_cloud_init() {");
-const end = source.indexOf("# The package and generated SSH host key now live on the guest disk.", start);
+const end = source.indexOf("# Remove operation-scoped vendor data once QGA and the SSH key persist.", start);
 if (start < 0 || end < 0) throw new Error("Guest boot gate not found");
 const gate = source.slice(start, end).replace('log "waiting for guest', `
 guest_boot_uptime() { cat "$FIXTURE_DIR/clock"; }

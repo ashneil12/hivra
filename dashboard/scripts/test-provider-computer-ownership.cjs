@@ -1020,7 +1020,24 @@ async function main() {
     });
     await db.exec(admissionReader);
     assert.deepEqual(await admissionDefinitions(), admittedAdmissionReader, "re-applying the capacity reader admission changes nothing");
-    await assertProductionHotfixAdmitted("after every 2026.11.17.x admission");
+    const stockQga = migration("20261129110900_provider_release_admission_2026_11_29_5.sql");
+    const stockQgaRelease = require("../provisioner-releases/2026.11.29.5.json");
+    const stockQgaRows = stockQgaRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const stockQgaDigest = createHash("sha256").update(JSON.stringify(stockQgaRows)).digest("hex");
+    await db.exec(stockQga);
+    const admittedStockQga = await admissionDefinitions();
+    admittedStockQga.forEach((definition, index) => {
+      for (const version of [admissionReaderRelease.version, stockQgaRelease.version]) assert.equal(occurrences(definition, `'${version}'`), 1);
+      if (admissionFunctions[index].includes("identity_valid")) {
+        assert.equal(occurrences(definition, `'bundleSha256'='${admissionReaderDigest}' and p_identity->'bundle'->>'provisionerVersion'='${admissionReaderRelease.version}'`), 1);
+        assert.equal(occurrences(definition, `'bundleSha256'='${stockQgaDigest}' and p_identity->'bundle'->>'provisionerVersion'='${stockQgaRelease.version}'`), 1);
+      }
+    });
+    await db.exec(stockQga);
+    assert.deepEqual(await admissionDefinitions(), admittedStockQga, "re-applying the stock guest-agent admission changes nothing");
+    await assertProductionHotfixAdmitted("after the stock guest-agent admission");
     const connection = "11111111-1111-4111-8111-111111111111";
     const order = "22222222-2222-4222-8222-222222222222";
     const attempt = "33333333-3333-4333-8333-333333333333";

@@ -1363,7 +1363,7 @@ describe("POST /api/hivra/agents", () => {
     }));
   });
 
-  it.each(["2026.11.25.2", PORTABLE_HIVRA_PROVISIONER_VERSION])(
+  it.each(["2026.11.25.2", "2026.11.27.3"])(
     "requires a reviewed seal and launches the selected Canary bundle %s", async (version) => {
     process.env.VERCEL_TARGET_ENV = "canary";
     const candidateEnv: NodeJS.ProcessEnv = {
@@ -1407,7 +1407,7 @@ describe("POST /api/hivra/agents", () => {
     expect(response.status).toBe(201);
     const readinessScript = String(mockRunProxmoxHostScript.mock.calls[0][0]);
     expect(readinessScript).toContain("PROVISIONER_DIR='/root/hivra-provisioner-canary'");
-    expect(readinessScript).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}') EXPECTED_MANIFEST_SHA=`);
+    expect(readinessScript).toContain("'2026.11.27.3') EXPECTED_MANIFEST_SHA=");
     expect(readinessScript).toContain("'2026.11.25.2') EXPECTED_MANIFEST_SHA=");
     const kickoff = String(mockRunProxmoxHostScript.mock.calls[1][0]);
     expect(kickoff).toContain(`'${version}') EXPECTED_MANIFEST_SHA=`);
@@ -1438,7 +1438,7 @@ describe("POST /api/hivra/agents", () => {
     };
     mockRunProxmoxHostScript
       .mockReset()
-      .mockResolvedValueOnce({ ok: true, stdout: `HIVRA_HOST_READY ${PORTABLE_HIVRA_PROVISIONER_VERSION}\n` })
+      .mockResolvedValueOnce({ ok: true, stdout: "HIVRA_HOST_READY 2026.11.27.3\n" })
       .mockResolvedValueOnce({
         ok: true,
         stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n',
@@ -1465,7 +1465,7 @@ describe("POST /api/hivra/agents", () => {
     expect(response.status).toBe(201);
     // Placement admits only a bundle that can install the kind.
     const readinessScript = String(mockRunProxmoxHostScript.mock.calls[0][0]);
-    expect(readinessScript).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}') EXPECTED_MANIFEST_SHA=`);
+    expect(readinessScript).toContain("'2026.11.27.3') EXPECTED_MANIFEST_SHA=");
     expect(readinessScript).toContain("'2026.11.25.2') EXPECTED_MANIFEST_SHA=");
     const kickoff = String(mockRunProxmoxHostScript.mock.calls[1][0]);
     expect(kickoff).toContain('hivra-provision-on-host.sh "$VMID" "$OCTET" "2" "4096" "hermes"');
@@ -4720,7 +4720,7 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
           PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
           PROXMOX_PRIVATE_GATEWAY: "10.250.21.1",
         },
-        provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+        provisionerVersion: "2026.11.27.3",
       });
       mockRunProxmoxHostScript.mockReset()
         .mockImplementationOnce(phase1("10.250.21.50"))
