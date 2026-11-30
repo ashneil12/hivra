@@ -2,6 +2,22 @@ import type { AgentWalletBalance, AgentWalletCardData } from "@/app/dashboard/wa
 import { HOLDER_TIER_TERMS } from "@/lib/billing/holder-tier-terms";
 import { displayTokenUnit, tokenUnitForKey } from "@/lib/billing/token-plan-prices";
 import { getActiveHivraToken, type PlatformTokenKey } from "@/lib/billing/token-registry";
+import {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+} from "@/lib/format-shared";
+export {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+};
 
 /**
  * Pure formatters, validators and payload readers for the wallet dashboard.
@@ -9,9 +25,6 @@ import { getActiveHivraToken, type PlatformTokenKey } from "@/lib/billing/token-
  * Extracted verbatim from wallet/page.tsx so the page focuses on rendering and
  * these can be unit-tested without a DOM. No React, no side effects.
  */
-export function interpolateCopy(template: string, values: Record<string, string>) {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? `{${key}}`);
-}
 export interface EligibilityTierState {
   tokenKey?: PlatformTokenKey | null;
   currentlyEligible: boolean;
@@ -132,30 +145,6 @@ export function agentBaseEthBalance(card: AgentWalletCardData): AgentWalletBalan
   return card.balances.find((balance) => balance.tokenSymbol === 'ETH') ?? (
     card.balance?.tokenSymbol === 'ETH' ? card.balance : null
   );
-}
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-export function apiPayloadError(payload: Record<string, unknown> | null, fallback: string) {
-  return typeof payload?.error === 'string' ? payload.error : fallback;
-}
-export function apiSuccessData(payload: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (payload?.success !== true || !isRecord(payload.data)) return null;
-  return payload.data;
-}
-export function readWalletAccounts(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
-}
-export function readChallengeData(value: Record<string, unknown> | null) {
-  if (!value || typeof value.challengeId !== 'string' || typeof value.message !== 'string') {
-    return null;
-  }
-
-  return {
-    challengeId: value.challengeId,
-    message: value.message,
-  };
 }
 export interface DepositQuotePayload {
   id: string;

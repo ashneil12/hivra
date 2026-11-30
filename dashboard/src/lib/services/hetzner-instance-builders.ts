@@ -1150,16 +1150,6 @@ systemctl enable --now hermes-disk-cleanup.timer
 `;
 }
 
-export function renderCompressedAgentBootstrapForUserData(agentScript: string): string {
-  const bootstrapPath = "/tmp/hermes-agent-bootstrap.sh";
-
-  return `# Keep the agent bootstrap under Hetzner's 32 KiB user_data ceiling.
-${renderEmbeddedFileWrite(bootstrapPath, agentScript, { chmod: "+x" })}
-bash ${bootstrapPath}
-rm -f ${bootstrapPath}
-`;
-}
-
 export function renderCompressedProvisioningUserData(
   hostScript: string,
   agentScript: string

@@ -43,9 +43,6 @@ jest.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <button type=
 jest.mock("@/components/landing/Footer", () => function MockFooter() {
   return <footer>Footer</footer>;
 });
-jest.mock("@/components/ui/animate-in", () => ({
-  AnimateIn: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
 jest.mock("@/lib/client/logger", () => ({ clientLog: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
 
 import { PlansTab } from "@/app/dashboard/billing/_components/PlansTab";
