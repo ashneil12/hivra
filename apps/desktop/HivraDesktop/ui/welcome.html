@@ -12,9 +12,16 @@
 
     <section id="choices">
       <h1>Give your AI agent a computer of its own.</h1>
-      <p class="lede">Start free. Launch an agent in a minute, then pick it up from any device.</p>
+      <p class="lede">Launch an agent in a minute, then pick up right where you left off from any device.</p>
+
+      <ul class="highlights" aria-label="What Hivra Desktop gives you">
+        <li><strong>Runs in the cloud.</strong> Closing this window never stops your agents.</li>
+        <li><strong>One-click browser sign-in.</strong> Google, GitHub, or email brings you straight back.</li>
+        <li><strong>Always up to date.</strong> New versions install automatically when ready.</li>
+      </ul>
+
       <div class="actions">
-        <button class="primary" id="sign-up">Get started free</button>
+        <button class="primary" id="sign-up">Get started</button>
         <button id="sign-in">I already have an account</button>
       </div>
       <p class="error" id="error" role="alert" hidden></p>
@@ -26,9 +33,18 @@
       <canvas class="orb" id="orb" aria-hidden="true"></canvas>
       <h1 id="waiting-title">Finish signing in in your browser</h1>
       <p class="lede" id="waiting-detail">We'll bring you back here as soon as you're done.</p>
+      <ol class="steps" id="waiting-steps">
+        <li>Sign in in your browser</li>
+        <li>Choose <strong>Open Hivra</strong> if asked</li>
+        <li>Return here automatically</li>
+      </ol>
       <div class="row" id="waiting-actions">
-        <button id="reopen">Open browser again</button>
+        <button class="primary" id="reopen">Open browser again</button>
         <button id="cancel">Cancel</button>
+      </div>
+      <div class="help" id="waiting-help" hidden>
+        <p>Didn't come back automatically? Check your browser for an <strong>Open Hivra</strong> prompt, or switch to in-window sign-in.</p>
+        <button class="link" id="waiting-embedded">Sign in with email in this window instead</button>
       </div>
     </section>
   </main>

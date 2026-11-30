@@ -12,11 +12,13 @@
 mod sign_in;
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
+use tokio::sync::watch;
 
 /// The website the app opens. A build can point at Canary with
 /// HIVRA_DESKTOP_CONNECTION=https://canary.hermesos.cloud/dashboard.
@@ -50,13 +52,40 @@ fn platform() -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeState {
+    Pending,
+    Ready(bool),
+    Unreachable,
+}
+
 struct Shell {
     connection: Url,
-    /// Whether the website has browser sign-in switched on (None until asked).
-    supported: Mutex<Option<bool>>,
+    /// Shared pooled HTTP client (reuses TLS root certs and warm connections).
+    http: reqwest::Client,
+    /// Startup probe status for browser sign-in availability.
+    probe_tx: watch::Sender<ProbeState>,
+    probe_rx: watch::Receiver<ProbeState>,
     /// The person chose the website's own sign-in page instead.
     embedded: Mutex<bool>,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
+}
+
+impl Shell {
+    fn browser_sign_in_supported(&self) -> bool {
+        *self.probe_rx.borrow() == ProbeState::Ready(true)
+    }
+}
+
+fn build_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .pool_max_idle_per_host(1)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .tcp_nodelay(true)
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn connection() -> Url {
@@ -181,28 +210,53 @@ fn fail(app: &AppHandle, message: &str) {
     let _ = app.emit_to("main", "sign-in-failed", message.to_string());
 }
 
-/// Asks the website once whether browser sign-in is on: a switched-off site
-/// answers 404, a switched-on one refuses an empty request with 400.
-async fn probe(app: AppHandle) {
+/// Asks the website whether browser sign-in is on: a switched-off site answers
+/// 404, a switched-on one refuses an empty request with 400. Runs in parallel
+/// with window startup so the dashboard loads as soon as the webview is ready.
+async fn run_probe(app: AppHandle) -> ProbeState {
     let shell = app.state::<Shell>();
-    let Some(url) = sign_in::exchange_url(&shell.connection) else { return };
-    let status = reqwest::Client::new()
+    let Some(url) = sign_in::exchange_url(&shell.connection) else {
+        let state = ProbeState::Ready(false);
+        let _ = shell.probe_tx.send(state);
+        return state;
+    };
+    let outcome = shell
+        .http
         .post(url)
         .json(&serde_json::json!({}))
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(Duration::from_secs(5))
         .send()
-        .await
-        .map(|response| response.status().as_u16());
-    if let Ok(status) = status {
-        *shell.supported.lock().unwrap() = Some(status == 400);
-    }
+        .await;
+    let state = match outcome {
+        Ok(response) => ProbeState::Ready(response.status().as_u16() == 400),
+        Err(_) => ProbeState::Unreachable,
+    };
+    let _ = shell.probe_tx.send(state);
+    state
 }
 
 #[tauri::command]
-async fn open_hivra(app: AppHandle) {
-    probe(app.clone()).await;
+async fn open_hivra(app: AppHandle) -> Result<(), String> {
+    let mut rx = app.state::<Shell>().probe_rx.clone();
+    let mut state = *rx.borrow_and_update();
+    if state == ProbeState::Pending {
+        while rx.changed().await.is_ok() {
+            state = *rx.borrow_and_update();
+            if state != ProbeState::Pending {
+                break;
+            }
+        }
+    }
+    if state == ProbeState::Unreachable {
+        // Retry on demand (for example when the user clicks "Try again").
+        state = run_probe(app.clone()).await;
+    }
+    if state == ProbeState::Unreachable {
+        return Err("Couldn't reach Hivra. Check your internet connection and try again.".into());
+    }
     let connection = app.state::<Shell>().connection.clone();
     navigate(&app, connection);
+    Ok(())
 }
 
 #[tauri::command]
@@ -217,14 +271,26 @@ fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
     app.opener().open_url(url.as_str(), None::<&str>).map_err(|_| "Couldn't open your browser.".to_string())
 }
 
+fn reopen_url(
+    pending: &Option<(sign_in::Request, sign_in::Intent)>,
+    connection: &Url,
+) -> Option<Url> {
+    pending.as_ref().and_then(|(request, intent)| request.browser_url(connection, *intent))
+}
+
 #[tauri::command]
 fn reopen_browser(app: AppHandle) -> Result<(), String> {
-    let intent = app.state::<Shell>().pending.lock().unwrap().as_ref().map(|(_, intent)| *intent);
-    match intent {
-        Some(sign_in::Intent::SignUp) => begin_sign_in(app, "sign-up".into()),
-        Some(sign_in::Intent::SignIn) => begin_sign_in(app, "sign-in".into()),
-        None => Ok(()),
+    let shell = app.state::<Shell>();
+    let url = {
+        let pending = shell.pending.lock().unwrap();
+        reopen_url(&pending, &shell.connection)
+    };
+    if let Some(url) = url {
+        app.opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|_| "Couldn't open your browser.".to_string())?;
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -265,21 +331,22 @@ fn handle_link(app: &AppHandle, url: &Url) {
     };
     let app = app.clone();
     let connection = shell.connection.clone();
+    let http = shell.http.clone();
     tauri::async_runtime::spawn(async move {
         let _ = app.emit_to("main", "sign-in-finishing", ());
-        match exchange(&connection, &callback.code, &request.verifier).await {
+        match exchange(&http, &connection, &callback.code, &request.verifier).await {
             Ok(finish) => navigate(&app, finish),
             Err(message) => fail(&app, &message),
         }
     });
 }
 
-async fn exchange(connection: &Url, code: &str, verifier: &str) -> Result<Url, String> {
+async fn exchange(http: &reqwest::Client, connection: &Url, code: &str, verifier: &str) -> Result<Url, String> {
     let url = sign_in::exchange_url(connection).ok_or("This connection can't finish browser sign-in.")?;
-    let response = reqwest::Client::new()
+    let response = http
         .post(url)
         .json(&serde_json::json!({ "code": code, "verifier": verifier }))
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(Duration::from_secs(20))
         .send()
         .await
         .map_err(|_| "Couldn't reach Hivra. Check your connection and try again.".to_string())?;
@@ -319,6 +386,10 @@ fn new_window_action(url: &Url, connection: &Url) -> NewWindowAction {
     }
 }
 
+fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
+    same_origin(url, connection) && !sign_in::is_sign_in_page(url, connection)
+}
+
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let handle = app.clone();
     let new_window_handle = app.clone();
@@ -336,7 +407,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         ))
         .on_navigation(move |url| {
             let shell = handle.state::<Shell>();
-            let supported = *shell.supported.lock().unwrap() == Some(true);
+            if should_reset_embedded(url, &shell.connection) {
+                *shell.embedded.lock().unwrap() = false;
+                return true;
+            }
+            let supported = shell.browser_sign_in_supported();
             let embedded = *shell.embedded.lock().unwrap();
             if supported && !embedded && sign_in::is_sign_in_page(url, &shell.connection) {
                 // Our own welcome screen instead of the website's sign-in page.
@@ -378,6 +453,9 @@ fn check_for_updates(app: AppHandle) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     use tauri_plugin_updater::UpdaterExt;
     tauri::async_runtime::spawn(async move {
+        // Delay the update check so initial launch CPU, memory, and network go
+        // straight to opening Hivra.
+        tokio::time::sleep(Duration::from_secs(15)).await;
         let Ok(updater) = app.updater() else { return };
         let Ok(Some(update)) = updater.check().await else { return };
         let version = update.version.clone();
@@ -414,10 +492,14 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
     }
 
+    let (probe_tx, probe_rx) = watch::channel(ProbeState::Pending);
+
     builder
         .manage(Shell {
             connection: connection(),
-            supported: Mutex::new(None),
+            http: build_http_client(),
+            probe_tx,
+            probe_rx,
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
@@ -430,26 +512,33 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
-            #[cfg(any(windows, target_os = "linux"))]
-            {
-                // Installed builds register hivra:// at install; this covers
-                // development and portable runs. A registration failure must not
-                // take the app down, but it also must not be invisible.
-                if let Err(error) = handle.deep_link().register("hivra") {
-                    eprintln!("hivra: couldn't register the hivra:// browser handoff: {error}");
-                }
-                #[cfg(target_os = "linux")]
-                if let Err(error) = repair_linux_handler_exec(&handle) {
-                    eprintln!("hivra: couldn't repair the hivra:// browser handoff: {error}");
-                }
-            }
             let links = handle.clone();
             handle.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
                     handle_link(&links, &url);
                 }
             });
+            // Create the window immediately, and run OS protocol registration +
+            // the browser sign-in capability probe in parallel so first paint is
+            // never blocked on xdg-mime or a network round-trip.
             build_window(&handle)?;
+            let probe_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = run_probe(probe_handle).await;
+            });
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                let reg_handle = handle.clone();
+                std::thread::spawn(move || {
+                    if let Err(error) = reg_handle.deep_link().register("hivra") {
+                        eprintln!("hivra: couldn't register the hivra:// browser handoff: {error}");
+                    }
+                    #[cfg(target_os = "linux")]
+                    if let Err(error) = repair_linux_handler_exec(&reg_handle) {
+                        eprintln!("hivra: couldn't repair the hivra:// browser handoff: {error}");
+                    }
+                });
+            }
             if updates.is_some() {
                 check_for_updates(handle.clone());
             }
@@ -575,5 +664,29 @@ mod tests {
                 "expected {blocked} to be denied"
             );
         }
+    }
+
+    #[test]
+    fn reopen_url_preserves_the_active_sign_in_attempt() {
+        let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
+        let request = sign_in::Request {
+            verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into(),
+            state: "active_state_123".into(),
+        };
+        let pending = Some((request.clone(), sign_in::Intent::SignIn));
+
+        let url = reopen_url(&pending, &connection).expect("reopen url");
+        assert_eq!(url, request.browser_url(&connection, sign_in::Intent::SignIn).unwrap());
+        assert_eq!(reopen_url(&None, &connection), None);
+    }
+
+    #[test]
+    fn embedded_mode_resets_only_on_non_sign_in_pages_of_the_same_origin() {
+        let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
+        assert!(should_reset_embedded(&Url::parse("https://hivra.cloud/dashboard").unwrap(), &connection));
+        assert!(should_reset_embedded(&Url::parse("https://hivra.cloud/dashboard/agent/123").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-in").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-up/verify").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://accounts.google.com/o/oauth2").unwrap(), &connection));
     }
 }
