@@ -47,6 +47,8 @@ describe("/download", () => {
     const macos = screen.getByRole("region", { name: "macOS" });
     expect(within(macos).queryByRole("link", { name: "Download for Mac" })).not.toBeInTheDocument();
     expect(macos).toHaveTextContent("Public download coming soon.");
+    expect(screen.getByRole("region", { name: "Windows" })).not.toHaveTextContent(/SmartScreen/i);
+    expect(screen.getByRole("region", { name: "Linux" })).not.toHaveTextContent(/chmod \+x/i);
     const browser = screen.getByRole("region", { name: "Browser" });
     expect(browser).toHaveTextContent("You can also use Hivra in your browser.");
     expect(within(browser).getByRole("link", { name: "Open Hivra" })).toHaveAttribute("href", "/dashboard");
@@ -155,6 +157,9 @@ describe("/download", () => {
     expect(winLink).toHaveAttribute("target", "_blank");
     expect(winLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(winLink).toHaveAccessibleDescription("For Windows 10 and 11 (64-bit).");
+    expect(windows).toHaveTextContent(
+      "If Windows SmartScreen appears on first launch, choose More info, then Run anyway.",
+    );
 
     const linux = screen.getByRole("region", { name: "Linux" });
     const appImageLink = within(linux).getByRole("link", { name: "Download AppImage" });
@@ -165,6 +170,8 @@ describe("/download", () => {
     expect(debLink).toHaveAttribute("target", "_blank");
     expect(debLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(debLink).toHaveAccessibleDescription("For 64-bit Linux (AppImage and Ubuntu/Debian .deb).");
+    expect(linux).toHaveTextContent("chmod +x Hivra_*.AppImage");
+    expect(linux).toHaveTextContent("sudo apt install ./Hivra_*.deb");
 
     const text = container.textContent ?? "";
     expect(text).not.toMatch(DASH);

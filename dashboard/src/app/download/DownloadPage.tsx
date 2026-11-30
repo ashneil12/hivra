@@ -96,6 +96,16 @@ export default function DownloadPage({
                     Hivra for Mac is a desktop client for your remote computers. It does not launch a hosted macOS computer.
                   </p>
                 ) : null}
+                {id === "windows" && release.status === "published" ? (
+                  <p>
+                    If Windows SmartScreen appears on first launch, choose More info, then Run anyway.
+                  </p>
+                ) : null}
+                {id === "linux" && release.status === "published" ? (
+                  <p>
+                    For the AppImage, mark it executable first (<code>chmod +x Hivra_*.AppImage</code>). On Ubuntu or Debian, install the .deb package with <code>sudo apt install ./Hivra_*.deb</code>.
+                  </p>
+                ) : null}
               </div>
             </section>
           );

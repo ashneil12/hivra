@@ -1,6 +1,6 @@
 [package]
 name = "hivra-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Hivra for Windows and Linux"
 edition = "2021"
 publish = false
@@ -27,7 +27,7 @@ url = "2"
 sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.6"
