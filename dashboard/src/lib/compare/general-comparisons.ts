@@ -1146,7 +1146,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
     ],
     closing: CLOSING,
     related: relatedLinks({
-      comparisons: ["best-openclaw-hosting", "vs-fly-sprites", "vs-e2b", "vs-self-hosted", "vs-railway"],
+      comparisons: ["best-openclaw-hosting", "vs-fly-sprites", "vs-e2b", "vs-self-hosted"],
       blog: ["ai-agent-hosting-guide", "managed-vs-self-hosted-ai-agents", "cost-of-running-ai-agent"],
       agents: ["hermes", "claude-code"],
       docs: ["plans-and-billing"],
@@ -1326,7 +1326,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
     ],
     closing: CLOSING,
     related: relatedLinks({
-      comparisons: ["vs-hostinger", "vs-kiloclaw", "vs-lobsterland", "vs-self-hosted", "ai-agent-hosting-alternatives"],
+      comparisons: ["vs-hostinger", "vs-kiloclaw", "vs-self-hosted", "ai-agent-hosting-alternatives"],
       blog: ["how-to-self-host-openclaw", "is-openclaw-free-what-it-costs-to-run", "openclaw-broken-after-update"],
       agents: ["openclaw", "hermes"],
       docs: ["openclaw", "connect-your-own-server"],

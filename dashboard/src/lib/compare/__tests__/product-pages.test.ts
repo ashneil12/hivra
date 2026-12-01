@@ -36,10 +36,10 @@ function plainText(page: ComparePage): string {
   return parts.join("\n");
 }
 
-describe("the twenty-two comparison pages", () => {
-  it("registers the six agent product and sandbox pages beside the nine others", () => {
+describe("the twenty-three comparison pages", () => {
+  it("registers the thirteen agent product and sandbox pages beside the ten others", () => {
     expect([...PRODUCT_COMPARISON_SLUGS].sort()).toEqual([...NEW_SLUGS].sort());
-    expect(COMPARE_PAGE_SLUGS).toHaveLength(22);
+    expect(COMPARE_PAGE_SLUGS).toHaveLength(23);
     for (const slug of NEW_SLUGS) {
       expect(COMPARE_PAGES[slug]).toBe(PRODUCT_COMPARISONS[slug]);
       expect(COMPARE_PAGES[slug].slug).toBe(slug);

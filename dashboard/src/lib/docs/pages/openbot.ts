@@ -5,7 +5,7 @@ export const doc: DocPage = {
   section: "agents",
   title: "OpenBot on Hivra (preview)",
   metaTitle: "OpenBot on Hivra (preview)",
-  metaDescription: "OpenBot from CopilotKit is a Hivra Cloud preview, off by default and selectable when enabled on a deployment. Requirements, key setup, updates and rollback.",
+  metaDescription: "OpenBot from CopilotKit is a Hivra Cloud preview, off by default and selectable when enabled. Requirements, key setup, updates and rollback.",
   summary: "OpenBot is CopilotKit's agent workspace. It is in preview on Hivra, off by default, and appears in Launch on deployments where it is switched on.",
   lastReviewed: "2026-12-01",
   status: "preview",

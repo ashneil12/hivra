@@ -549,7 +549,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
     ],
     closing: CLOSING,
     related: relatedLinks({
-      comparisons: ["best-openclaw-hosting", "vs-agent-37", "vs-xcloud", "vs-self-hosted", "ai-agent-hosting-alternatives"],
+      comparisons: ["best-openclaw-hosting", "vs-agent-37", "vs-xcloud", "ai-agent-hosting-alternatives"],
       blog: ["self-hosting-hermes-guide", "cost-of-running-ai-agent"],
       agents: ["hermes", "openclaw"],
       docs: ["plans-and-billing"],
