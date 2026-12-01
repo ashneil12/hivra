@@ -1,0 +1,136 @@
+{
+  "slug": "vuio",
+  "checkedAt": "2026-12-01T03:17:21.657Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "vuiodev/vuio is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "vuiodev/vuio",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vuiodev/vuio:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vuiodev/vuio:latest",
+        "digest": "sha256:801c381af55ea5d5c19da09c449f69006618f9ef9495578b0122e609302d5997",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-vuio-pvr94x",
+        "hostPort": 3362,
+        "image": "ghcr.io/vuiodev/vuio:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-vuio-pvr94x",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3362:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-vuio-pvr94x-vuio-data:/data",
+          "-v",
+          "hivra-verify-vuio-pvr94x-test-media:/media",
+          "ghcr.io/vuiodev/vuio:latest"
+        ],
+        "pullStdout": "layer\n0f50e0b9a46e: Waiting\n4f4fb700ef54: Waiting\n8245e5e6e5ed: Verifying Checksum\n8245e5e6e5ed: Download complete\n8245e5e6e5ed: Pull complete\n0f50e0b9a46e: Verifying Checksum\n0f50e0b9a46e: Download complete\n0f50e0b9a46e: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nDigest: sha256:801c381af55ea5d5c19da09c449f69006618f9ef9495578b0122e609302d5997\nStatus: Downloaded newer image for ghcr.io/vuiodev/vuio:latest\nghcr.io/vuiodev/vuio:latest\n",
+        "runStdout": "d1227770d93763fce5b9d7a0266c7ccc8bddd8b400d9445848b2dec2a7bab2dd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "3.188MiB / 7.652GiB",
+        "memBytes": 3342860
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-vuio-pvr94x",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50309,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>VuIO</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"25\" fill=\"url(#g)\"/><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/plyr.min.js?v=3.8.4",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 422,
+          "bodyHead": "Failed to deserialize the JSON body into the target type: missing field `token` at line 1 column 41"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3342860,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

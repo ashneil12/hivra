@@ -1,0 +1,136 @@
+{
+  "slug": "huginn",
+  "checkedAt": "2026-12-01T02:44:44.433Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "huginn/huginn is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "huginn/huginn",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/huginn/huginn:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/huginn/huginn:latest",
+        "digest": "sha256:1fe9274ebf5f3d6e20ece08d9ce4dabb8e4e4b4ac39ca2f6ddc3d7bd68614035",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 26.1s",
+      "evidence": {
+        "container": "hivra-verify-huginn-vdyi9x",
+        "hostPort": 3247,
+        "image": "ghcr.io/huginn/huginn:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-huginn-vdyi9x",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3247:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-huginn-vdyi9x-data:/data",
+          "ghcr.io/huginn/huginn:latest"
+        ],
+        "pullStdout": "f37: Pull complete\n7130551a599c: Pull complete\nfa7e8b7c0467: Pull complete\n3c83ce33411f: Pull complete\necf19eebb795: Pull complete\nb621f8c24b26: Pull complete\nac3e07959fb1: Pull complete\n91266d0660f9: Pull complete\na56f54259026: Pull complete\nfabd0d2914aa: Pull complete\nbf8a548d06d6: Pull complete\n921cc7140754: Pull complete\nDigest: sha256:1fe9274ebf5f3d6e20ece08d9ce4dabb8e4e4b4ac39ca2f6ddc3d7bd68614035\nStatus: Downloaded newer image for ghcr.io/huginn/huginn:latest\nghcr.io/huginn/huginn:latest\n",
+        "runStdout": "16e7579078daf5f28ce7b7f67fa23b4f6f77b7382ca94cb40ba483c63d87c233",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 26.1,
+          "attempts": 14
+        },
+        "memUsage": "1.013GiB / 7.652GiB",
+        "memBytes": 1087700468
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-huginn-vdyi9x",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54667,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Huginn</title>\n    <meta name=\"description\" content=\"\">\n    <meta name=\"author\" content=\"\">\n    <link rel=\"stylesheet\" href=\"/assets/application-725e32218b29ef53cbfec16bc4d76644020c403875f36d313ed2b3e84552dc08.css\" media=\"all\" />\n    <script src",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/application-6b1300286d1642f9d5e18c6a9e6a5d2b35bdc33245368b4aca769bab4d8ebe1b.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n  <title>The page you were looking for doesn't exist (404)</title>\n  <style type=\"text/css\">\n    body { background-color: #fff; color: #666; text-align: center; font-family: arial, sans-serif; }\n    div.dialog {\n      width: 25em;\n      padding: 0 4em;\n      margin: 4em"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1037.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1087700468,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

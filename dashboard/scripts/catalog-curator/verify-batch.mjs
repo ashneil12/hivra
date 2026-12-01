@@ -20,6 +20,60 @@ const DASHBOARD_DIR = path.resolve(SCRIPT_DIR, "../..");
 const VERIFY_SCRIPT = path.join(SCRIPT_DIR, "verify-candidate.mjs");
 const EVIDENCE_DIR = path.join(DASHBOARD_DIR, "catalog-curation", "evidence");
 const LEDGER_PATH = path.join(DASHBOARD_DIR, "catalog-curation", "candidates.jsonl");
+const CATALOG_APP_PORT_MIN = 3200;
+const CATALOG_APP_PORT_MAX = 3999;
+const GITHUB_APP_HOST_PORT = 3500;
+
+function loadRegisteredManifestState() {
+  const res = spawnSync(
+    process.execPath,
+    ["-r", "ts-node/register/transpile-only", "scripts/catalog-curator/dump-manifest.ts", "--all"],
+    {
+      cwd: DASHBOARD_DIR,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        TS_NODE_TRANSPILE_ONLY: "true",
+        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node", resolveJsonModule: true }),
+      },
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  const usedPorts = new Set([GITHUB_APP_HOST_PORT]);
+  const existingIds = new Set();
+  const existingUrls = new Set();
+  if (res.status === 0) {
+    for (const m of JSON.parse(res.stdout)) {
+      existingIds.add(m.id.toLowerCase());
+      if (m.sourceUrl) existingUrls.add(m.sourceUrl.toLowerCase());
+      const p = m.runtime?.hostPort ?? m.runtime?.web?.hostPort ?? m.runtime?.webService?.hostPort;
+      if (Number.isInteger(p)) usedPorts.add(p);
+    }
+  }
+  return { usedPorts, existingIds, existingUrls };
+}
+
+function nextFreePort(usedPorts) {
+  for (let p = CATALOG_APP_PORT_MIN; p <= CATALOG_APP_PORT_MAX; p += 1) {
+    if (p === GITHUB_APP_HOST_PORT) continue;
+    if (!usedPorts.has(p)) {
+      usedPorts.add(p);
+      return p;
+    }
+  }
+  throw new Error("Exhausted catalog hostPort range 3200-3999");
+}
+
+function assignSpecPort(spec, port) {
+  if (spec.runtime.kind === "docker-web") {
+    return { ...spec, runtime: { ...spec.runtime, hostPort: port } };
+  }
+  if (spec.runtime.kind === "docker-stack") {
+    return { ...spec, runtime: { ...spec.runtime, web: { ...spec.runtime.web, hostPort: port } } };
+  }
+  return spec;
+}
 
 function runVerifier(specFile, timeoutMs = 420_000) {
   return new Promise((resolve) => {
@@ -109,7 +163,7 @@ async function verifyOneWithRetries(initialSpec) {
       }
 
       const reasonText = reasons.join(" | ");
-      if (/toomanyrequests|rate limit/i.test(reasonText)) {
+      if (/toomanyrequests|429 too many requests|rate limit/i.test(reasonText)) {
         removeEvidence(spec.id);
         return { ok: false, rateLimited: true, slug: spec.id, reason: reasonText };
       }
@@ -157,8 +211,29 @@ async function main() {
 
   const specs = readFileSync(inPath, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
   const accepted = existsSync(acceptedOut) ? JSON.parse(readFileSync(acceptedOut, "utf8")) : [];
-  const alreadyAccepted = new Set(accepted.map((a) => a.id));
-  const queue = specs.filter((s) => !alreadyAccepted.has(s.id));
+  const { usedPorts, existingIds, existingUrls } = loadRegisteredManifestState();
+  for (const a of accepted) {
+    existingIds.add(a.id.toLowerCase());
+    if (a.sourceUrl) existingUrls.add(a.sourceUrl.toLowerCase());
+    const p = a.runtime?.hostPort ?? a.runtime?.web?.hostPort ?? a.runtime?.webService?.hostPort;
+    if (Number.isInteger(p)) usedPorts.add(p);
+  }
+  const seenInBatch = new Set();
+  const queue = [];
+  for (const rawSpec of specs) {
+    const idKey = rawSpec.id.toLowerCase();
+    const urlKey = (rawSpec.sourceUrl ?? "").toLowerCase();
+    if (existingIds.has(idKey) || (urlKey && existingUrls.has(urlKey)) || seenInBatch.has(idKey)) continue;
+    seenInBatch.add(idKey);
+    const curPort = rawSpec.runtime?.hostPort ?? rawSpec.runtime?.web?.hostPort;
+    if (Number.isInteger(curPort) && curPort !== GITHUB_APP_HOST_PORT && !usedPorts.has(curPort)) {
+      usedPorts.add(curPort);
+      queue.push(rawSpec);
+    } else {
+      const freshPort = nextFreePort(usedPorts);
+      queue.push(assignSpecPort(rawSpec, freshPort));
+    }
+  }
 
   let cursor = 0;
   let failed = 0;

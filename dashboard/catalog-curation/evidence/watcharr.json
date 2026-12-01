@@ -1,0 +1,136 @@
+{
+  "slug": "watcharr",
+  "checkedAt": "2026-12-01T03:01:02.897Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sbondCo/Watcharr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sbondCo/Watcharr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sbondco/watcharr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sbondco/watcharr:latest",
+        "digest": "sha256:28673ff5eac318cb6fda2251bfd53d3402810288d4c335ce6c98060ace0940e6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-watcharr-e6aay3",
+        "hostPort": 3212,
+        "image": "ghcr.io/sbondco/watcharr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-watcharr-e6aay3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3212:3080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-watcharr-e6aay3-data:/data",
+          "ghcr.io/sbondco/watcharr:latest"
+        ],
+        "pullStdout": "bc8d622: Pull complete\n3722e830560e: Pull complete\n99412228dfd5: Pull complete\n07a47fe8245d: Pull complete\n4bb6158c64bf: Verifying Checksum\n4bb6158c64bf: Download complete\n4bb6158c64bf: Pull complete\nb1b8495aef8a: Pull complete\n4a6277e7df58: Verifying Checksum\n4a6277e7df58: Download complete\n4a6277e7df58: Pull complete\nDigest: sha256:28673ff5eac318cb6fda2251bfd53d3402810288d4c335ce6c98060ace0940e6\nStatus: Downloaded newer image for ghcr.io/sbondco/watcharr:latest\nghcr.io/sbondco/watcharr:latest\n",
+        "runStdout": "83b0372e829960940e34afaad7e9f1702658ea80f13fd96e9e3a2e55ff14ab3f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "30.18MiB / 7.652GiB",
+        "memBytes": 31646024
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-watcharr-e6aay3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50007,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"./favicon.svg\" />\n\t\t<link rel=\"icon\" href=\"./favicon.png\" />\n\t\t<link rel=\"apple-touch-icon\" href=\"./logo-col.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width\" />\n\t\t<title>Watcharr</title>\n\t\t\n\t\t<link href=\"./_app/immutable/assets/SpinnerTiny.DY-bqwuD.css\" rel=\"stylesheet\">\n\t\t<link href=\"./_app/im",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/SpinnerTiny.DY-bqwuD.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"./favicon.svg\" />\n\t\t<link rel=\"icon\" href=\"./favicon.png\" />\n\t\t<link rel=\"apple-touch-icon\" href=\"./logo-col.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width\" />\n\t\t<title>Watcharr</title>\n\t\t<!--12"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 30.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 31646024,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "neko",
+  "checkedAt": "2026-12-01T02:50:23.883Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "m1k1o/neko is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "m1k1o/neko",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/m1k1o/neko/firefox:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/m1k1o/neko/firefox:latest",
+        "digest": "sha256:415730ef9e3c35d850fdbbb95aa150cb9eda0b9c260c61d1974fb3af39cb71c3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-neko-eaw1hf",
+        "hostPort": 3369,
+        "image": "ghcr.io/m1k1o/neko/firefox:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-neko-eaw1hf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3369:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-neko-eaw1hf-data:/data",
+          "ghcr.io/m1k1o/neko/firefox:latest"
+        ],
+        "pullStdout": "complete\ncfe02384b17e: Pull complete\n56405c13477c: Pull complete\n9bf9125ccb6d: Pull complete\nb6e0e2bca85c: Pull complete\n85aef64ce28d: Pull complete\nbc6dc1e6f5dc: Pull complete\n7e2f1941dd99: Pull complete\ndfb8c6003965: Pull complete\nc5e89597bb5d: Pull complete\n190b64e0bd19: Pull complete\nf7cd417870b2: Pull complete\nDigest: sha256:415730ef9e3c35d850fdbbb95aa150cb9eda0b9c260c61d1974fb3af39cb71c3\nStatus: Downloaded newer image for ghcr.io/m1k1o/neko/firefox:latest\nghcr.io/m1k1o/neko/firefox:latest\n",
+        "runStdout": "2e1d4e9611646f19eb50db938527a819c961cf5a96010d4789c980f30da55842",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "74.51MiB / 7.652GiB",
+        "memBytes": 78129398
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-neko-eaw1hf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64153,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\" />\n    <title>n.eko</title>\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"apple-touch-icon.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"favicon-32x32.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"favicon-16",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D45dbpnU.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 74.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 78129398,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

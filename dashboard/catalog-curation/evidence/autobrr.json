@@ -1,0 +1,147 @@
+{
+  "slug": "autobrr",
+  "checkedAt": "2026-12-01T02:53:39.502Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "autobrr/autobrr is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "autobrr/autobrr",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/autobrr/autobrr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/autobrr/autobrr:latest",
+        "digest": "sha256:8c63fa0ba732eb33b2e531a84b3de3c99ae88e87c49bf077a6194020667ef92f",
+        "platforms": [
+          "linux/arm64/v9",
+          "linux/amd64/v3",
+          "linux/386",
+          "linux/amd64/v2",
+          "linux/arm64/v9.2",
+          "linux/s390x",
+          "linux/arm64",
+          "linux/arm64/v8.4",
+          "linux/arm/v7",
+          "linux/riscv64",
+          "linux/arm64/v8.2",
+          "linux/arm/v6",
+          "linux/ppc64le",
+          "windows/amd64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-autobrr-f2688u",
+        "hostPort": 3377,
+        "image": "ghcr.io/autobrr/autobrr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-autobrr-f2688u",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3377:7474",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-autobrr-f2688u-config:/config",
+          "ghcr.io/autobrr/autobrr:latest"
+        ],
+        "pullStdout": "rifying Checksum\n8651d5b103b3: Download complete\nb90627b8f429: Download complete\nb90627b8f429: Pull complete\n6891defc6f87: Verifying Checksum\n6891defc6f87: Download complete\n6891defc6f87: Pull complete\n8651d5b103b3: Pull complete\n283847295abe: Verifying Checksum\n283847295abe: Download complete\n283847295abe: Pull complete\nDigest: sha256:8c63fa0ba732eb33b2e531a84b3de3c99ae88e87c49bf077a6194020667ef92f\nStatus: Downloaded newer image for ghcr.io/autobrr/autobrr:latest\nghcr.io/autobrr/autobrr:latest\n",
+        "runStdout": "b7defdd3f03ab0c634b83fd8a6e13dab51b3821f3915af452f20157bc7252a16",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "25.49MiB / 7.652GiB",
+        "memBytes": 26728202
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-autobrr-f2688u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52254,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\"/>\n  <link rel=\"icon\" href=\"./favicon.ico\"/>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n  <meta name=\"theme-color\" content=\"#18181B\">\n  <meta name=\"description\" content=\"autobrr\"/>\n  <link rel=\"preload\" href=\"./Inter-Variable.woff2\" as=\"font\" type=\"font/woff2\" crossorigin=\"use-credentials\">\n  <link rel=\"a",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-ccY-oSTx.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 25.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 26728202,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

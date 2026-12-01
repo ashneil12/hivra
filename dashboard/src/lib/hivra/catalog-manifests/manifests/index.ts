@@ -1,13 +1,14 @@
 // Universal catalog manifest registry.
 //
-// Entries live in one file per category group under catalog-manifests/manifests/;
-// this module concatenates them in display order and validates every manifest at
-// module load so malformed entries fail fast in tests and builds before reaching
-// Launch or the guest provisioner.
+// Entries live in one file per category group under catalog-manifests/manifests/
+// plus verified JSON wave modules under manifests/waves/; this module
+// concatenates them in display order and validates every manifest at module load
+// so malformed entries fail fast in tests and builds before reaching Launch or
+// the guest provisioner.
 //
 // Adding a new open-source agent or app to Hivra means adding one validated
-// entry to the right category file. No SQL migration and no provisioner release
-// is needed once the catalog-app runner is deployed.
+// entry to the right category or wave file. No SQL migration and no provisioner
+// release is needed once the catalog-app runner is deployed.
 
 import { CatalogAppManifestSchema, type CatalogAppManifest } from "../schema";
 import { AI_INFRA_MANIFESTS } from "./ai-infra";
@@ -19,6 +20,7 @@ import { MEDIA_MANIFESTS } from "./media";
 import { MONITORING_OPS_MANIFESTS } from "./monitoring-ops";
 import { PERSONAL_AGENT_MANIFESTS } from "./personal-agents";
 import { PRODUCTIVITY_MANIFESTS } from "./productivity";
+import WAVE_01_MANIFESTS from "./waves/wave-01.json";
 
 const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
   ...PERSONAL_AGENT_MANIFESTS,
@@ -30,6 +32,7 @@ const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
   ...DASHBOARD_MANIFESTS,
   ...MONITORING_OPS_MANIFESTS,
   ...MEDIA_MANIFESTS,
+  ...(WAVE_01_MANIFESTS as readonly CatalogAppManifest[]),
 ];
 
 export const UNIVERSAL_CATALOG_MANIFESTS: readonly CatalogAppManifest[] = RAW_MANIFESTS.map((entry) =>
@@ -121,6 +124,66 @@ export const UNIVERSAL_CATALOG_IDS = [
   "immich",
   "profilarr",
   "owncast",
+  "bentopdf",
+  "metube",
+  "gatus",
+  "huginn",
+  "pinchflat",
+  "radicale",
+  "redis-commander",
+  "code-server",
+  "opengym",
+  "neko",
+  "qui",
+  "fugleramme",
+  "edgeever",
+  "autobrr",
+  "notediscovery",
+  "anysub",
+  "aurral",
+  "yuvomi",
+  "agency-orchestrator",
+  "telegram-files",
+  "unla",
+  "self-host",
+  "open-dronelog",
+  "watcharr",
+  "yubal",
+  "tugtainer",
+  "hometube",
+  "ollaya",
+  "muximux",
+  "transmute",
+  "piclaw",
+  "mikrodash",
+  "maintenant",
+  "kept",
+  "core",
+  "homebutler",
+  "rackpad",
+  "nutritrace",
+  "trackhop",
+  "tagr",
+  "featherpanel",
+  "flowplan",
+  "openfamily",
+  "yarrtube",
+  "clodfarm",
+  "will-be-done",
+  "bragibooks",
+  "pictaria-server",
+  "bookheaven-server",
+  "ph-intercept",
+  "muxarr",
+  "email-signature-generator",
+  "songmirror",
+  "downloadcraft",
+  "vuio",
+  "dobase",
+  "pipewright",
+  "warpdrop",
+  "subarr",
+  "eneru",
 ] as const;
 
 export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];

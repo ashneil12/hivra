@@ -387,7 +387,7 @@ function mergedDockerEnv(runtime) {
   return env;
 }
 
-async function pollHealth(port, healthPath, timeoutMs) {
+async function pollHealth(port, healthPath, timeoutMs, containerName = null) {
   const deadline = Date.now() + timeoutMs;
   let lastStatus = null;
   let lastError = null;
@@ -406,6 +406,15 @@ async function pollHealth(port, healthPath, timeoutMs) {
       }
     } catch (err) {
       lastError = err?.message ?? String(err);
+    }
+    // Fail fast if a single-container app has already exited instead of
+    // waiting out the full 4-minute boot timeout.
+    if (containerName && attempts >= 3 && attempts % 3 === 0) {
+      const st = shOut("docker", ["inspect", "--format", "{{.State.Status}}", containerName], { timeout: 10_000 });
+      const statusStr = st.stdout.trim();
+      if (st.status === 0 && (statusStr === "exited" || statusStr === "dead")) {
+        return { ok: false, status: lastStatus, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts, error: `container ${statusStr} during boot` };
+      }
     }
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
   }
@@ -795,7 +804,7 @@ async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = 
       return { checks: [check("boot", "fail", `docker run failed: ${runRes.stderr.slice(0, 300)}`, evidence), check("gateway", "skipped", "container did not start")], memBytes };
     }
 
-    const health = await pollHealth(hostPort, rt.healthPath, BOOT_TIMEOUT_MS);
+    const health = await pollHealth(hostPort, rt.healthPath, BOOT_TIMEOUT_MS, name);
     evidence.health = health;
     if (!health.ok) {
       const logs = shOut("docker", ["logs", "--tail", "40", name], { timeout: 30_000 });

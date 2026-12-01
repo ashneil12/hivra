@@ -153,12 +153,28 @@ function buildKeywords(slug, candidate) {
   return out;
 }
 
+function dedupVolumes(volumes) {
+  const seenPath = new Set();
+  const seenName = new Set();
+  const out = [];
+  for (const v of volumes ?? []) {
+    if (!v || !v.mountPath || seenPath.has(v.mountPath)) continue;
+    let name = v.name || "data";
+    let n = 2;
+    while (seenName.has(name)) { name = `${(v.name || "data").slice(0, 26)}-${n++}`; }
+    seenPath.add(v.mountPath);
+    seenName.add(name);
+    out.push({ name, mountPath: v.mountPath });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 function sanitizeDetectedRuntime(runtime, hostPort) {
   if (!runtime) return null;
   if (runtime.kind === "docker-web") {
-    const volumes = Array.isArray(runtime.volumes) && runtime.volumes.length > 0
-      ? runtime.volumes.slice(0, 8)
-      : [{ name: "data", mountPath: "/data" }];
+    const deduped = dedupVolumes(runtime.volumes);
+    const volumes = deduped.length > 0 ? deduped : [{ name: "data", mountPath: "/data" }];
     return {
       ...runtime,
       hostPort,
@@ -335,6 +351,17 @@ async function main() {
   const offset = offsetIdx >= 0 ? Number(argv[offsetIdx + 1]) : 0;
   const limit = limitIdx >= 0 ? Number(argv[limitIdx + 1]) : 160;
   const skipImageCheck = argv.includes("--skip-image-check");
+  const nonDockerHubOnly = argv.includes("--non-dockerhub-only");
+
+  const isNonDockerHubRepo = (repo) =>
+    /^(ghcr\.io|lscr\.io|quay\.io|gcr\.io|registry\.|public\.ecr\.aws|docker\.n8n\.io|codeberg\.org|mcr\.microsoft\.com)\//i.test(repo) &&
+    !/^docker\.io\//i.test(repo);
+
+  const runtimeIsNonDockerHub = (rt) => {
+    if (rt.kind === "docker-web") return isNonDockerHubRepo(rt.imageRepo);
+    if (rt.kind === "docker-stack") return rt.services.every((s) => isNonDockerHubRepo(s.imageRepo));
+    return false;
+  };
 
   const lines = readFileSync(inPath, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
   const slice = lines.slice(offset, offset + limit);
@@ -351,7 +378,13 @@ async function main() {
   for (let i = 0; i < slice.length; i += chunkSize) {
     const chunk = slice.slice(i, i + chunkSize);
     process.stderr.write(`[synthesize] detecting ${i + 1}..${i + chunk.length}/${slice.length}...\n`);
-    const detections = runDetectorBatch(chunk);
+    let detections;
+    try {
+      detections = runDetectorBatch(chunk);
+    } catch (err) {
+      process.stderr.write(`[synthesize] skipping chunk ${i + 1}..${i + chunk.length}: ${err.message}\n`);
+      continue;
+    }
     for (let j = 0; j < chunk.length; j += 1) {
       const candidate = chunk[j];
       const result = detections[j];
@@ -363,7 +396,7 @@ async function main() {
 
       const hostPort = allocateNextPort(usedPorts);
       const runtime = sanitizeDetectedRuntime(result.det.runtime, hostPort);
-      if (!runtime) {
+      if (!runtime || (nonDockerHubOnly && !runtimeIsNonDockerHub(runtime))) {
         usedPorts.delete(hostPort);
         continue;
       }
@@ -395,12 +428,13 @@ async function main() {
       const floor = isStack ? { cpu: 1, ram: 2 } : { cpu: 0.5, ram: 1 };
       const recommended = isStack ? { cpu: 2, ram: 4 } : { cpu: 1, ram: 2 };
 
+      const liveLicense = result.det.repo?.licenseSpdx ?? candidate.license;
       draftManifests.push({
         id: slug,
         name: displayName,
         vendor,
         category: cls.category,
-        license: candidate.license,
+        license: liveLicense,
         sourceUrl: `https://github.com/${candidate.fullName}`,
         tagline,
         description: desc,
@@ -433,12 +467,12 @@ async function main() {
         seo: {
           metaTitle: cleanProse(`${displayName} Hosting: Self-Hosted Open-Source App`, 88, `${displayName} Self-Hosted Cloud App`),
           metaDescription: cleanProse(
-            `Run the ${candidate.license}-licensed ${displayName} on an isolated cloud computer with persistent storage and private access.`,
+            `Run the ${liveLicense}-licensed ${displayName} on an isolated cloud computer with persistent storage and private access.`,
             165,
             `Run ${displayName} on an isolated cloud computer with persistent storage and private access.`,
           ),
           summary: cleanProse(
-            `Run the official ${candidate.license}-licensed ${displayName} container on an isolated cloud computer with persistent storage.`,
+            `Run the official ${liveLicense}-licensed ${displayName} container on an isolated cloud computer with persistent storage.`,
             300,
             `Run ${displayName} on an isolated cloud computer with persistent storage.`,
           ),
