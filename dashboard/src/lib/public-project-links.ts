@@ -58,11 +58,11 @@ export function getPublishedDesktopPlatforms(downloads: DesktopDownloads): Deskt
 }
 
 const DEFAULT_WINDOWS_DOWNLOAD_URL =
-  "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe" as const;
+  "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe" as const;
 const DEFAULT_LINUX_APPIMAGE_DOWNLOAD_URL =
-  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage" as const;
+  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage" as const;
 const DEFAULT_LINUX_DEB_DOWNLOAD_URL =
-  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb" as const;
+  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb" as const;
 
 function resolveReleaseUrl(
   override: string | undefined,
