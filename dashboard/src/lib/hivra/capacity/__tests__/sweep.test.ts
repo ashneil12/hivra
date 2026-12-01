@@ -1,8 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { runHostCapacitySweep, readStoredCapacity, type StoredCapacityReading } from "../sweep";
-import { loadCapacityCriticalHostIds, selectAvoidingCriticalHosts, CAPACITY_READING_MAX_AGE_MS } from "../placement";
+import {
+  computeCounterDelta,
+  runHostCapacitySweep,
+  readStoredCapacity,
+  type StoredCapacityReading,
+} from "../sweep";
+import {
+  loadCapacityAvoidedHostIds,
+  loadCapacityCriticalHostIds,
+  selectAvoidingCriticalHosts,
+  CAPACITY_READING_MAX_AGE_MS,
+} from "../placement";
 
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 jest.mock("@/lib/supabase", () => ({ supabaseAdmin: null }));
@@ -19,11 +29,14 @@ const ON = { HIVRA_HOST_CAPACITY_ALERTS: "on" };
 type Row = Record<string, unknown>;
 
 /** A small stand-in for the admin client: two tables, the filters the sweep uses, and a record of updates. */
-function fakeDb(tables: { proxmox_hosts: Row[]; hivra_agents?: Row[] }, fail: { hosts?: boolean; agents?: boolean; update?: boolean } = {}) {
+function fakeDb(
+  tables: { proxmox_hosts: Row[]; hivra_agents?: Row[]; hermes_instances?: Row[] },
+  fail: { hosts?: boolean; agents?: boolean; update?: boolean } = {},
+) {
   const updates: Array<{ id: unknown; patch: Row }> = [];
   const db = {
     updates,
-    from(table: "proxmox_hosts" | "hivra_agents") {
+    from(table: "proxmox_hosts" | "hivra_agents" | "hermes_instances") {
       let rows = [...(tables[table] ?? [])];
       let patch: Row | null = null;
       const query = {
@@ -457,16 +470,145 @@ describe("placement", () => {
     expect(await selectAvoidingCriticalHosts(select, { ...d, forced })).toEqual({ ok: false });
     expect(select.mock.calls).toEqual([[undefined]]);
   });
+
+  it("avoids hosts refused by reclaim-aware density admission even when level is ok", async () => {
+    const densityEnv = { ...ON, HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED: "1" };
+    const metaFullHost = stored({
+      level: "ok",
+      densityHost: {
+        hostId: "nodea",
+        memTotalMib: 128_000,
+        memAvailableMib: 64_000,
+        awakeCommittedRamMib: 32_768,
+        ksmRun: 0,
+        idleReclaimActive: true,
+        pressure: { swapOutPages: 0, oomKills: 0, memPsiFullAvg10: 0, memPsiSomeAvg10: 0 },
+        cpu: { physicalCores: 16, activeVcpuLoad: 4 },
+        thinPool: { name: "pve/data", sizeGib: 900, dataUsedPercent: 40, metadataUsedPercent: 65 },
+      },
+    });
+    const healthyHost = stored({
+      level: "ok",
+      densityHost: {
+        hostId: "nodeb",
+        memTotalMib: 128_000,
+        memAvailableMib: 64_000,
+        awakeCommittedRamMib: 16_384,
+        ksmRun: 0,
+        idleReclaimActive: true,
+        pressure: { swapOutPages: 0, oomKills: 0, memPsiFullAvg10: 0, memPsiSomeAvg10: 0 },
+        cpu: { physicalCores: 16, activeVcpuLoad: 2 },
+        thinPool: { name: "pve/data", sizeGib: 900, dataUsedPercent: 30, metadataUsedPercent: 12 },
+      },
+    });
+    const densityRequest = { ramMib: 4096, vcpus: 2, diskGib: 20 };
+    const avoided = await loadCapacityAvoidedHostIds({
+      ...deps([host("nodea", { capacity_reading: metaFullHost }), host("nodeb", { capacity_reading: healthyHost })], densityEnv),
+      densityRequest,
+    });
+    expect(avoided.excludedHostIds).toEqual(["nodea"]);
+    expect(avoided.densityRefusals).toEqual([
+      { hostId: "nodea", blockingWall: "nvme-meta", codes: ["thin_metadata_watermark_exceeded"] },
+    ]);
+
+    const select = jest.fn().mockResolvedValue({ ok: true, targetId: "nodeb" });
+    expect(await selectAvoidingCriticalHosts(select, {
+      ...deps([host("nodea", { capacity_reading: metaFullHost }), host("nodeb", { capacity_reading: healthyHost })], densityEnv),
+      densityRequest,
+    })).toEqual({ ok: true, targetId: "nodeb" });
+    expect(select.mock.calls).toEqual([[["nodea"]]]);
+  });
+
+  it("fails open when reclaim-aware density admission refuses every host", async () => {
+    const densityEnv = { ...ON, HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED: "1" };
+    const ksmEnabled = (id: string) => stored({
+      level: "ok",
+      densityHost: {
+        hostId: id,
+        memTotalMib: 128_000,
+        memAvailableMib: 64_000,
+        awakeCommittedRamMib: 8_192,
+        ksmRun: 1,
+        idleReclaimActive: true,
+        pressure: { swapOutPages: 0, oomKills: 0, memPsiFullAvg10: 0, memPsiSomeAvg10: 0 },
+        cpu: { physicalCores: 16, activeVcpuLoad: 1 },
+        thinPool: { name: "pve/data", sizeGib: 900, dataUsedPercent: 20, metadataUsedPercent: 10 },
+      },
+    });
+    const avoided = await loadCapacityAvoidedHostIds({
+      ...deps([host("nodea", { capacity_reading: ksmEnabled("nodea") }), host("nodeb", { capacity_reading: ksmEnabled("nodeb") })], densityEnv),
+      densityRequest: { ramMib: 4096, vcpus: 2, diskGib: 20 },
+    });
+    expect(avoided.excludedHostIds).toEqual([]);
+    expect(avoided.densityRefusals).toHaveLength(2);
+  });
+});
+
+describe("real host telemetry, counter deltas, and multi-lane seats", () => {
+  it("computes safe non-negative deltas from monotonic vmstat counters", () => {
+    expect(computeCounterDelta(100, undefined, false)).toBe(0);
+    expect(computeCounterDelta(100, 50, false)).toBe(0);
+    expect(computeCounterDelta(100, 100, true)).toBe(0);
+    expect(computeCounterDelta(125, 100, true)).toBe(25);
+    // Host reboot reset counter below previous value.
+    expect(computeCounterDelta(5, 100, true)).toBe(0);
+  });
+
+  it("propagates real host telemetry, counter deltas, and classic hermes_instances into densityHost", async () => {
+    const prevReading = stored({
+      at: new Date(NOW - 5 * 60_000).toISOString(),
+      vmstatCounters: { swapOutPages: 40, oomKills: 0 },
+    });
+    const probeOut = {
+      ok: true,
+      stderr: "",
+      stdout: [
+        "HIVRA_CAPACITY mem total_mb=131072 available_mb=90000",
+        "HIVRA_CAPACITY pool source=lvm name=vg0/pool size_mb=900000 used_percent=35.0 metadata_percent=22.4",
+        "HIVRA_CAPACITY vms running=4 paused=0 stopped=0",
+        "HIVRA_CAPACITY host physical_cores=16 ksm_run=0 mem_psi_some_avg10=1.5 mem_psi_full_avg10=0.2 swap_out_pages=43 oom_kills=0",
+      ].join("\n"),
+    };
+    const { run, db } = setup(
+      {
+        proxmox_hosts: [host("nodea", { capacity_reading: prevReading })],
+        hivra_agents: [agent("nodea", 4, "awake", { cpu: 2 })],
+        hermes_instances: [
+          { id: "h1", proxmox_node: "nodea", cpu_limit: 4, ram_limit: 8192, disk_size_gb: 40, lifecycle_state: "active", status: "running" },
+          { id: "h2", proxmox_node: "nodea", cpu_limit: 2, ram_limit: 4096, disk_size_gb: 20, lifecycle_state: "suspended", status: "stopped" },
+        ],
+      },
+      { nodea: probeOut },
+    );
+
+    await run({ ...ON, HIVRA_IDLE_RAM_RECLAIM_ENABLED: "1", HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED: "1" });
+    const written = db.updates[0].patch.capacity_reading as StoredCapacityReading;
+    expect(written.vmstatCounters).toEqual({ swapOutPages: 43, oomKills: 0 });
+    expect(written.densityHost).toMatchObject({
+      hostId: "nodea",
+      awakeCommittedRamMib: 4096 + 8192,
+      ksmRun: 0,
+      idleReclaimActive: true,
+      pressure: { swapOutPages: 3, oomKills: 0, memPsiSomeAvg10: 1.5, memPsiFullAvg10: 0.2 },
+      cpu: { physicalCores: 16 },
+      thinPool: { name: "vg0/pool", dataUsedPercent: 35, metadataUsedPercent: 22.4 },
+    });
+    // swapOutPages delta of 3 triggers host_swap_out_detected pressure wall.
+    expect(written.densityReport?.slots4Gib.blockingWall).toBe("pressure");
+    expect(written.densityReport?.pressureRefusals.map((r) => r.code)).toContain("host_swap_out_detected");
+  });
 });
 
 describe("launch wiring", () => {
-  // The launch path is covered by the agents route tests with the switch off. This holds the two lines
-  // that connect it to the capacity readings: the skipped hosts reach the selection, and a forced host bypasses them.
+  // The launch path is covered by the agents route tests with the switch off. This holds the lines
+  // that connect it to the capacity readings: the skipped hosts reach the selection, a forced host bypasses them,
+  // and densityRequest is passed for reclaim-aware admission.
   const source = readFileSync(join(__dirname, "../../launch-agent.ts"), "utf8");
 
-  it("passes the skipped hosts to the host selection and leaves a forced host alone", () => {
+  it("passes the skipped hosts and densityRequest to host selection and leaves a forced host alone", () => {
     expect(source).toMatch(/selectAvoidingCriticalHosts\(excludeTargetIds => selectAvailableProxmoxProvisionTarget\(\{/);
     expect(source).toContain("...(excludeTargetIds ? { excludeTargetIds } : {}),");
-    expect(source).toContain("{ forced: Boolean(forceTargetId) }");
+    expect(source).toContain("forced: Boolean(forceTargetId)");
+    expect(source).toContain("densityRequest:");
   });
 });

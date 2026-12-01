@@ -81,11 +81,27 @@ for path in sorted(glob.glob(os.environ.get("HIVRA_QEMU_RUN_DIR", "/var/run/qemu
                 pass
 `;
 
+export type HostDensityTelemetry = {
+  physicalCores?: number;
+  ksmRun?: number;
+  memPsiSomeAvg10?: number;
+  memPsiFullAvg10?: number;
+  swapOutPages?: number;
+  oomKills?: number;
+};
+
 export type HostCapacityProbe = {
   memTotalMb: number;
   memAvailableMb: number;
-  pool: { source: "lvm" | "pvesm"; name: string; sizeMb: number; usedPercent: number } | null;
+  pool: {
+    source: "lvm" | "pvesm";
+    name: string;
+    sizeMb: number;
+    usedPercent: number;
+    metadataUsedPercent?: number;
+  } | null;
   vms: { running: number; paused: number; stopped: number } | null;
+  density?: HostDensityTelemetry;
 };
 
 /**
@@ -105,9 +121,13 @@ POOL="$(command timeout 8 lvs --noheadings --separator '|' -o vg_name,pool_lv,lv
       END { best = ""; for (k in n) if (best == "" || n[k] > n[best] || (n[k] == n[best] && k < best)) best = k; print best }')"
 POOL_LINE=""
 if [[ "$POOL" =~ ^[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+$ ]]; then
-  POOL_LINE="$(command timeout 8 lvs --noheadings --nosuffix --units m --separator '|' -o lv_size,data_percent "$POOL" </dev/null 2>/dev/null \\
-    | awk -F'|' -v name="$POOL" '{ for (i = 1; i <= 2; i++) gsub(/[[:space:]]/, "", $i) }
-        $1 ~ /^[0-9]+([.][0-9]+)?$/ && $2 ~ /^[0-9]+([.][0-9]+)?$/ { printf "${MARKER} pool source=lvm name=%s size_mb=%d used_percent=%.1f\\n", name, $1, $2; exit }')"
+  POOL_LINE="$(command timeout 8 lvs --noheadings --nosuffix --units m --separator '|' -o lv_size,data_percent,metadata_percent "$POOL" </dev/null 2>/dev/null \\
+    | awk -F'|' -v name="$POOL" '{ for (i = 1; i <= 3; i++) gsub(/[[:space:]]/, "", $i) }
+        $1 ~ /^[0-9]+([.][0-9]+)?$/ && $2 ~ /^[0-9]+([.][0-9]+)?$/ {
+          meta = ($3 ~ /^[0-9]+([.][0-9]+)?$/) ? sprintf(" metadata_percent=%.1f", $3) : "";
+          printf "${MARKER} pool source=lvm name=%s size_mb=%d used_percent=%.1f%s\\n", name, $1, $2, meta;
+          exit
+        }')"
 fi
 if [ -z "$POOL_LINE" ]; then
   POOL_LINE="$(command timeout 8 pvesm status --content images </dev/null 2>/dev/null \\
@@ -123,6 +143,51 @@ VMS="$(command timeout 12 qm list --full 1 </dev/null 2>/dev/null)"
 [ -n "$VMS" ] || VMS="$(command timeout 6 qm list </dev/null 2>/dev/null)"
 printf '%s\\n' "$VMS" \\
   | awk 'NR > 1 && $1 ~ /^[0-9]+$/ { n[$3]++; seen = 1 } END { if (seen) printf "${MARKER} vms running=%d paused=%d stopped=%d\\n", n["running"], n["paused"], n["stopped"] }'
+
+HOST_FIELDS=""
+if [ -r /proc/cpuinfo ]; then
+  PHYS_CORES="$(awk -F: '
+    /^physical id[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); phys = $2 }
+    /^core id[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); core = $2; if (phys != "" && core != "") seen[phys ":" core] = 1 }
+    /^processor[[:space:]]*:/ { procs++ }
+    END { n = 0; for (k in seen) n++; if (n == 0) n = procs; if (n > 0) print n }
+  ' /proc/cpuinfo 2>/dev/null)"
+  [[ "$PHYS_CORES" =~ ^[0-9]+$ ]] && [ "$PHYS_CORES" -gt 0 ] && HOST_FIELDS="$HOST_FIELDS physical_cores=$PHYS_CORES"
+fi
+if [ -r /sys/kernel/mm/ksm/run ]; then
+  KSM_RUN="$(tr -d '[:space:]' </sys/kernel/mm/ksm/run 2>/dev/null)"
+  [[ "$KSM_RUN" =~ ^[0-9]+$ ]] && HOST_FIELDS="$HOST_FIELDS ksm_run=$KSM_RUN"
+fi
+if [ -r /proc/pressure/memory ]; then
+  PSI_FIELDS="$(awk '
+    ($1 == "some" || $1 == "full") {
+      for (i = 2; i <= NF; i++) {
+        if ($i ~ /^avg10=[0-9]+([.][0-9]+)?$/) {
+          val = substr($i, 7);
+          if ($1 == "some") some = val;
+          if ($1 == "full") full = val;
+        }
+      }
+    }
+    END {
+      if (some != "") printf " mem_psi_some_avg10=%s", some;
+      if (full != "") printf " mem_psi_full_avg10=%s", full;
+    }
+  ' /proc/pressure/memory 2>/dev/null)"
+  [ -n "$PSI_FIELDS" ] && HOST_FIELDS="$HOST_FIELDS$PSI_FIELDS"
+fi
+if [ -r /proc/vmstat ]; then
+  VMSTAT_FIELDS="$(awk '
+    $1 == "pswpout" && $2 ~ /^[0-9]+$/ { pswp = $2 }
+    $1 == "oom_kill" && $2 ~ /^[0-9]+$/ { oom = $2 }
+    END {
+      if (pswp != "") printf " swap_out_pages=%s", pswp;
+      if (oom != "") printf " oom_kills=%s", oom;
+    }
+  ' /proc/vmstat 2>/dev/null)"
+  [ -n "$VMSTAT_FIELDS" ] && HOST_FIELDS="$HOST_FIELDS$VMSTAT_FIELDS"
+fi
+[ -n "$HOST_FIELDS" ] && printf '${MARKER} host%s\\n' "$HOST_FIELDS"
 ${options.vmMemory === true ? `# Each running VM's own view of its memory. A host without python3 simply prints none.
 command timeout -k 2 ${VM_MEMORY_TIMEOUT_SECONDS} python3 -I -B -c ${shellQuote(VM_MEMORY_PROGRAM)} </dev/null 2>/dev/null || true
 ` : ""}exit 0
@@ -141,7 +206,13 @@ function fields(stdout: string, kind: string): Record<string, string> | null {
 }
 
 function count(value: string | undefined): number | null {
-  return value !== undefined && /^\d{1,12}$/.test(value) ? Number.parseInt(value, 10) : null;
+  return value !== undefined && /^\d{1,15}$/.test(value) ? Number.parseInt(value, 10) : null;
+}
+
+function percent(value: string | undefined): number | null {
+  if (value === undefined || !/^\d{1,3}(\.\d+)?$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100 ? parsed : null;
 }
 
 /** Null when memory could not be read: without it there is no reading at all. */
@@ -154,10 +225,17 @@ export function parseHostCapacityOutput(stdout: string): HostCapacityProbe | nul
   let pool: HostCapacityProbe["pool"] = null;
   const p = fields(stdout, "pool");
   const sizeMb = count(p?.size_mb);
-  const usedPercent = p?.used_percent !== undefined && /^\d{1,3}(\.\d+)?$/.test(p.used_percent) ? Number(p.used_percent) : null;
+  const usedPercent = percent(p?.used_percent);
+  const metadataUsedPercent = percent(p?.metadata_percent);
   if (p && (p.source === "lvm" || p.source === "pvesm") && /^[A-Za-z0-9_.+/-]{1,128}$/.test(p.name ?? "")
-    && sizeMb !== null && sizeMb > 0 && usedPercent !== null && usedPercent <= 100) {
-    pool = { source: p.source, name: p.name, sizeMb, usedPercent };
+    && sizeMb !== null && sizeMb > 0 && usedPercent !== null) {
+    pool = {
+      source: p.source,
+      name: p.name,
+      sizeMb,
+      usedPercent,
+      ...(metadataUsedPercent !== null ? { metadataUsedPercent } : {}),
+    };
   }
 
   let vms: HostCapacityProbe["vms"] = null;
@@ -167,7 +245,32 @@ export function parseHostCapacityOutput(stdout: string): HostCapacityProbe | nul
   const stopped = count(v?.stopped);
   if (running !== null && paused !== null && stopped !== null) vms = { running, paused, stopped };
 
-  return { memTotalMb, memAvailableMb, pool, vms };
+  const h = fields(stdout, "host");
+  let density: HostDensityTelemetry | undefined;
+  if (h) {
+    const next: HostDensityTelemetry = {};
+    const physicalCores = count(h.physical_cores);
+    if (physicalCores !== null && physicalCores >= 1 && physicalCores <= 4096) next.physicalCores = physicalCores;
+    const ksmRun = count(h.ksm_run);
+    if (ksmRun !== null && ksmRun <= 2) next.ksmRun = ksmRun;
+    const memPsiSomeAvg10 = percent(h.mem_psi_some_avg10);
+    if (memPsiSomeAvg10 !== null) next.memPsiSomeAvg10 = memPsiSomeAvg10;
+    const memPsiFullAvg10 = percent(h.mem_psi_full_avg10);
+    if (memPsiFullAvg10 !== null) next.memPsiFullAvg10 = memPsiFullAvg10;
+    const swapOutPages = count(h.swap_out_pages);
+    if (swapOutPages !== null) next.swapOutPages = swapOutPages;
+    const oomKills = count(h.oom_kills);
+    if (oomKills !== null) next.oomKills = oomKills;
+    if (Object.keys(next).length > 0) density = next;
+  }
+
+  return {
+    memTotalMb,
+    memAvailableMb,
+    pool,
+    vms,
+    ...(density ? { density } : {}),
+  };
 }
 
 /** Every valid per-VM line. A VM printed twice, or with numbers that cannot be right, is left out. */

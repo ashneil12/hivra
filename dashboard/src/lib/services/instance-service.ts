@@ -59,6 +59,7 @@ import {
 import { stripProxmoxInfrastructure } from "@/lib/services/proxmox-infrastructure";
 export { placementSkipsDeepSleep, resolveHostCpuOvercommitRatio } from "@/lib/proxmox/placement-policy";
 import { HIVRA_AGENT_VM_DISK_GB } from "@/lib/infrastructure/portable-provisioner-contract";
+import { selectAvoidingCriticalHosts } from "@/lib/hivra/capacity/placement";
 import {
   placementSkipsDeepSleep,
   proxmoxPlacementRpcPolicy,
@@ -2934,17 +2935,30 @@ export class InstanceService {
       // exact size that provisionProxmoxInstance will apply. Keeping those two
       // values coupled prevents a large runtime override from bypassing the
       // thin-pool admission check.
-      const targetSelection = await selectAvailableProxmoxProvisionTarget({
-        supabase: supabaseAdmin,
-        env: proxmoxProvisionEnv,
-        hostConfig: proxmoxHostConfig,
-        userId,
-        neededCpu: cpuLimit,
-        neededRamMb: ramLimit,
-        neededDiskGb: proxmoxRequestedDiskGb,
-        forceTargetId: forceProxmoxTargetId,
-        seatFunding,
-      });
+      const targetSelection = await selectAvoidingCriticalHosts(
+        (excludeTargetIds) =>
+          selectAvailableProxmoxProvisionTarget({
+            supabase: supabaseAdmin,
+            env: proxmoxProvisionEnv,
+            hostConfig: proxmoxHostConfig,
+            userId,
+            neededCpu: cpuLimit,
+            neededRamMb: ramLimit,
+            neededDiskGb: proxmoxRequestedDiskGb,
+            forceTargetId: forceProxmoxTargetId,
+            seatFunding,
+            ...(excludeTargetIds ? { excludeTargetIds } : {}),
+          }),
+        {
+          forced: Boolean(forceProxmoxTargetId),
+          env: proxmoxProvisionEnv,
+          densityRequest: {
+            ramMib: ramLimit,
+            vcpus: cpuLimit,
+            diskGib: proxmoxRequestedDiskGb,
+          },
+        }
+      );
       if (!targetSelection.ok) {
         return {
           success: false,
@@ -3665,18 +3679,32 @@ export class InstanceService {
           );
         }
 
-        const nextTargetSelection = await selectAvailableProxmoxProvisionTarget({
-          supabase: supabaseAdmin,
-          env: process.env,
-          hostConfig: proxmoxHostConfig,
-          userId,
-          neededCpu: cpuLimit,
-          neededRamMb: ramLimit,
-          neededDiskGb: proxmoxRequestedDiskGb,
-          forceTargetId: forceProxmoxTargetId,
-          seatFunding,
-          excludeTargetIds: [...exhaustedTargetIds, ...hostLocalFailedTargetIds],
-        });
+        const baseExcludedTargetIds = [...exhaustedTargetIds, ...hostLocalFailedTargetIds];
+        const nextTargetSelection = await selectAvoidingCriticalHosts(
+          (capacityExcluded) =>
+            selectAvailableProxmoxProvisionTarget({
+              supabase: supabaseAdmin,
+              env: process.env,
+              hostConfig: proxmoxHostConfig,
+              userId,
+              neededCpu: cpuLimit,
+              neededRamMb: ramLimit,
+              neededDiskGb: proxmoxRequestedDiskGb,
+              forceTargetId: forceProxmoxTargetId,
+              seatFunding,
+              excludeTargetIds: capacityExcluded
+                ? [...baseExcludedTargetIds, ...capacityExcluded]
+                : baseExcludedTargetIds,
+            }),
+          {
+            forced: Boolean(forceProxmoxTargetId),
+            densityRequest: {
+              ramMib: ramLimit,
+              vcpus: cpuLimit,
+              diskGib: proxmoxRequestedDiskGb,
+            },
+          }
+        );
         if (!nextTargetSelection.ok) {
           log.error(
             isVmidExhaustion
