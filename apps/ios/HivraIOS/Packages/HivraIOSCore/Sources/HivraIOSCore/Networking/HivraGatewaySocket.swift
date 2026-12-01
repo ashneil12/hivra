@@ -325,9 +325,19 @@ public actor HivraGatewaySocket {
     private var continuation: AsyncStream<GatewayEvent>.Continuation?
     private var activeSessionID: String?
     private var isClosed = false
+    private var sawModernReasoningDelta = false
+    private var rawFrameObserver: (@Sendable (String) -> Void)?
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    public func setRawFrameObserver(_ observer: (@Sendable (String) -> Void)?) {
+        self.rawFrameObserver = observer
+    }
+
+    public func currentSessionID() -> String? {
+        activeSessionID
     }
 
     public func connect(credentials: ChatCredentials) -> AsyncStream<GatewayEvent> {
@@ -422,6 +432,13 @@ public actor HivraGatewaySocket {
         let sessions = GatewayFrameCodec.parseSessionList(result)
         continuation?.yield(.sessionsListed(sessions))
         return sessions
+    }
+
+    public func deleteSession(sessionID: String) async throws {
+        _ = try await sendRPC(method: "session.delete", params: ["session_id": sessionID])
+        if activeSessionID == sessionID {
+            activeSessionID = nil
+        }
     }
 
     public func sendPrompt(_ text: String) async throws {
@@ -524,6 +541,7 @@ public actor HivraGatewaySocket {
     }
 
     private func handleIncoming(text: String) async {
+        rawFrameObserver?(text)
         let frame = GatewayFrameCodec.parse(text: text)
         switch frame {
         case .ignored:
@@ -563,6 +581,7 @@ public actor HivraGatewaySocket {
                 continuation?.yield(.gatewayReady)
 
             case "message.start":
+                sawModernReasoningDelta = false
                 continuation?.yield(.messageStart(sessionID: sessionID))
 
             case "message.delta":
@@ -576,12 +595,21 @@ public actor HivraGatewaySocket {
                 }
                 continuation?.yield(.messageDelta(text: delta))
 
-            case "reasoning.delta", "thinking.delta", "reasoning.available":
+            case "reasoning.delta", "reasoning.available":
+                sawModernReasoningDelta = true
+                if let delta = payload["text"]?.stringValue, !delta.isEmpty {
+                    continuation?.yield(.reasoningDelta(text: delta))
+                }
+
+            case "thinking.delta":
+                // Legacy fallback: Canary boxes emit both thinking.delta and reasoning.delta.
+                guard !sawModernReasoningDelta else { return }
                 if let delta = payload["text"]?.stringValue, !delta.isEmpty {
                     continuation?.yield(.reasoningDelta(text: delta))
                 }
 
             case "message.complete":
+                sawModernReasoningDelta = false
                 let text = payload["text"]?.stringValue
                 let reasoning = payload["reasoning"]?.stringValue
                 let warning = payload["warning"]?.stringValue

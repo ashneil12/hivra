@@ -77,7 +77,12 @@ struct ProvisioningProgressView: View {
         .background(HivraTheme.background(for: scheme).ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
         .task {
+            UIApplication.shared.isIdleTimerDisabled = true
+            defer { UIApplication.shared.isIdleTimerDisabled = false }
             await pollUntilReady()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 

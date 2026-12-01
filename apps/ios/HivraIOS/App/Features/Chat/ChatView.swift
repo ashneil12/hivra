@@ -704,20 +704,7 @@ private struct MessageBubbleView: View {
                                 .foregroundStyle(HivraTheme.muted(for: scheme))
                         }
                     } else if !message.text.isEmpty {
-                        if let attributed = try? AttributedString(
-                            markdown: message.text,
-                            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                        ) {
-                            Text(attributed)
-                                .font(.system(size: 15))
-                                .foregroundStyle(HivraTheme.foreground(for: scheme))
-                                .textSelection(.enabled)
-                        } else {
-                            Text(message.text)
-                                .font(.system(size: 15))
-                                .foregroundStyle(HivraTheme.foreground(for: scheme))
-                                .textSelection(.enabled)
-                        }
+                        MarkdownMessageContent(text: message.text)
                     }
 
                     if let warning = message.warning, !warning.isEmpty {
@@ -746,6 +733,111 @@ private struct MessageBubbleView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .hivraCard(padding: 14)
+            }
+        }
+    }
+}
+
+private struct MarkdownMessageContent: View {
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+
+    private enum Segment: Identifiable {
+        case prose(id: Int, String)
+        case code(id: Int, language: String?, String)
+
+        var id: Int {
+            switch self {
+            case .prose(let id, _), .code(let id, _, _): id
+            }
+        }
+    }
+
+    private var segments: [Segment] {
+        var result: [Segment] = []
+        var buffer: [String] = []
+        var inCode = false
+        var codeLang: String?
+        var idx = 0
+
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                if inCode {
+                    result.append(.code(id: idx, language: codeLang, buffer.joined(separator: "\n")))
+                    idx += 1
+                    buffer.removeAll()
+                    codeLang = nil
+                    inCode = false
+                } else {
+                    let prose = buffer.joined(separator: "\n").trimmingCharacters(in: .newlines)
+                    if !prose.isEmpty {
+                        result.append(.prose(id: idx, prose))
+                        idx += 1
+                    }
+                    buffer.removeAll()
+                    let lang = line.trimmingCharacters(in: .whitespaces).dropFirst(3).trimmingCharacters(in: .whitespaces)
+                    codeLang = lang.isEmpty ? nil : lang
+                    inCode = true
+                }
+            } else {
+                buffer.append(line)
+            }
+        }
+
+        let remaining = buffer.joined(separator: "\n")
+        if inCode {
+            result.append(.code(id: idx, language: codeLang, remaining))
+        } else if !remaining.trimmingCharacters(in: .newlines).isEmpty {
+            result.append(.prose(id: idx, remaining))
+        }
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(segments) { segment in
+                switch segment {
+                case .prose(_, let prose):
+                    if let attributed = try? AttributedString(
+                        markdown: prose,
+                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                    ) {
+                        Text(attributed)
+                            .font(.system(size: 15))
+                            .foregroundStyle(HivraTheme.foreground(for: scheme))
+                            .textSelection(.enabled)
+                    } else {
+                        Text(prose)
+                            .font(.system(size: 15))
+                            .foregroundStyle(HivraTheme.foreground(for: scheme))
+                            .textSelection(.enabled)
+                    }
+                case .code(_, let language, let code):
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let language {
+                            Text(language.uppercased())
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .tracking(1)
+                                .foregroundStyle(HivraTheme.muted(for: scheme))
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(code)
+                                .font(.system(size: 13, design: .monospaced))
+                                .foregroundStyle(HivraTheme.foreground(for: scheme))
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(HivraTheme.surface(for: scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(HivraTheme.border(for: scheme), lineWidth: 1)
+                    )
+                }
             }
         }
     }

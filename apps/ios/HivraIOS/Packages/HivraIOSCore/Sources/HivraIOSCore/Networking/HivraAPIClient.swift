@@ -249,6 +249,25 @@ public actor HivraAPIClient {
         return result.agents
     }
 
+    public func deleteInstance(instanceID: String) async throws {
+        guard let encodedID = instanceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encodedID.isEmpty else {
+            throw HivraAPIError.badRequest("Invalid specialist id.")
+        }
+        struct Payload: Encodable {
+            let confirmation: String
+        }
+        let request = try await buildRequest(
+            method: "DELETE",
+            path: "/api/instances/\(encodedID)",
+            body: Payload(confirmation: instanceID),
+            timeout: 180
+        )
+        let (data, httpResponse) = try await perform(request)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
+        }
+    }
+
     // MARK: - Core Request Pipeline
 
     private func requestEnvelope<T: Decodable>(
