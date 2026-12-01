@@ -38,6 +38,9 @@ export type CatalogOsiLicense = (typeof CATALOG_OSI_LICENSES)[number];
 export const CATALOG_APP_CATEGORIES = ["agent", "app"] as const;
 export type CatalogAppCategory = (typeof CATALOG_APP_CATEGORIES)[number];
 
+export const CATALOG_SHARED_MEMORY_MODES = ["auto", "compatible", "none"] as const;
+export type CatalogSharedMemoryMode = (typeof CATALOG_SHARED_MEMORY_MODES)[number];
+
 export const CATALOG_APP_ICON_KEYS = [
   "bot",
   "code",
@@ -401,6 +404,10 @@ export const CatalogAppManifestSchema = z
     cpuOptions: z.array(z.number().min(0.5).max(8)).min(1).max(8),
     ramOptions: z.array(z.number().int().min(1).max(24)).min(1).max(8),
     managedVenice: z.boolean(),
+    /** Optional explicit Shared Memory compatibility override. When omitted,
+     * `brain-compatibility.ts` proactively infers compatibility from the
+     * manifest's metadata so new catalog apps/agents work automatically. */
+    sharedMemory: z.enum(CATALOG_SHARED_MEMORY_MODES).optional(),
     llm: z
       .object({
         wire: z.literal("openai"),

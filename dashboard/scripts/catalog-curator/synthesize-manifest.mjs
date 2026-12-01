@@ -131,6 +131,18 @@ function classifyRepo(candidate) {
   };
 }
 
+const SHARED_MEMORY_AGENT_INTENT_RE =
+  /\b(ai agents?|coding agents?|software engineering agent|marketing agent|general-purpose .* agent|autonomous(?:,\s*persistent)?(?: personal)? ai agents?|multi-agent|agent orchestrat\w*|agent framework|farm of .* agents|team of ai bots|personal ai assistant|ai assistant|ai companion|ai home companion|ai chat assistant|ai chat workspace|open-source chatgpt|ai workspace for ai agents|control plane for ai agents|remote control for your coding agents|build ai agents|self-hosted ai agent|pi coding agent|llm chat|chat interface for llms|claude code|openclaw|codex|hermes)\b/i;
+
+const SHARED_MEMORY_NON_AGENT_EXCLUDE_RE =
+  /\b(vector database|vector search|model server|api server|api proxy|api2api|2api|router|gateway|load balancer|media server|jellyfin|plex|latex|file browser|file server|smb|sftp|podcast|supermarket|meal planner|recipe|email testing|smtp|rss|atom|feed manager|analytics|visibility tracking|artifact server|web search|tavily|design editor|kubernetes|note-taking|evernote|obsidian|google keep|jira alternative|stock portfolio|contact management|file and note sharing|langfuse|monitoring and management of ai|nutrition|gym|workout|uptime|monitor|torrent|download|music|book|comic|manga|calendar|finance|budget|invoice|erp|crm|cms|blog|search and research infrastructure|agent infrastructure|business os|persistent memory for ai|graphics card|run large ai chat models)\b/i;
+
+function inferSharedMemoryMode(name, tagline) {
+  const summary = `${name || ""} — ${tagline || ""}`;
+  if (SHARED_MEMORY_NON_AGENT_EXCLUDE_RE.test(summary)) return "none";
+  return SHARED_MEMORY_AGENT_INTENT_RE.test(summary) ? "compatible" : "none";
+}
+
 function buildKeywords(slug, candidate) {
   const raw = [
     slug,
@@ -463,6 +475,7 @@ async function main() {
         cpuOptions: [0.5, 1, 2, 4, 8],
         ramOptions: [1, 2, 4, 8, 16],
         managedVenice: false,
+        sharedMemory: inferSharedMemoryMode(displayName, tagline),
         runtime,
         seo: {
           metaTitle: cleanProse(`${displayName} Hosting: Self-Hosted Open-Source App`, 88, `${displayName} Self-Hosted Cloud App`),
