@@ -48,9 +48,11 @@ import {
   hivraAgentProvisionLogPath,
   hivraAgentProvisionSecretPath,
   hivraAgentStartLogPath,
+  resolveHivraAgentExecutionContext,
   resolveHivraAgentTeardownExecutionContext,
   type HivraAgentExecutionContext,
 } from "@/lib/hivra/agent-execution-context";
+import { advanceProxmoxProvisionPoll } from "@/lib/hivra/proxmox-provision-poll";
 import {
   validateHivraChatOrigin,
   validateHivraHostRunningResult,
@@ -119,6 +121,16 @@ const STUCK_AGENT_COLUMNS = "id, user_id, name, type, computer_profile, computer
  * only re-probed and never failed merely for crossing this threshold.
  */
 export const STUCK_PROVISIONING_THRESHOLD_MS = 10 * 60 * 1000;
+
+/**
+ * Fast closed-tab convergence window: rows younger than the 10-minute stuck
+ * threshold are still observed read-only via `advanceProxmoxProvisionPoll` so
+ * launches that finish after the user closes their browser tab flip to
+ * `running` and fire their launch-ready email within ~1-2 minutes instead of
+ * waiting 10+ minutes. Never applies destructive stuck-lease teardown.
+ */
+export const RECENT_PROVISIONING_CONVERGENCE_MIN_AGE_MS = 30 * 1000;
+const MAX_RECENT_CONVERGENCE_CANDIDATES_PER_RUN = 8;
 
 /**
  * Hard deadline for a first launch. The guest installer is bounded at 45
@@ -1839,6 +1851,28 @@ async function recoverStaleDesktopPreparation(row: StuckAgentRow, now: Date): Pr
   };
 }
 
+async function convergeRecentProvisioningRow(row: StuckAgentRow): Promise<StuckRecoveryResult> {
+  const base = { agentId: row.id, vmid: row.vmid };
+  let context: HivraAgentExecutionContext | null = null;
+  const getExecutionContext = async (): Promise<HivraAgentExecutionContext> => {
+    if (!context) {
+      context = await resolveHivraAgentExecutionContext(row.user_id, row);
+    }
+    return context;
+  };
+  const polled = await advanceProxmoxProvisionPoll(row.user_id, row, getExecutionContext);
+  if ("error" in polled) {
+    return { ...base, action: "skipped", reason: `recent convergence skipped: ${polled.error.message}` };
+  }
+  if (polled.agent.status === "running") {
+    return { ...base, action: "recovered_from_log", reason: "recent provisioning converged to running" };
+  }
+  if (polled.agent.status === "error") {
+    return { ...base, action: "marked_error", reason: "recent provisioning reported terminal host failure" };
+  }
+  return { ...base, action: "skipped", reason: "recent provisioning still in progress" };
+}
+
 export async function runRecoverStuckHivraProvisioningSweep(
   options: RecoverStuckHivraProvisioningOptions = {},
 ): Promise<RecoverStuckHivraProvisioningSummary> {
@@ -1923,7 +1957,37 @@ export async function runRecoverStuckHivraProvisioningSweep(
     throw new Error(`orphaned delete candidate query failed: ${orphanError.message}`);
   }
   const orphanRows = (Array.isArray(orphanData) ? orphanData : []) as StuckAgentRow[];
-  summary.scanned = rows.length + prepareRows.length + orphanRows.length;
+
+  // Fast closed-tab convergence pass: observe recent (30s..10m) Proxmox
+  // provisions via the same read-only poll path the browser uses so users who
+  // close the launch tab flip to running and receive their ready email within
+  // ~1-2 minutes instead of waiting for the 10-minute stuck threshold.
+  const recentMaxStartedIso = new Date(
+    now.getTime() - RECENT_PROVISIONING_CONVERGENCE_MIN_AGE_MS,
+  ).toISOString();
+  let recentQuery = supabaseAdmin
+    .from("hivra_agents")
+    .select(STUCK_AGENT_COLUMNS)
+    .eq("status", "provisioning")
+    .eq("operation_kind", "provision")
+    .not("vmid", "is", null)
+    .gte("operation_started_at", cutoffIso)
+    .lte("operation_started_at", recentMaxStartedIso)
+    .or("computer_substrate.is.null,computer_substrate.eq.proxmox-kvm")
+    .order("operation_started_at", { ascending: true })
+    .limit(MAX_RECENT_CONVERGENCE_CANDIDATES_PER_RUN);
+  if (options.agentId) recentQuery = recentQuery.eq("id", options.agentId);
+  const { data: recentData, error: recentError } = await recentQuery;
+  if (recentError) {
+    log.warn("recent provisioning convergence candidate query failed", {
+      source: LOG_SOURCE,
+      failureType: "hivra_recent_convergence_query_failed",
+      errorMessage: recentError.message,
+    });
+  }
+  const recentRows = (Array.isArray(recentData) ? recentData : []) as StuckAgentRow[];
+
+  summary.scanned = rows.length + prepareRows.length + orphanRows.length + recentRows.length;
 
   // Sequential on purpose: each probe is an SSH session against a prod Proxmox
   // host; a stampede of parallel sessions is worse than a slightly longer cron.
@@ -1931,6 +1995,7 @@ export async function runRecoverStuckHivraProvisioningSweep(
     ...rows.map(row => ({ row, recover: recoverOne })),
     ...orphanRows.map(row => ({ row, recover: recoverOne })),
     ...prepareRows.map(row => ({ row, recover: recoverStaleDesktopPreparation })),
+    ...recentRows.map(row => ({ row, recover: (candidate: StuckAgentRow) => convergeRecentProvisioningRow(candidate) })),
   ];
   for (const { row, recover } of candidates) {
     try {

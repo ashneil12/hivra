@@ -308,7 +308,13 @@ export async function inspectPublicGitHubRepo(
     });
   }
 
-  const treePaths = await fetchRepoTreePaths(canonicalOwner, canonicalName, defaultBranch, headers, fetchImpl);
+  const [treePaths, readme, rootLicenseText] = await Promise.all([
+    fetchRepoTreePaths(canonicalOwner, canonicalName, defaultBranch, headers, fetchImpl),
+    fetchRawGitHubFile(canonicalOwner, canonicalName, defaultBranch, "README.md", fetchImpl),
+    needsLicenseText
+      ? fetchRawGitHubFile(canonicalOwner, canonicalName, defaultBranch, "LICENSE", fetchImpl, MAX_LICENSE_FILE_BYTES)
+      : Promise.resolve(null),
+  ]);
   const treeSet = treePaths ? new Set(treePaths) : null;
 
   const composePathsToFetch: string[] = treePaths
@@ -357,12 +363,14 @@ export async function inspectPublicGitHubRepo(
     }
   }
 
-  const [readme, dockerfile, licenseText, composeContents, envExampleContents, dockerDocContents] = await Promise.all([
-    fetchRawGitHubFile(canonicalOwner, canonicalName, defaultBranch, "README.md", fetchImpl),
+  const shouldFetchAlternateLicense = Boolean(
+    needsLicenseText && !rootLicenseText && licensePath && licensePath !== "LICENSE",
+  );
+  const [dockerfile, alternateLicenseText, composeContents, envExampleContents, dockerDocContents] = await Promise.all([
     dockerfilePath
       ? fetchRawGitHubFile(canonicalOwner, canonicalName, defaultBranch, dockerfilePath, fetchImpl)
       : Promise.resolve(null),
-    licensePath
+    shouldFetchAlternateLicense && licensePath
       ? fetchRawGitHubFile(canonicalOwner, canonicalName, defaultBranch, licensePath, fetchImpl, MAX_LICENSE_FILE_BYTES)
       : Promise.resolve(null),
     Promise.all(
@@ -375,6 +383,7 @@ export async function inspectPublicGitHubRepo(
       dockerDocPaths.map((p) => fetchRawGitHubFile(canonicalOwner, canonicalName, defaultBranch, p, fetchImpl)),
     ),
   ]);
+  const licenseText = rootLicenseText ?? alternateLicenseText;
 
   const composeFiles: { path: string; content: string }[] = [];
   composePathsToFetch.forEach((p, idx) => {

@@ -206,4 +206,59 @@ describe("POST /api/hivra/github-deploy/inspect", () => {
       containerPort: 8055,
     });
   });
+
+  test("starts README.md and LICENSE fetches concurrently with git/trees", async () => {
+    let resolveTree!: (value: Response) => void;
+    const requestedUrls: string[] = [];
+    const concurrentFetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === "https://api.github.com/repos/demo/fast-app") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              name: "fast-app",
+              owner: { login: "demo" },
+              description: "Fast app",
+              stargazers_count: 100,
+              default_branch: "main",
+              archived: false,
+              private: false,
+              license: { spdx_id: "NOASSERTION", name: "Other" },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("/git/trees/")) {
+        return new Promise<Response>((resolve) => {
+          resolveTree = resolve;
+        });
+      }
+      if (url === "https://raw.githubusercontent.com/demo/fast-app/main/README.md") {
+        return Promise.resolve(
+          new Response("docker run -p 8080:8080 ghcr.io/demo/fast-app:1.0\n", { status: 200 }),
+        );
+      }
+      if (url === "https://raw.githubusercontent.com/demo/fast-app/main/LICENSE") {
+        return Promise.resolve(new Response("PolyForm Noncommercial License 1.0.0", { status: 200 }));
+      }
+      return Promise.resolve(new Response("Not Found", { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const inspectPromise = inspectPublicGitHubRepo("https://github.com/demo/fast-app", {
+      fetchImpl: concurrentFetch,
+      githubToken: null,
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(requestedUrls).toContain("https://api.github.com/repos/demo/fast-app/git/trees/main?recursive=1");
+    expect(requestedUrls).toContain("https://raw.githubusercontent.com/demo/fast-app/main/README.md");
+    expect(requestedUrls).toContain("https://raw.githubusercontent.com/demo/fast-app/main/LICENSE");
+
+    resolveTree(new Response(JSON.stringify({ tree: [{ path: "README.md", type: "blob" }] }), { status: 200 }));
+    const result = await inspectPromise;
+    expect(result.runtime?.kind).toBe("docker-web");
+    expect(result.repo.nonCommercialOnly).toBe(true);
+  });
 });
