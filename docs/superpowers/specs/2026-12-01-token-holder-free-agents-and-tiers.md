@@ -212,23 +212,30 @@ dedicated servers (12 threads):
 
 | Tier | Status | Card (Monthly / Yearly) | Yearly `$HIVRA` Pay | Hold Floor (locked at entry) | Seat Cap (128 GB boxes) | Storage | Compute, Pooled Agents & Perks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Starter** | Target | — | — | **`$5`** | **Unlimited** | **`500 MB`** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, **one-time `$1` allowance** on **`DeepSeek 4.1 Flash`** at `$0.25/day` cap before BYOK / managed-Venice, cardless unlock outside `GB`) |
-| **Builder** | Target | — | — | **`$25`** | **Unlimited** | **`2 GB`** | Up to 5 Personal Agents + **Home-Machine Relay** (connect own PC/Mac/Pi to run Nuphos/Rerun/Codex/OpenClaw) + **Community Fleets** (per-member spend-capped Telegram group bots on holder's own key) + **1-Click Agent Packs** |
+| **Starter** | Target | — | — | **`$5`** | **Unlimited** | **`500 MB`** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, **one-time `$1` allowance** on **`DeepSeek 4.1 Flash`** at `$0.25/day` cap before BYOK / managed-Venice, cardless unlock outside `GB`); follow-up: `3/day` cron/heartbeat quota + Discord/webhook channels |
+| **Builder** | Target | — | — | **`$25`** | **Unlimited** | **`2 GB`** | Up to 5 Personal Agents + **Home-Machine Relay** (connect own PC/Mac/Pi to run Nuphos/Rerun/Codex/OpenClaw) + **Community Fleets** (per-member spend-capped Telegram group bots on holder's own key) + **1-Click Agent Packs**; follow-up: `20/day` cron/heartbeat quota + Discord/custom webhook channels |
 | **Pro** (`operator`) | Live on `canary` | `$9.99/mo` / `$79/yr` | `$49/yr` | **`$299`** | **`5` seats / box** | **`40 GB` SSD** | `2 vCPU / 4 GB` pool, up to **`8` pooled agents** (Basic `2.0×` auto oversubscription; Advanced `1.0×–3.0×`, storage never oversubscribed) + Personal Agents linked to Shared Memory |
 | **Power** (`fleet`) | Live on `canary` | `$19.99/mo` / `$149/yr` | `$99/yr` | **`$599`** | **`5` seats / box** | **`100 GB` SSD** | `4 vCPU / 8 GB` pool, up to **`16` pooled agents** (Basic `2.0×` auto oversubscription; Advanced `1.0×–3.0×`, storage never oversubscribed) + Personal Agents linked to Shared Memory |
 | **Command** (`command`) | Target (replaces internal `$49/mo`) | `$99/mo` / `$950/yr` | **`$749/yr`** | **`$3,000+`** | **`2` seats / box (`6` spots now)** | **`320 GB` SSD** | `16 vCPU / 32 GB` total pool (`max 8 vCPU / 16 GB` per VM across 2 boxes), up to **`40` pooled agents** (Basic `2.0×` auto oversubscription; Advanced `1.0×–3.0×`, storage never oversubscribed) |
 
 ### Cross-tier perks for all verified holders (Target)
 
-- **Hivra Lab early access:** Opt-in access to private-preview runtimes and
-  clients (Omarchy, Windows guest on own Proxmox, macOS/desktop alpha builds).
-- **Managed-Venice `$HIVRA` top-up bonus:** Existing `managed-venice-discounts.ts`
-  bonus credits usable directly inside Personal Agents as well as full Agent
-  Computers.
-- **1-Click Agent Packs (Builder+):** Pre-wired Personal Agent personas,
-  capability toggles, and MCP templates (e.g. Daily Brief on Telegram, GitHub PR
-  Watcher, Research Scout) — directly shipping the **Packs** proposal in
-  [`TOKENOMICS.md`](../../../TOKENOMICS.md).
+- **Hivra Lab early access (follow-up):** Opt-in access to private-preview
+  runtimes and clients (Omarchy, Windows guest on own Proxmox, macOS/desktop
+  alpha builds).
+- **Managed-Venice `$HIVRA` top-up bonus (follow-up):** Existing
+  `managed-venice-discounts.ts` bonus credits usable directly inside Personal
+  Agents as well as full Agent Computers.
+- **Compute boost stacking (follow-up):** Existing `venice-compute-boost.ts`
+  compute boost remains stackable alongside `$HIVRA` holder entitlements for
+  qualifying accounts.
+- **Daily cron / heartbeat quotas & extra channels (follow-up):** Scheduled
+  Cloudflare cron/heartbeat quotas (`3/day` Starter, `20/day` Builder) plus
+  Discord and custom webhook channels alongside Web, Telegram, and WhatsApp.
+- **1-Click Agent Packs (Builder+, implemented in PR #1027):** Pre-wired
+  Personal Agent personas, capability toggles, and MCP templates (e.g. Daily
+  Brief on Telegram, GitHub PR Watcher, Research Scout) — directly shipping the
+  **Packs** proposal in [`TOKENOMICS.md`](../../../TOKENOMICS.md).
 
 ---
 
@@ -343,3 +350,26 @@ dedicated servers (12 threads):
    `KVM` VM), and dial their own pool oversubscription between **`1.0×`**
    (dedicated) and **`3.0×`** bounded strictly to their own hardware pool.
    **Storage GB is never oversubscribed.**
+5. **Additional holder perks queued for follow-up phases:** Approved recording
+   **daily cron/heartbeat quotas** (`3/day` Starter, `20/day` Builder),
+   **Discord & custom webhook channels**, and **compute boost stacking**
+   (`venice-compute-boost.ts` alongside `$HIVRA` holder entitlements) alongside
+   **Hivra Lab early access** and **Managed-Venice Personal Agent top-up
+   bonuses** as follow-up phases after PR #1027 merges.
+
+### Implementation status snapshot (PR #1027)
+
+- **Implemented in PR #1027:** Starter (`$5`) & Builder (`$25`) billing + `$1`
+  anti-sybil allowance + cardless unlock outside `GB`, `lite-agent-worker` ↔
+  `memory-worker` shared memory, non-blocking coordinator + multi-bubble
+  Web/Telegram/WhatsApp, Community Fleets, 1-Click Agent Packs, Home-Machine
+  Relay entitlement + Nuphos/Rerun catalog descriptors, Command tier (`$99/mo`,
+  `$950/yr`, `$749/yr` token, `$3,000+` hold, `5/5/2` seats per 128 GB box, `6`
+  initial Command spots), explicit plan storage GB (`500 MB / 2 GB / 40 GB /
+  100 GB / 320 GB`), pooled agent caps (`8 / 16 / 40`), and Basic (`2.0×`) /
+  Advanced (`1.0×–3.0×`) pool oversubscription controls + telemetry API.
+- **Queued follow-up phases:** Hivra Lab early-access flag, Managed-Venice
+  `$HIVRA` top-up bonus inside Personal Agents, `host-relay-worker` Canary
+  deploy + "At home" `--outbound` UI, daily cron/heartbeat quotas (`3/day` /
+  `20/day`), Discord & custom webhook channels, and `venice-compute-boost.ts`
+  stacking.
