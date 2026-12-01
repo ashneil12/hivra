@@ -1,0 +1,138 @@
+{
+  "slug": "mc-webui",
+  "checkedAt": "2026-12-01T07:02:38.394Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MarekWo/mc-webui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "MarekWo/mc-webui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/marekwo/mc-webui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/marekwo/mc-webui:latest",
+        "digest": "sha256:6248c6ae358b4e65ec05c1944955174771ec43d5a094888ab68d1c167d356d12",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-mc-webui-hp2lwu",
+        "hostPort": 3624,
+        "image": "ghcr.io/marekwo/mc-webui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mc-webui-hp2lwu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3624:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mc-webui-hp2lwu-data:/data",
+          "ghcr.io/marekwo/mc-webui:latest"
+        ],
+        "pullStdout": "b51bcd2ab860: Download complete\n7fc41d70ecdc: Verifying Checksum\n7fc41d70ecdc: Download complete\n7fc41d70ecdc: Pull complete\nc4c12a6e47e8: Pull complete\n9f34315609c5: Pull complete\n4f823cdf5a18: Pull complete\n3ea03630a750: Pull complete\n6e4d97d621e7: Pull complete\n3e02f742c991: Pull complete\nb51bcd2ab860: Pull complete\nDigest: sha256:6248c6ae358b4e65ec05c1944955174771ec43d5a094888ab68d1c167d356d12\nStatus: Downloaded newer image for ghcr.io/marekwo/mc-webui:latest\nghcr.io/marekwo/mc-webui:latest\n",
+        "runStdout": "d7e80fa06b1b44e85d3252b262589ed3e14e32936bb94117aec68e6eaf287fa0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "61.09MiB / 7.652GiB",
+        "memBytes": 64057508
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mc-webui-hp2lwu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58027,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"light\" data-bs-theme=\"light\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\">\n    <title>Chat - mc-webui</title>\n\n    <!-- Favicon -->\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/static/images/apple-touch-icon.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/i18n/en.7b6eda4f.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 61.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 64057508,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

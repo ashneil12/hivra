@@ -1,0 +1,136 @@
+{
+  "slug": "vertigo",
+  "checkedAt": "2026-12-01T06:38:10.401Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "anonhacker47/Vertigo is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "anonhacker47/Vertigo",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/anonhacker47/vertigo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/anonhacker47/vertigo:latest",
+        "digest": "sha256:b34db76eb74d24873de9cc9376a37177b1e1d8853d09f3a0c21d1d254e610f5d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-vertigo-pwc80i",
+        "hostPort": 3573,
+        "image": "ghcr.io/anonhacker47/vertigo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-vertigo-pwc80i",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3573:6166",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-vertigo-pwc80i-data:/data",
+          "ghcr.io/anonhacker47/vertigo:latest"
+        ],
+        "pullStdout": " Verifying Checksum\n5c56e636bcdb: Download complete\n5ec77193b2ce: Verifying Checksum\n5ec77193b2ce: Download complete\n5ec77193b2ce: Pull complete\ndc737fdc3f3c: Pull complete\n27d7925ec6ba: Pull complete\n5c56e636bcdb: Pull complete\n57daa8ea1a7b: Pull complete\nbdd692937bef: Pull complete\n533ed1682eef: Pull complete\nDigest: sha256:b34db76eb74d24873de9cc9376a37177b1e1d8853d09f3a0c21d1d254e610f5d\nStatus: Downloaded newer image for ghcr.io/anonhacker47/vertigo:latest\nghcr.io/anonhacker47/vertigo:latest\n",
+        "runStdout": "bed8985c01fb55f195e3f51e7d372bf0a7559d2440cda545ee79cf69dfb9bde1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "116.6MiB / 7.652GiB",
+        "memBytes": 122263962
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-vertigo-pwc80i",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58400,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"night\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" href=\"/favicon.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Vertigo</title>\n    <script type=\"module\" crossorigin src=\"/static/index-B-v76pSL.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/static/index-O9KaeCjm.c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/index-B-v76pSL.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"code\":405,\"description\":\"The method is not allowed for the requested URL.\",\"errors\":null,\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 116.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 122263962,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "nexpaper",
+  "checkedAt": "2026-12-01T07:24:37.949Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexpaper is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexpaper",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexpaper:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexpaper:latest",
+        "digest": "sha256:205e004d73da3e84155e9bb45cdbce8ec2b057ec126d5afd11a00e4815912996",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-nexpaper-8e1oyl",
+        "hostPort": 3722,
+        "image": "ghcr.io/derkezorm/nexpaper:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexpaper-8e1oyl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3722:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexpaper-8e1oyl-data:/data",
+          "ghcr.io/derkezorm/nexpaper:latest"
+        ],
+        "pullStdout": "a4eed8085838: Pull complete\nf78af0936654: Verifying Checksum\nf78af0936654: Download complete\ncb61ed6a0391: Pull complete\n2c76deee0ae5: Pull complete\nf78af0936654: Pull complete\n92b996d92c36: Pull complete\n7ef41eb1f7bf: Pull complete\n6094a3901da7: Pull complete\n00cee304a9c0: Pull complete\ne6e4636e510c: Pull complete\nDigest: sha256:205e004d73da3e84155e9bb45cdbce8ec2b057ec126d5afd11a00e4815912996\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexpaper:latest\nghcr.io/derkezorm/nexpaper:latest\n",
+        "runStdout": "4142442415c4689d1eb7bb35eaa1f3c20feb700c0ad98de7659e4edb54cc8a47",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "118.8MiB / 7.652GiB",
+        "memBytes": 124570829
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexpaper-8e1oyl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56225,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!--\n      ?v=2 since the new mark (1.10.0): browsers had kept the old icons, served without a cache header, and\n      kept showing them. A new address passes that entry by. Raise the number with a new mark, here, in the\n      manifest and in sw.js.\n    -->\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg?v=2\" />\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 118.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 124570829,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,135 @@
+{
+  "slug": "gull",
+  "checkedAt": "2026-12-01T06:34:49.730Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "aeolyus/gull is MPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "aeolyus/gull",
+        "spdx_id": "MPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/aeolyus/gull:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/aeolyus/gull:latest",
+        "digest": "sha256:6a6f85f3ec2c2630b07a194ca68da2c32b41e4e7b3aa8e633fab48ff71df6080",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-gull-qpu6jw",
+        "hostPort": 3566,
+        "image": "ghcr.io/aeolyus/gull:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gull-qpu6jw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3566:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gull-qpu6jw-data-dir:/data/",
+          "ghcr.io/aeolyus/gull:latest"
+        ],
+        "pullStdout": ": Pulling fs layer\n6748d5707ced: Pulling fs layer\n593883cffdd1: Verifying Checksum\n593883cffdd1: Download complete\nc2bf9493c1bf: Verifying Checksum\nc2bf9493c1bf: Download complete\nc2bf9493c1bf: Pull complete\n593883cffdd1: Pull complete\n6748d5707ced: Verifying Checksum\n6748d5707ced: Download complete\n6748d5707ced: Pull complete\nDigest: sha256:6a6f85f3ec2c2630b07a194ca68da2c32b41e4e7b3aa8e633fab48ff71df6080\nStatus: Downloaded newer image for ghcr.io/aeolyus/gull:latest\nghcr.io/aeolyus/gull:latest\n",
+        "runStdout": "fca1631e43cfea08e684ca472e74ffa0889cf200ebbd8a3fc5bdd38cfa9e27fa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "2.98MiB / 7.652GiB",
+        "memBytes": 3124756
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gull-qpu6jw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54094,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n  <head>\n    <title>gull</title>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"A simple, modern URL shortener\" />\n    <link rel=\"icon\" href=\"data:,\">\n    <script async defer src=\"https://use.fontawesome.com/e98027591e.js\"></script>\n    <script async defer src=\"index.j",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3124756,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

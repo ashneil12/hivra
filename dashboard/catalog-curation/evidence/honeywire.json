@@ -1,0 +1,135 @@
+{
+  "slug": "honeywire",
+  "checkedAt": "2026-12-01T07:07:40.554Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "andreicscs/HoneyWire is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "andreicscs/HoneyWire",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/andreicscs/honeywire-hub:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/andreicscs/honeywire-hub:latest",
+        "digest": "sha256:13ac0c0204c68cfc8b06e11351aed8a90095de16db1e2f8db7aabc99da9755cb",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-honeywire-q4nkfr",
+        "hostPort": 3658,
+        "image": "ghcr.io/andreicscs/honeywire-hub:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-honeywire-q4nkfr",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3658:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-honeywire-q4nkfr-data:/data",
+          "ghcr.io/andreicscs/honeywire-hub:latest"
+        ],
+        "pullStdout": "aa5a89b0cc: Verifying Checksum\ndcaa5a89b0cc: Pull complete\n6e6cfc6a1a74: Download complete\n6e6cfc6a1a74: Pull complete\n532a197b1c3c: Verifying Checksum\n532a197b1c3c: Download complete\n532a197b1c3c: Pull complete\n84ed4e11ce20: Verifying Checksum\n84ed4e11ce20: Download complete\n84ed4e11ce20: Pull complete\nDigest: sha256:13ac0c0204c68cfc8b06e11351aed8a90095de16db1e2f8db7aabc99da9755cb\nStatus: Downloaded newer image for ghcr.io/andreicscs/honeywire-hub:latest\nghcr.io/andreicscs/honeywire-hub:latest\n",
+        "runStdout": "06096d7b12ae686b9b652e186ab30c2903f5b8d95e25cb7b56086833db1e4166",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "20.04MiB / 7.652GiB",
+        "memBytes": 21013463
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-honeywire-q4nkfr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64656,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>HoneyWire Sentinel</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-DPjIUFkF.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/fleet-CpFibAs",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DPjIUFkF.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"error\":\"Invalid Password\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 20.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 21013463,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

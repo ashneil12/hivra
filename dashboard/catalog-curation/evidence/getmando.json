@@ -1,0 +1,136 @@
+{
+  "slug": "getmando",
+  "checkedAt": "2026-12-01T07:05:02.638Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rackandhost/getmando is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "rackandhost/getmando",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rackandhost/getmando:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rackandhost/getmando:latest",
+        "digest": "sha256:a5ce378bed8bbbee329fc0a6aa68e21c771caccc74b39ba82775197ff78e56e0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-getmando-mt3geo",
+        "hostPort": 3640,
+        "image": "ghcr.io/rackandhost/getmando:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-getmando-mt3geo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3640:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-getmando-mt3geo-config:/app/config",
+          "ghcr.io/rackandhost/getmando:latest"
+        ],
+        "pullStdout": "123d: Download complete\n5348177dd722: Verifying Checksum\n5348177dd722: Download complete\n5348177dd722: Pull complete\n1f7994674c28: Pull complete\n2b4ee71b2790: Pull complete\n7dd3de04b061: Pull complete\n13a1d83ab8ac: Pull complete\n81440a284ec7: Pull complete\n591815ab14dc: Pull complete\n45adf019123d: Pull complete\nDigest: sha256:a5ce378bed8bbbee329fc0a6aa68e21c771caccc74b39ba82775197ff78e56e0\nStatus: Downloaded newer image for ghcr.io/rackandhost/getmando:latest\nghcr.io/rackandhost/getmando:latest\n",
+        "runStdout": "c12187ff92cbbb984584ca6120eb12ddde628c6082efb316acd8f6faa0467276",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "47.38MiB / 7.652GiB",
+        "memBytes": 49681531
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-getmando-mt3geo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61122,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-beasties-container>\n  <head>\n    <meta charset=\"utf-8\">\n    <title>Mando Dashboard</title>\n    <base href=\"/\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"img/mando.png\">\n  <style>@layer properties;@layer theme,base,components,utilities;@layer theme{:root{--font-sans:ui-sans-serif, syst",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/main-5QAEB6NA.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.6</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 47.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 49681531,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

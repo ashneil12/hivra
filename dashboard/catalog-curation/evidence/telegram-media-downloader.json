@@ -1,0 +1,142 @@
+{
+  "slug": "telegram-media-downloader",
+  "checkedAt": "2026-12-01T06:29:57.700Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "botnick/telegram-media-downloader is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "botnick/telegram-media-downloader",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/botnick/telegram-media-downloader:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/botnick/telegram-media-downloader:latest",
+        "digest": "sha256:8d2367d639e302e652d805acaddc324eece2176f80c80811c01213176e27f37a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-telegram-media-downloader-zt19v2",
+        "hostPort": 3551,
+        "image": "ghcr.io/botnick/telegram-media-downloader:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-telegram-media-downloader-zt19v2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3551:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-telegram-media-downloader-zt19v2-data:/app/data",
+          "ghcr.io/botnick/telegram-media-downloader:latest"
+        ],
+        "pullStdout": "ad: Download complete\nd01d35ee5ed7: Download complete\n79c95a50372b: Verifying Checksum\n79c95a50372b: Download complete\n79c95a50372b: Pull complete\n4f4fb700ef54: Pull complete\nd01d35ee5ed7: Pull complete\n49dd4f357255: Pull complete\n93047bc07efe: Pull complete\n8ba1ba0adbad: Pull complete\nDigest: sha256:8d2367d639e302e652d805acaddc324eece2176f80c80811c01213176e27f37a\nStatus: Downloaded newer image for ghcr.io/botnick/telegram-media-downloader:latest\nghcr.io/botnick/telegram-media-downloader:latest\n",
+        "runStdout": "da39046716cf1ba4581de5e4833dd5c45c3138a581c0f6aaa75b199e0597ba05",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "11.65MiB / 7.652GiB",
+        "memBytes": 12215910
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-telegram-media-downloader-zt19v2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup-needed.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64676,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup-needed.html"
+          },
+          {
+            "hop": 2,
+            "path": "/setup-needed.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup-needed.html",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"color-scheme\" content=\"dark light\">\n    <title>Set up your dashboard — Telegram Downloader</title>\n    <script>\n        (() => {\n            const t = localStorage.getItem('tgdl-theme') || 'auto';\n            const dark = t === 'dark' || (t =",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/css/tailwind.css?v=3.7.0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12215910,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
