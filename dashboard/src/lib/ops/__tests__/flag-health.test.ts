@@ -50,6 +50,19 @@ describe("evaluateFlagHealth", () => {
     expect(report.groups.billingAndVenice.managedVeniceAutoRecover).toBe(true);
   });
 
+  it("reports zero split-brain anomalies on Canary when channel/fast wake UI twins rely on Canary defaults", () => {
+    const report = evaluateFlagHealth({
+      ...CANONICAL_CANARY_ENV,
+      HIVRA_SLEEP_MODE: "canary",
+      NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+      HIVRA_CHANNEL_WAKE: "1",
+      HIVRA_FAST_WAKE: "all",
+    });
+    expect(report.groups.sleepAndWake.channelWakeUi).toBe(true);
+    expect(report.groups.sleepAndWake.fastWakeUi).toBe(true);
+    expect(report.anomalies).toEqual([]);
+  });
+
   it("detects client/server split-brain mismatches, legacy idle-park fuse, and dead env vars without leaking values", () => {
     const secretSentinel = "super-secret-value-never-leak";
     const report = evaluateFlagHealth({

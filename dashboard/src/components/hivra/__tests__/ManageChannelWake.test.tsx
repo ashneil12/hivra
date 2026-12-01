@@ -31,6 +31,26 @@ describe("ManageChannelWake", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it("defaults ON on Canary client builds when unset, and respects explicit 0 override", async () => {
+    const prevDeployEnv = process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV;
+    try {
+      delete process.env.NEXT_PUBLIC_HIVRA_CHANNEL_WAKE;
+      process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = "canary";
+      mockFetch.mockReturnValueOnce(reply({ available: true, enabled: false }));
+      render(<ManageChannelWake agentId="agent-1" disabled={false} />);
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+      mockFetch.mockReset();
+      process.env.NEXT_PUBLIC_HIVRA_CHANNEL_WAKE = "0";
+      const { container } = render(<ManageChannelWake agentId="agent-2" disabled={false} />);
+      expect(container).toBeEmptyDOMElement();
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      if (prevDeployEnv === undefined) delete process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV;
+      else process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = prevDeployEnv;
+    }
+  });
+
   it("stays hidden when the server says it does not apply", async () => {
     mockFetch.mockReturnValueOnce(reply({ available: false, enabled: false }));
     const { container } = render(<ManageChannelWake agentId="agent-1" disabled={false} />);
