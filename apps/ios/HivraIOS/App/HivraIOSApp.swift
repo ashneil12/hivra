@@ -53,6 +53,7 @@ struct HivraIOSApp: App {
 
 private struct RootContainerView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppState.self) private var appState
 
     var body: some View {
@@ -84,6 +85,11 @@ private struct RootContainerView: View {
                 }
             } else {
                 MainTabView()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                Task { await appState.handleDidBecomeActive() }
             }
         }
     }

@@ -56,11 +56,18 @@ public actor HivraAPIClient {
 
     public init(
         environment: HivraEnvironment = .defaultEnvironment,
-        session: URLSession = .shared,
+        session: URLSession? = nil,
         tokenProvider: @escaping TokenProvider
     ) {
         self.environment = environment
-        self.session = session
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.default
+            config.waitsForConnectivity = true
+            config.timeoutIntervalForResource = 180
+            self.session = URLSession(configuration: config)
+        }
         self.tokenProvider = tokenProvider
         self.decoder = JSONDecoder()
         self.encoder = JSONEncoder()
@@ -72,6 +79,15 @@ public actor HivraAPIClient {
 
     public func currentEnvironment() -> HivraEnvironment {
         environment
+    }
+
+    /// Flushes stale keep-alive sockets after iOS resumes from background suspension.
+    public func handleAppDidBecomeActive() async {
+        await withCheckedContinuation { continuation in
+            session.flush {
+                continuation.resume()
+            }
+        }
     }
 
     // MARK: - Consumer Mobile Endpoints
@@ -334,17 +350,31 @@ public actor HivraAPIClient {
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let data: Data
-        let response: URLResponse
+        let isIdempotentRead = (request.httpMethod ?? "GET").uppercased() == "GET"
+
+        func executeOnce() async throws -> (Data, HTTPURLResponse) {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw HivraAPIError.network("Invalid server response.")
+            }
+            return (data, http)
+        }
+
         do {
-            (data, response) = try await session.data(for: request)
+            return try await executeOnce()
+        } catch let urlError as URLError where isIdempotentRead && urlError.code == .networkConnectionLost {
+            // iOS tears down pooled keep-alive sockets on background suspension (-1005).
+            // Safe GET reads get one fresh-connection attempt; mutations never auto-retry.
+            do {
+                return try await executeOnce()
+            } catch {
+                throw HivraAPIError.network(error.localizedDescription)
+            }
+        } catch let apiError as HivraAPIError {
+            throw apiError
         } catch {
             throw HivraAPIError.network(error.localizedDescription)
         }
-        guard let http = response as? HTTPURLResponse else {
-            throw HivraAPIError.network("Invalid server response.")
-        }
-        return (data, http)
     }
 
     private func mapErrorResponse(statusCode: Int, data: Data) -> HivraAPIError {

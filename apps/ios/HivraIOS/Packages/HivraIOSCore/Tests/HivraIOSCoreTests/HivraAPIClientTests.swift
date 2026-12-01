@@ -138,4 +138,44 @@ final class HivraAPIClientTests: XCTestCase {
         XCTAssertTrue(res.accountDeleted)
         XCTAssertEqual(res.note, "Cancel in iOS Settings.")
     }
+
+    func testGetRecoversOnceFromStaleSocketNetworkConnectionLost() async throws {
+        var attempts = 0
+        let client = makeClient { request in
+            attempts += 1
+            if attempts == 1 {
+                throw URLError(.networkConnectionLost)
+            }
+            let body = """
+            {"success":true,"data":{"personas":[]}}
+            """
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
+        }
+
+        let personas = try await client.fetchPersonas()
+        XCTAssertEqual(personas, [])
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testPostDoesNotRetryOnNetworkConnectionLost() async {
+        var attempts = 0
+        let client = makeClient { _ in
+            attempts += 1
+            throw URLError(.networkConnectionLost)
+        }
+
+        do {
+            _ = try await client.launchMobileSpecialist(MobileLaunchRequest(personaId: "atlas", agentName: "Bea"))
+            XCTFail("Expected network error")
+        } catch let error as HivraAPIError {
+            if case .network = error {
+                XCTAssertEqual(attempts, 1)
+            } else {
+                XCTFail("Unexpected error: \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
 }

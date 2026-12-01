@@ -45,7 +45,26 @@ final class AuthService {
     }
 
     func getBearerToken() async throws -> String? {
-        try await Clerk.shared.auth.getToken()
+        do {
+            return try await Clerk.shared.auth.getToken()
+        } catch where Self.isNetworkConnectionLost(error) {
+            try? await Task.sleep(for: .milliseconds(250))
+            return try await Clerk.shared.auth.getToken()
+        }
+    }
+
+    private static func isNetworkConnectionLost(_ error: Error) -> Bool {
+        if let urlError = error as? URLError, urlError.code == .networkConnectionLost {
+            return true
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorNetworkConnectionLost {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isNetworkConnectionLost(underlying)
+        }
+        return false
     }
 
     func signInWithApple() async -> Bool {
@@ -128,12 +147,26 @@ final class AuthService {
         errorMessage = nil
         defer { isBusy = false }
 
-        do {
+        func attemptVerify() async throws {
             switch flow {
             case .signIn(let signIn):
                 _ = try await signIn.verifyCode(cleaned)
             case .signUp(let signUp):
                 _ = try await signUp.verifyEmailCode(cleaned)
+            }
+        }
+
+        do {
+            do {
+                try await attemptVerify()
+            } catch where Self.isNetworkConnectionLost(error) {
+                // Users routinely switch to Mail/Gmail to copy their OTP and return to a
+                // stale iOS keep-alive socket (-1005). Wait briefly and try once on a fresh socket.
+                try? await Task.sleep(for: .milliseconds(250))
+                syncFromClerk()
+                if !isSignedIn {
+                    try await attemptVerify()
+                }
             }
             activeEmailFlow = nil
             syncFromClerk()

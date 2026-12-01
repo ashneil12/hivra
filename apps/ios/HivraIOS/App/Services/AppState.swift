@@ -99,6 +99,17 @@ final class AppState {
         }
     }
 
+    /// Called whenever iOS returns the app to `.active` after backgrounding.
+    func handleDidBecomeActive() async {
+        await apiClient.handleAppDidBecomeActive()
+        auth.syncFromClerk()
+        if let err = lastError, err.localizedCaseInsensitiveContains("network connection was lost") {
+            lastError = nil
+        }
+        guard auth.isSignedIn else { return }
+        await refreshInstances()
+    }
+
     func refreshAll() async {
         isRefreshing = true
         lastError = nil

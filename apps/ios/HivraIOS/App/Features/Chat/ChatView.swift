@@ -34,6 +34,7 @@ final class ChatViewModel {
     private var streamTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var didSendInitialPrompt = false
+    private var isBackgrounded = false
 
     init(instance: AgentInstanceSummary, apiClient: HivraAPIClient, initialPrompt: String? = nil) {
         self.instance = instance
@@ -42,6 +43,7 @@ final class ChatViewModel {
     }
 
     func start() async {
+        isBackgrounded = false
         await connectToSpecialist()
     }
 
@@ -51,6 +53,30 @@ final class ChatViewModel {
         streamTask?.cancel()
         streamTask = nil
         await socket.disconnect()
+    }
+
+    func handleScenePhaseChange(_ phase: ScenePhase) async {
+        switch phase {
+        case .background:
+            // Proactively close before iOS kills the socket (-1005) so we never flash a stale error banner.
+            isBackgrounded = true
+            retryTask?.cancel()
+            retryTask = nil
+            streamTask?.cancel()
+            streamTask = nil
+            await socket.disconnect()
+        case .active:
+            if isBackgrounded {
+                isBackgrounded = false
+                errorMessage = nil
+                connectionState = .connecting
+                await connectToSpecialist()
+            }
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
     }
 
     func wakeSpecialist() async {
@@ -272,6 +298,7 @@ final class ChatViewModel {
         case .disconnected(let reason):
             isStreaming = false
             finalizeStreamingBubble()
+            guard !isBackgrounded else { return }
             connectionState = .disconnected(reason ?? "Connection lost.")
             scheduleRetry(afterMs: 3000)
         }
@@ -303,6 +330,7 @@ final class ChatViewModel {
 
 struct ChatView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppState.self) private var appState
 
     @State private var viewModel: ChatViewModel
@@ -411,6 +439,9 @@ struct ChatView: View {
         }
         .task {
             await viewModel.start()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            Task { await viewModel.handleScenePhaseChange(newPhase) }
         }
         .onDisappear {
             Task { await viewModel.stop() }
