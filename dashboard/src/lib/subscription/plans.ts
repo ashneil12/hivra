@@ -27,6 +27,9 @@ export const PLANS = {
     maxRamPerAgent: 1024,
     totalCpu: 0.5,
     totalRam: 1024,
+    totalStorageGb: 0,
+    defaultOversubscription: 1.0,
+    maxOversubscription: 1.0,
     features: [
       "Sign in and use Hivra free",
       "Connect your own computer or server",
@@ -36,6 +39,7 @@ export const PLANS = {
     specs: {
       cpu: "Your own computer",
       ram: "No Hivra-run computer",
+      storage: "Your own disk",
       agents: "Run on your computer",
     },
   },
@@ -51,7 +55,7 @@ export const PLANS = {
     yearlyPrice: 7900, // $79.00/yr in cents
     stripePriceId: process.env.STRIPE_OPERATOR_PRICE_ID || "",
     stripeYearlyPriceId: process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID || "",
-    description: "Run up to 3 active agents with enough compute for real workloads",
+    description: "Run up to 8 pooled agents with 40 GB SSD storage for real workloads",
     tagline: "prove it works.",
     maxAgents: AGENT_SLOTS.operator,
     priority: SCHEDULING_PRIORITY.operator,
@@ -59,17 +63,21 @@ export const PLANS = {
     maxRamPerAgent: 4096,   // MB
     totalCpu: 2,
     totalRam: 4096,         // MB
+    totalStorageGb: 40,
+    defaultOversubscription: 2.0,
+    maxOversubscription: 3.0,
     features: [
       "Always-on — never paused for inactivity",
+      "40 GB SSD storage pool across up to 8 agents",
       "Autonomous browsing & tool use",
       "Persistent memory across sessions",
-      "Scheduled tasks & cron jobs",
       "BYO AI key — zero markup",
     ],
     specs: {
       cpu: "2 vCPU total",
       ram: "4GB total",
-      agents: "3 agents",
+      storage: "40 GB SSD",
+      agents: "Up to 8 agents",
     },
   },
   fleet: {
@@ -82,7 +90,7 @@ export const PLANS = {
     yearlyPrice: 14900, // $149.00/yr in cents
     stripePriceId: process.env.STRIPE_FLEET_PRICE_ID || "",
     stripeYearlyPriceId: process.env.STRIPE_FLEET_YEARLY_PRICE_ID || "",
-    description: "Run up to 5 active agents with more compute and fleet controls",
+    description: "Run up to 16 pooled agents with 100 GB SSD storage and fleet controls",
     tagline: "this is where it scales.",
     popular: true,
     maxAgents: AGENT_SLOTS.fleet,
@@ -91,15 +99,20 @@ export const PLANS = {
     maxRamPerAgent: 8192,
     totalCpu: 4,
     totalRam: 8192,
+    totalStorageGb: 100,
+    defaultOversubscription: 2.0,
+    maxOversubscription: 3.0,
     features: [
       "Everything in Pro",
-      "Burst CPU when capacity allows",
+      "100 GB SSD storage pool across up to 16 agents",
+      "Burst CPU & advanced pool oversubscription (up to 3x)",
       "Priority scheduling",
     ],
     specs: {
       cpu: "4 vCPU total",
       ram: "8GB total",
-      agents: "5 agents",
+      storage: "100 GB SSD",
+      agents: "Up to 16 agents",
     },
   },
   command: {
@@ -108,7 +121,7 @@ export const PLANS = {
     yearlyPrice: 95000, // $950/yr in cents
     stripePriceId: process.env.STRIPE_COMMAND_PRICE_ID || "",
     stripeYearlyPriceId: process.env.STRIPE_COMMAND_YEARLY_PRICE_ID || "",
-    description: "Full-scale fleet operations — 16 vCPU / 32 GB pool across 2 boxes, priority everything",
+    description: "Full-scale fleet operations — 16 vCPU / 32 GB / 320 GB SSD across up to 40 pooled agents",
     tagline: "fleet-scale operations.",
     maxAgents: AGENT_SLOTS.command,
     priority: SCHEDULING_PRIORITY.command,
@@ -116,16 +129,20 @@ export const PLANS = {
     maxRamPerAgent: 16384,
     totalCpu: 16,
     totalRam: 32768,
+    totalStorageGb: 320,
+    defaultOversubscription: 2.0,
+    maxOversubscription: 3.0,
     features: [
       "Everything in Power",
-      "1-click deploy from prompt library",
+      "320 GB SSD storage pool across up to 40 pooled agents",
+      "Advanced gVisor + KVM pool oversubscription (up to 3x)",
       "Priority infrastructure support (24 hr)",
-      "1:1 dedicated support (first 14 days)",
     ],
     specs: {
       cpu: "16 vCPU total",
       ram: "32GB total",
-      agents: "12 agents",
+      storage: "320 GB SSD",
+      agents: "Up to 40 agents",
     },
   },
 } as const;
@@ -319,13 +336,14 @@ export function isPaidPlanDowngrade(currentPlan: PlanKey, targetPlan: PlanKey): 
 export function getPlanDiff(
   from: PlanKey,
   to: PlanKey
-): { agents: number; cpu: number; ramGb: number } {
+): { agents: number; cpu: number; ramGb: number; storageGb: number } {
   const fromPlan = PLANS[from];
   const toPlan = PLANS[to];
   return {
     agents: toPlan.maxAgents - fromPlan.maxAgents,
     cpu: toPlan.totalCpu - fromPlan.totalCpu,
     ramGb: (toPlan.totalRam - fromPlan.totalRam) / 1024,
+    storageGb: toPlan.totalStorageGb - fromPlan.totalStorageGb,
   };
 }
 

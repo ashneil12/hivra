@@ -12,6 +12,7 @@ export const HOLDER_TIER_TERMS = {
     usdCents: 29_900,
     cpu: 2,
     ramGb: 4,
+    storageGb: 40,
     seatsPer128GbBox: 5,
   },
   power: {
@@ -21,6 +22,7 @@ export const HOLDER_TIER_TERMS = {
     usdCents: 59_900,
     cpu: 4,
     ramGb: 8,
+    storageGb: 100,
     seatsPer128GbBox: 5,
   },
 } as const;
@@ -32,6 +34,7 @@ export const COMMAND_HOLDER_TIER_TERMS = {
   usdCents: 300_000,
   cpu: 16,
   ramGb: 32,
+  storageGb: 320,
   maxCpuPerVm: 8,
   maxRamGbPerVm: 16,
   seatsPer128GbBox: 2,

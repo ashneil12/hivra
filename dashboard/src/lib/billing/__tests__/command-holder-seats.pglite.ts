@@ -11,7 +11,7 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
 const MIGRATIONS = path.resolve(__dirname, "../../../../supabase/migrations");
-const COMMAND_MIGRATION = path.join(MIGRATIONS, "20261201170000_command_holder_tier_and_box_caps.sql");
+const COMMAND_MIGRATION = path.join(MIGRATIONS, "20261201173500_command_holder_tier_and_box_caps.sql");
 
 let pg: PGlite;
 jest.setTimeout(60_000);

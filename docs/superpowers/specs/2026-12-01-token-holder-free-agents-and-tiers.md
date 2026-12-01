@@ -210,13 +210,13 @@ dedicated servers (12 threads):
 
 ### Complete ladder
 
-| Tier | Status | Card (Monthly / Yearly) | Yearly `$HIVRA` Pay | Hold Floor (locked at entry) | Seat Cap (128 GB boxes) | Compute & Perks |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Starter** | Target | — | — | **`$5`** | **Unlimited** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, **one-time `$1` allowance** on **`DeepSeek 4.1 Flash`** at `$0.25/day` cap before BYOK / managed-Venice, cardless unlock outside `GB`) |
-| **Builder** | Target | — | — | **`$25`** | **Unlimited** | 3–5 Personal Agents + **Home-Machine Relay** (connect own PC/Mac/Pi to run Nuphos/Rerun/Codex/OpenClaw) + **Community Fleets** (per-member spend-capped Telegram group bots on holder's own key) + **1-Click Agent Packs** |
-| **Pro** (`operator`) | Live on `canary` | `$9.99/mo` / `$79/yr` | `$49/yr` | **`$299`** | **`5` seats / box** | `2 vCPU / 4 GB`, 3 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
-| **Power** (`fleet`) | Live on `canary` | `$19.99/mo` / `$149/yr` | `$99/yr` | **`$599`** | **`5` seats / box** | `4 vCPU / 8 GB`, 5 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
-| **Command** (`command`) | Target (replaces internal `$49/mo`) | `$99/mo` / `$950/yr` | **`$749/yr`** | **`$3,000+`** | **`2` seats / box (`6` spots now)** | `16 vCPU / 32 GB` total pool (`max 8 vCPU / 16 GB` per VM across 2 boxes), 8–12 agents (teams, desktops, Nuphos/Rerun fleets) |
+| Tier | Status | Card (Monthly / Yearly) | Yearly `$HIVRA` Pay | Hold Floor (locked at entry) | Seat Cap (128 GB boxes) | Storage | Compute, Pooled Agents & Perks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Starter** | Target | — | — | **`$5`** | **Unlimited** | **`500 MB`** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, **one-time `$1` allowance** on **`DeepSeek 4.1 Flash`** at `$0.25/day` cap before BYOK / managed-Venice, cardless unlock outside `GB`) |
+| **Builder** | Target | — | — | **`$25`** | **Unlimited** | **`2 GB`** | Up to 5 Personal Agents + **Home-Machine Relay** (connect own PC/Mac/Pi to run Nuphos/Rerun/Codex/OpenClaw) + **Community Fleets** (per-member spend-capped Telegram group bots on holder's own key) + **1-Click Agent Packs** |
+| **Pro** (`operator`) | Live on `canary` | `$9.99/mo` / `$79/yr` | `$49/yr` | **`$299`** | **`5` seats / box** | **`40 GB` SSD** | `2 vCPU / 4 GB` pool, up to **`8` pooled agents** (Basic `2.0×` auto oversubscription; Advanced `1.0×–3.0×`, storage never oversubscribed) + Personal Agents linked to Shared Memory |
+| **Power** (`fleet`) | Live on `canary` | `$19.99/mo` / `$149/yr` | `$99/yr` | **`$599`** | **`5` seats / box** | **`100 GB` SSD** | `4 vCPU / 8 GB` pool, up to **`16` pooled agents** (Basic `2.0×` auto oversubscription; Advanced `1.0×–3.0×`, storage never oversubscribed) + Personal Agents linked to Shared Memory |
+| **Command** (`command`) | Target (replaces internal `$49/mo`) | `$99/mo` / `$950/yr` | **`$749/yr`** | **`$3,000+`** | **`2` seats / box (`6` spots now)** | **`320 GB` SSD** | `16 vCPU / 32 GB` total pool (`max 8 vCPU / 16 GB` per VM across 2 boxes), up to **`40` pooled agents** (Basic `2.0×` auto oversubscription; Advanced `1.0×–3.0×`, storage never oversubscribed) |
 
 ### Cross-tier perks for all verified holders (Target)
 
@@ -333,3 +333,13 @@ dedicated servers (12 threads):
    fresh **128 GB** box predictably releases **`5` Pro, `5` Power, and `2`
    Command** holder seats (oversubscription observed empirically with
    deep-sleep reclaim).
+4. **Storage, pooled agent caps & Basic vs. Advanced pool oversubscription:**
+   Explicit storage allowances are surfaced on pricing (**Starter `500 MB`**,
+   **Builder `2 GB`**, **Pro `40 GB` SSD**, **Power `100 GB` SSD**, **Command
+   `320 GB` SSD**). Pooled agent caps scale to **Pro `8`**, **Power `16`**, and
+   **Command `40`**. **Basic Mode** defaults to automatic **`2.0×`** vCPU/RAM
+   pool oversubscription (zero manual tuning); **Advanced Mode** lets users
+   inspect per-agent utilization, runtime isolation (`gVisor` sandbox vs. full
+   `KVM` VM), and dial their own pool oversubscription between **`1.0×`**
+   (dedicated) and **`3.0×`** bounded strictly to their own hardware pool.
+   **Storage GB is never oversubscribed.**

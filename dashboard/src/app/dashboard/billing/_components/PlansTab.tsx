@@ -221,9 +221,16 @@ export function MachineCard({
           </dd>
         </div>
         <div>
+          <dt>Storage</dt>
+          <dd>
+            {plan.totalStorageGb} GB SSD
+            {diff && <Delta value={diff.storageGb} unit=" GB" />}
+          </dd>
+        </div>
+        <div>
           <dt>Agents &amp; computers</dt>
           <dd>
-            {plan.maxAgents >= 999 ? "Unlimited" : plan.maxAgents}
+            {plan.maxAgents >= 999 ? "Unlimited" : `Up to ${plan.maxAgents}`}
             {diff && <Delta value={diff.agents} />}
           </dd>
         </div>
