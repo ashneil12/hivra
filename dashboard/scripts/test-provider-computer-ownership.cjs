@@ -1115,9 +1115,16 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const launchSpeedDigest = createHash("sha256").update(JSON.stringify(launchSpeedRows)).digest("hex");
     await db.exec(launchSpeed);
+    const harnessCveFix = migration("20261201202500_provider_release_admission_2026_12_01_2.sql");
+    const harnessCveFixRelease = require("../provisioner-releases/2026.12.01.2.json");
+    const harnessCveFixRows = harnessCveFixRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const harnessCveFixDigest = createHash("sha256").update(JSON.stringify(harnessCveFixRows)).digest("hex");
+    await db.exec(harnessCveFix);
     const admittedPreparedRuntime = await admissionDefinitions();
     admittedPreparedRuntime.forEach((definition, index) => {
-      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest], [perfRuntimeRelease.version, perfRuntimeDigest], [launchSpeedRelease.version, launchSpeedDigest]]) {
+      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest], [perfRuntimeRelease.version, perfRuntimeDigest], [launchSpeedRelease.version, launchSpeedDigest], [harnessCveFixRelease.version, harnessCveFixDigest]]) {
         assert.equal(occurrences(definition, `'${version}'`), 1);
         if (admissionFunctions[index].includes("identity_valid")) {
           assert.equal(occurrences(definition, `'bundleSha256'='${digest}' and p_identity->'bundle'->>'provisionerVersion'='${version}'`), 1);
@@ -1478,14 +1485,16 @@ async function main() {
     }, { bootId: other, boottimeMs: 0 }).identity;
     const historicalNativeIdentity = { ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
       provisionerVersion: "2026.08.31.3",
-      bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" } };
+      bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" },
+      nativeCleanup: { ...nativeIdentity.nativeCleanup,
+        closureSha256: "ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91" } };
     const nativeIdentityValid = identity => value(
       "select public.hivra_provider_native_identity_valid($1,$2,$3) as result", [identity, agent, op]);
     assert.equal(await nativeIdentityValid(nativeIdentity), true);
     assert.equal(await nativeIdentityValid(historicalNativeIdentity), true);
     for (const [provisionerVersion, bundleSha256] of [[memoryOvercommitRelease.version, memoryOvercommitDigest],
       [hermesReconnectRelease.version, hermesReconnectDigest]]) {
-      assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
+      assert.equal(await nativeIdentityValid({ ...historicalNativeIdentity, bundle: { ...nativeIdentity.bundle,
         provisionerVersion, bundleSha256 } }), true);
       assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
         bundleSha256 } }), false);
