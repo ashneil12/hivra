@@ -278,7 +278,7 @@ PYEOF
 
 say "Ensuring installation secrets in $ENV_FILE (0600)..."
 if [ "$SECRET_RUNTIME" = "node" ]; then
-  NODE_ARGS=(--env-file "$ENV_FILE" --port "$HIVRA_PORT" --image "$HIVRA_IMAGE")
+  NODE_ARGS=(--out "$ENV_FILE" --port "$HIVRA_PORT" --image "$HIVRA_IMAGE")
   if [ -n "$HIVRA_DOMAIN" ]; then
     NODE_ARGS+=(--domain "$HIVRA_DOMAIN")
   fi

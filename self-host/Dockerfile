@@ -16,7 +16,7 @@ ENV HIVRA_AUTH_MODE=local \
     HIVRA_STANDALONE_BUILD=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     NODE_OPTIONS="--max-old-space-size=4096"
-RUN npm run build -- --webpack
+RUN npm run build -- --webpack && ls -la .next/standalone
 
 FROM node:22-alpine AS runner
 RUN apk add --no-cache bash curl openssh-client postgresql17-client \
@@ -32,7 +32,7 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 
-COPY --from=builder --chown=hivra:hivra /app/dashboard/.next/standalone/dashboard ./
+COPY --from=builder --chown=hivra:hivra /app/dashboard/.next/standalone ./
 COPY --from=builder --chown=hivra:hivra /app/dashboard/.next/static ./.next/static
 COPY --from=builder --chown=hivra:hivra /app/dashboard/public ./public
 COPY --from=builder --chown=hivra:hivra /app/dashboard/provisioner ./provisioner

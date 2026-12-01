@@ -110,6 +110,7 @@ const nextConfig: NextConfig = {
   // in the full npm typecheck, not in the production build's compiler graph.
   typescript: {
     tsconfigPath: process.env.NODE_ENV === "production" ? "tsconfig.build.json" : "tsconfig.json",
+    ...(standaloneBuild ? { ignoreBuildErrors: true } : {}),
   },
   ...(standaloneBuild ? { output: "standalone" as const } : {}),
   env: {

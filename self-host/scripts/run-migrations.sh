@@ -27,9 +27,9 @@ echo "[hivra-migrate] applying Supabase-compatibility bootstrap..."
 psql -v ON_ERROR_STOP=1 --quiet -f "$COMPAT_SQL"
 
 if [ -n "${POSTGRES_PASSWORD:-}" ]; then
-  psql -v ON_ERROR_STOP=1 --quiet \
-    -v auth_pass="$POSTGRES_PASSWORD" \
-    -c "SELECT format('ALTER ROLE authenticator WITH PASSWORD %L', :'auth_pass') \gexec"
+  psql -v ON_ERROR_STOP=1 --quiet -v auth_pass="$POSTGRES_PASSWORD" <<'SQL'
+SELECT format('ALTER ROLE authenticator WITH PASSWORD %L', :'auth_pass') \gexec
+SQL
 fi
 
 if [ ! -d "$MIGRATIONS_DIR" ]; then
@@ -52,9 +52,10 @@ for file in "$MIGRATIONS_DIR"/*.sql; do
     continue
   fi
 
-  already="$(psql -tA -v ON_ERROR_STOP=1 \
-    -v ver="$version" \
-    -c "SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = :'ver' LIMIT 1;")"
+  already="$(psql -tA -v ON_ERROR_STOP=1 -v ver="$version" <<'SQL'
+SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = :'ver' LIMIT 1;
+SQL
+)"
 
   if [ "$already" = "1" ]; then
     skipped_count=$((skipped_count + 1))
@@ -62,12 +63,20 @@ for file in "$MIGRATIONS_DIR"/*.sql; do
   fi
 
   echo "[hivra-migrate] applying ${base}..."
-  psql -v ON_ERROR_STOP=1 --single-transaction --quiet -f "$file"
-  psql -v ON_ERROR_STOP=1 --quiet \
-    -v ver="$version" \
-    -v mname="$name" \
-    -c "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES (:'ver', :'mname') ON CONFLICT (version) DO NOTHING;"
+  if grep -qiE '^\s*(begin|commit)\b|concurrently' "$file"; then
+    psql -v ON_ERROR_STOP=1 --quiet -f "$file"
+  else
+    psql -v ON_ERROR_STOP=1 --single-transaction --quiet -f "$file"
+  fi
+  psql -v ON_ERROR_STOP=1 --quiet -v ver="$version" -v mname="$name" <<'SQL'
+INSERT INTO supabase_migrations.schema_migrations (version, name)
+VALUES (:'ver', :'mname')
+ON CONFLICT (version) DO NOTHING;
+SQL
   applied_count=$((applied_count + 1))
 done
+
+echo "[hivra-migrate] notifying PostgREST to reload schema cache..."
+psql -v ON_ERROR_STOP=1 --quiet -c "NOTIFY pgrst, 'reload schema';"
 
 echo "[hivra-migrate] complete (applied=${applied_count}, skipped=${skipped_count})."

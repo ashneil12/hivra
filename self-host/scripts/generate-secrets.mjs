@@ -176,10 +176,10 @@ function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === "--json") {
       options.json = true;
-    } else if (arg === "--env-file" || arg === "--port" || arg === "--domain" || arg === "--image") {
+    } else if (arg === "--out" || arg === "--env-file" || arg === "--port" || arg === "--domain" || arg === "--image") {
       const value = argv[i + 1];
       if (!value) throw new Error(`Missing value for ${arg}`);
-      const key = arg === "--env-file" ? "envFile" : arg.slice(2);
+      const key = arg === "--out" || arg === "--env-file" ? "envFile" : arg.slice(2);
       options[key] = value;
       i += 1;
     } else {
