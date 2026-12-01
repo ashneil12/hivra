@@ -31,7 +31,7 @@ export const article: BlogArticle = {
   metaDescription:
     "Codex pricing by ChatGPT plan: Plus $20, Pro 100/200/500, API keys. October 2026 changes, and why your own computer does not raise Codex limits.",
   publishedDate: "2026-10-05",
-  lastModified: "2026-10-21",
+  lastModified: "2026-12-01",
   readingTimeMin: 12,
   author: "Hivra team",
   tagline: "Your ChatGPT plan sets Codex limits. Where Codex runs doesn't change them.",
@@ -55,7 +55,7 @@ export const article: BlogArticle = {
           "| API key | Pay per token | Codex in the CLI, SDK or IDE extension; no cloud-based features; billed at API pricing |",
         ].join("\n"),
         `Business, Edu and Enterprise sit on the same pricing page with workspace controls, larger cloud VMs and credit billing. Their seat prices are contract-specific, so we don't invent them. OpenAI's feature table also lists Codex cloud for Plus, Pro, Business and Enterprise or Edu. An API key row on that table has no Codex cloud.`,
-        `Prices exclude tax. OpenAI changes these plans often, so check the linked pages before you buy.`,
+        `Prices exclude tax. OpenAI changes these plans often, so check the linked pages before you buy. Want a quick pick for your own surfaces and speed mode? Try the [Codex pricing calculator](/tools/codex-pricing-calculator).`,
       ],
     },
     {

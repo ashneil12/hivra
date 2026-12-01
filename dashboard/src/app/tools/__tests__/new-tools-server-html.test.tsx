@@ -195,3 +195,32 @@ describe("server HTML of /tools/tmux-cheat-sheet", () => {
     expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
   });
 });
+
+describe.each([
+  "codex-pricing-calculator",
+  "claude-code-permissions-check",
+  "agent-survival-check",
+  "ai-agent-hosting-cost-calculator",
+  "claude-code-limit-reset-calculator",
+])("server HTML of /tools/%s", (slug) => {
+  let html: string;
+  beforeAll(async () => {
+    html = await serverHtml(slug);
+  });
+
+  it("carries the H1, method heading, source links, worked examples, cite block and JSON-LD without JS", () => {
+    const entry = getToolEntry(slug)!;
+    expect(html).toMatch(new RegExp(`<h1[^>]*>${literal(escaped(entry.h1))}</h1>`));
+    expect(html).toContain(`<h2 id="method-heading">${escaped(entry.method!.heading)}</h2>`);
+    for (const source of entry.method!.paragraphs.flatMap((paragraph) => paragraph.sources ?? [])) {
+      expect(html).toContain(`href="${source.url}"`);
+    }
+    expect(html).toContain("<h2>Worked examples</h2>");
+    expect(html).toContain("Cite this page");
+    expect(html).toContain('data-testid="cite-block"');
+    expect(html).toContain('"@type":"WebApplication"');
+    expect(html).toContain('"@type":"FAQPage"');
+    expect(html).not.toMatch(/undefined|\[object Object\]|NaN/);
+    expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
+  });
+});

@@ -5,9 +5,10 @@
 // lib/tools/cite.ts).
 
 import styles from "@/app/tools/tools.module.css";
+import { trackToolCite } from "@/lib/tools/tool-analytics";
 import CopyButton from "./CopyButton";
 
-export default function CiteBlock({ sentence, html }: { sentence: string; html: string }) {
+export default function CiteBlock({ sentence, html, slug }: { sentence: string; html: string; slug?: string }) {
   return (
     <div className={styles.cite} data-testid="cite-block">
       <div className={styles.headWrap}>
@@ -15,8 +16,17 @@ export default function CiteBlock({ sentence, html }: { sentence: string; html: 
           Cite this page
         </span>
         <span className={styles.citeActions}>
-          <CopyButton text={sentence} label="Copy citation" />
-          <CopyButton text={html} label="Copy HTML" ariaLabel="Copy HTML (the citation as a link)" />
+          <CopyButton
+            text={sentence}
+            label="Copy citation"
+            onCopied={slug ? () => trackToolCite(slug, "text") : undefined}
+          />
+          <CopyButton
+            text={html}
+            label="Copy HTML"
+            ariaLabel="Copy HTML (the citation as a link)"
+            onCopied={slug ? () => trackToolCite(slug, "html") : undefined}
+          />
         </span>
       </div>
       <p className={styles.citeText}>{sentence}</p>

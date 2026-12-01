@@ -89,6 +89,12 @@ describe("LandingHeader", () => {
     expect(links[0]).toHaveAttribute("href", "/pricing");
   });
 
+  it("includes the Free Tools hub in the public navigation", () => {
+    render(<LandingHeader tokenSurfaces />);
+    const links = screen.getAllByRole("link", { name: "Tools" });
+    expect(links[0]).toHaveAttribute("href", "/tools");
+  });
+
   it("makes computers and open source first-class navigation choices", () => {
     render(<LandingHeader tokenSurfaces />);
     expect(screen.getByRole("link", { name: "Computers" })).toHaveAttribute("href", "/#computers");
