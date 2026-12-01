@@ -383,6 +383,7 @@ interface ParsedComposeResult {
   runtime: GitHubDeployRuntime;
   warnings: string[];
   detectedFile: string;
+  skippedServices: number;
 }
 
 function tryDetectFromCompose(
@@ -431,6 +432,7 @@ function tryDetectFromCompose(
 
     const candidates: CandidateService[] = [];
     const knownSecrets = new Set<string>();
+    let skippedServices = 0;
 
     for (const [rawName, cfg] of eligibleEntries) {
       if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
@@ -439,6 +441,7 @@ function tryDetectFromCompose(
       const imageParsed = imageRaw ? parseImageRef(imageRaw) : null;
       if (!imageParsed || !imageParsed.isPullable) {
         if (svc.build) {
+          skippedServices += 1;
           warnings.push(`Skipped service "${rawName}" because it requires a local Docker build rather than a published image.`);
         }
         continue;
@@ -523,7 +526,7 @@ function tryDetectFromCompose(
       };
       const validated = GitHubDeployRuntimeSchema.safeParse(candidateRuntime);
       if (validated.success) {
-        return { runtime: validated.data, warnings, detectedFile: file.path };
+        return { runtime: validated.data, warnings, detectedFile: file.path, skippedServices };
       }
       continue;
     }
@@ -534,6 +537,7 @@ function tryDetectFromCompose(
     for (const svc of selected) {
       let imageTag = svc.imageTag;
       if (svc.name !== webService.name && imageTag === "latest") {
+        skippedServices += 1;
         warnings.push(
           `Skipped supporting service "${svc.name}" because it uses a mutable "latest" tag; only pinned supporting images are allowed in stacks.`,
         );
@@ -581,7 +585,7 @@ function tryDetectFromCompose(
       };
       const validated = GitHubDeployRuntimeSchema.safeParse(candidateRuntime);
       if (validated.success) {
-        return { runtime: validated.data, warnings, detectedFile: file.path };
+        return { runtime: validated.data, warnings, detectedFile: file.path, skippedServices };
       }
       continue;
     }
@@ -611,7 +615,7 @@ function tryDetectFromCompose(
     };
     const validated = GitHubDeployRuntimeSchema.safeParse(candidateStack);
     if (validated.success) {
-      return { runtime: validated.data, warnings, detectedFile: file.path };
+      return { runtime: validated.data, warnings, detectedFile: file.path, skippedServices };
     }
   }
   return null;
@@ -899,9 +903,15 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
     licenseCategory,
   };
 
-  // Strategy 1: Docker Compose
+  // Strategy 1: Docker Compose (prefer complete README docker run over a partial
+  // compose file that had to drop build-only or mutable supporting services).
   const composeHit = tryDetectFromCompose(files.composeFiles, dockerfileHints);
-  if (composeHit) {
+  const dockerRunHit =
+    !composeHit || composeHit.skippedServices > 0
+      ? tryDetectFromReadmeDockerRun(files.readme, dockerfileHints)
+      : null;
+
+  if (composeHit && !(composeHit.skippedServices > 0 && dockerRunHit)) {
     const rt = composeHit.runtime;
     const webSvc = rt.kind === "docker-stack"
       ? rt.services.find((s) => s.name === rt.web.service)
@@ -930,7 +940,6 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
   }
 
   // Strategy 2: README docker run
-  const dockerRunHit = tryDetectFromReadmeDockerRun(files.readme, dockerfileHints);
   if (dockerRunHit) {
     return {
       repo: repoSummary,

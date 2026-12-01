@@ -241,6 +241,47 @@ docker run -p 7860:7860 -e LANGFLOW_SUPERUSER_PASSWORD langflowai/langflow:lates
     validateWithPythonGuestRunner(launchSpec);
   });
 
+  test("prefers complete README docker run over a partial compose that dropped a build/latest frontend", () => {
+    const partialCompose = `
+services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+  backend:
+    image: langflowai/langflow-backend:latest
+    ports:
+      - "8080:8080"
+`;
+    const result = detectGitHubDeployment({
+      repo: {
+        owner: "langflow-ai",
+        name: "langflow",
+        fullName: "langflow-ai/langflow",
+        htmlUrl: "https://github.com/langflow-ai/langflow",
+        description: "Build and deploy AI agents and workflows",
+        stars: 157000,
+        defaultBranch: "main",
+        archived: false,
+        licenseSpdx: "MIT",
+        licenseName: "MIT License",
+      },
+      files: {
+        composeFiles: [{ path: "deploy/docker-compose.yml", content: partialCompose }],
+        readme: "```shell\ndocker run -p 7860:7860 -e LANGFLOW_SUPERUSER_PASSWORD langflowai/langflow:latest\n```",
+        dockerfile: null,
+      },
+    });
+
+    expect(result.detection.source).toBe("readme-docker-run");
+    expect(result.runtime?.kind).toBe("docker-web");
+    if (result.runtime?.kind === "docker-web") {
+      expect(result.runtime.imageRepo).toBe("langflowai/langflow");
+      expect(result.runtime.containerPort).toBe(7860);
+      expect(result.runtime.generatedSecrets).toEqual(["LANGFLOW_SUPERUSER_PASSWORD"]);
+    }
+  });
+
   test("detects OmniRoute multi-container stack from docker-compose.selfhost.yml and converts bind mount", () => {
     const compose = `
 services:
