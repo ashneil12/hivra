@@ -384,7 +384,7 @@ describe("Account Shared Memory API routes", () => {
   });
 
   describe("/api/account/shared-memory/gbrain", () => {
-    it("returns 403 with upgrade guidance on free and operator plans", async () => {
+    it("returns 403 with upgrade guidance for managed plan check on free and operator plans, while allowing BYO self-hosted connect", async () => {
       mockResolveEffectiveSubscription.mockResolvedValue({ plan: "operator" });
       const res = await gbrainPOST(
         makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
@@ -394,6 +394,23 @@ describe("Account Shared Memory API routes", () => {
       expect(res.status).toBe(403);
       const json = await res.json();
       expect(json.error).toContain("Power");
+
+      mockSetOrgBrainBackend.mockResolvedValue({ orgId: ORG_ID, backend: "gbrain" });
+      const byoConnectRes = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "connect",
+          endpoint: "https://my-own-gbrain.example.com/mcp",
+        })
+      );
+      expect(byoConnectRes.status).toBe(200);
+      expect(mockSetOrgBrainBackend).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          backend: "gbrain",
+          gbrainEndpoint: "https://my-own-gbrain.example.com/mcp",
+          gbrainPoolProfile: expect.objectContaining({ hostingMode: "byo_self_hosted" }),
+        })
+      );
     });
 
     it("returns launch plan on fleet plan and supports connect / migrate", async () => {

@@ -237,6 +237,20 @@ c.close()`,
     expect(compare().status).toBe(1);
   });
 
+  it("allows internal _config_version bumps in config.yaml while still catching real setting changes", () => {
+    const cfg = join(dir, "state", "config.yaml");
+    writeFileSync(cfg, "_config_version: 1\nmodel:\n  default: m1\nterminal:\n  cwd: /workspace\n");
+    manifest("before.json");
+
+    writeFileSync(cfg, "_config_version: 2\nmodel:\n  default: m1\nterminal:\n  cwd: /workspace\n");
+    manifest("after.json");
+    expect(compare().status).toBe(0);
+
+    writeFileSync(cfg, "_config_version: 2\nmodel:\n  default: m2\nterminal:\n  cwd: /workspace\n");
+    manifest("after.json");
+    expect(compare().status).toBe(1);
+  });
+
   it("fails when a chat, a user skill, a memory or a workspace file is lost or changed", () => {
     manifest("before.json");
     const state = join(dir, "state");

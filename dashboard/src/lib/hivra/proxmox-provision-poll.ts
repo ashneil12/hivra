@@ -8,6 +8,11 @@
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
+import {
+  needsCatalogAppPublicReadiness,
+  verifyCatalogAppPublicRuntime,
+} from "@/lib/hivra/catalog-app-readiness";
+import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
 import { validateHivraHostRunningResult } from "@/lib/hivra/agent-host-result";
 import {
   describeHivraAgentExecutionContextError,
@@ -438,6 +443,23 @@ fi` : ""}`;
                   .maybeSingle();
                 return { agent: failed || current, stop: true };
               }
+            } else if (needsCatalogAppPublicReadiness(typeof current.type === "string" ? current.type : null)) {
+              const appReadiness = await verifyCatalogAppPublicRuntime(
+                validatedResult.value.chatUrl,
+                validatedResult.value.apiToken,
+              );
+              if (!appReadiness.ok) {
+                log.info("catalog app container is still starting; holding provisioning state", {
+                  source: "hivra/agents/[id]",
+                  failureType: `hivra_catalog_app_${appReadiness.failureCode}`,
+                  userId,
+                  agentId: current.id,
+                  agentType: current.type,
+                  vmid,
+                  operationKind: convergenceOperationKind,
+                });
+                return { agent: current, stop: true };
+              }
             }
             const isFirstProvision =
               convergenceOperationKind === "provision" &&
@@ -523,6 +545,11 @@ fi` : ""}`;
                   ? "remote_desktop_capability_receipt"
                   : "host_ready_result",
               });
+              void sendAgentLaunchReadyEmail({
+                userId,
+                agentId: String(current.id),
+                agentName: typeof current.name === "string" ? current.name : null,
+              }).catch(() => undefined);
             }
             const { data: updated, error: reloadError } = await supabaseAdmin
               .from("hivra_agents")

@@ -33,6 +33,10 @@ const WAVE4_MIGRATION = path.resolve(
   __dirname,
   "../supabase/migrations/20261201170000_shared_memory_episodes_hybrid_review.sql"
 );
+const FIX_EXTERNAL_CLIENT_MIGRATION = path.resolve(
+  __dirname,
+  "../supabase/migrations/20261201180000_fix_external_client_event_id_bigint.sql"
+);
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const KEY = (n) => String(n).padStart(43, "B");
@@ -52,6 +56,7 @@ async function main() {
     const tierASql = fs.readFileSync(TIER_A_MIGRATION, "utf8");
     const workflowsSql = fs.readFileSync(WORKFLOWS_MIGRATION, "utf8");
     const wave4Sql = fs.readFileSync(WAVE4_MIGRATION, "utf8");
+    const fixExternalClientSql = fs.readFileSync(FIX_EXTERNAL_CLIENT_MIGRATION, "utf8");
 
     await db.exec(b1Sql);
     await db.exec(tierASql);
@@ -60,6 +65,8 @@ async function main() {
     await db.exec(workflowsSql); // 100% idempotent on re-run
     await db.exec(wave4Sql);
     await db.exec(wave4Sql); // 100% idempotent on re-run
+    await db.exec(fixExternalClientSql);
+    await db.exec(fixExternalClientSql); // 100% idempotent on re-run
 
     const one = async (q, args = []) => (await db.query(q, args)).rows[0];
     const rows = async (q, args = []) => (await db.query(q, args)).rows;
@@ -761,6 +768,48 @@ async function main() {
         0,
         `${table} cascaded cleanly on personal org erase`
       );
+    }
+
+    // ---- 12. Regression: hivra_brain_register_external_client with real bigint source_event_id ----
+    const dbRealCanonical = new PGlite();
+    try {
+      await dbRealCanonical.exec(`
+        create role anon; create role authenticated; create role service_role bypassrls;
+        create table public.hivra_canonical_source_events(
+          event_id bigint generated always as identity primary key,
+          source_kind text not null,
+          source_id uuid not null,
+          source_operation text not null,
+          payload jsonb not null,
+          processed_at timestamptz
+        );
+        create table public.hivra_canonical_agent_identities(
+          id uuid primary key,
+          user_id text not null,
+          name text not null,
+          status text not null,
+          source_event_id bigint not null references public.hivra_canonical_source_events(event_id),
+          unique (id, user_id)
+        );
+      `);
+      await dbRealCanonical.exec(b1Sql);
+      await dbRealCanonical.exec(tierASql);
+      await dbRealCanonical.exec(workflowsSql);
+      await dbRealCanonical.exec(wave4Sql);
+      await dbRealCanonical.exec(fixExternalClientSql);
+      await dbRealCanonical.exec("set role service_role");
+      const orgReg = (
+        await dbRealCanonical.query("select public.hivra_net_ensure_personal_org($1) as id", [OWNER])
+      ).rows[0].id;
+      const extReg = (
+        await dbRealCanonical.query(
+          "select * from public.hivra_brain_register_external_client($1, $2, $3, $4)",
+          [orgReg, OWNER, "Cursor IDE", "cursor"]
+        )
+      ).rows[0];
+      assert.ok(extReg.client_id && extReg.principal_id && extReg.nonce, "bigint source_event_id registration succeeds");
+    } finally {
+      await dbRealCanonical.close();
     }
 
     console.log("PASS shared memory Tier A schema");

@@ -315,7 +315,9 @@ describe("SharedMemorySettingsPanel", () => {
     }) as unknown as typeof fetch;
 
     const { unmount } = render(<SharedMemorySettingsPanel />);
-    expect(await screen.findByText(/Upgrade for Dedicated gbrain/i)).toBeInTheDocument();
+    expect(await screen.findByText(/gbrain Engine \(Self-Hosted or Managed\)/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/gbrain Endpoint URL/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect gbrain" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View Plans" })).toHaveAttribute(
       "href",
       "/dashboard/billing?tab=plans",

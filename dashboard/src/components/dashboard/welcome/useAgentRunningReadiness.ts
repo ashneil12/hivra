@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getAgent } from "@/lib/hivra/agent-api";
 import type { HermesWorkspaceReadiness } from "./useHermesWorkspaceReady";
 
-const POLL_MS = 4000;
+const POLL_MS = 2500;
 const POLL_DEADLINE_MS = 12 * 60 * 1000;
 
 /** Whether a new Hivra agent can answer: its record says running and it has a
@@ -25,13 +25,20 @@ export function useAgentRunningReadiness(agentId: string | null | undefined): He
   useEffect(() => {
     if (!agentId || ready) return;
     let cancelled = false;
+    let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const deadline = Date.now() + POLL_DEADLINE_MS;
     const next = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       if (Date.now() < deadline) timer = setTimeout(poll, POLL_MS);
       else setStopped({ agentId, round });
     };
     const poll = async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         const agent = await getAgent(agentId);
         if (cancelled) return;
@@ -46,13 +53,30 @@ export function useAgentRunningReadiness(agentId: string | null | undefined): He
         }
       } catch {
         if (cancelled) return;
+      } finally {
+        inFlight = false;
       }
       next();
     };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible" && Date.now() < deadline) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        void poll();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
     void poll();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [agentId, ready, round]);
 

@@ -665,6 +665,7 @@ type LaunchedScreenProps = {
  * still open it to watch it start. */
 function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave, onStartNew }: LaunchedScreenProps) {
   const { ready, checking, recheck, failed } = readiness;
+  const [startedAt] = useState(() => Date.now());
   if (failed) {
     return (
       <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
@@ -685,7 +686,7 @@ function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave,
       <h1 id="launch-accepted-heading">{ready ? "Your agent's computer is ready." : `${name} is setting up.`}</h1>
       <p>{ready
         ? "Open your agent and start working. You can return to the same computer from your browser whenever it's running."
-        : "This usually takes a few minutes. You can wait here, or open it now and watch it start."}</p>
+        : "Setting up your computer and starting the app. You can safely close this tab, and we'll email you the moment it's live and ready to open."}</p>
       {ready ? (
         <>
           <Link className={styles.primaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
@@ -696,7 +697,12 @@ function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave,
       ) : (
         <>
           {checking ? (
-            <p className={styles.observed} role="status"><span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0, verticalAlign: "middle" }}><ThinkingOrb state="connecting" size={20} /></span> Checking whether you can open your agent</p>
+            <p className={styles.observed} role="status">
+              <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0, verticalAlign: "middle" }}>
+                <ThinkingOrb state="connecting" size={20} />
+              </span>{" "}
+              Checking whether you can open your agent (<SentAgo since={startedAt} />)
+            </p>
           ) : (
             <p className={styles.observed} role="status">
               Hivra couldn&apos;t confirm that your agent was ready to open and has stopped checking.{" "}

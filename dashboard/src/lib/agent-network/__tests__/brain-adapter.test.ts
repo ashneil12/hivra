@@ -207,6 +207,82 @@ describe("brain-adapter", () => {
         Authorization: "Bearer org-server-secret",
       });
     });
+
+    it("keeps episodic zoom trees and review lesson proposals active via overlayDb when on gbrain", async () => {
+      const rpcCalls: string[] = [];
+      const mockOverlayDb = {
+        rpc: async (fn: string) => {
+          rpcCalls.push(fn);
+          if (fn === "hivra_brain_append_episode") {
+            return {
+              data: {
+                id: uuid(710),
+                org_id: ORG,
+                principal_id: ALICE,
+                parent_id: null,
+                level: 0,
+                seq: 1,
+                summary_line: "Checked cold start",
+                raw_content: "Checked cold start verbatim",
+                child_count: 0,
+                tags: ["ops"],
+                metadata: {},
+                created_at: "2026-12-01T00:00:00.000Z",
+              },
+              error: null,
+            };
+          }
+          if (fn === "hivra_brain_create_proposal") {
+            return {
+              data: {
+                id: uuid(711),
+                org_id: ORG,
+                kind: "lesson_from_mistake",
+                status: "pending",
+                title: "Verify schema twice",
+                rationale: "Avoid drift",
+                target_page_ids: [],
+                proposed_payload: { slug: "lessons/verify-schema" },
+                undo_snapshot: null,
+                evidence_episode_ids: [],
+                eval_passed: true,
+                source_principal_id: ALICE,
+                resolved_by_user_id: null,
+                resolved_at: null,
+                created_at: "2026-12-01T00:00:00.000Z",
+              },
+              error: null,
+            };
+          }
+          return { data: [], error: null };
+        },
+      } as unknown as SupabaseClient;
+
+      const adapter = createGbrainHttpBrainAdapter({
+        endpoint: "https://gbrain.example.com/mcp",
+        bearerToken: "org-server-secret",
+        fetchImpl: async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })),
+        overlayDb: mockOverlayDb,
+      });
+
+      const ep = await adapter.logEpisode!({
+        orgId: ORG,
+        principalId: ALICE,
+        rawContent: "Checked cold start verbatim",
+      });
+      expect(ep.id).toBe(uuid(710));
+
+      const prop = await adapter.proposeLesson!({
+        orgId: ORG,
+        principalId: ALICE,
+        title: "Verify schema twice",
+        lesson: "Always run double-apply.",
+        rationale: "Avoid drift",
+        slug: "lessons/verify-schema",
+      });
+      expect(prop.status).toBe("pending");
+      expect(rpcCalls).toEqual(["hivra_brain_append_episode", "hivra_brain_create_proposal"]);
+    });
   });
 
   describe("createHivraPostgresBrainAdapter", () => {
