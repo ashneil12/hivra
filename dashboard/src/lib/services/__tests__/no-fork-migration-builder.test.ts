@@ -301,6 +301,49 @@ c.close()`,
     expect(compare().status).toBe(1);
   });
 
+  it("handles cron schedule/history churn, mcp-tokens refresh, and nested profile caches while protecting real data", () => {
+    const state = join(dir, "state");
+    mkdirSync(join(state, "mcp-tokens"), { recursive: true });
+    mkdirSync(join(state, "profiles/demo/cache"), { recursive: true });
+    mkdirSync(join(state, "profiles/demo/memories"), { recursive: true });
+    const cronJobs = join(state, "cron/jobs.json");
+    const mcpTok = join(state, "mcp-tokens/granola.json");
+    const execDb = join(state, "cron/executions.db");
+    const profCache = join(state, "profiles/demo/cache/mcp_schema_cache.json");
+    const profMem = join(state, "profiles/demo/memories/MEMORY.md");
+    writeFileSync(cronJobs, JSON.stringify({ jobs: [{ id: "j1", name: "briefing", last_run_at: "t1" }] }));
+    writeFileSync(mcpTok, JSON.stringify({ access_token: "tok-1", expires_at: 100 }));
+    writeFileSync(profCache, '{"v":1}\n');
+    writeFileSync(profMem, "remember profile\n");
+    spawnSync("python3", [
+      "-c",
+      `import sqlite3;c=sqlite3.connect("${execDb}");c.execute("create table executions(id integer primary key, run_at text)");c.execute("insert into executions(run_at) values ('t1')");c.commit()`,
+    ]);
+    manifest("before.json");
+
+    // Benign runtime churn during startup/soak must pass.
+    writeFileSync(cronJobs, JSON.stringify({ jobs: [{ id: "j1", name: "briefing", last_run_at: "t2" }] }));
+    writeFileSync(mcpTok, JSON.stringify({ access_token: "tok-2", expires_at: 200 }));
+    writeFileSync(profCache, '{"v":2}\n');
+    spawnSync("python3", [
+      "-c",
+      `import sqlite3;c=sqlite3.connect("${execDb}");c.execute("delete from executions");c.execute("insert into executions(id, run_at) values (2, 't2')");c.commit()`,
+    ]);
+    manifest("after.json");
+    expect(compare().status).toBe(0);
+
+    // Dropping a cron job, losing an MCP token, or modifying profile memory must fail.
+    writeFileSync(cronJobs, JSON.stringify({ jobs: [] }));
+    rmSync(mcpTok);
+    writeFileSync(profMem, "corrupted\n");
+    manifest("after.json");
+    const bad = compare();
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toContain("cron job gone: cron/jobs.json:j1");
+    expect(bad.stdout).toContain("auth provider gone: mcp-tokens/granola.json:access_token");
+    expect(bad.stdout).toContain("changed file: profiles/demo/memories/MEMORY.md");
+  });
+
   it("fails when a chat, a user skill, a memory or a workspace file is lost or changed", () => {
     manifest("before.json");
     const state = join(dir, "state");
