@@ -7,6 +7,7 @@ import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { getAccountMemory } from "@/lib/account-memory";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
 import { detectSensitiveMemoryContent } from "@/lib/agent-network/brain-markdown";
 import {
   buildAgentSelfPortPrompt,
@@ -187,6 +188,7 @@ export async function POST(req: NextRequest) {
       }
 
       const activeAgents = ((rawAgents ?? []) as HivraAgentRow[]).filter((a) => {
+        if (!isSharedMemoryCompatibleType(a.type)) return false;
         const st = (a.status ?? "").toLowerCase();
         return st !== "deleted" && st !== "archived";
       });

@@ -1,5 +1,23 @@
 import "server-only";
 
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  brainSkillPathForRuntime,
+  type BrainLinkRuntime,
+} from "@/lib/agent-network/brain-compatibility";
+import {
+  buildPinnedGuestHostScript,
+  resolvePinnedGuestTarget,
+  type PinnedGuestAuthority,
+} from "@/lib/hivra/pinned-guest-seed";
+import {
+  runProxmoxHostScript,
+  type HostScriptResult,
+} from "@/lib/services/proxmox-instance-service";
+import { HIVRA_SHARED_MEMORY_SKILL_MD } from "./brain-skill-content";
+
 // Zero-secret seeding for Hivra Shared Memory (`hivra-agent-link`).
 //
 // Follows the same base64-stdin delivery discipline as `tool-mcp-seed.ts`:
@@ -8,6 +26,9 @@ import "server-only";
 //     `~/.codex/config.toml`, `config.yaml`, and Aeon's git-tracked `.mcp.json`)
 //     receive ONLY the local stdio command (`hivra-agent-link mcp`) and ZERO
 //     secrets, ZERO tokens, ZERO nonces, and ZERO env blocks.
+//   - The optimized Hivra Shared Memory SKILL.md is written into the runtime's
+//     native skills directory (`~/.claude/skills/`, `~/.agents/skills/`, or
+//     `~/.hermes/skills/`).
 //   - The join nonce is piped over stdin to `hivra-agent-link init --stdin-json`
 //     so the box generates its Ed25519 keypair locally in `~/.hivra/brain-link/agent.key`
 //     (mode 0600) and never writes secrets into any runtime config file.
@@ -15,7 +36,7 @@ import "server-only";
 export const BRAIN_MCP_SERVER_NAME = "hivra_shared_memory";
 export const DEFAULT_BRAIN_LINK_BIN = "hivra-agent-link";
 
-export type BrainLinkRuntime = "claude-code" | "codex" | "hermes" | "aeon";
+export type { BrainLinkRuntime };
 
 export interface ClaudeSessionStartHookEntry {
   matcher: string;
@@ -176,6 +197,20 @@ function atomicWrite(filePath, content, mode) {
   fs.renameSync(tmp, filePath);
 }
 
+function syncSkillFile() {
+  if (!spec.skillRelPath || typeof spec.skillRelPath !== "string") return;
+  const skillPath = path.join(HOME, spec.skillRelPath);
+  if (op === "remove") {
+    try {
+      fs.rmSync(skillPath, { force: true });
+    } catch (e) {}
+    return;
+  }
+  if (typeof spec.skillContent === "string" && spec.skillContent.trim()) {
+    atomicWrite(skillPath, spec.skillContent, 0o644);
+  }
+}
+
 function readJsonOrEmpty(filePath, label) {
   let raw = null;
   try {
@@ -247,6 +282,7 @@ if (spec.runtime === "claude-code") {
   }
 
   atomicWrite(settingsPath, JSON.stringify(settings, null, 2) + "\n", 0o600);
+  syncSkillFile();
   console.log("HIVRA_BRAIN_LINK_OK");
   process.exit(0);
 }
@@ -278,6 +314,7 @@ if (spec.runtime === "codex") {
   }
 
   atomicWrite(tomlPath, text.replace(/^\n+/, ""), 0o600);
+  syncSkillFile();
   console.log("HIVRA_BRAIN_LINK_OK");
   process.exit(0);
 }
@@ -313,6 +350,7 @@ if (spec.runtime === "hermes") {
   }
 
   atomicWrite(yamlPath, text.replace(/^\n+/, ""), 0o600);
+  syncSkillFile();
   console.log("HIVRA_BRAIN_LINK_OK");
   process.exit(0);
 }
@@ -335,6 +373,7 @@ if (spec.runtime === "aeon") {
   }
   // .mcp.json is git-tracked and strictly zero-secret (0644).
   atomicWrite(mcpPath, JSON.stringify(json, null, 2) + "\n", 0o644);
+  syncSkillFile();
   console.log("HIVRA_BRAIN_LINK_OK");
   process.exit(0);
 }
@@ -342,6 +381,49 @@ if (spec.runtime === "aeon") {
 console.error("unsupported runtime: " + String(spec.runtime));
 process.exit(1);
 `;
+
+const AGENT_LINK_RUNTIME_REL_PATHS: ReadonlyArray<{ relPath: string; executable?: boolean }> = [
+  { relPath: "package.json" },
+  { relPath: "bin/hivra-agent-link.mjs", executable: true },
+  { relPath: "bin/hivra-mem.mjs", executable: true },
+  { relPath: "src/key-store.mjs" },
+  { relPath: "src/gateway-client.mjs" },
+  { relPath: "src/mcp-stdio.mjs" },
+  { relPath: "src/session-hook.mjs" },
+  { relPath: "src/cli.mjs" },
+];
+
+export interface AgentLinkRuntimeFile {
+  relPath: string;
+  content: string;
+  executable?: boolean;
+}
+
+/**
+ * Loads the zero-dependency `services/hivra-agent-link/` runtime files from
+ * disk so a fresh agent computer gets `hivra-agent-link` and `hivra-mem`
+ * automatically even if the base VM image did not pre-install them.
+ */
+export function collectAgentLinkRuntimeFiles(): AgentLinkRuntimeFile[] {
+  const candidateRoots = [
+    path.resolve(process.cwd(), "..", "services", "hivra-agent-link"),
+    path.resolve(process.cwd(), "services", "hivra-agent-link"),
+  ];
+  const root = candidateRoots.find((dir) => fs.existsSync(path.join(dir, "package.json")));
+  if (!root) return [];
+
+  const files: AgentLinkRuntimeFile[] = [];
+  for (const entry of AGENT_LINK_RUNTIME_REL_PATHS) {
+    const full = path.join(root, entry.relPath);
+    if (!fs.existsSync(full)) return [];
+    files.push({
+      relPath: entry.relPath,
+      content: fs.readFileSync(full, "utf8"),
+      ...(entry.executable ? { executable: true } : {}),
+    });
+  }
+  return files;
+}
 
 /**
  * Builds the non-secret base64 JSON config spec consumed by `BRAIN_LINK_NODE_PROGRAM`.
@@ -354,24 +436,32 @@ export function buildBrainLinkConfigSpec(input: {
   projectDir?: string;
   linkBinPath?: string;
 }): string {
+  const op = input.op === "remove" ? "remove" : "install";
   const spec = {
     runtime: input.runtime,
-    op: input.op === "remove" ? "remove" : "install",
+    op,
     homeDir: input.homeDir || "/home/bux",
     ...(input.projectDir ? { projectDir: input.projectDir } : {}),
     linkBinPath: normalizeLinkBinPath(input.linkBinPath),
     serverName: BRAIN_MCP_SERVER_NAME,
+    skillRelPath: brainSkillPathForRuntime(input.runtime),
+    skillContent: op === "install" ? HIVRA_SHARED_MEMORY_SKILL_MD : "",
   };
   return b64(JSON.stringify(spec));
 }
 
 /**
  * Builds a safe base64-stdin bash script (matching `tool-mcp-seed.ts`) that:
- * 1. Updates the runtime's MCP config file with ZERO secrets and ZERO nonces.
- * 2. On `install`, pipes `{ gatewayUrl, orgId, principalId, nonce }` over stdin
+ * 1. Self-installs the zero-dependency `hivra-agent-link` / `hivra-mem` runtime
+ *    into `$HOME/.hivra/brain-link/runtime/` + `$HOME/.local/bin/` if not
+ *    already present on `$PATH`.
+ * 2. Updates the runtime's MCP config file with ZERO secrets and ZERO nonces,
+ *    and writes the optimized Hivra Shared Memory `SKILL.md` into the runtime's
+ *    native skills directory.
+ * 3. On `install`, pipes `{ gatewayUrl, orgId, principalId, nonce }` over stdin
  *    to `hivra-agent-link init --stdin-json` so the agent generates its Ed25519
  *    keypair locally in `~/.hivra/brain-link/agent.key` (mode 0600).
- * 3. On `remove`, removes the runtime MCP config entry and deletes
+ * 4. On `remove`, removes the runtime MCP config entry, `SKILL.md`, and
  *    `~/.hivra/brain-link/config.json`.
  */
 export function buildBrainLinkSeedScript(input: BrainLinkSeedInput): string {
@@ -394,12 +484,41 @@ export function buildBrainLinkSeedScript(input: BrainLinkSeedInput): string {
     'NODE="$(command -v node 2>/dev/null || true)"',
     '[ -n "$NODE" ] || NODE=/usr/bin/node',
     '[ -x "$NODE" ] || { echo "node not found on box" >&2; exit 1; }',
+  ];
+
+  if (op === "install") {
+    const runtimeFiles = collectAgentLinkRuntimeFiles();
+    if (runtimeFiles.length > 0) {
+      lines.push(
+        'if ! command -v "$LINK_BIN" >/dev/null 2>&1 && [ ! -x "$LINK_BIN" ]; then',
+        '  RUNTIME_DIR="$TARGET_HOME/.hivra/brain-link/runtime"',
+        '  LOCAL_BIN="$TARGET_HOME/.local/bin"',
+        '  mkdir -p "$RUNTIME_DIR/bin" "$RUNTIME_DIR/src" "$LOCAL_BIN"',
+      );
+      for (const file of runtimeFiles) {
+        lines.push(
+          `  printf '%s' '${b64(file.content)}' | base64 -d > "$RUNTIME_DIR/${file.relPath}"`,
+        );
+        if (file.executable) {
+          lines.push(`  chmod 0755 "$RUNTIME_DIR/${file.relPath}"`);
+        }
+      }
+      lines.push(
+        '  ln -sf "$RUNTIME_DIR/bin/hivra-agent-link.mjs" "$LOCAL_BIN/hivra-agent-link"',
+        '  ln -sf "$RUNTIME_DIR/bin/hivra-mem.mjs" "$LOCAL_BIN/hivra-mem"',
+        '  if [ "$LINK_BIN" = "hivra-agent-link" ]; then LINK_BIN="$LOCAL_BIN/hivra-agent-link"; fi',
+        "fi",
+      );
+    }
+  }
+
+  lines.push(
     'TMP="$(mktemp)"',
     'trap \'rm -f "$TMP"\' EXIT',
     `printf '%s' '${b64(BRAIN_LINK_NODE_PROGRAM)}' | base64 -d > "$TMP"`,
     'chmod 0644 "$TMP"',
     `printf '%s' '${configSpecB64}' | env HOME="$TARGET_HOME" "$NODE" "$TMP"`,
-  ];
+  );
 
   if (op === "install" && input.joinNonce) {
     const joinSpecB64 = b64(
@@ -417,5 +536,45 @@ export function buildBrainLinkSeedScript(input: BrainLinkSeedInput): string {
     lines.push('rm -f "$TARGET_HOME/.hivra/brain-link/config.json"');
   }
 
+  lines.push('chown -R bux:bux "$TARGET_HOME/.hivra" "$TARGET_HOME/.local/bin" 2>/dev/null || true');
+
   return lines.join("\n") + "\n";
+}
+
+export type BrainLinkSeedAuthority = PinnedGuestAuthority & {
+  env: Parameters<typeof runProxmoxHostScript>[1];
+};
+
+/**
+ * Seeds Hivra Shared Memory (self-contained runtime if absent, zero-secret MCP
+ * config, optimized SKILL.md, and Ed25519 PoP join) onto a running box over
+ * pinned host->guest SSH. Fails closed if the guest VMID cannot be pinned.
+ */
+export async function seedBrainLinkOntoBox(
+  box: { ip?: string | null; vmid?: number | null },
+  seedInput: BrainLinkSeedInput,
+  authority: BrainLinkSeedAuthority,
+): Promise<{ ok: boolean; error: string }> {
+  const ip = (box.ip || "").trim();
+  if (!/^[0-9.]+$/.test(ip)) {
+    return { ok: false, error: "missing or invalid box ip" };
+  }
+  const pinned = resolvePinnedGuestTarget(box, authority);
+  if (!pinned.ok) {
+    return {
+      ok: false,
+      error: `box identity could not be verified (${pinned.reason})`,
+    };
+  }
+  const hostScript = buildPinnedGuestHostScript(pinned.target, buildBrainLinkSeedScript(seedInput));
+  let res: HostScriptResult;
+  try {
+    res = await runProxmoxHostScript(hostScript, authority.env, 30_000);
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+  if (res.ok && /HIVRA_BRAIN_LINK_OK/.test(res.stdout || "")) {
+    return { ok: true, error: "" };
+  }
+  return { ok: false, error: (res.error || res.stderr || "brain-link seed failed").slice(0, 200) };
 }

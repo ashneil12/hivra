@@ -48,6 +48,7 @@ import { AgentDesktopEntry } from "@/components/hivra/AgentDesktopEntry";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
 import { HivraProviderWorkspace } from "@/components/hivra/HivraProviderWorkspace";
 import { AgentSoftwareChip } from "@/components/hivra/AgentSoftwareChip";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
 import { AgentSharedMemoryCard } from "@/components/dashboard/AgentSharedMemoryCard";
 import type { ManageSectionId } from "@/lib/hivra/manage-sections";
 import { ResourceSwitcher } from "@/components/hivra/ResourceSwitcher";
@@ -1703,7 +1704,7 @@ function AuthenticatedAgentPage() {
   const isFreePlan = agent.deployment_mode !== "self-managed" && Boolean(plan && (!plan.subscribed || plan.key === "free"));
   const managePanel = (
     <SurfaceCodeBoundary>
-      {!isComputer ? (
+      {!isComputer && isSharedMemoryCompatibleType(agent.type) ? (
         <AgentSharedMemoryCard
           agentId={agent.id}
           agentName={agent.name}
