@@ -56,6 +56,7 @@ describe("account deletion safeguards", () => {
         "user_wallets",
         "wallet_verification_challenges",
         "yearly_token_subscriptions",
+        "user_pool_preferences",
       ])
     );
 
