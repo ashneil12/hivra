@@ -14,6 +14,7 @@
 import { requireDb } from "@/lib/billing/db-utils";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getManagedVeniceWalletSummary } from "@/lib/billing/managed-venice-wallets";
+import { isCanonicalGitCanaryEnv } from "@/lib/hivra/capacity/density-rollout";
 
 type QueryError = { code?: string; message?: string } | null;
 
@@ -33,7 +34,9 @@ export const OVERAGE_PAUSE_REASON = "managed_venice_overage_uncovered";
 export function isManagedVeniceAutoRecoverEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  return env.MANAGED_VENICE_AUTO_RECOVER_ENABLED === "true";
+  const raw = env.MANAGED_VENICE_AUTO_RECOVER_ENABLED?.trim();
+  if (raw) return raw === "true";
+  return isCanonicalGitCanaryEnv(env);
 }
 
 export interface AutoRecoverResult {
