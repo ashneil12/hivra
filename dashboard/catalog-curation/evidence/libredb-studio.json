@@ -1,0 +1,142 @@
+{
+  "slug": "libredb-studio",
+  "checkedAt": "2026-12-01T04:35:37.617Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "libredb/libredb-studio is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "libredb/libredb-studio",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/libredb/libredb-studio:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/libredb/libredb-studio:latest",
+        "digest": "sha256:3521f28fc2732a040715015669dfb475a1f2bc60b31025cb58ef472379ca74c7",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-libredb-studio-seb02m",
+        "hostPort": 3414,
+        "image": "ghcr.io/libredb/libredb-studio:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-libredb-studio-seb02m",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3414:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-libredb-studio-seb02m-data:/data",
+          "ghcr.io/libredb/libredb-studio:latest"
+        ],
+        "pullStdout": "\n16f07e5798fd: Pull complete\nb4583c6867e8: Pull complete\nfdc33470f583: Pull complete\n2d20c54b6434: Pull complete\n222f7ad6abd0: Pull complete\n94d121c6eac5: Pull complete\n535c7390c60f: Pull complete\n4f4fb700ef54: Pull complete\n87f535d4052f: Pull complete\n654ceb2f95ff: Pull complete\ncb1be5cb1de5: Pull complete\nDigest: sha256:3521f28fc2732a040715015669dfb475a1f2bc60b31025cb58ef472379ca74c7\nStatus: Downloaded newer image for ghcr.io/libredb/libredb-studio:latest\nghcr.io/libredb/libredb-studio:latest\n",
+        "runStdout": "e1bf83bc14642ad9df4524d1f1b08314b78dcb8a9e59f76e9610c52285c70464",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "102.4MiB / 7.652GiB",
+        "memBytes": 107374182
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-libredb-studio-seb02m",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49413,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0vib_bcdnm3-q.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/240ks28reecao.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/2i3mwk",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/17fms_jsrb1ne.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0vib_bcdnm3-q.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/240ks28reecao.css\" data-prec"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 102.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 107374182,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

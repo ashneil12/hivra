@@ -229,14 +229,7 @@ async function main() {
     const urlKey = (rawSpec.sourceUrl ?? "").toLowerCase();
     if (existingIds.has(idKey) || (urlKey && existingUrls.has(urlKey)) || seenInBatch.has(idKey)) continue;
     seenInBatch.add(idKey);
-    const curPort = rawSpec.runtime?.hostPort ?? rawSpec.runtime?.web?.hostPort;
-    if (Number.isInteger(curPort) && curPort !== GITHUB_APP_HOST_PORT && !usedPorts.has(curPort)) {
-      usedPorts.add(curPort);
-      queue.push(rawSpec);
-    } else {
-      const freshPort = nextFreePort(usedPorts);
-      queue.push(assignSpecPort(rawSpec, freshPort));
-    }
+    queue.push(rawSpec);
   }
 
   let cursor = 0;
@@ -249,20 +242,24 @@ async function main() {
       if (accepted.length >= target) return;
       const idx = cursor++;
       if (idx >= queue.length) return;
-      const spec = queue[idx];
+      const assignedPort = nextFreePort(usedPorts);
+      const spec = assignSpecPort(queue[idx], assignedPort);
       process.stderr.write(`[w${workerId}] (${idx + 1}/${queue.length}, acc=${accepted.length}/${target}) verifying ${spec.id}...\n`);
       const res = await verifyOneWithRetries(spec);
       if (res.ok) {
         accepted.push(res.spec);
         writeFileSync(acceptedOut, JSON.stringify(accepted, null, 2) + "\n");
         process.stderr.write(`[w${workerId}] PASS ${spec.id} (total accepted: ${accepted.length})\n`);
-      } else if (res.rateLimited) {
-        rateLimited += 1;
-        process.stderr.write(`[w${workerId}] RATE-LIMIT ${spec.id}: ${res.reason.slice(0, 120)}\n`);
-        if (rateLimited >= 5) stopEarly = true;
       } else {
-        failed += 1;
-        process.stderr.write(`[w${workerId}] FAIL ${spec.id}: ${String(res.reason).slice(0, 140)}\n`);
+        usedPorts.delete(assignedPort);
+        if (res.rateLimited) {
+          rateLimited += 1;
+          process.stderr.write(`[w${workerId}] RATE-LIMIT ${spec.id}: ${res.reason.slice(0, 120)}\n`);
+          if (rateLimited >= 5) stopEarly = true;
+        } else {
+          failed += 1;
+          process.stderr.write(`[w${workerId}] FAIL ${spec.id}: ${String(res.reason).slice(0, 140)}\n`);
+        }
       }
     }
   }

@@ -1,0 +1,138 @@
+{
+  "slug": "rotki",
+  "checkedAt": "2026-12-01T04:06:49.301Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rotki/rotki is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "rotki/rotki",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "rotki/rotki:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "rotki/rotki:latest",
+        "digest": "sha256:4f07e8114b4450665b64a964ffa106dfb3c36a50e3664c93b8aafe1c1e1a0735",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rotki-8qc56m",
+        "hostPort": 3319,
+        "image": "rotki/rotki:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rotki-8qc56m",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3319:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rotki-8qc56m-data:/data",
+          "-v",
+          "hivra-verify-rotki-8qc56m-logs:/logs",
+          "rotki/rotki:latest"
+        ],
+        "pullStdout": "3041261846: Download complete\n0a3041261846: Pull complete\n9bde51c6e02f: Verifying Checksum\n9bde51c6e02f: Download complete\n9bde51c6e02f: Pull complete\nb1a3a45a7bae: Verifying Checksum\nb1a3a45a7bae: Download complete\nb1a3a45a7bae: Pull complete\nf017d1b92825: Verifying Checksum\nf017d1b92825: Download complete\nf017d1b92825: Pull complete\nDigest: sha256:4f07e8114b4450665b64a964ffa106dfb3c36a50e3664c93b8aafe1c1e1a0735\nStatus: Downloaded newer image for rotki/rotki:latest\ndocker.io/rotki/rotki:latest\n",
+        "runStdout": "12a588f5dba4745055a6f5b3a5c6c55ba104665f8f438c2995b190688f8d6977",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "151.2MiB / 7.652GiB",
+        "memBytes": 158544691
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rotki-8qc56m",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60106,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"description\" content=\"UI of the rotki application\">\n    <meta name=\"author\" content=\"Rotki Solutions GmbH\">\n    <link rel=\"shortcut icon\" href=\"./apple-touch-icon.png\" />\n    <link rel=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index-DP-jyg-6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 151.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 158544691,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

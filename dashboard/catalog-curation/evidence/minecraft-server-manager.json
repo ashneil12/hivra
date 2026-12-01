@@ -1,0 +1,140 @@
+{
+  "slug": "minecraft-server-manager",
+  "checkedAt": "2026-12-01T04:09:57.957Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "anefzaoui/minecraft-server-manager is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "anefzaoui/minecraft-server-manager",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/anefzaoui/minecraft-server-manager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/anefzaoui/minecraft-server-manager:latest",
+        "digest": "sha256:02e08a979cb59c0faa97c36ecb5055c2e6f299d9e9b50cb79f0ffbccd7235b8f",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-minecraft-server-manager-ffq34p",
+        "hostPort": 3323,
+        "image": "ghcr.io/anefzaoui/minecraft-server-manager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-minecraft-server-manager-ffq34p",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3323:25564",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-minecraft-server-manager-ffq34p-data-dir-host:/data",
+          "ghcr.io/anefzaoui/minecraft-server-manager:latest"
+        ],
+        "pullStdout": "c0d83864: Pull complete\na4fc187c3860: Pull complete\n9bab46d3b7ae: Pull complete\n511aa0f4b2da: Verifying Checksum\n511aa0f4b2da: Download complete\n511aa0f4b2da: Pull complete\ne87e4896fb6f: Pull complete\n79466ab79420: Pull complete\nd8a84612b0ea: Pull complete\n08ded31295c9: Pull complete\nDigest: sha256:02e08a979cb59c0faa97c36ecb5055c2e6f299d9e9b50cb79f0ffbccd7235b8f\nStatus: Downloaded newer image for ghcr.io/anefzaoui/minecraft-server-manager:latest\nghcr.io/anefzaoui/minecraft-server-manager:latest\n",
+        "runStdout": "f7171e761e0977667df09494475ac4cf2771b340ae01fe29d702095bd1749141",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "99.86MiB / 7.652GiB",
+        "memBytes": 104710799
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-minecraft-server-manager-ffq34p",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64143,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Welcome · Minecraft Server Manager</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n  <link rel=\"manifest\" href=\"/manifest.json\">\n  <link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\">\n  <meta name=\"theme-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/pages/setup.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Sign In · Minecraft Server Manager</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n  <link rel=\"manifest\" href=\"/man"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 99.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 104710799,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

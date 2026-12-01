@@ -1,0 +1,133 @@
+{
+  "slug": "gobookmarks",
+  "checkedAt": "2026-12-01T04:31:37.664Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "arran4/gobookmarks is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "arran4/gobookmarks",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/arran4/gobookmarks:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/arran4/gobookmarks:latest",
+        "digest": "sha256:0957fa9b6a66130cb0c5deb30da818a755cb98932ab3735013860dada030d6af",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-gobookmarks-3ibg0j",
+        "hostPort": 3409,
+        "image": "ghcr.io/arran4/gobookmarks:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gobookmarks-3ibg0j",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3409:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gobookmarks-3ibg0j-cache:/var/cache/gobookmarks",
+          "-v",
+          "hivra-verify-gobookmarks-3ibg0j-db:/var/lib/gobookmarks",
+          "ghcr.io/arran4/gobookmarks:latest"
+        ],
+        "pullStdout": "f942a4: Waiting\n6113919d1e57: Waiting\n345aadf942a4: Verifying Checksum\n345aadf942a4: Download complete\n6113919d1e57: Verifying Checksum\n6113919d1e57: Download complete\n0e840204587c: Verifying Checksum\n0e840204587c: Download complete\n0e840204587c: Pull complete\n345aadf942a4: Pull complete\n6113919d1e57: Pull complete\nDigest: sha256:0957fa9b6a66130cb0c5deb30da818a755cb98932ab3735013860dada030d6af\nStatus: Downloaded newer image for ghcr.io/arran4/gobookmarks:latest\nghcr.io/arran4/gobookmarks:latest\n",
+        "runStdout": "62008bc0cbc78a95873e024ed6216254e4f6a7e63e30b2e7dcef62969c5b1752",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "49.16MiB / 7.652GiB",
+        "memBytes": 51547996
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gobookmarks-3ibg0j",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60621,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n<html>\n\t<head>\n                <title>gobookmarks</title>\n                <meta name=\"base-title\" content=\"gobookmarks\">\n\t\t<style type=\"text/css\">\n        <!--\n        @import url(\"/assets/main.b3cac80d33e8ea0a31ab1ce284546bc76b3e988535b8acced99e008d9ba1685c.css\");\n        -->\n        </style>\n        <link rel=\"icon\" type=\"image/png\" href=\"/assets/logo.0b00512ddede8e1b19abae1981021db818585b786f2",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 49.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 51547996,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

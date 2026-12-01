@@ -1,0 +1,132 @@
+{
+  "slug": "gateway",
+  "checkedAt": "2026-12-01T04:05:03.025Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Portkey-AI/gateway is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Portkey-AI/gateway",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "portkeyai/gateway:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "portkeyai/gateway:latest",
+        "digest": "sha256:97f094d9c8a764cbfaa2a7138c0017b247ca923bb06db1b4c13b7f8a33b5200d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gateway-l8h7zn",
+        "hostPort": 3271,
+        "image": "portkeyai/gateway:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gateway-l8h7zn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3271:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gateway-l8h7zn-data:/data",
+          "portkeyai/gateway:latest"
+        ],
+        "pullStdout": "ete\n70268380327f: Pull complete\n6e410d2a37c3: Pull complete\n3ce31a1c2362: Download complete\n489efc338b23: Verifying Checksum\n489efc338b23: Download complete\n6172469ca126: Pull complete\ned2ec61fa3c8: Pull complete\na81cdb9e54da: Pull complete\n40ba37b77aa0: Pull complete\n3ce31a1c2362: Pull complete\n489efc338b23: Pull complete\nDigest: sha256:97f094d9c8a764cbfaa2a7138c0017b247ca923bb06db1b4c13b7f8a33b5200d\nStatus: Downloaded newer image for portkeyai/gateway:latest\ndocker.io/portkeyai/gateway:latest\n",
+        "runStdout": "127d9eae6d69034ac4a19d79cbf8f2b7d06d3bacee987be189cc789a23652c77",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "67.33MiB / 7.652GiB",
+        "memBytes": 70600622
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gateway-l8h7zn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57521,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "AI Gateway says hey!",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Not Found\",\"ok\":false}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 67.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 70600622,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

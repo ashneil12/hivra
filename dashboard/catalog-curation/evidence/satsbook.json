@@ -1,0 +1,138 @@
+{
+  "slug": "satsbook",
+  "checkedAt": "2026-12-01T04:30:47.038Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "satsbook/satsbook is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "satsbook/satsbook",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/satsbook/satsbook:2.0.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/satsbook/satsbook:2.0.0",
+        "digest": "sha256:70e752fe53adae9faa33994d6cb9cd4158b35ddb8454ad8d5a42cca117907b77",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-satsbook-zvfw4x",
+        "hostPort": 3380,
+        "image": "ghcr.io/satsbook/satsbook:2.0.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-satsbook-zvfw4x",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3380:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-satsbook-zvfw4x-data:/data",
+          "-v",
+          "hivra-verify-satsbook-zvfw4x-null:/lnd",
+          "ghcr.io/satsbook/satsbook:2.0.0"
+        ],
+        "pullStdout": "load complete\n2dd7199cff98: Verifying Checksum\n2dd7199cff98: Download complete\nf71349286244: Verifying Checksum\nf71349286244: Download complete\n2dd7199cff98: Pull complete\n3561813bfd85: Verifying Checksum\n3561813bfd85: Download complete\n3cfc24eb0bb1: Pull complete\nf71349286244: Pull complete\n3561813bfd85: Pull complete\nDigest: sha256:70e752fe53adae9faa33994d6cb9cd4158b35ddb8454ad8d5a42cca117907b77\nStatus: Downloaded newer image for ghcr.io/satsbook/satsbook:2.0.0\nghcr.io/satsbook/satsbook:2.0.0\n",
+        "runStdout": "1dabdc1e94c05cec457447a177687e020358c2a97983377ca25175e46aaad541",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "16.51MiB / 7.652GiB",
+        "memBytes": 17311990
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-satsbook-zvfw4x",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59361,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Satsbook</title>\n  <link rel=\"stylesheet\" href=\"/static/style.css\">\n  <script src=\"/static/htmx.min.js\"></script>\n</head>\n<body>\n  <header>\n    <div class=\"container header-inner\">\n      <div class=\"header-top\">\n        <a class=\"logo\" href=\"/\">Satsbook",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/htmx.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17311990,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
