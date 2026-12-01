@@ -8,7 +8,7 @@ export const article: BlogArticle = {
   metaDescription:
     "Mostly yes, if you control what the agent can touch, what it can spend, where it runs and what happens when it crashes. How to handle each risk.",
   publishedDate: "2026-08-04",
-  lastModified: "2026-10-21",
+  lastModified: "2026-12-01",
   readingTimeMin: 9,
   author: "Hivra team",
   tagline: "The scary failure is rare. The boring failure happens weekly.",
@@ -29,7 +29,7 @@ export const article: BlogArticle = {
       paragraphs: [
         "This is the risk behind most real horror stories. An agent asked to summarize emails does not need shell access. An agent that organizes your downloads folder does not need your SSH keys. But the path of least resistance during setup is to grant everything, click \"always allow,\" and move on. That's fine while you're watching. Unattended, it means any mistake the model makes runs with your full authority.",
         "The fixes are dull, and they work:\n\n- **Scope permissions to the task.** Most agents have permission or tool profiles. Claude Code has an allowlist for commands and file paths. OpenClaw has `tools.profile`. Use the narrowest profile that lets the job succeed, and widen it only when a task actually fails for lack of access.\n- **Give the agent its own accounts where possible.** A dedicated email address, a bot token with limited scopes, an API key with restricted permissions. If the agent misuses a credential, you revoke one credential, not your identity.\n- **Don't let an unattended agent keep credentials it only needed once.** Setup often needs broad access, and running doesn't. Check what's still in the environment before you leave it alone.",
-        "With scoped permissions, a bad decision by the model ends up as a log line instead of an incident.",
+        "With scoped permissions, a bad decision by the model ends up as a log line instead of an incident. If you run Claude Code or Codex, the [permissions risk check](/tools/claude-code-permissions-check) maps what your current setup can reach and generates a starter deny list.",
       ],
     },
     {

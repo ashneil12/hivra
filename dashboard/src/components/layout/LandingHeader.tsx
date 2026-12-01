@@ -95,6 +95,7 @@ export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurface
     { label: copy.nav.pricing, href: "/pricing" },
     ...(showDownloadLink ? [{ label: "Download", href: "/download" }] : []),
     { label: "Docs", href: "/docs" },
+    { label: "Tools", href: "/tools" },
     { label: "Blog", href: "/blog" },
     { label: "Ecosystem", href: "/ecosystem" },
     ...(tokenSurfaces ? [{ label: "Litepaper", href: LITEPAPER_HREF }] : []),

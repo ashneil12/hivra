@@ -34,6 +34,8 @@ const TOOL_FILES = [
   "KeepMacAwakeTool.tsx",
   "TmuxCheatSheetTool.tsx",
   "TmuxAgentBuilder.tsx",
+  "CodexPlanCalculatorTool.tsx",
+  "PermissionsCheckTool.tsx",
   "CopyButton.tsx",
   "CiteBlock.tsx",
   "ToolRadioGroup.tsx",

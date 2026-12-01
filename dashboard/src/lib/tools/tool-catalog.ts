@@ -26,7 +26,9 @@ import { CLI_RUN_LIFETIME } from "@/lib/blog/runtime-facts";
 import { PUBLIC_START_HREF } from "@/lib/public-start";
 import { apiCostPerActiveHour, formatUsd } from "./claude-plan-calc";
 import { CLAUDE_PLAN_FACTS, usd } from "./claude-plan-facts";
+import { CODEX_PLAN_FACTS } from "./codex-plan-facts";
 import { KEEP_AWAKE_FACTS } from "./keep-awake";
+import { PERMISSIONS_FACTS } from "./permissions-check";
 import { TMUX_FACTS, TMUX_KEYS_NOTE } from "./tmux-sheet";
 import { monthYear } from "@/lib/tools/month-year";
 import { isAgentToolsEnabled } from "./agent-tools-flag";
@@ -39,6 +41,8 @@ export type ToolComponentKey =
   | "limit-reset-calculator"
   | "keep-mac-awake"
   | "tmux-cheat-sheet"
+  | "codex-pricing-calculator"
+  | "claude-code-permissions-check"
   | "agent-picker"
   | "agent-running-cost"
   | "agent-model-finder"
@@ -278,6 +282,7 @@ const PLAN_CALCULATOR_ENTRY: ToolEntry = {
   ],
   relatedLinks: [
     { href: "/blog/claude-max-vs-pro-for-claude-code", label: "Claude Code pricing: Pro vs Max, and when API billing is cheaper" },
+    { href: "/tools/codex-pricing-calculator", label: "Compare OpenAI Codex plans and pricing" },
     { href: "/agents/claude-code", label: "Run Claude Code on Hivra" },
     { href: "/pricing", label: "Hivra pricing" },
   ],
@@ -410,6 +415,7 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
       },
     ],
     relatedLinks: [
+      { href: "/tools/claude-code-permissions-check", label: "Check permissions and sandbox risk" },
       { href: "/agents/claude-code", label: "Run Claude Code on Hivra" },
       { href: "/agents/codex", label: "Run Codex on Hivra" },
       { href: "/pricing", label: "Hivra pricing" },
@@ -417,6 +423,53 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
     componentKey: "agent-survival-check",
     primaryKeyword: "keep claude code running 24/7",
     vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How the survival score works",
+      lastVerified: "2026-09-24",
+      paragraphs: [
+        {
+          text: "The score starts at 100 and subtracts a fixed weight for each structural failure mode in your answers: lid-close suspend (-35), SSH disconnect without a multiplexer (-25), no crash auto-restart (-15), reboot without autostart (-15), low RAM without swap (-15), flaky network (-15) and no way to check in (-8).",
+          sources: [
+            KEEP_AWAKE_FACTS.sources.caffeinate,
+            KEEP_AWAKE_FACTS.sources.systemdInhibit,
+            TMUX_FACTS.sources.manual,
+          ],
+        },
+        {
+          text: "The severity weights and rough weekly interruption estimates are Hivra's judgment from common failure reports, not a measured uptime forecast for your machine. You can edit the interruption count, restore minutes and hourly rate inline to match your own setup.",
+        },
+        {
+          text: "Every failure mode prints its free fix first. A Linux VPS with tmux and a systemd service clears the structural checks and scores 100 without managed hosting.",
+          sources: [KEEP_AWAKE_FACTS.sources.logindConf],
+        },
+        {
+          text: "On a managed computer, the tool still flags runs that are not inside tmux or Telegram so you know what keeps a long job open after you close the laptop. Your answers stay in your browser.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Default MacBook, lid closed overnight",
+        inputs: "Laptop, no multiplexer, sleeps on lid close, no restart, wifi, no check-in",
+        command: "Score: 26/100 (Does not survive tonight). Top mode: Lid close suspends the machine (-35 pts)",
+        result:
+          "Closing the lid suspends every local process. The tool gives caffeinate -is for open-lid runs and notes that overnight closed-lid work needs an always-on machine.",
+      },
+      {
+        title: "VPS with tmux, but no restart unit",
+        inputs: "VPS, tmux, SSH keepalive, no auto-restart, auto reboots, 4 GB RAM, wired, phone SSH",
+        command: "Score: 70/100 (Survives, with weak spots). Top modes: A crash is permanent (-15 pts), Reboot comes back empty (-15 pts)",
+        result:
+          "tmux protects against SSH drops, but a crash or unattended kernel reboot leaves the agent stopped until you log back in. Adding the systemd unit clears both.",
+      },
+      {
+        title: "VPS with tmux and systemd",
+        inputs: "VPS, tmux, SSH keepalive, systemd restart, manual reboots, 8 GB RAM, wired, phone SSH",
+        command: "Score: 100/100 (Survives the night). No structural failure modes found.",
+        result:
+          "Your DIY server already covers sleep, disconnects and restarts. The tool tells you to keep it rather than paying for managed hosting.",
+      },
+    ],
   },
   {
     slug: "ai-agent-hosting-cost-calculator",
@@ -469,6 +522,52 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
     componentKey: "hosting-cost-calculator",
     primaryKeyword: "ai agent hosting cost",
     vendors: ["Anthropic", "OpenAI", "Hetzner", "DigitalOcean", "Vultr", "AWS"],
+    method: {
+      heading: "How the 12-month cost is calculated",
+      lastVerified: "2026-09-24",
+      paragraphs: [
+        {
+          text: "DIY 12-month cost equals twelve months of the selected VPS list price (with public IPv4, before tax), plus optional backups (+20% of the VPS price) and extras, plus one-time setup hours and twelve months of maintenance and incident hours multiplied by your hourly rate.",
+          sources: [
+            { label: "Hetzner Cloud billing FAQ", url: "https://docs.hetzner.com/cloud/billing/faq/" },
+            { label: "DigitalOcean Droplet rates", url: "https://www.digitalocean.com/pricing/droplets" },
+            { label: "AWS Lightsail rates", url: "https://aws.amazon.com/lightsail/pricing/" },
+          ],
+        },
+        {
+          text: "The managed side is Hivra's $9.99 a month plan for 2 vCPU and 4 GB ($119.88 over 12 monthly payments), and paid plans are not paused for inactivity.",
+        },
+        {
+          text: "Backups start off on the DIY side because Hivra's $9.99 a month plan for 2 vCPU and 4 GB does not include backups. Model usage is excluded on both sides because you pay for inference separately.",
+        },
+        {
+          text: "Tick 'My time is free' to compare raw server bills at $0 an hour. When a small VPS is cheaper at your numbers, the verdict tells you to rent the VPS. Everything stays in your browser.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Hetzner CX23 with time priced at $50/hour",
+        inputs: "Hetzner CX23 ($7.09/mo), $50/hr, 3h setup, 2h/mo maintenance, 1h/mo incidents, backups off",
+        command: "DIY 12-month total: $2,035 ($170/mo) | Hivra ($9.99/mo for 2 vCPU and 4 GB): $120/year",
+        result:
+          "Your hours account for $1,950 of the $2,035 DIY total. Managed hosting comes out ahead once you put a real hourly rate on setup and upkeep.",
+      },
+      {
+        title: "Hetzner CX23 with time counted at $0",
+        inputs: "Hetzner CX23 ($7.09/mo), time is free, backups off",
+        command: "DIY 12-month total: $85.08 ($7.09/mo) | Hivra ($9.99/mo for 2 vCPU and 4 GB): $120/year",
+        result:
+          "On raw dollars, DIY saves $34.80 over 12 months. If you enjoy running Linux and count your time at zero, rent the VPS.",
+      },
+      {
+        title: "DigitalOcean 4 GB with time counted at $0",
+        inputs: "DigitalOcean Basic 2 vCPU / 4 GB ($24/mo), time is free, backups off",
+        command: "DIY 12-month total: $288 ($24/mo) | Hivra ($9.99/mo for 2 vCPU and 4 GB): $120/year",
+        result:
+          "Even at $0 an hour, a $24/mo 4 GB droplet costs more than twice Hivra's $9.99 a month plan for 2 vCPU and 4 GB.",
+      },
+    ],
   },
   {
     slug: "claude-code-limit-reset-calculator",
@@ -520,6 +619,49 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
     componentKey: "limit-reset-calculator",
     primaryKeyword: "when does claude code usage limit reset",
     vendors: ["Anthropic"],
+    method: {
+      heading: "How the reset clock is estimated",
+      lastVerified: "2026-09-24",
+      paragraphs: [
+        {
+          text: "Anthropic describes Claude's session allowance as a rolling five-hour window shared across Claude on the web, desktop, mobile and Claude Code.",
+          sources: [PLAN_SOURCES.pricing, PLAN_SOURCES.proPlan],
+        },
+        {
+          text: "Anthropic does not document what exact event opens the window. This calculator uses the widely reported first-message model, adding 5 hours to your first prompt time on your own local clock.",
+        },
+        {
+          text: "Weekly limits are a separate cap assigned to your account that resets at a fixed weekly time. Waiting out a five-hour window never clears a weekly stop.",
+          sources: [PLAN_SOURCES.spacex],
+        },
+        {
+          text: "Trust /usage inside Claude Code and your Claude account's Usage screen over any estimate. All clock arithmetic and .ics calendar generation run locally in your browser.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Morning session starting at 09:00",
+        inputs: "First prompt at 09:00, local clock",
+        command: "Window closes at 14:00 (2:00 pm same day). Next windows: 14:00 to 19:00, then 19:00 to 00:00.",
+        result:
+          "Five hours from 09:00 lands at 14:00. Downloading the .ics reminder puts the reset on your calendar without leaving your browser.",
+      },
+      {
+        title: "Late evening session crossing midnight",
+        inputs: "First prompt at 21:30, local clock",
+        command: "Window closes at 02:30 (2:30 am next day).",
+        result:
+          "The five-hour window wraps past midnight rather than resetting at 00:00. Leaving the session open inside tmux on an always-on computer keeps it ready when the window reopens.",
+      },
+      {
+        title: "Still limited after five hours",
+        inputs: "Five-hour window closed, weekly reset set to Monday 09:00",
+        command: "Session window closed, weekly limit resets Monday at 09:00.",
+        result:
+          "If Claude Code still reports a limit after five hours, you hit the weekly limit or a model-specific cap. Run /usage to confirm which clock applies.",
+      },
+    ],
   },
   {
     slug: "keep-mac-awake",
@@ -778,6 +920,215 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
         command: "tmux attach -d -t claude",
         result:
           "Attaches the phone and detaches the laptop. The session and the agent in it are unaffected by the switch, as long as the machine they run on stayed awake.",
+      },
+    ],
+  },
+  {
+    slug: "codex-pricing-calculator",
+    name: "Codex Pricing Calculator",
+    h1: "Which ChatGPT plan fits how you run Codex?",
+    subhead:
+      "Compare Free, Go, Plus ($20), Pro 100, Pro 200, Pro 500 and API keys for OpenAI Codex, based on where you run it and whether you need Astra Ultrafast.",
+    metaTitle: "Codex Pricing Calculator: Plus, Pro and API",
+    browserTitle: "Codex Pricing Calculator: Plus, Pro and API | Hivra",
+    metaDescription:
+      "Compare ChatGPT Plus ($20), Pro 100, Pro 200, Pro 500 and API keys for OpenAI Codex. See which tier fits your workflow and speed needs.",
+    intro: {
+      lede: "OpenAI bundles Codex into ChatGPT Free, Go ($8), Plus ($20) and Pro ($100, $200 or $500), or meters it per token on an API key. Picking the wrong tier means either hitting five-hour limits all week or paying $500 for Astra Ultrafast when you do not need it.",
+      body: [
+        "Pick where you run Codex, how often you code with it, whether Plus stops you today and what speed mode you need. You get a tier recommendation and a full side-by-side table of every published ChatGPT plan and API key tradeoff.",
+      ],
+      note: "OpenAI does not publish fixed message caps or exact Pro-to-Plus multipliers on its Pro tiers help page, so this tool never invents them. Your OpenAI account sets your Codex limits regardless of where Codex runs.",
+    },
+    faqs: [
+      {
+        q: "How much does OpenAI Codex cost?",
+        a: "As of October 2026 on OpenAI's published plans, Codex is included in ChatGPT Free ($0), Go ($8), Plus ($20), Pro 100 ($100), Pro 200 ($200) and Pro 500 ($500), plus Business, Edu and Enterprise plans. You can also run Codex in the CLI, SDK or IDE with an OpenAI API key billed per token.",
+      },
+      {
+        q: "Is Codex CLI included in ChatGPT Plus?",
+        a: "Yes. ChatGPT Plus ($20 a month) includes Codex on the web, CLI, IDE extension and iOS, plus Codex cloud integrations and optional ChatGPT credits. Free and Go cover quick coding tasks in the ChatGPT desktop client only, subject to rollout.",
+      },
+      {
+        q: "What is the difference between Pro 100, Pro 200 and Pro 500 for Codex?",
+        a: "All three Pro tiers include everything in Plus with higher included usage as the price goes up. Among Pro tiers, Pro 500 ($500 a month) is the only plan that includes Astra Ultrafast. Pro 100 ($100) and Pro 200 ($200) do not include Ultrafast.",
+      },
+      {
+        q: "When should I use an OpenAI API key instead of a ChatGPT plan?",
+        a: "Use an API key for CI pipelines, scripted codex exec jobs or bursty local work you want metered per token. Keep in mind that API key access does not include Codex cloud features.",
+      },
+      {
+        q: "Does running Codex on a cloud computer raise my usage limits?",
+        a: "No. Limits follow your OpenAI account or API key, not the machine. Running Codex inside tmux in a Hivra computer's Terminal tab keeps long sessions going when you close your laptop, using your own ChatGPT sign-in or API key.",
+      },
+      {
+        q: "Do ChatGPT Work and Codex share the same usage allowance?",
+        a: "Yes. OpenAI's published plans state that ChatGPT Work and Codex share the same pricing, credits and usage limits on your account.",
+      },
+    ],
+    faqCode: ["codex exec", "tmux"],
+    relatedLinks: [
+      { href: "/blog/codex-pricing-by-chatgpt-plan", label: "Codex pricing by ChatGPT plan (full breakdown)" },
+      { href: "/tools/claude-code-plan-calculator", label: "Claude Code Plan Calculator" },
+      { href: "/agents/codex", label: "Run Codex on Hivra" },
+      { href: "/pricing", label: "Hivra pricing" },
+    ],
+    componentKey: "codex-pricing-calculator",
+    primaryKeyword: "codex pricing",
+    vendors: ["OpenAI"],
+    method: {
+      heading: "Where these Codex numbers come from",
+      lastVerified: CODEX_PLAN_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "Every plan price, surface list and speed tier comes directly from OpenAI's published plans, Pro tiers help article, Codex speed docs and DevDay 2026 notes, matching our Codex pricing guide.",
+          sources: [
+            CODEX_PLAN_FACTS.sources.pricing,
+            CODEX_PLAN_FACTS.sources.proTiers,
+            CODEX_PLAN_FACTS.sources.speed,
+            CODEX_PLAN_FACTS.sources.devday,
+          ],
+        },
+        {
+          text: "OpenAI does not publish fixed message counts or official Nx multiples on its Pro tiers help article, so this calculator leaves them out on purpose.",
+        },
+        {
+          text: "Recommendations follow three published boundaries: CI or scripted automation routes to an API key, Astra Ultrafast routes to Pro 500, and CLI or Codex cloud access starts at Plus ($20 a month) before stepping up to Pro 100 or Pro 200 when Plus stops you.",
+        },
+        {
+          text: "OpenAI updates ChatGPT plans often, so confirm current terms on the linked pages before buying. Your inputs stay in your browser.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Daily CLI and IDE coding without hitting Plus limits yet",
+        inputs: "CLI and IDE, steady cadence, Plus limits unknown, Standard speed",
+        command: "Recommended: Plus ($20/mo). Covers web, CLI, IDE, iOS and Codex cloud with optional credits.",
+        result:
+          "Plus is the right baseline before paying $100 or $200 a month. Move up to Pro only after Plus actually interrupts your week.",
+      },
+      {
+        title: "Heavy daily runs where Plus stops you most days",
+        inputs: "CLI and IDE, heavy cadence, Plus stops most days, Fast speed",
+        command: "Recommended: Pro 200 ($200/mo). Pro 100 ($100/mo) is the first step to test if you want lower spend.",
+        result:
+          "Because Astra Ultrafast is not required, you avoid paying $500 a month for Pro 500.",
+      },
+      {
+        title: "CI pipelines running codex exec",
+        inputs: "CI or scripted codex exec, steady cadence, Standard speed",
+        command: "Recommended: API key (Pay per token). Covers CLI, SDK and IDE without Codex cloud.",
+        result:
+          "Per-token API billing matches automated pipelines and avoids binding CI jobs to a personal ChatGPT login.",
+      },
+    ],
+  },
+  {
+    slug: "claude-code-permissions-check",
+    name: "Claude Code & Codex Permissions Check",
+    h1: "Is --dangerously-skip-permissions safe on your machine?",
+    subhead:
+      "Check what an unattended Claude Code or Codex run can reach on your laptop, container or VM, then copy a narrower settings.json or sandbox command.",
+    metaTitle: "Claude Code & Codex Permissions Risk Check",
+    browserTitle: "Claude Code & Codex Permissions Risk Check | Hivra",
+    metaDescription:
+      "Check the blast radius of --dangerously-skip-permissions or Codex bypass mode, and copy a safer starter settings.json or sandbox command.",
+    intro: {
+      lede: "Running Claude Code with `--dangerously-skip-permissions` or Codex with `--dangerously-bypass-approvals-and-sandbox` removes the approval prompt before shell commands. That saves clicks during long runs, and also hands the agent whatever credentials live on that machine.",
+      body: [
+        "Choose your agent, permission mode, host boundary, repository trust level and reachable credentials. The check lists what is exposed, how to narrow it and prints a starter `.claude/settings.json` or Codex sandbox command you can copy straight into your project.",
+      ],
+      note: "Everything runs in your browser. Nothing you tick is sent to a server. Remember that a separate VM keeps mistakes off your laptop, while any login or token placed inside that VM stays reachable.",
+    },
+    faqs: [
+      {
+        q: "What does --dangerously-skip-permissions do in Claude Code?",
+        a: "It skips interactive permission prompts so Claude Code can edit files and run shell commands without asking. Anthropic documents it for isolated environments where you want unattended execution, not for a daily laptop holding personal keys.",
+      },
+      {
+        q: "What is the Codex equivalent of --dangerously-skip-permissions?",
+        a: "Codex CLI uses --dangerously-bypass-approvals-and-sandbox to turn off both approval prompts and the sandbox. For safer unattended runs, use codex exec --sandbox workspace-write or codex exec --sandbox read-only instead.",
+      },
+      {
+        q: "Is a Docker dev container enough to make skip-permissions safe?",
+        a: "It limits damage to the host filesystem, but Anthropic's dev container docs warn that a malicious project with skip-permissions active can still exfiltrate anything reachable inside the container, including Claude credentials in ~/.claude and any mounted keys.",
+      },
+      {
+        q: "How do I narrow Claude Code permissions without approving every read?",
+        a: "Put explicit permissions.allow and permissions.deny rules in .claude/settings.json. Allowing Read, Glob, Grep and test commands while denying .env files, ~/.ssh, ~/.aws and force pushes removes most routine prompts without full bypass.",
+      },
+      {
+        q: "What permission flags does Hivra use for Claude Code and Codex?",
+        a: "By default, Hivra Chat runs Claude Code with --dangerously-skip-permissions and Codex with --dangerously-bypass-approvals-and-sandbox inside the agent's own VM. On the Manage tab you can narrow both to Limited or Read-only, and session tabs start the CLI with no bypass flags.",
+      },
+      {
+        q: "What should I keep off an agent computer even in a separate VM?",
+        a: "Keep production cloud credentials, personal SSH keys, password managers and broad personal tokens off the machine. Use short-lived, repository-scoped tokens and test on a non-critical repo first.",
+      },
+    ],
+    faqCode: [
+      "--dangerously-skip-permissions",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "codex exec --sandbox workspace-write",
+      "codex exec --sandbox read-only",
+      "~/.claude",
+      ".claude/settings.json",
+    ],
+    relatedLinks: [
+      { href: "/blog/claude-code-dangerously-skip-permissions", label: "How --dangerously-skip-permissions works (full guide)" },
+      { href: "/tools/agent-survival-check", label: "Agent Survival Check" },
+      { href: "/agents/claude-code", label: "Run Claude Code on Hivra" },
+      { href: "/agents/codex", label: "Run Codex on Hivra" },
+    ],
+    componentKey: "claude-code-permissions-check",
+    primaryKeyword: "claude code dangerously skip permissions",
+    vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How this permissions check was built",
+      lastVerified: PERMISSIONS_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "The CLI flag names, permission modes, dev container caveats and Codex sandbox options come from Anthropic's Claude Code docs and OpenAI's Codex CLI reference.",
+          sources: [
+            PERMISSIONS_FACTS.sources.claudeModes,
+            PERMISSIONS_FACTS.sources.claudeHeadless,
+            PERMISSIONS_FACTS.sources.claudeDevcontainer,
+            PERMISSIONS_FACTS.sources.codexCli,
+          ],
+        },
+        {
+          text: "Risk tiers count concrete exposure combinations: full bypass on a daily laptop, untrusted repositories without prompts, mounted cloud profiles, broad SSH or git tokens, local .env secrets and personal browser profiles.",
+        },
+        {
+          text: "The Hivra permissions details match Hivra's own code: Full access uses the skip or bypass flag inside an isolated VM, Limited adds --disallowedTools Bash for Claude Code or --sandbox workspace-write for Codex, and Read-only drops the skip flag or sets --sandbox read-only.",
+        },
+        {
+          text: "Nothing on this page is a formal security audit or penetration test. Everything runs locally in your browser and no selections are sent to a server.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Full bypass on a daily laptop with SSH and .env secrets",
+        inputs: "Claude Code, full bypass, daily laptop, mixed OSS repos, SSH + gh + .env",
+        command: "High blast radius (4 exposed items). Starter .claude/settings.json denies .env*, ~/.ssh/**, ~/.aws/** and git push --force.",
+        result:
+          "One stray command or malicious PR hook can read personal keys or mutate other repos. Drop full bypass on the laptop or move unattended runs to a separate VM.",
+      },
+      {
+        title: "Codex in a separate VM with workspace-write sandbox",
+        inputs: "Codex CLI, limited mode, separate VM, own private repos, no personal creds",
+        command: 'codex exec --sandbox workspace-write "Review the diff and run the test suite"',
+        result:
+          "Lower exposure. The VM keeps mistakes off your daily laptop, and workspace-write keeps Codex inside the repository boundary.",
+      },
+      {
+        title: "Dev container running bypass on an untrusted repository",
+        inputs: "Claude Code, full bypass, Docker container, untrusted repos, cloud CLI mounted",
+        command: "High blast radius (3 exposed items): untrusted prompt injection, cloud CLI credentials, dev container exfiltration.",
+        result:
+          "Containers do not protect credentials mounted inside them. Unmount cloud configs and switch to read-only or interactive approvals on untrusted code.",
       },
     ],
   },

@@ -24,6 +24,18 @@ import styles from "@/app/tools/tools.module.css";
 import { withInlineCode } from "./InlineCode";
 import { TOOLS_CTA } from "@/lib/tools/tool-catalog";
 import { monthYear } from "@/lib/tools/month-year";
+import { trackToolCopy, trackToolCta, trackToolShare } from "@/lib/tools/tool-analytics";
+import {
+  SURVIVAL_PARAM_KEYS,
+  absoluteLinkFor,
+  currentSearch,
+  parseSurvivalParams,
+  replaceToolSearch,
+  serializeSurvivalParams,
+} from "@/lib/tools/tool-params";
+import CopyButton from "./CopyButton";
+
+const SLUG = "agent-survival-check";
 
 // Commands and behaviour checked on 2026-09-24 against first-party docs: the
 // macOS caffeinate(8) manual, Apple's closed-display mode support article,
@@ -334,6 +346,40 @@ export default function AgentSurvivalCheckTool() {
   const [ram, setRam] = useState<Ram>("high");
   const [network, setNetwork] = useState<NetworkQuality>("wifi_ok");
   const [checkin, setCheckin] = useState<Checkin>("none");
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    const parsed = parseSurvivalParams(currentSearch());
+    // Reading an external system (the address bar) once after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setRunsOn(parsed.runsOn);
+    setMultiplexer(parsed.multiplexer);
+    setSleep(parsed.sleep);
+    setSsh(parsed.ssh);
+    setAutoRestart(parsed.autoRestart);
+    setReboots(parsed.reboots);
+    setRam(parsed.ram);
+    setNetwork(parsed.network);
+    setCheckin(parsed.checkin);
+    setHydrated(true);
+  }, []);
+
+  const shareSearch = serializeSurvivalParams({
+    runsOn,
+    multiplexer,
+    sleep,
+    ssh,
+    autoRestart,
+    reboots,
+    ram,
+    network,
+    checkin,
+  });
+
+  useEffect(() => {
+    if (!hydrated) return;
+    replaceToolSearch(shareSearch, SURVIVAL_PARAM_KEYS);
+  }, [hydrated, shareSearch]);
 
   const [interruptionsInput, setInterruptionsInput] = useState("");
   const [minutesToRestore, setMinutesToRestore] = useState<number>(DEFAULTS.minutesToRestore);
@@ -358,16 +404,22 @@ export default function AgentSurvivalCheckTool() {
   const weeklyCost = interruptions * (minutesToRestore / 60) * hourlyRate;
 
   const topThree = modes.slice(0, 3);
+  const shareLink = () =>
+    typeof window === "undefined"
+      ? `${SHARE_URL}${shareSearch ? `?${shareSearch}` : ""}`
+      : absoluteLinkFor(shareSearch);
+
   const shareText = [
     `Agent Survival Check: ${score}/100 (${verdict})`,
     ...(topThree.length > 0 ? ["Top failure modes:", ...topThree.map((m, i) => `${i + 1}. ${m.title}`)] : ["No structural failure modes found."]),
-    SHARE_URL,
+    `${SHARE_URL}${shareSearch ? `?${shareSearch}` : ""}`,
   ].join("\n");
 
   const copyVerdict = async () => {
     try {
       await navigator.clipboard.writeText(shareText);
       setCopied(true);
+      trackToolCopy(SLUG, "summary");
       if (copyTimer.current) clearTimeout(copyTimer.current);
       copyTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -588,9 +640,12 @@ export default function AgentSurvivalCheckTool() {
           <span className={styles.panelTitle} style={{ margin: 0 }}>
             Shareable verdict
           </span>
-          <button type="button" onClick={copyVerdict} className={styles.smallButton} data-active={copied}>
-            {copied ? "Copied" : "Copy"}
-          </button>
+          <span className={styles.citeActions}>
+            <CopyButton text={shareLink} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
+            <button type="button" onClick={copyVerdict} className={styles.smallButton} data-active={copied}>
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </span>
         </div>
         <pre className={[styles.pre, styles.preWrap].filter(Boolean).join(" ")}>{shareText}</pre>
       </div>
@@ -610,7 +665,11 @@ export default function AgentSurvivalCheckTool() {
           the laptop. The $9.99 a month plan gives it 2 vCPU and 4 GB, and paid plans are not paused for
           inactivity.
         </p>
-        <Link href={TOOLS_CTA.primaryHref} className={styles.bridgeLink}>
+        <Link
+          href={TOOLS_CTA.primaryHref}
+          className={styles.bridgeLink}
+          onClick={() => trackToolCta(SLUG, "inline", TOOLS_CTA.primaryHref, String(score))}
+        >
           Skip the server upkeep
           <ArrowUpRight size={18} aria-hidden="true" />
         </Link>

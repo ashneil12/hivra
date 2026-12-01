@@ -9,7 +9,7 @@ export const article: BlogArticle = {
   metaDescription:
     "Codex cloud keeps working while your laptop sleeps. Here's when it's enough, and when you'd want Codex on a computer that stays on instead.",
   publishedDate: "2026-07-15",
-  lastModified: "2026-10-05",
+  lastModified: "2026-12-01",
   readingTimeMin: 10,
   author: "Hivra team",
   tagline: "Four places to run Codex, and the one question that picks between them.",
@@ -46,7 +46,7 @@ export const article: BlogArticle = {
       heading: "When is OpenAI's Codex cloud enough?",
       paragraphs: [
         "If the job is one self-contained change to a GitHub repo and your ChatGPT plan includes Codex cloud, use it. No server to look after. For that job Hivra can't beat it, and we won't pretend otherwise.",
-        "OpenAI's [pricing page](https://learn.chatgpt.com/docs/pricing) lists Codex cloud for Plus ($20 a month as of October 2026), Pro (from $100 a month), Business and Enterprise or Edu. An API key doesn't get you in. The same page says API key access has no cloud features at all. The Free and Go cards only mention Codex in the desktop app. One oddity: OpenAI's [GitLab docs](https://learn.chatgpt.com/docs/third-party/gitlab) say the GitLab beta, which runs in Codex cloud, is open on every ChatGPT plan. So check that your own account shows Codex cloud before you count on it. For the dated Plus and Pro cards, see [Codex pricing by ChatGPT plan](/blog/codex-pricing-by-chatgpt-plan).",
+        "OpenAI's [pricing page](https://learn.chatgpt.com/docs/pricing) lists Codex cloud for Plus ($20 a month as of October 2026), Pro (from $100 a month), Business and Enterprise or Edu. An API key doesn't get you in. The same page says API key access has no cloud features at all. The Free and Go cards only mention Codex in the desktop app. One oddity: OpenAI's [GitLab docs](https://learn.chatgpt.com/docs/third-party/gitlab) say the GitLab beta, which runs in Codex cloud, is open on every ChatGPT plan. So check that your own account shows Codex cloud before you count on it. For the dated Plus and Pro cards, see [Codex pricing by ChatGPT plan](/blog/codex-pricing-by-chatgpt-plan) or run the [Codex pricing calculator](/tools/codex-pricing-calculator).",
         `Hardware isn't a reason to switch either. By default OpenAI gives each cloud task a VM with 2 vCPUs, 8 GiB of memory and 8 GiB of disk on Plus, and 4 vCPUs, 16 GiB and 32 GiB on Pro, Business and Enterprise. A Plus task VM has more memory than Hivra's ${ENTRY_PLAN_PRICE} a month plan, which is ${ENTRY_PLAN_SIZE}.`,
       ],
     },
