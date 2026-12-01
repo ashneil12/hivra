@@ -117,6 +117,10 @@ describe("no-fork migration script", () => {
     expect(launcher).toContain("--setenv=HERMES_MIGRATE_FORCE=1");
     expect(buildNoForkMigrationLauncher(script, INST)).not.toContain("HERMES_MIGRATE_FORCE");
   });
+
+  it("reclaims a pause marker written by an earlier upstream migration attempt", () => {
+    expect(script).toContain("grep -q '^paused by the upstream migration ' \"$PAUSE\"");
+  });
 });
 
 // ---- the embedded python tools, run for real -------------------------------------------------------
@@ -158,6 +162,30 @@ describe("data manifest (what proves the user's data survived)", () => {
   it("passes when nothing changed", () => {
     manifest("before.json");
     manifest("after.json");
+    expect(compare().status).toBe(0);
+  });
+
+  it("ignores ephemeral Hermes startup cache files and runtime directories", () => {
+    const state = join(dir, "state");
+    mkdirSync(join(state, "runtime"), { recursive: true });
+    writeFileSync(join(state, "models_dev_cache.etag"), '"etag-v1"\n');
+    writeFileSync(join(state, "models_dev_cache.json"), '{"v":1}\n');
+    writeFileSync(join(state, "context_length_cache.yaml"), "m1: 128000\n");
+    writeFileSync(join(state, "provider_models_cache.json"), '{"v":1}\n');
+    writeFileSync(join(state, "ollama_cloud_models_cache.json"), '{"v":1}\n');
+    writeFileSync(join(state, "pip.conf"), "[global]\n");
+    writeFileSync(join(state, "runtime/ephemeral.json"), '{"boot":1}\n');
+    manifest("before.json");
+
+    writeFileSync(join(state, "models_dev_cache.etag"), '"etag-v2"\n');
+    writeFileSync(join(state, "models_dev_cache.json"), '{"v":2}\n');
+    writeFileSync(join(state, "context_length_cache.yaml"), "m1: 200000\n");
+    writeFileSync(join(state, "provider_models_cache.json"), '{"v":2}\n');
+    writeFileSync(join(state, "ollama_cloud_models_cache.json"), '{"v":2}\n');
+    writeFileSync(join(state, "pip.conf"), "[global]\nquiet = 1\n");
+    writeFileSync(join(state, "runtime/ephemeral.json"), '{"boot":2}\n');
+    manifest("after.json");
+
     expect(compare().status).toBe(0);
   });
 

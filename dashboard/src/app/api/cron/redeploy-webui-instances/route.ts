@@ -336,6 +336,18 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
   }
 }
 
+const NOFORK_REFUSAL_COOLDOWN_MS = 30 * 60 * 1000;
+type NoForkSweepMode = "launch" | "status" | "retry";
+
+function parseNoForkSweepMode(body: unknown): NoForkSweepMode | null {
+  if (!body || typeof body !== "object" || !("mode" in body) || body.mode === undefined) {
+    return "launch";
+  }
+  const mode = (body as { mode?: unknown }).mode;
+  if (mode === "launch" || mode === "status" || mode === "retry") return mode;
+  return null;
+}
+
 async function loadOverlayReleases(): Promise<HermesRelease[]> {
   try {
     return await loadReleases(supabaseAdmin!, NOFORK_OVERLAY_REPO);
@@ -355,6 +367,7 @@ async function tryAutoNoForkMigration(
   instance: RedeployInstanceRow,
   ipv4: string,
   overlayReleases: readonly HermesRelease[],
+  mode: NoForkSweepMode = "launch",
 ): Promise<RedeployResult | null> {
   if (overlayReleases.length === 0) return null;
 
@@ -406,7 +419,14 @@ async function tryAutoNoForkMigration(
     return skippedResult(instance.id, name, "Upstream Hermes migration already in progress");
   }
 
-  if (progress?.state === "failed" || progress?.state === "rolled_back") {
+  if (mode === "status") {
+    const detail = progress
+      ? `${progress.state}: ${redactSensitiveCommandOutput(progress.message || progress.phase)}`
+      : "not started";
+    return skippedResult(instance.id, name, `Upstream Hermes migration ${detail}`);
+  }
+
+  if ((progress?.state === "failed" || progress?.state === "rolled_back") && mode !== "retry") {
     const detail = redactSensitiveCommandOutput(progress.message || "operator attention required");
     return {
       id: instance.id,
@@ -414,6 +434,14 @@ async function tryAutoNoForkMigration(
       success: false,
       error: `Upstream Hermes migration ${progress.state}: ${detail}`,
     };
+  }
+
+  if (progress?.state === "refused" && mode !== "retry") {
+    const updatedAtMs = Date.parse(progress.updatedAt);
+    if (Number.isFinite(updatedAtMs) && Date.now() - updatedAtMs < NOFORK_REFUSAL_COOLDOWN_MS) {
+      const detail = redactSensitiveCommandOutput(progress.message || "preflight refused");
+      return skippedResult(instance.id, name, `Upstream Hermes migration refused: ${detail}`);
+    }
   }
 
   // Idle-gated launch only (never pass skipIdleGate): the guest script checks
@@ -443,6 +471,7 @@ async function redeployOne(
   getGlobalSettings: (userId: string) => Promise<Record<string, unknown>>,
   initiator: LiveUpdateInitiator,
   overlayReleases: readonly HermesRelease[] = [],
+  noForkMode: NoForkSweepMode = "launch",
 ): Promise<RedeployResult> {
   const name = instance.name ?? null;
 
@@ -530,7 +559,7 @@ async function redeployOne(
     return { id: instance.id, name, success: false, error: "Instance has no reachable IP" };
   }
 
-  const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases);
+  const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases, noForkMode);
   if (migrated) return migrated;
 
   const globalSettings = await getGlobalSettings(instance.user_id);
@@ -618,6 +647,10 @@ export async function POST(req: NextRequest) {
   if (instanceIds.length > MAX_INSTANCE_IDS) {
     return apiError(`At most ${MAX_INSTANCE_IDS} instances can be redeployed at once`, 400);
   }
+  const noForkMode = parseNoForkSweepMode(body);
+  if (!noForkMode) {
+    return apiError("mode must be launch, status, or retry", 400);
+  }
 
   const { data, error } = await supabaseAdmin
     .from("hermes_instances")
@@ -652,7 +685,7 @@ export async function POST(req: NextRequest) {
           return skippedResult(id, null, "Instance not found");
         }
         // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
-        return redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE, overlayReleases);
+        return redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE, overlayReleases, noForkMode);
       }),
     );
     settled.forEach((outcome, index) => {
