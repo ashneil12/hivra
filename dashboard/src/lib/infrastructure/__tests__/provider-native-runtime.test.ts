@@ -35,6 +35,7 @@ it("retains readiness for the immediately previous non-leaking native release", 
   const f = fixture(), previous = structuredClone(f.input);
   previous.identity.bundle.provisionerVersion = "2026.09.01.8" as "2026.09.02.8";
   previous.identity.bundle.bundleSha256 = "d641a55cb724a59abf5f5453b44bd00a4078be923956b5b82f11a0fd2fbcb4e0";
+  previous.identity.nativeCleanup.closureSha256 = "ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91";
   const plan = buildProviderNativeRuntimeProbe(previous);
   expect(plan.identity).toEqual(previous.identity);
   const decoded = JSON.parse(Buffer.from(plan.script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
@@ -45,6 +46,7 @@ it("retains readiness for the older reviewed non-leaking native release", () => 
   const f = fixture(), older = structuredClone(f.input);
   older.identity.bundle.provisionerVersion = "2026.08.31.4" as "2026.09.02.8";
   older.identity.bundle.bundleSha256 = "bb67d66049af310db6f91b9627bd6e0bc25543e9629c9fc264d816b7ffb7b3aa";
+  older.identity.nativeCleanup.closureSha256 = "ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91";
   expect(buildProviderNativeRuntimeProbe(older).identity).toEqual(older.identity);
 });
 it("accepts only a bound opaque session and stable invocation receipt", () => {
