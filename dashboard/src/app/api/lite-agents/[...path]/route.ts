@@ -73,6 +73,16 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
   if (entitlement && method === "POST" && workerPath === "/v1/agents" && body && typeof body === "object" && !Array.isArray(body)) {
     body = { ...(body as Record<string, unknown>), maxAgents: entitlement.maxAgents };
   }
+  if (
+    entitlement &&
+    method === "POST" &&
+    (workerPath.endsWith("/schedules") || workerPath.endsWith("/run")) &&
+    body &&
+    typeof body === "object" &&
+    !Array.isArray(body)
+  ) {
+    body = { ...(body as Record<string, unknown>), dailyCronLimit: entitlement.dailyCronQuota };
+  }
 
   try {
     const result = await callLiteWorker(config, userId, method, workerPath, body);

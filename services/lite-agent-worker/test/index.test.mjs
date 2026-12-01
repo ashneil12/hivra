@@ -531,3 +531,109 @@ test('Community Fleet isolates group members and enforces memberDailyLimit', asy
     .map((c) => c.body.text);
   assert.ok(tgTexts.some((t) => /Daily group message limit \(1\) reached/.test(t)));
 });
+
+test('Scheduled check-ins support CRUD and enforce dailyCronLimit (Starter 3/day vs Builder 20/day)', async (t) => {
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '20' },
+    script: () => reply('Good morning!<<<BUBBLE>>>Here are your 3 priorities.'),
+  });
+
+  const { agentId } = await agentWithSession(call);
+
+  const created = await call('user_alice', 'POST', `/v1/agents/${agentId}/schedules`, {
+    title: 'Morning brief',
+    prompt: 'Give me my top 3 priorities for today.',
+    intervalMinutes: 1440,
+    channel: 'web',
+    dailyCronLimit: 3,
+  });
+  assert.equal(created.status, 201);
+  const scheduleId = created.body.schedule.id;
+
+  const listed = await call('user_alice', 'GET', `/v1/agents/${agentId}/schedules`);
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.schedules.length, 1);
+  assert.equal(listed.body.dailyLimit, 3);
+
+  // 3 runs succeed on Starter quota, 4th is blocked with 429 cron_daily_limit
+  for (let i = 1; i <= 3; i++) {
+    const run = await call('user_alice', 'POST', `/v1/agents/${agentId}/schedules/${scheduleId}/run`, { dailyCronLimit: 3 });
+    assert.equal(run.status, 200);
+    assert.equal(run.body.usedToday, i);
+    assert.equal(run.body.reply.bubbles.length, 2);
+  }
+  const fourth = await call('user_alice', 'POST', `/v1/agents/${agentId}/schedules/${scheduleId}/run`, { dailyCronLimit: 3 });
+  assert.equal(fourth.status, 429);
+  assert.equal(fourth.body.error, 'cron_daily_limit');
+
+  // Upgrading to Builder quota (20/day) allows the 4th run immediately
+  const builderRun = await call('user_alice', 'POST', `/v1/agents/${agentId}/schedules/${scheduleId}/run`, { dailyCronLimit: 20 });
+  assert.equal(builderRun.status, 200);
+  assert.equal(builderRun.body.usedToday, 4);
+
+  // Pause & delete work cleanly
+  const paused = await call('user_alice', 'PATCH', `/v1/agents/${agentId}/schedules/${scheduleId}`, { enabled: false });
+  assert.equal(paused.status, 200);
+  assert.equal(paused.body.schedule.enabled, false);
+  const removed = await call('user_alice', 'DELETE', `/v1/agents/${agentId}/schedules/${scheduleId}`);
+  assert.equal(removed.status, 200);
+});
+
+test('Discord and custom webhooks verify secrets and return multi-bubble replies', async (t) => {
+  const { mf, call } = await worker(t, {
+    script: () => reply('First note<<<BUBBLE>>>Second note'),
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const patch = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    discord: { webhookSecret: 'd'.repeat(24) },
+    webhook: { secret: 'w'.repeat(24) },
+  });
+  assert.equal(patch.status, 200);
+  assert.equal(patch.body.agent.channels.discordConnected, true);
+  assert.equal(patch.body.agent.channels.webhookConnected, true);
+
+  // Discord rejects bad secret
+  const badDiscord = await mf.dispatchFetch(`${BASE}/discord/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-discord-secret': 'nope' },
+    body: JSON.stringify({ type: 1 }),
+  });
+  assert.equal(badDiscord.status, 401);
+
+  // Discord PING returns { type: 1 }
+  const ping = await mf.dispatchFetch(`${BASE}/discord/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-discord-secret': 'd'.repeat(24) },
+    body: JSON.stringify({ type: 1 }),
+  });
+  assert.equal(ping.status, 200);
+  assert.deepEqual(await ping.json(), { type: 1 });
+
+  // Discord message returns multi-bubble payload
+  const discordMsg = await mf.dispatchFetch(`${BASE}/discord/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-discord-secret': 'd'.repeat(24) },
+    body: JSON.stringify({ content: 'Status update?' }),
+  });
+  assert.equal(discordMsg.status, 200);
+  const discordJson = await discordMsg.json();
+  assert.deepEqual(discordJson.bubbles, ['First note', 'Second note']);
+
+  // Custom webhook rejects wrong secret and replies on valid secret
+  const badWh = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': 'bad' },
+    body: JSON.stringify({ message: 'ping' }),
+  });
+  assert.equal(badWh.status, 401);
+
+  const okWh = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': 'w'.repeat(24) },
+    body: JSON.stringify({ message: 'Run summary', sender: 'zapier' }),
+  });
+  assert.equal(okWh.status, 200);
+  const whJson = await okWh.json();
+  assert.deepEqual(whJson.bubbles, ['First note', 'Second note']);
+});
