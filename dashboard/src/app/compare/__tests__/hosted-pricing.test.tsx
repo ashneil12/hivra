@@ -85,7 +85,7 @@ it.each([undefined, 1234])("shares both live sizes with JSON-LD, pricing links a
     const amount = ((key === "operator" ? entryMonthlyCents ?? plan.price : plan.price) / 100).toFixed(2);
     expect(schema[index]).toMatchObject({
       url: `${SITE_URL}/pricing#cloud-${key}`,
-      additionalProperty: [{ name: "vCPU", value: plan.totalCpu }, { name: "RAM", value: plan.totalRam / 1024 }],
+      additionalProperty: [{ name: "vCPU", value: plan.totalCpu }, { name: "RAM", value: plan.totalRam / 1024 }, { name: "Storage", value: plan.totalStorageGb }],
       offers: { "@type": "Offer", price: amount, priceCurrency: "USD", priceSpecification: { billingDuration: "P1M" } },
     });
     expect(llms).toContain(`/pricing#cloud-${key}): $${amount} USD a month for ${plan.totalCpu} vCPU and ${plan.totalRam / 1024} GB`);
@@ -97,6 +97,7 @@ it.each([undefined, 1234])("shares both live sizes with JSON-LD, pricing links a
     expect(hub.container.querySelector(`a[href="${path}"]`)).not.toBeNull();
     expect(llms).toContain(`(${SITE_URL}${path})`);
   }
-  expect(llms).toContain("no plan-level disk allowance published");
+  expect(llms).toContain("40 GB SSD storage");
+  expect(llms).toContain("100 GB SSD storage");
   expect(llms).not.toContain("/pricing#cloud-command");
 });

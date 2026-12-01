@@ -246,6 +246,7 @@ export const PRICING = {
     ],
     features: [
       `${ENTRY_PLAN_SIZE} on a dedicated VM`,
+      `${ENTRY_SIZE.storageGb} GB SSD storage`,
       "Stays on and isn't paused for inactivity",
       "Open from any browser, terminal or remote screen",
       "Bring your own AI key, login or Hivra credits",
@@ -265,6 +266,7 @@ export const PRICING = {
     ],
     features: [
       `${LARGER_PLAN_SIZE}, twice the compute`,
+      `${LARGER_SIZE.storageGb} GB SSD storage`,
       "Stays on and isn't paused for inactivity",
       "Built for bigger repos and parallel builds",
       "Bring your own AI key, login or Hivra credits",

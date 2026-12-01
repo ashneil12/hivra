@@ -16,7 +16,7 @@
 import { getHivraTokenPhase, type HivraTokenPhase } from "@/lib/billing/token-registry";
 import { NON_AFFILIATION_LINE, SITE_DESCRIPTION } from "@/lib/brand-description";
 import { CONNECTED_SERVER_ELIGIBILITY, HOSTED_COMPUTE_NEEDS_PLAN_SHORT, HOSTED_COMPUTE_PAID_PLANS_DEFAULT, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
-import { HOSTED_AI, HOSTED_DISK, hostedSizes } from "@/app/pricing/pricing-content";
+import { HOSTED_AI, hostedSizes } from "@/app/pricing/pricing-content";
 import { HOSTED_COMPETITORS, hostedComparisonPath } from "@/lib/compare/hosted-competitors";
 import { ECOSYSTEM_STAGES } from "@/lib/ecosystem-map";
 import { SELF_HOST_QUICKSTART_URL } from "@/lib/public-project-links";
@@ -105,7 +105,7 @@ export function llmsTxtSections(
         ...sizes.map((size) => ({
           label: `Hivra Cloud: ${size.cpu} vCPU and ${size.ramGb} GB RAM`,
           path: `/pricing#cloud-${size.planKey}`,
-          note: `${size.price} USD a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM in a plan-level pool. Full virtual machine hosting. ${HOSTED_DISK}. ${paidSleep ? "Stays on by default. Supported owner access wakes eligible computers with idle sleep turned on." : "Stays on when you close your browser."} ${HOSTED_AI}`,
+          note: `${size.price} USD a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM in a plan-level pool with ${size.storageGb} GB SSD storage. Full virtual machine hosting. ${paidSleep ? "Stays on by default. Supported owner access wakes eligible computers with idle sleep turned on." : "Stays on when you close your browser."} ${HOSTED_AI}`,
         })),
         ...HOSTED_COMPETITORS.map((provider) => ({
           label: `Hivra vs ${provider.name}`,
