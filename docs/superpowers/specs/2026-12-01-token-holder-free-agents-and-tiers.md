@@ -1,0 +1,312 @@
+# Token-holder free agents and 5-rung tier ladder
+
+**Date:** 2026-12-01
+
+**Status:** Proposed design for owner review. Target behavior only; nothing new in
+this document is shipped, deployed, or authorized to start without owner
+approval.
+
+**Authority:** This document is docs-only. It grants no execution, spend,
+deployment, or production-promotion authority beyond what
+[`VISION.md`](../../../VISION.md) already grants.
+
+**Consistent with:** [`VISION.md`](../../../VISION.md),
+[the product architecture](../../PRODUCT-ARCHITECTURE.md),
+[`TOKENOMICS.md`](../../../TOKENOMICS.md),
+[the token geo-policy](../../token/TOKEN-GEO-POLICY.md),
+[the open-source boundary](../../OPEN-SOURCE-BOUNDARY.md),
+[the home-machine outbound connector spec](2026-09-24-home-machine-outbound-connector.md),
+[the shared brain and agent network spec](2026-10-07-shared-brain-and-agent-network.md),
+[agent-computer links](2026-10-19-agent-computer-links.md), and
+[the earlier Lite cloud agent plan](../../plans/free-cloud-agent.md). Where this
+document and `VISION.md` or `TOKENOMICS.md` disagree, those documents win.
+
+## Reading rule
+
+- **Current** means verified in this repository on `canary` (`2d756fdee`) on
+  2026-12-01.
+- **Target** means proposed in this specification and not yet implemented or
+  deployed.
+
+---
+
+## 1. Summary
+
+Hivra's Free plan closed to new sign-ups on 2026-11-19
+([`free-plan-closure.ts`](../../../dashboard/src/lib/billing/free-plan-closure.ts)),
+and hold-to-qualify VM tiers on `canary` start at **$299** (Pro) and **$599**
+(Power). That leaves a wide gap between zero access and `$299` while Hivra
+already has three near-zero-idle Cloudflare Workers built on `canary`:
+`services/lite-agent-worker`, `services/memory-worker`, and
+`services/host-relay-worker`.
+
+This spec defines:
+
+1. **A Personal Agent vs. Work Agent split.** Lightweight **Personal Agents**
+   live inside Hivra's main dashboard (Option A) on Cloudflare Durable Objects
+   (`$0` idle), using a **Grokbot-style non-blocking coordinator**,
+   **Agentlas-One / Meta-Muse style multi-bubble replies**, Telegram/WhatsApp
+   channels, and Hivra's **UniiChat + OptMem shared memory**
+   (`services/memory-worker`). Heavy **Work Agents / Team Hubs** (Nuphos, Rerun,
+   Codex, Claude Code, desktops) stay on real compute — either the user's own
+   machine via Home-Machine Relay or Hivra Cloud VMs — and share the same memory
+   with the Personal Agent.
+2. **A 5-rung pricing, token-holder, and capacity ladder:** unlimited-seat
+   zero-COGS entry rungs (**`$5` Starter**, **`$25` Builder**) feeding into
+   box-capped VM rungs (**`$299` Pro**, **`$599` Power**, and **`$99/mo` /
+   `$3,000+` hold Command** capped at `1–2` seats per fresh Kimsufi/SYS box).
+
+---
+
+## 2. Current vs. target inventory
+
+### Current (verified on `canary`, `2d756fdee`)
+
+| Subsystem | Location on `canary` | Current state |
+| --- | --- | --- |
+| **Lite cloud agent Worker** | [`services/lite-agent-worker/README.md`](../../../services/lite-agent-worker/README.md), `services/lite-agent-worker/src/index.ts` | Built, preview, gated by `NEXT_PUBLIC_HIVRA_FREE_CLOUD_AGENT=1`. `LiteAccount` + `LiteAgent` Durable Objects with SQLite (modeled on Apache-2.0 `AlwaysHungrie/salts-agent`, Hivra-authored code). Supports `LITE_MODELS` fallback, `LITE_DAILY_MESSAGES` (default 20/day), `ownKey` BYOK, 100 flat memory notes (`remember`/`forget`), and Canary managed-credits QA lane. No Telegram/WhatsApp, no multi-bubble pacing, no async subagent worker, no token-holder gating. |
+| **Embedded Lite agent UI & proxy** | [`dashboard/src/app/dashboard/free-agent/page.tsx`](../../../dashboard/src/app/dashboard/free-agent/page.tsx), [`dashboard/src/components/lite-agent/LiteAgentApp.tsx`](../../../dashboard/src/components/lite-agent/LiteAgentApp.tsx), [`dashboard/src/app/api/lite-agents/[...path]/route.ts`](../../../dashboard/src/app/api/lite-agents/%5B...path%5D/route.ts) | Embedded inside Hivra's Next.js dashboard using Clerk auth and HMAC-SHA256 signing (`LITE_AGENT_SECRET`). Single-bubble synchronous request/response chat. |
+| **Portable OptMem / UniiChat memory Worker** | [`services/memory-worker/README.md`](../../../services/memory-worker/README.md), `services/memory-worker/src/index.ts`, `dashboard/src/lib/memory/` | Built, not linked from any product surface yet. One Cloudflare DO with SQLite per person; hierarchical binary-tree summaries (`wake`, `remember`, `zoom`, `summarize`, `recall`, `profile`, `forget`, `export`), SQLite FTS5 + Workers AI `bge-m3` hybrid search, reachable over `/mcp` and `/v1/*` with signed `MEMORY_SECRET` keys. |
+| **Home-Machine Relay** | [outbound connector spec](2026-09-24-home-machine-outbound-connector.md), `services/host-relay-worker/`, `services/host-connector/`, `dashboard/src/lib/infrastructure/host-relay.ts` | Built and unit-tested locally (#87, #95). Cloudflare Durable Object WebSocket Hibernation byte relay piping end-to-end SSH to `127.0.0.1:22`. Not yet deployed to Canary or wired into "At home" enrollment UI. |
+| **Holder tiers & seat caps** | [`dashboard/src/lib/billing/holder-tier-terms.ts`](../../../dashboard/src/lib/billing/holder-tier-terms.ts), [`dashboard/src/lib/subscription/plans.ts`](../../../dashboard/src/lib/subscription/plans.ts), [`dashboard/src/lib/subscription/agent-slots.ts`](../../../dashboard/src/lib/subscription/agent-slots.ts) | Pro (`$9.99/mo`, `$79/yr` card, `$49/yr` token, `$299` hold, `2 vCPU / 4 GB`, 3 agents) and Power (`$19.99/mo`, `$149/yr` card, `$99/yr` token, `$599` hold, `4 vCPU / 8 GB`, 5 agents) with reserved-seat admission (`waitlisted` / `admitted`) and per-seat idle policy. `command` is internal-only at `$49/mo` (`8 vCPU / 16 GB`, 8 agents). |
+| **Free plan closure & GB geo-gate** | [`dashboard/src/lib/billing/free-plan-closure.ts`](../../../dashboard/src/lib/billing/free-plan-closure.ts), [token geo-policy](../../token/TOKEN-GEO-POLICY.md) | New sign-ups require a paid plan or 7-day trial. UK (`GB`) is server-blocked on all new token promotions and token-tier qualifications. |
+
+### Target (proposed in this spec)
+
+- New **`starter` (`$5` hold)** and **`builder` (`$25` hold)** unlimited-seat
+  token tiers.
+- Evolution of `services/lite-agent-worker` + `LiteAgentApp.tsx` into the
+  embedded **Personal Agent** (non-blocking coordinator, multi-bubble replies,
+  Telegram/WhatsApp channels, wired to `services/memory-worker`).
+- Rollout of **Home-Machine Relay**, **Community Fleets**, **1-Click Agent
+  Packs**, and third-party Work catalog runtimes (**Nuphos**, **Rerun**) at
+  Builder+.
+- Upgrade of **`command`** from internal `$49/mo` to **`$99/mo` (`16 vCPU /
+  32 GB`, `max 8 vCPU / 16 GB` per VM)** with a strictly box-capped **`$3,000+`**
+  hold tier (`1–2` seats per fresh SYS box).
+
+---
+
+## 3. Product split: Personal Agent vs. Work Agent (Target)
+
+### 3.1 Personal Agent — embedded in Hivra dashboard (Option A)
+
+Evolves `dashboard/src/app/dashboard/free-agent/page.tsx`,
+`dashboard/src/components/lite-agent/LiteAgentApp.tsx`,
+`dashboard/src/app/api/lite-agents/[...path]/route.ts`, and
+`services/lite-agent-worker/`.
+
+- **Surface:** Embedded inside Hivra's Next.js dashboard (reusing Clerk auth,
+  billing/wallet context, and the Launch upgrade path). No separate auth domain
+  or fourth lifecycle lane; labeled honestly as a lightweight **Cloud Worker
+  Agent** rather than an isolated Linux Agent Computer.
+- **Keep it 1-to-1 and uncluttered:** No team task board or multi-agent "Work
+  Mode" crammed into the Personal Agent chat. Users get a Grokbot-style coworker
+  sidebar (named persistent agents, `1` on Starter, `3–5` on Builder) and
+  inline **Approve / Deny** cards when an async worker requests confirmation.
+- **Grokbot-style non-blocking coordinator:**
+  - The main `LiteAgent` Durable Object acts purely as a fast conversational
+    Chief of Staff (`<1 s` responsiveness). It never blocks the chat thread on
+    long web searches, multi-step MCP chains, or remote computer commands.
+  - When a request requires real work, the coordinator dispatches an async
+    **background worker DO / Cloudflare Workflow** (for lightweight cloud tasks)
+    or dispatches a durable run to one of the user's **Hivra Agent Computers**
+    (via the existing Agent Computer / agent-link contract on Builder/Pro+).
+  - The coordinator replies immediately (`"on it — dispatched a worker, keep
+    talking"`), stays free for subsequent messages, supports status/cancel, and
+    pushes completion summaries or approval cards back into the active Web,
+    Telegram, or WhatsApp thread.
+- **Agentlas-One / Meta-Muse style multi-bubble replies:**
+  - *Note:* Inspected `agentlas-ai/Agentlas-OS`; multi-bubble rendering lives in
+    the closed Agentlas Desktop binary, not in `Agentlas-OS`. Hivra implements
+    its own clean two-part protocol:
+    1. **Mid-turn status bubbles:** A lightweight `send_bubble` tool lets the
+       agent send brief updates while async work runs instead of leaving
+       silence.
+    2. **Structured beat splitting:** Conversational prose may split into `2–4`
+       short sequential bubbles using an explicit delimiter. The parser must
+       **never** split inside fenced code blocks, tables, or structured lists.
+  - **Delivery pacing:** Web UI (`LiteAgentApp.tsx`) reveals sequential bubbles
+    with a short typing indicator (`~300–700 ms`, proportional to bubble length,
+    skipped for code/tables). Telegram and WhatsApp send each beat as a separate
+    message with `typing` chat actions and safe HTML escaping.
+- **Shared UniiChat + OptMem memory (`services/memory-worker`):**
+  - Replace `LiteAgent`'s isolated 100-note SQLite table with an account-scoped
+    key into `services/memory-worker` (`/v1/*` or `/mcp`), exposing `wake`,
+    `remember`, `recall`, `zoom`, `summarize`, and `forget`.
+  - Result: endless single-thread continuity (UniiChat style) with zero vector
+    DB overhead, and **one shared memory** across the user's `$5` Personal Agent
+    and their Work Agents / Agent Computers (Pro/Power/Home-Relay).
+- **Channels:** Add Telegram (`POST /telegram/webhook/:agentId` with
+  `X-Telegram-Bot-Api-Secret-Token` validation) and WhatsApp webhook routes on
+  `lite-agent-worker`, reusing the same non-blocking coordinator and
+  multi-bubble emitter.
+- **Upgrade bridge:** One-click **"Give this agent a real computer"** CTA
+  inside the Personal Agent UI launches a full Hivra Agent Computer (Codex,
+  Claude Code, OpenClaw, Agent Zero, Ubuntu/Omarchy desktop) already connected
+  to the same `memory-worker` account memory.
+
+### 3.2 Work Agent / Team Hub — real compute, not the `$5` bot
+
+- Multi-agent workspaces, live browsers, coding subscriptions (Claude Code /
+  Codex), and team boards belong on **real compute**:
+  - **Builder (`$25` hold):** User's own Mac, PC, Raspberry Pi, or Hetzner
+    server connected via Hivra's **Home-Machine Relay** (`$0` server cost to
+    Hivra).
+  - **Pro / Power / Command:** Hivra-hosted isolated Agent Computers (or metered
+    credits).
+- **Third-party Work runtimes (`nuphos/nuphos`, `rerun-build/rerun`):**
+  - Add Nuphos (team chats over Claude Code / Codex subscriptions + approval
+    cards) and Rerun (`AGPL-3.0`, AI coworker board + routines + integrations)
+    as **launchable third-party catalog runtimes** on user or Hivra computers,
+    following the exact same unbundled adapter boundary used for OpenClaw and
+    Agent Zero in [`OPEN-SOURCE-BOUNDARY.md`](../../OPEN-SOURCE-BOUNDARY.md).
+  - Do **not** copy `rerun` (`AGPL-3.0`) or `nuphos` source code into Hivra's
+    `Apache-2.0` dashboard.
+
+---
+
+## 4. 5-rung pricing, token-holder, and capacity ladder (Target)
+
+### Hardware & unit-economics baseline
+
+Hivra Cloud hosts run on Kimsufi / SoYouStart (OVH Eco) dedicated servers
+(`12 threads / 32–64 GB RAM`, `~$33–$55/mo` per box):
+
+- **vCPU vs. RAM rule:** Agents spend most wall-clock time waiting on LLM APIs,
+  so vCPU safely oversubscribes (~2×). Chromium, desktops, and Docker **hold
+  RAM** and OOM-kill under overcommit, so RAM is the binding hardware ceiling.
+- **Why `$99/mo` Command is capped at `16 vCPU / 32 GB` (not `16 vCPU / 48 GB`):**
+  - `16 vCPU / 48 GB` locks up `75%` of a 64 GB SYS box (or `1.5×` of a 32 GB
+    box) = `$45–$66/mo` raw hardware COGS before Stripe fees and backups, which
+    turns cash-negative on any yearly token discount or hold seat.
+  - `16 vCPU / 32 GB` (`max 8 vCPU / 16 GB` per single VM, spread across 2
+    boxes leaving `4 vCPU` Proxmox headroom per 12-thread box) fits 2 users per
+    64 GB box on RAM (`~$25–$35/mo` COGS), preserves ~60–70% gross margin at
+    `$99/mo`, and still beats managed competitors (e.g. Agent37 Managed Pro at
+    `$29.99/mo` for `2 vCPU / 8 GB`).
+  - The `$49/mo` intermediate Command plan is skipped to keep the hosted ladder
+    clean (`$9.99` → `$19.99` → `$99/mo`); users needing `48+ GB` RAM or
+    `16+ vCPU` on one machine use **My Cloud (Hetzner)** or **My Server
+    (Home-Machine Relay)**.
+
+### Complete ladder
+
+| Tier | Status | Card (Monthly / Yearly) | Yearly `$HIVRA` Pay | Hold Floor (locked at entry) | Seat Cap | Compute & Perks |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Starter** | Target | — | — | **`$5`** | **Unlimited** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, hard-capped starter inference allowance before BYOK / managed-Venice) |
+| **Builder** | Target | — | — | **`$25`** | **Unlimited** | 3–5 Personal Agents + **Home-Machine Relay** (connect own PC/Mac/Pi to run Nuphos/Rerun/Codex/OpenClaw) + **Community Fleets** (per-member spend-capped Telegram group bots on holder's own key) + **1-Click Agent Packs** |
+| **Pro** (`operator`) | Live on `canary` | `$9.99/mo` / `$79/yr` | `$49/yr` | **`$299`** | **Box-capped** *(canary)* | `2 vCPU / 4 GB`, 3 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
+| **Power** (`fleet`) | Live on `canary` | `$19.99/mo` / `$149/yr` | `$99/yr` | **`$599`** | **Box-capped** *(canary)* | `4 vCPU / 8 GB`, 5 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
+| **Command** (`command`) | Target (replaces internal `$49/mo`) | `$99/mo` / `$950/yr` | **`$749–$799/yr`** | **`$3,000+`** | **1–2 per fresh SYS box (`3–6` spots now)** | `16 vCPU / 32 GB` total pool (`max 8 vCPU / 16 GB` per VM across 2 boxes), 8–12 agents (teams, desktops, Nuphos/Rerun fleets) |
+
+### Cross-tier perks for all verified holders (Target)
+
+- **Hivra Lab early access:** Opt-in access to private-preview runtimes and
+  clients (Omarchy, Windows guest on own Proxmox, macOS/desktop alpha builds).
+- **Managed-Venice `$HIVRA` top-up bonus:** Existing `managed-venice-discounts.ts`
+  bonus credits usable directly inside Personal Agents as well as full Agent
+  Computers.
+- **1-Click Agent Packs (Builder+):** Pre-wired Personal Agent personas,
+  capability toggles, and MCP templates (e.g. Daily Brief on Telegram, GitHub PR
+  Watcher, Research Scout) — directly shipping the **Packs** proposal in
+  [`TOKENOMICS.md`](../../../TOKENOMICS.md).
+
+---
+
+## 5. Compliance, security, and threat model
+
+### Policy invariants
+
+1. **`TOKENOMICS.md` rules:** No staking, no yield, no time-locks, no buying
+   extra sandbox/security authority. Qualifying token quantity locks at first
+   qualification so market dips never downgrade an active holder. Seat caps on
+   Pro, Power, and Command reflect physical server inventory (`waitlisted` /
+   `admitted`), not artificial scarcity.
+2. **UK / `GB` geo-policy (`TOKEN-GEO-POLICY.md`):** Every new token-gating
+   route or entitlement check must be classified in `token-geo-surfaces.test.ts`
+   before merge. Blocked geos must not see token promotions and must retain the
+   card/trial path without dead-ending.
+3. **Open-source boundary (`OPEN-SOURCE-BOUNDARY.md`):** `lite-agent-worker`,
+   `memory-worker`, and dashboard UI remain Hivra-authored `Apache-2.0`.
+   Third-party runtimes (`nuphos`, `rerun`) stay unbundled external installers
+   with pinned upstream provenance.
+
+### Threat table
+
+| Threat | Mitigation | Verification |
+| --- | --- | --- |
+| **Sybil farming of `$5` starter inference** | Enforce 1 verified wallet → 1 Hivra account; hard daily/starter message cap (`LITE_DAILY_MESSAGES` or capped Venice starter credit); BYOK required past cap; existing `signup_risk_assessments` abuse checks. | Unit + pglite test: duplicate wallet rejected; allowance returns `429 daily_limit` at cap. |
+| **Telegram / WhatsApp webhook spoofing** | Require per-agent secret token (`X-Telegram-Bot-Api-Secret-Token` / WhatsApp HMAC signature) verified in constant time before waking `LiteAgent`. | Miniflare Worker test: missing/bad secret returns `401/403` with zero DO writes. |
+| **Async coordinator fan-out / runaway cost** | Cap concurrent background workers per account (`2` Starter, `5` Builder), hard wall-clock timeout per worker, explicit user cancel control, and per-run token/step budget. | Miniflare test: exceeding concurrency returns `429`; cancel stops worker and records cancelled state. |
+| **Cross-tenant memory leakage** | Each account gets its own `memory-worker` DO keyed by Hivra account id with `MEMORY_SECRET`-signed revocable keys; `LiteAgent` never accepts caller-supplied account ids. | Worker test: account A key cannot `wake`/`recall` account B memories (`403/404`). |
+| **Multi-bubble splitter corrupting code/tables** | Delimiter parser skips fenced code blocks and markdown tables, caps bubbles at `4` per turn, and falls back to a single bubble on malformed output. | Unit tests covering code blocks, tables, nested lists, and >4 beats. |
+| **Command hardware bleed on SYS boxes** | Hard seat cap (`1–2` per fresh SYS box), `maxCpuPerAgent: 8` / `maxRamPerAgent: 16384`, per-seat idle pause policy, and yearly `$HIVRA` floor (`$749–$799/yr`) above raw COGS. | Pglite seat-admission test: `(cap + 1)`th holder enters `waitlisted`; resize/launch above `8 vCPU / 16 GB` per VM rejected. |
+
+---
+
+## 6. Phased implementation slices and acceptance gates
+
+### Slice 1 — Starter (`$5`) and Builder (`$25`) billing & entitlements
+- Extend `holder-tier-terms.ts`, `tier-thresholds.ts`, `live-thresholds.ts`,
+  `token-tier-eligibility.ts`, and `free-plan-closure.ts` with `starter` (`$5`,
+  unlimited seats) and `builder` (`$25`, unlimited seats).
+- Classify every touched route in `token-geo-surfaces.test.ts`.
+- **Gate:** Jest + pglite tests for live threshold pricing, grandfather lock on
+  price drop, 1-wallet-1-account uniqueness, unlimited seat admission, and `GB`
+  geo-block refusal.
+
+### Slice 2 — `lite-agent-worker` ↔ `memory-worker` & entitlement gate
+- Wire `dashboard/src/app/api/lite-agents/[...path]/route.ts` to require an
+  active `starter` / `builder` / paid / trial entitlement (replacing the
+  flag-only preview gate for non-QA users) and pass tier quotas (`maxAgents`,
+  daily allowance) to `LiteAccount`.
+- Connect `services/lite-agent-worker` to `services/memory-worker` with
+  account-scoped signed keys so `wake`, `remember`, `recall`, `zoom`,
+  `summarize`, and `forget` replace the flat 100-note table.
+- **Gate:** Miniflare tests for `lite-agent-worker` + `memory-worker` round-trip
+  and dashboard proxy auth/tier-enforcement tests.
+
+### Slice 3 — Non-blocking coordinator, multi-bubble UX & Telegram/WhatsApp
+- Add async background worker DO / Workflow delegation + `send_bubble` tool +
+  code-safe beat splitting to `services/lite-agent-worker`.
+- Update `dashboard/src/components/lite-agent/LiteAgentApp.tsx` with Grokbot
+  coworker sidebar, sequential multi-bubble typing cadence, inline approval
+  cards, and **"Give this agent a real computer"** CTA.
+- Add Telegram and WhatsApp webhook routes to `services/lite-agent-worker`.
+- **Gate:** Miniflare tests for non-blocking chat during active worker run,
+  webhook auth, and multi-bubble formatter; live Canary browser + Telegram
+  acceptance check.
+
+### Slice 4 — Builder perks (Home-Machine Relay, Fleets, Packs, Nuphos/Rerun)
+- Deploy `host-relay-worker` for Canary, add `transport` migration, and wire
+  `--outbound` into "At home" enrollment gated at Builder+ (or paid/trial).
+- Add Community Fleets (shared-key, per-member capped Telegram group bots) and
+  1-Click Agent Packs to `lite-agent-worker` / dashboard.
+- Add unbundled third-party catalog adapters for `nuphos/nuphos` and
+  `rerun-build/rerun` (`AGPL-3.0`) on user/Hivra computers.
+- **Gate:** No-inbound-port relay enrollment test (per outbound connector spec),
+  Fleet per-member cap test, and catalog license/provenance gate pass.
+
+### Slice 5 — Command tier (`$99/mo`, `16 vCPU / 32 GB`, `$3,000+` hold)
+- Update `plans.ts`, `agent-slots.ts`, `holder-tier-terms.ts`,
+  `token-plan-prices.ts`, and reserved-seat admission config for Command
+  (`16 vCPU / 32 GB` pool, `max 8 vCPU / 16 GB` per VM, `8–12` agents, `$99/mo`
+  / `$950/yr` card, `$749–$799/yr` `$HIVRA`, `$3,000+` hold capped at `1–2`
+  seats per fresh SYS box).
+- **Gate:** `plan-ladder` + `holder-admissions.pglite.ts` tests proving strict
+  seat cap (`3–6` spots), per-VM `8 vCPU / 16 GB` ceiling, and waitlist
+  overflow.
+
+---
+
+## 7. Open decisions for owner review
+
+1. **Starter inference allowance:** Keep `lite-agent-worker`'s existing
+   `LITE_DAILY_MESSAGES` (`20/day` on Hivra's cheap model list) or switch to a
+   one-time `$0.25–$0.50` managed-Venice starter credit before requiring BYOK?
+2. **`free-plan-closure.ts` interaction:** Confirm that verified `$5` Starter /
+   `$25` Builder token holders (outside `GB` / blocked geos) bypass the closed
+   Free plan without needing a card trial.
+3. **Command exact numbers:** Lock yearly `$HIVRA` price (`$749` vs. `$799`) and
+   initial Command holder seat count (`3` vs. `6`) before Slice 5.
