@@ -34,10 +34,10 @@ import { isAgentToolsEnabled } from "@/lib/tools/agent-tools-flag";
 export const PAGE_LAST_MODIFIED = {
   // New hero, sections, FAQ and identity markup in the copy overhaul, 2026-10-20
   // (before: 2026-09-30).
-  home: "2026-11-27",
+  home: "2026-12-01",
   // New text, sizes and FAQ in the copy overhaul, 2026-10-20 (before: 2026-09-30).
   // Its prices were last checked on PRICES_AS_OF (app/pricing/pricing-content.ts).
-  pricing: "2026-11-27",
+  pricing: "2026-12-01",
   // Hubs were rewritten for the copy overhaul, 2026-10-20 (before: 2026-09-30).
   featuresHub: "2026-11-27",
   agentsHub: "2026-11-27",
@@ -52,7 +52,7 @@ export const PAGE_LAST_MODIFIED = {
   featureDetail: "2026-10-20",
   // 2026-11-17: nine pages deepened and six new product comparisons added (the new pages are dated
   // by PRODUCT_FACTS_CHECKED in seo-urls.ts).
-  compareDetail: "2026-11-17",
+  compareDetail: "2026-12-01",
   // The /tools hub lists every tool; it and each tool page were rewritten in the
   // copy overhaul, 2026-10-20 (before: 2026-09-30). Each tool page has its own
   // date in TOOL_PAGE_LAST_MODIFIED below.
