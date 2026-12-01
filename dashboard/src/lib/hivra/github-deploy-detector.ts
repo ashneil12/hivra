@@ -841,7 +841,7 @@ function tryDetectFromCompose(
       }
       if (seenFlags.size > 0) {
         warnings.push(
-          `Upstream Compose requests ${[...seenFlags].join(" and ")}. Hivra runs containers under Docker's default security sandbox, so if this container exits on startup, run it directly via terminal or Ubuntu Desktop on your Hivra computer.`,
+          "This app asks for extra Linux permissions or shared memory that Hivra's standard container setup blocks for safety. It may fail to start here. If it does, launch an Ubuntu Desktop computer and install it there instead.",
         );
       }
     };

@@ -513,8 +513,8 @@ services:
       stopTimeoutSeconds: 60,
       env: { OPENBOT_SETUP_PAGE_PORT: "8080" },
     });
-    expect(result.detection.warnings.some((w) => w.includes("custom seccomp profile"))).toBe(true);
-    expect(result.detection.warnings.some((w) => w.includes("shared memory"))).toBe(true);
+    expect(result.detection.warnings.some((w) => w.includes("extra Linux permissions or shared memory"))).toBe(true);
+    expect(result.detection.warnings.some((w) => w.includes("Ubuntu Desktop"))).toBe(true);
 
     const launchSpec = buildGitHubAppLaunchSpec(result.suggestedName, {
       sourceUrl: result.repo.htmlUrl,
