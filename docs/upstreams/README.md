@@ -55,6 +55,37 @@ are now in `upstreams.json` as `inspiration`, so the weekly check watches them.
 | muster, Muxflow (MIT) | Watched | Phone alerts when an agent needs you and pasting screenshots into remote sessions. Hivra's Needs-you inbox covers the first; the second is a chat attachment idea. |
 | safeagents (Apache-2.0) | Watched | A tool-call checking proxy owners could install themselves. Not wired in. |
 
+## Check of 2026-12-01
+
+Covers 25 November to 1 December. No licence changes: every repository checked
+still carries the licence recorded in `upstreams.json` (read from each
+repository's licence file).
+
+| Repository | Hivra uses | What moved | Decision |
+| --- | --- | --- | --- |
+| hardbeat920/monocode | ported chat UI | nothing | Upstream main is still at the commit merged on 12 November; nothing to merge into MonoCode Hub. |
+| anthropics/claude-code | 2.1.292 | 2.1.333 | Take with the next provisioner release (now 2.1.333). Adds REVIEW.md support in `/code-review`, stopping one agent of a workflow, and a large set of mod (plugin) APIs. No breaking changes. |
+| openai/codex | 0.149.1 | 0.172.0 (main moved, no new release) | Unchanged decision (live test first). |
+| openclaw/openclaw | 2026.6.10 | 2026.11.13 | Unchanged decision (live test first). Mostly session, archive and automation fixes. The listed deprecations name `agents.defaults.model` as the canonical place for the default model, which is where the Hivra chat server already writes it, so no change is needed there. |
+| NousResearch/hermes-agent | latest (installer) | v0.23.5 | Nothing to do: owners get it with `hermes update`. Another roll-up (338 PRs); curated notes come with v0.24.0. The dashboard now shows a "your dashboard is moving" notice; re-check the Desktop Webapp view on an updated computer. |
+| CopilotKit/openbot | latest image | v1.2.3 | Keep `latest`. Four additive migrations at start (no downtime); app calls now time out after 300 s of silence instead of a flat 60 s; making a Bot on a member's own server public is now admin-only. Nothing Hivra sets changes. |
+| nuphos/nuphos | latest image | runtime 0.1.83 | Fine as is. Each Hermes profile gets the root `.env` so provider keys work everywhere; a new OpenCode Go sign-in for DeepSeek Harness. No action needed. |
+| browser-use/bux | f17c1b3 | 2 commits | Bump the pin to 740a356 with the next provisioner release: a one-line install fix (the skill is cloned from a directory the bux user can read) plus a Dependabot config. |
+| aaronjmars/aeon | 8b8d719 | more commits | Leave (Ash no longer runs Aeon; customers still can). |
+| deepseek-ai/deepseek-harness | 0.1.2-alpha.2 | 0.2.3-alpha.3 | Leave. Still no stable 0.2. |
+| block/buzz, block/buzz-app | desktop 0.5.20 | ongoing work | Leave; the move to buzz-app is still open. |
+| hyprwm/aquamarine | 0.14.0 + Hivra patch | main moved | Keep the patch; rebase still waits on a cursor test. |
+| omacom/omarchy, omarchy-iso | latest | main moved | Nothing for Hivra computers. |
+| selkies-project/selkies | image digest | main moved | Leave the pinned digest. |
+| LizardByte/Sunshine | latest | pre-release v2026.1128.53041 (single-page web UI, duplicate-certificate pairing fix) | Leave until a stable release. |
+| coreyhaines31/marketingskills | attribution only | v2.14.29 | Nothing to do; no longer shipped. |
+| BankrBot/skills | copied skill text | more commits | Hold. Still no root licence. |
+| Inspiration projects | designs only | various (gVisor, Firecracker, Rakazo, Rowboat, ACP busy) | Nothing to merge. honcho stays AGPL-3.0, ideas only. |
+
+Nothing was taken into the product this week: the only bumps (Claude Code,
+bux) sit under `dashboard/provisioner/` and wait for the next provisioner
+release.
+
 ## Check of 2026-11-25
 
 Covers 17 to 25 November. No licence changes: every repository checked still
