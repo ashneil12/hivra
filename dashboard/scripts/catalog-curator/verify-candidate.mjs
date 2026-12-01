@@ -29,6 +29,96 @@ const EVIDENCE_DIR = path.join(DASHBOARD_DIR, "catalog-curation", "evidence");
 const EVIDENCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const BOOT_TIMEOUT_MS = 240_000;
 const POLL_INTERVAL_MS = 2_000;
+const STABILITY_SOAK_MS = 5_000;
+
+const FATAL_BODY_PATTERNS = [
+  { label: "bad-gateway", re: /\b502\s+bad\s+gateway\b/i },
+  { label: "service-unavailable", re: /\b503\s+service\s+unavailable\b/i },
+  { label: "internal-server-error", re: /<title[^>]*>[^<]*internal\s+server\s+error[^<]*<\/title>|\b500\s+internal\s+server\s+error\b/i },
+  { label: "nextjs-app-error", re: /application error:\s+a\s+(?:client|server)-side\s+exception\s+has\s+occurred/i },
+  { label: "express-cannot-get", re: /<pre>\s*cannot\s+get\s+\/\s*<\/pre>/i },
+  { label: "db-conn-refused", re: /\b(?:econnrefused|fatal:\s+password\s+authentication\s+failed|access\s+denied\s+for\s+user)\b/i },
+];
+
+export function extractFirstPartyAssetPath(html, currentPath = "/") {
+  if (!html || typeof html !== "string") return null;
+  const tagMatches = [
+    ...html.matchAll(/<script[^>]+src\s*=\s*["']([^"']+)["']/gi),
+    ...html.matchAll(/<link[^>]+rel\s*=\s*["']stylesheet["'][^>]*href\s*=\s*["']([^"']+)["']/gi),
+    ...html.matchAll(/<link[^>]+href\s*=\s*["']([^"']+)["'][^>]*rel\s*=\s*["']stylesheet["']/gi),
+  ];
+  for (const m of tagMatches) {
+    const raw = (m[1] ?? "").trim();
+    if (!raw || raw.startsWith("data:") || raw.startsWith("javascript:") || raw.startsWith("//")) continue;
+    if (/^https?:\/\//i.test(raw)) continue;
+    try {
+      const resolved = new URL(raw, `http://${GATEWAY_PUBLIC_HOST}${currentPath}`);
+      if (resolved.hostname === GATEWAY_PUBLIC_HOST) {
+        return resolved.pathname + resolved.search;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export function evaluateUiQuality(body, contentType = "") {
+  const text = typeof body === "string" ? body : "";
+  const isHtml = /text\/html|application\/xhtml/i.test(contentType) || /<!doctype html|<html\b/i.test(text);
+  if (isHtml && text.trim().length < 64) {
+    return { ok: false, reason: `HTML body too short (${text.trim().length} bytes)` };
+  }
+  if (!isHtml && text.trim().length === 0) {
+    return { ok: false, reason: "empty response body" };
+  }
+  // Strip script/style blocks before checking visible error signatures so JS
+  // bundles containing error strings do not cause false positives.
+  const visible = isHtml
+    ? text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
+    : text;
+  for (const { label, re } of FATAL_BODY_PATTERNS) {
+    if (re.test(visible)) {
+      return { ok: false, reason: `disguised error page (${label})` };
+    }
+  }
+  return { ok: true, isHtml };
+}
+
+async function checkContainerStability(containerIds) {
+  await new Promise((r) => setTimeout(r, STABILITY_SOAK_MS));
+  const states = [];
+  const problems = [];
+  for (const id of containerIds) {
+    const res = shOut(
+      "docker",
+      ["inspect", "--format", "{{.Name}}|{{.State.Running}}|{{.RestartCount}}|{{.State.OOMKilled}}", id],
+      { timeout: 20_000 },
+    );
+    if (res.status !== 0) {
+      problems.push(`${id}: inspect failed`);
+      continue;
+    }
+    const [cname, running, restarts, oom] = res.stdout.trim().split("|");
+    const entry = {
+      name: (cname ?? id).replace(/^\//, ""),
+      running: running === "true",
+      restartCount: Number(restarts) || 0,
+      oomKilled: oom === "true",
+    };
+    states.push(entry);
+    if (!entry.running) problems.push(`${entry.name} exited after boot`);
+    if (entry.restartCount > 0) problems.push(`${entry.name} restarted ${entry.restartCount}x`);
+    if (entry.oomKilled) problems.push(`${entry.name} was OOM-killed`);
+  }
+  if (problems.length) {
+    return check("stability", "fail", problems.join("; "), { soakMs: STABILITY_SOAK_MS, states });
+  }
+  return check("stability", "pass", `${states.length} container(s) stayed running with 0 restarts over ${STABILITY_SOAK_MS / 1000}s`, {
+    soakMs: STABILITY_SOAK_MS,
+    states,
+  });
+}
 
 // Keep in sync with CATALOG_OSI_LICENSES in src/lib/hivra/catalog-manifests/schema.ts.
 const OSI_LICENSES = new Set([
@@ -551,6 +641,26 @@ async function gatewayCheck(spec, hostPort, route = null) {
       return check("gateway", "fail", `final HTML references loopback ${hostPort}`, evidence);
     }
 
+    const uiQuality = evaluateUiQuality(body, String(final.headers["content-type"] ?? ""));
+    evidence.uiQuality = uiQuality;
+    if (!uiQuality.ok) {
+      return check("gateway", "fail", `UI quality check failed: ${uiQuality.reason}`, evidence);
+    }
+    if (uiQuality.isHtml) {
+      const assetPath = extractFirstPartyAssetPath(body, reqPath);
+      if (assetPath) {
+        const cookie = gwCookieHeader(jar);
+        const assetRes = await gwRequest(gwPort, {
+          reqPath: assetPath,
+          headers: { accept: "*/*", ...(cookie ? { cookie } : {}) },
+        });
+        evidence.assetProbe = { path: assetPath, status: assetRes.status };
+        if (assetRes.status === 0 || assetRes.status >= 400) {
+          return check("gateway", "fail", `first-party asset ${assetPath} failed through gateway (status ${assetRes.status})`, evidence);
+        }
+      }
+    }
+
     // Login/setup form probe: POST it empty through the same gateway origin.
     const formMatch = /<form[^>]*>/i.exec(body);
     const isPostForm = formMatch && /method\s*=\s*["']?post/i.test(formMatch[0]);
@@ -635,7 +745,7 @@ async function gatewayCheck(spec, hostPort, route = null) {
   }
 }
 
-async function bootDockerWeb(spec, { ref, platforms }) {
+async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = {}) {
   const rt = spec.runtime;
   const slug = spec.id;
   const name = `hivra-verify-${slug}-${Math.random().toString(36).slice(2, 8)}`;
@@ -699,12 +809,14 @@ async function bootDockerWeb(spec, { ref, platforms }) {
     evidence.memUsage = memText;
     evidence.memBytes = memBytes;
     const bootCheck = check("boot", "pass", `health ${rt.healthPath} -> ${health.status} in ${health.seconds}s`, evidence);
+    const stability = await checkContainerStability([name]);
     const gateway = await gatewayCheck(spec, hostPort);
-    return { checks: [bootCheck, gateway], memBytes };
+    return { checks: [bootCheck, stability, gateway], memBytes };
   } finally {
-    shOut("docker", ["rm", "-f", name], { timeout: 60_000 });
+    shOut("docker", ["rm", "-f", "-v", name], { timeout: 60_000 });
     const vols = rt.volumes.map((v) => `${name}-${v.name}`);
     if (vols.length) shOut("docker", ["volume", "rm", ...vols], { timeout: 60_000 });
+    if (pruneImage) shOut("docker", ["rmi", "-f", ref], { timeout: 60_000 });
     rmSync(work, { recursive: true, force: true });
   }
 }
@@ -712,7 +824,7 @@ async function bootDockerWeb(spec, { ref, platforms }) {
 // docker-stack: render through the guest runner's own --render-only mode so
 // the verifier exercises exactly what install writes, then bring the compose
 // project up and check the web service through the real gateway.
-async function bootDockerStack(spec, imageEvidence) {
+async function bootDockerStack(spec, imageEvidence, { pruneImage = false } = {}) {
   const rt = spec.runtime;
   const web = rt.web;
   const slug = spec.id;
@@ -797,13 +909,21 @@ async function bootDockerStack(spec, imageEvidence) {
     evidence.memBytes = memBytes;
 
     const bootCheck = check("boot", "pass", `stack up; health ${web.healthPath} -> ${health.status} in ${health.seconds}s across ${ids.length} container(s)`, evidence);
+    const stability = await checkContainerStability(ids);
     const gateway = await gatewayCheck(spec, web.hostPort);
-    return { checks: [bootCheck, gateway], memBytes };
+    return { checks: [bootCheck, stability, gateway], memBytes };
   } finally {
     shOut("docker", ["compose", "-p", project, "-f", composeFile, "down", "-v", "--remove-orphans"], { timeout: 120_000 });
     const vols = shOut("docker", ["volume", "ls", "-q", "--filter", `name=hivra-app-${slug}-`], { timeout: 30_000 });
     const volNames = vols.stdout.split(/\s+/).filter(Boolean);
     if (volNames.length) shOut("docker", ["volume", "rm", ...volNames], { timeout: 60_000 });
+    if (pruneImage) {
+      for (const svc of rt.services) {
+        if (svc.name === rt.web.service) {
+          shOut("docker", ["rmi", "-f", `${svc.imageRepo}:${svc.imageTag}`], { timeout: 60_000 });
+        }
+      }
+    }
     rmSync(work, { recursive: true, force: true });
   }
 }
@@ -1038,7 +1158,7 @@ function dumpManifest(slug) {
       env: {
         ...process.env,
         TS_NODE_TRANSPILE_ONLY: "true",
-        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node" }),
+        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node", resolveJsonModule: true }),
       },
       maxBuffer: 64 * 1024 * 1024,
     },
@@ -1058,7 +1178,7 @@ function dumpAllManifests() {
       env: {
         ...process.env,
         TS_NODE_TRANSPILE_ONLY: "true",
-        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node" }),
+        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node", resolveJsonModule: true }),
       },
       maxBuffer: 64 * 1024 * 1024,
     },
@@ -1067,7 +1187,7 @@ function dumpAllManifests() {
   return JSON.parse(res.stdout);
 }
 
-async function verifyOne(spec, { force = false } = {}) {
+export async function verifyOne(spec, { force = false, pruneImage = false } = {}) {
   const slug = spec.id;
   const evidencePath = path.join(EVIDENCE_DIR, `${slug}.json`);
   if (!force && spec.runtime.imageDigest === undefined && existsSync(evidencePath)) {
@@ -1094,8 +1214,8 @@ async function verifyOne(spec, { force = false } = {}) {
     }
   } else if (spec.runtime.kind === "docker-web" || spec.runtime.kind === "docker-stack") {
     const bootResult = spec.runtime.kind === "docker-stack"
-      ? await bootDockerStack(spec, imageCheck.evidence)
-      : await bootDockerWeb(spec, imageCheck.evidence);
+      ? await bootDockerStack(spec, imageCheck.evidence, { pruneImage })
+      : await bootDockerWeb(spec, imageCheck.evidence, { pruneImage });
     checks.push(...bootResult.checks);
 
     // Floor check: measured idle memory must fit under 80% of the floor.
@@ -1140,6 +1260,7 @@ async function verifyOne(spec, { force = false } = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   const force = argv.includes("--force");
+  const pruneImage = argv.includes("--prune-image");
   const all = argv.includes("--all");
   const specIdx = argv.indexOf("--spec");
   const positional = argv.filter((a, i) => !a.startsWith("--") && !(specIdx >= 0 && i === specIdx + 1));
@@ -1181,7 +1302,7 @@ async function main() {
   }
 
   try {
-    const result = await verifyOne(spec, { force });
+    const result = await verifyOne(spec, { force, pruneImage });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     process.exit(result.verdict === "pass" ? 0 : 1);
   } catch (err) {

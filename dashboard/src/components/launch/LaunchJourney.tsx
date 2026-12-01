@@ -822,7 +822,12 @@ export function LaunchJourney(
   // filters over the tiles, and a page for each one before Review.
   const catalogOn = isLaunchCatalogEnabled();
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>(NO_CATALOG_FILTER);
+  const [catalogVisibleLimit, setCatalogVisibleLimit] = useState(48);
   const [aboutId, setAboutId] = useState<LaunchProfileId | null>(null);
+  const catalogFilterKey = JSON.stringify(catalogFilter);
+  useEffect(() => {
+    setCatalogVisibleLimit(48);
+  }, [catalogFilterKey]);
   // Agent types by how many people use each, most first. Empty until it is read, and where nothing is known.
   const [useOrder, setUseOrder] = useState<readonly string[]>([]);
   const activeStage = resumeChoice ? "resume" : draft?.stage;
@@ -2284,6 +2289,10 @@ export function LaunchJourney(
     })
     : [];
   const otherAgentTiles = shownAgentTiles.filter(tile => !starterTiles.some(starter => starter.id === tile.id));
+  const pagedOtherAgentTiles = catalogOn && otherAgentTiles.length > catalogVisibleLimit
+    ? otherAgentTiles.slice(0, catalogVisibleLimit)
+    : otherAgentTiles;
+  const remainingOtherAgentTiles = otherAgentTiles.length - pagedOtherAgentTiles.length;
   const agentSection = shownAgentTiles.length === 0 ? null : (
     <section key="agents" className={styles.chooseSection} aria-labelledby="launch-agents-heading">
       <div className={styles.chooseHeading}>
@@ -2297,7 +2306,19 @@ export function LaunchJourney(
           {otherAgentTiles.length > 0 ? <h3 className={styles.chooseSubheading}>More agents</h3> : null}
         </>
       ) : null}
-      {otherAgentTiles.length > 0 ? <div className={styles.tileGrid}>{otherAgentTiles.map(renderTile)}</div> : null}
+      {pagedOtherAgentTiles.length > 0 ? <div className={styles.tileGrid}>{pagedOtherAgentTiles.map(renderTile)}</div> : null}
+      {remainingOtherAgentTiles > 0 ? (
+        <div style={{ marginTop: "1rem", display: "flex", justifyContent: "center" }}>
+          <button
+            type="button"
+            className="action-button"
+            onClick={() => setCatalogVisibleLimit((prev) => prev + 48)}
+            style={{ padding: "10px 20px", fontSize: 12 }}
+          >
+            Show more ({remainingOtherAgentTiles} more)
+          </button>
+        </div>
+      ) : null}
       {selfHosted || catalogFiltered ? null : <AttachEntryLink className={styles.attachEntry} />}
     </section>
   );
