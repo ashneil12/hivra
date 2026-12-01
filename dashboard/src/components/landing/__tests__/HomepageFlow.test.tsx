@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import LandingPage from "@/app/page";
 import DownloadPage from "@/app/download/page";
@@ -44,7 +44,7 @@ test("the first screen says what it is and asks once", async () => {
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Give your AI agent a computer of its own.");
   // Chrome drops a lone whitespace text node from the heading's accessible name ("yourAI"); keep the space inside the lead text.
   expect(document.getElementById("home-title")?.firstChild?.textContent).toBe("Give your ");
-  expect(screen.getByText((_, element) => element?.tagName === "P" && /^Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your laptop\./.test(element.textContent ?? ""))).toBeInTheDocument();
+  expect(screen.getByText((_, element) => element?.tagName === "P" && /^Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop\./.test(element.textContent ?? ""))).toBeInTheDocument();
   expect(document.getElementById("hero-primary-cta")).toHaveAttribute("href", publicLaunchHref(AGENT_LAUNCH_HREF, false));
   const hero = within(document.querySelector("#home-title")?.closest("section") as HTMLElement);
   expect(hero.getByRole("link", { name: "See how Hivra works" })).toHaveAttribute("href", "#how");
@@ -56,6 +56,29 @@ test("the first screen says what it is and asks once", async () => {
   expect(document.querySelector("#home-title")?.closest("section")).not.toHaveTextContent(/\$9\.99|money-back/);
   expect(screen.queryByRole("link", { name: "Download the app" })).not.toBeInTheDocument();
   expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+});
+
+test("the hero preview switches cleanly between Claude Code, Hermes and Codex without a tablist", async () => {
+  await renderHome();
+  const group = screen.getByRole("group", { name: "Preview an agent" });
+  const claudeBtn = within(group).getByRole("button", { name: "Claude Code" });
+  const hermesBtn = within(group).getByRole("button", { name: "Hermes" });
+  expect(claudeBtn).toHaveAttribute("aria-pressed", "true");
+  expect(hermesBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByText("claude-01")).toBeInTheDocument();
+
+  fireEvent.click(hermesBtn);
+  expect(hermesBtn).toHaveAttribute("aria-pressed", "true");
+  expect(claudeBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByText("hermes-01")).toBeInTheDocument();
+  expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+});
+
+test("the separate section contrasts your laptop with a Hivra computer", async () => {
+  await renderHome();
+  const separate = within(document.getElementById("separate") as HTMLElement);
+  expect(separate.getByRole("heading", { level: 3, name: "On your laptop" })).toBeInTheDocument();
+  expect(separate.getByRole("heading", { level: 3, name: "On a Hivra computer" })).toBeInTheDocument();
 });
 
 test("the hero shows the live count with its date when the page has one", async () => {

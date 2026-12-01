@@ -1,11 +1,12 @@
 /** @jest-environment node */
 import { renderToStaticMarkup } from "react-dom/server";
 import Hero from "../Hero";
+import Separate from "../Separate";
 import Pricing from "../Pricing";
 import Faq from "../Faq";
 import Steps from "../Steps";
 import { HomeMotion } from "../motion";
-import { HOMEPAGE_FAQ, PRICING, STEPS, homepageFaq } from "../content";
+import { HOMEPAGE_FAQ, PRICING, SEPARATE, STEPS, homepageFaq } from "../content";
 import { findBannedClaims } from "@/lib/tools/copy-rules";
 
 /** What a reader sees: tags removed, entities decoded. */
@@ -20,7 +21,7 @@ test("the hero copy and call to action ship visible, before any script runs", ()
   expect(readable(copy)).toContain("Give your");
   expect(copy).toContain("Launch an agent");
   expect(copy).toContain("See how Hivra works");
-  expect(readable(copy)).toContain("Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your laptop.");
+  expect(readable(copy)).toContain("Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop.");
   // Only the illustration may start hidden and animate in; the words never do.
   expect(copy.length).toBeGreaterThan(0);
   expect(copy).not.toMatch(HIDDEN);
@@ -39,12 +40,26 @@ test("the live count shows in the hero only when the page has one, with its date
   expect(markup.slice(0, markup.indexOf("Full stats"))).not.toMatch(HIDDEN);
 });
 
+test("the laptop vs Hivra comparison ships complete and visible in server HTML", () => {
+  const markup = renderToStaticMarkup(<Separate />);
+  const text = readable(markup);
+  expect(text).toContain(SEPARATE.comparison.laptop.label);
+  expect(text).toContain(SEPARATE.comparison.hivra.label);
+  for (const item of [...SEPARATE.comparison.laptop.items, ...SEPARATE.comparison.hivra.items]) {
+    expect(text).toContain(item);
+  }
+  expect(markup).not.toMatch(HIDDEN);
+});
+
 test("pricing ships three offers complete and visible in server HTML", () => {
   const markup = renderToStaticMarkup(<Pricing />);
   expect(markup.match(/<article\b/g)).toHaveLength(3);
   const text = readable(markup);
-  for (const expected of ["Your own server", "No Hivra hosting charge", "Hivra Cloud", "$9.99", "2 vCPU and 4 GB of RAM", "More room", "$19.99", "4 vCPU and 8 GB of RAM", "Compare plans", "Connect your server"]) {
+  for (const expected of ["Managed", "Your own server", "No Hivra hosting charge", "Hivra Cloud", "$9.99", "2 vCPU and 4 GB of RAM", "More room", "$19.99", "4 vCPU and 8 GB of RAM", "Compare plans", "Connect your server"]) {
     expect(text).toContain(expected);
+  }
+  for (const item of [...PRICING.cloud.features, ...PRICING.larger.features, ...PRICING.free.features]) {
+    expect(text).toContain(item);
   }
   for (const href of ["/get-started?plan=operator", "/get-started?plan=fleet", "/sign-up", "/pricing", "/tools/ai-agent-hosting-cost-calculator"]) expect(markup).toContain(`href="${href}"`);
   expect(markup).toContain('id="hosting"');

@@ -55,7 +55,7 @@ export const HERO = {
   titleWord: "AI agent",
   titleTail: "a computer of its own.",
   subhead:
-    "Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your laptop. Keep your personal files separate, open your agent from any browser, and run on Hivra Cloud or your own server.",
+    "Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop. Keep your files separate, open your agent from any browser, and run on Hivra Cloud or your own server.",
   primary: "Launch an agent",
   secondary: "See how Hivra works",
   secondaryHref: "#how",
@@ -68,10 +68,28 @@ export const SEPARATE = {
   title: "Your agent needs a real machine.",
   titleTail: "It doesn't need yours.",
   paragraphs: [
-    "Capable agents run shell commands, install software, browse logged-in sites and edit files. That's why they get real work done.",
-    "Running them on your daily laptop puts your passwords, personal files, SSH keys and signed-in accounts one bad command away. Close the lid, and the machine sleeps.",
-    "Hivra puts each agent on a separate cloud computer built for the job. Hand it the repo or task it needs, watch its screen from any browser, and step in whenever you want.",
+    "Capable agents run shell commands, install packages, browse logged-in sites and edit code. That's why they're useful.",
+    "Your daily laptop holds your SSH keys, browser sessions, personal files and client work. One stray command reaches all of it, and closing the lid puts the machine to sleep.",
+    "Hivra puts each agent on a separate cloud computer built for the job. Give it the repo it needs, watch its screen from any browser, and step in whenever you want.",
   ],
+  comparison: {
+    laptop: {
+      label: "On your laptop",
+      items: [
+        "Shares disk with personal files and SSH keys",
+        "Browser holds your signed-in accounts",
+        "Goes to sleep when you shut the lid",
+      ],
+    },
+    hivra: {
+      label: "On a Hivra computer",
+      items: [
+        "Isolated cloud VM with its own disk",
+        "Only the repo and AI key you hand it",
+        "Paid Hivra Cloud stays on when your laptop closes",
+      ],
+    },
+  },
 } as const;
 
 /**
@@ -218,13 +236,19 @@ export const PRICING = {
   lead: ["Run it on Hivra Cloud, or use infrastructure you already control.", `Hivra Cloud starts at ${ENTRY_PLAN_PRICE}/month.`],
   cloud: {
     name: PLAN_DISPLAY.entry,
+    badge: "Managed",
     tagline: `Managed hosting | From ${ENTRY_PLAN_PRICE}/month`,
     price: ENTRY_PLAN_PRICE,
     per: "/month",
     size: ENTRY_PLAN_SIZE,
     body: [
-      "We provision and maintain the computer for you.",
-      "Your agent gets a dedicated environment that stays available when your laptop is closed. Open it from any browser without running a server.",
+      "We provision and maintain the computer so you never manage a server.",
+    ],
+    features: [
+      `${ENTRY_PLAN_SIZE} on a dedicated VM`,
+      "Stays on and isn't paused for inactivity",
+      "Open from any browser, terminal or remote screen",
+      "Bring your own AI key, login or Hivra credits",
     ],
     cta: "Get started with Hivra Cloud",
     href: ENTRY_SIZE.href,
@@ -237,8 +261,13 @@ export const PRICING = {
     per: "/month",
     size: LARGER_PLAN_SIZE,
     body: [
-      "Built for heavier codebases, parallel builds and workloads that need extra memory.",
-      "Step up to twice the CPU and RAM whenever your work outgrows the entry size.",
+      "Step up when heavier codebases or builds need extra headroom.",
+    ],
+    features: [
+      `${LARGER_PLAN_SIZE}, twice the compute`,
+      "Stays on and isn't paused for inactivity",
+      "Built for bigger repos and parallel builds",
+      "Bring your own AI key, login or Hivra credits",
     ],
     checkoutCta: "Get started with More room",
     cta: "Compare plans",
@@ -249,10 +278,14 @@ export const PRICING = {
     name: "Your own server",
     tagline: "No Hivra hosting charge",
     body: [
-      "Already have a server? Connect a supported Proxmox VE environment and run compatible agents on hardware you control.",
       "You provide and maintain the server. Hivra doesn't charge you for hosting it.",
       "You can also self-host the open-source platform independently, once using a supported public release.",
-      "Hermes currently requires Hivra Cloud through the hosted service.",
+    ],
+    features: [
+      "Connect a supported Proxmox VE server you own",
+      "Hivra doesn't charge you for hosting it",
+      "Compatible agents run on your own hardware",
+      "Hermes currently requires Hivra Cloud through the hosted service",
     ],
     cta: "Connect your server",
     href: PUBLIC_START_HREF,
