@@ -76,11 +76,13 @@ import hashlib, json, os, sqlite3, sys
 SKIP_DIRS = {"cache", ".cache", "logs", "state", "hermes-agent", ".local", "uv", "yarn", "npm", "python",
              "lazy-packages", "backups", "bin", "installs", "plugin-update-checks", "sandboxes", "gh",
              ".config", "audio_cache", "image_cache", "pending_messages", "pipx", "go", "cargo", "rustup",
-             "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm"}
+             "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm", "runtime", "source-checks"}
 SKIP_FILES = {".clean_shutdown", "gateway.pid", "gateway.lock", "gateway_state.json", "gateway-starts.log", "auth.lock",
               "spawn-ledger.json", ".skills_prompt_snapshot.json", "channel_directory.json", "ticker_heartbeat",
-              "ticker_last_success", "install_id"}
-SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp")
+              "ticker_last_success", "install_id", "models_dev_cache.json", "models_dev_cache.etag",
+              "context_length_cache.yaml", "provider_models_cache.json", "ollama_cloud_models_cache.json",
+              ".install_method", "pip.conf"}
+SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp", ".etag")
 DB_SUFFIX = (".db", ".sqlite", ".sqlite3")
 MAX_HASH = 20 * 1024 * 1024
 MAX_IDS = 200000
@@ -550,7 +552,11 @@ PYC
 # Quiesce: the old timers must not fire in the middle, and the agent must not write while we copy.
 for u in roll refresh; do systemctl stop "hermes-$u-$INST.timer" 2>/dev/null || true; done
 PAUSED_BY_US=0
-[ -e "$PAUSE" ] || { echo "paused by the upstream migration $(ts)" > "$PAUSE"; PAUSED_BY_US=1; }
+if [ ! -e "$PAUSE" ]; then
+  echo "paused by the upstream migration $(ts)" > "$PAUSE"; PAUSED_BY_US=1
+elif grep -q '^paused by the upstream migration ' "$PAUSE" 2>/dev/null; then
+  PAUSED_BY_US=1
+fi
 docker tag "$RUNNING_ID" "$LKG_TAG" || refuse "cannot keep a copy of the current image"
 docker compose stop official-dashboard gateway >> "$LOG" 2>&1 || { docker compose up -d official-dashboard gateway >> "$LOG" 2>&1; refuse "could not stop the agent cleanly"; }
 STOPPED=1
