@@ -10,6 +10,7 @@ export const CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS: readonly string[] = 
   "2026.11.30.1",
   "2026.12.01.1",
   "2026.12.01.2",
+  "2026.12.02.1",
   "2026.11.29.2",
 ];
 const CANARY_MEMORY_GUEST = /^([1-9][0-9]{2,8}):hivra-bind-[0-9a-f]{32}$/;

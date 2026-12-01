@@ -99,6 +99,7 @@ case "$HERMES_BAKED" in
   *) exit 1 ;;
 esac
 BUX_BAKED="${HIVRA_BUX_DEPENDENCIES_BAKED:-0}"
+UNIVERSAL_BASE_BAKED="${HIVRA_UNIVERSAL_BASE_BAKED:-0}"
 case "$BUX_BAKED:$AGENT_KIND:$COMPUTER_SUBSTRATE:${HIVRA_WANT_BROWSER:-}" in
   0:*|1:claude:proxmox-kvm:0|1:codex:proxmox-kvm:0) ;;
   *) printf '%s\n' 'unsupported baked bux dependency profile' >&2; exit 1 ;;
@@ -412,6 +413,8 @@ elif [ "$BUX_BAKED" = 1 ]; then
   python3 -I "$SRC_DIR/hivra-bux-bake.py" verify "$BUX_REF" "$GH_VERSION" \
     || die "baked bux dependency verification failed"
   ok "verified baked bux dependencies"
+elif [ "$UNIVERSAL_BASE_BAKED" = 1 ]   && [ -f /etc/hivra/universal-base-bake.json ] && [ ! -L /etc/hivra/universal-base-bake.json ]   && [ "$(stat -c '%u:%g' /etc/hivra/universal-base-bake.json 2>/dev/null)" = "0:0" ]   && command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1   && command -v tmux >/dev/null 2>&1 && command -v qemu-ga >/dev/null 2>&1; then
+  ok "verified baked universal base packages"
 else
   apt_get update -y || die "apt-get update failed after retries"
   if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ] && ! command -v qemu-ga >/dev/null 2>&1; then

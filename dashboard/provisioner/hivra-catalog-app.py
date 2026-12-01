@@ -700,6 +700,71 @@ def _docker_compose_available() -> bool:
         return False
 
 
+def _detect_default_gateway():
+    try:
+        with open("/proc/net/route", "r", encoding="utf-8") as fh:
+            for line in fh.readlines()[1:]:
+                parts = line.strip().split()
+                if len(parts) >= 3 and parts[1] == "00000000":
+                    gw_hex = parts[2]
+                    if len(gw_hex) == 8:
+                        octets = [str(int(gw_hex[i:i + 2], 16)) for i in (6, 4, 2, 0)]
+                        return ".".join(octets)
+    except Exception:
+        return None
+    return None
+
+
+def _probe_host_registry_mirror():
+    gw = _detect_default_gateway()
+    if not gw:
+        return None
+    mirror_url = f"http://{gw}:5000"
+    req = urllib.request.Request(f"{mirror_url}/v2/", method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=0.5) as resp:
+            if resp.status in (200, 401):
+                return mirror_url
+    except urllib.error.HTTPError as exc:
+        if exc.code in (200, 401):
+            return mirror_url
+    except Exception:
+        return None
+    return None
+
+
+def _configure_docker_daemon():
+    daemon_path = Path("/etc/docker/daemon.json")
+    existing = {}
+    if daemon_path.exists():
+        try:
+            parsed = json.loads(daemon_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                existing = parsed
+        except Exception:
+            existing = {}
+    desired = dict(existing)
+    changed = False
+    if int(desired.get("max-concurrent-downloads", 0) or 0) < 10:
+        desired["max-concurrent-downloads"] = 10
+        changed = True
+    mirror_url = _probe_host_registry_mirror()
+    if mirror_url:
+        mirrors = list(desired.get("registry-mirrors") or [])
+        if mirror_url not in mirrors:
+            mirrors.insert(0, mirror_url)
+            desired["registry-mirrors"] = mirrors
+            changed = True
+    if not changed:
+        return False
+    daemon_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = daemon_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(desired, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, daemon_path)
+    return True
+
+
 def _ensure_docker(need_compose: bool = False):
     packages = []
     if shutil.which("docker") is None:
@@ -708,7 +773,14 @@ def _ensure_docker(need_compose: bool = False):
         packages.append("docker-compose-v2")
     if packages:
         _apt_install(packages)
+    daemon_changed = False
+    try:
+        daemon_changed = _configure_docker_daemon()
+    except Exception:
+        daemon_changed = False
     subprocess.run(["/usr/bin/systemctl", "enable", "--now", "docker"], check=True, timeout=60, stdin=subprocess.DEVNULL)
+    if daemon_changed:
+        subprocess.run(["/usr/bin/systemctl", "restart", "docker"], check=True, timeout=60, stdin=subprocess.DEVNULL)
     subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "docker"], check=True, timeout=15, stdin=subprocess.DEVNULL)
     if need_compose:
         subprocess.run(

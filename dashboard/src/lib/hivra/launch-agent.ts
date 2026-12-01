@@ -5,6 +5,7 @@
 
 import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
 import { issueProvisionCallbackConfig, type ProvisionCallbackConfig } from "@/lib/hivra/provision-callback";
+import { resolveUniversalBaseImageSha256 } from "@/lib/hivra/universal-standby-store";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { supabaseAdmin } from "@/lib/supabase";
@@ -269,11 +270,15 @@ function submittedLaunchRequestIntent(
 // Phase 1 (synchronous over SSH): pick a free VMID in range, kick the host
 // orchestrator in the background (it does VM create + provisioner + tunnel,
 // ~10 min), and print a marker so this call returns in seconds.
-type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies"; digest: string };
+type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies" | "universal-base"; digest: string };
 const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server"];
 const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
 function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: string | undefined, agentKind: string) {
+  if (kind === "universal-base") {
+    return version === "2026.12.02.1"
+      && ["catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon"].includes(agentKind);
+  }
   if (kind === "agent-zero" || kind === "bux-dependencies") {
     return (version === PREPARED_RUNTIME_BUNDLE_VERSION || HERMES_STANDBY_PROVISIONER_VERSIONS.includes(version ?? ""))
       && (kind === "agent-zero" ? agentKind === kind : agentKind === "claude" || agentKind === "codex");
@@ -413,7 +418,7 @@ fi`
       `HIVRA_HERMES_STANDBY_CLAIM_GENERATION=${shellQuote(standby.generation)}`,
       `HIVRA_HERMES_STANDBY_HOST=${shellQuote(standby.host)}`,
     ] : []),
-    ...(preparedImage?.kind === "agent-zero" || preparedImage?.kind === "bux-dependencies"
+    ...(preparedImage?.kind === "agent-zero" || preparedImage?.kind === "bux-dependencies" || preparedImage?.kind === "universal-base"
       ? [`HIVRA_PREPARED_RUNTIME=${shellQuote(preparedImage.kind)}`] : []),
   ].join(" ") + " ";
   const canaryVer = params.canaryProvisionerVersion ?? "";
@@ -736,7 +741,8 @@ write_secret_b64() { printf '%s' "$1" | base64 -w 0; printf '\n'; }
   ${activityTelemetryHandoff}
   ${params.catalogAppSpec ? `printf 'HIVRA_CATALOG_APP_B64='; write_secret_b64 ${shellQuote(JSON.stringify(params.catalogAppSpec))}` : ""}
   ${params.provisionCallback ? `printf 'HIVRA_CALLBACK_URL_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.url)}
-  printf 'HIVRA_CALLBACK_TOKEN_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.token)}` : ""}
+  printf 'HIVRA_CALLBACK_TOKEN_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.token)}
+  printf 'HIVRA_CALLBACK_AGENT_ID_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.agentId)}` : ""}
 } > "$SECRET_ENV_FILE"
 if [ "$HIVRA_ACTIVITY_STAGE" = 1 ]; then echo ${ACTIVITY_CREDENTIAL_STAGED}; fi
 ${kickoff}
@@ -1805,6 +1811,18 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           }
           preparedImage = candidate;
           break;
+        }
+        if (!preparedImage && !wantBrowser) {
+          const universalSha = resolveUniversalBaseImageSha256(process.env);
+          if (universalSha && supportsPreparedKvmImage("universal-base", canaryProvisionerVersion, agentKind)) {
+            const candidate: PreparedKvmImage = { kind: "universal-base", digest: universalSha };
+            const imageCheck = await runProxmoxHostScript(`set -euo pipefail
+${preparedKvmImageGate(candidate)}
+printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
+            if (imageCheck.ok && imageCheck.stdout.split("\n").includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
+              preparedImage = candidate;
+            }
+          }
         }
       }
       if (!preferSleepPlacement) {
