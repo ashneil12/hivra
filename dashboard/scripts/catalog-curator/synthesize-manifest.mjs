@@ -191,23 +191,30 @@ function sanitizeDetectedRuntime(runtime, hostPort) {
 }
 
 function runDetectorBatch(candidates) {
-  // Execute the real TypeScript detectGitHubDeployment in one Node child process
-  // so we share 100% of the Compose + README docker-run detection logic.
+  // Execute the real TypeScript inspectPublicGitHubRepo in one Node child
+  // process so we share 100% of the Compose + README docker-run detection logic.
   const helperCode = `
-    const { detectGitHubDeployment } = require("./src/lib/hivra/github-deploy-detector.ts");
-    const { CatalogAppManifestSchema } = require("./src/lib/hivra/catalog-manifests/schema.ts");
+    const { inspectPublicGitHubRepo } = require("./src/app/api/hivra/github-deploy/inspect/route.ts");
     const fs = require("node:fs");
     const input = JSON.parse(fs.readFileSync(0, "utf8"));
+    const token = process.env.GITHUB_TOKEN || null;
     (async () => {
-      const results = [];
-      for (const item of input) {
-        try {
-          const det = await detectGitHubDeployment("https://github.com/" + item.fullName);
-          results.push({ fullName: item.fullName, ok: true, det });
-        } catch (err) {
-          results.push({ fullName: item.fullName, ok: false, error: String(err && err.message ? err.message : err) });
+      const results = new Array(input.length);
+      let cursor = 0;
+      async function worker() {
+        while (true) {
+          const i = cursor++;
+          if (i >= input.length) return;
+          const item = input[i];
+          try {
+            const det = await inspectPublicGitHubRepo("https://github.com/" + item.fullName, { githubToken: token });
+            results[i] = { fullName: item.fullName, ok: true, det };
+          } catch (err) {
+            results[i] = { fullName: item.fullName, ok: false, error: String(err && err.message ? err.message : err) };
+          }
         }
       }
+      await Promise.all(Array.from({ length: Math.min(5, input.length) }, () => worker()));
       process.stdout.write(JSON.stringify(results));
     })();
   `;
@@ -349,7 +356,7 @@ async function main() {
       const candidate = chunk[j];
       const result = detections[j];
       if (!result?.ok || !result.det?.runtime) continue;
-      if (result.det.license?.status !== "osi-approved") continue;
+      if (result.det.repo?.licenseCategory !== "osi-approved") continue;
 
       const slug = toCatalogSlug(candidate.name, existingSlugs);
       if (!slug) continue;
