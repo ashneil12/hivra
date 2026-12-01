@@ -77,7 +77,7 @@ export const PLANS = {
       cpu: "2 vCPU total",
       ram: "4GB total",
       storage: "40 GB SSD",
-      agents: "Up to 8 agents",
+      agents: "8 agents",
     },
   },
   fleet: {
@@ -112,7 +112,7 @@ export const PLANS = {
       cpu: "4 vCPU total",
       ram: "8GB total",
       storage: "100 GB SSD",
-      agents: "Up to 16 agents",
+      agents: "16 agents",
     },
   },
   command: {
@@ -142,7 +142,7 @@ export const PLANS = {
       cpu: "16 vCPU total",
       ram: "32GB total",
       storage: "320 GB SSD",
-      agents: "Up to 40 agents",
+      agents: "40 agents",
     },
   },
 } as const;
