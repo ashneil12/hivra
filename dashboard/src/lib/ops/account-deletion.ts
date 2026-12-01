@@ -319,6 +319,13 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     optionalIfMissing: true,
   },
   {
+    table: "hivra_lab_enrollments",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Hivra Lab early-access opt-in preference",
+    optionalIfMissing: true,
+  },
+  {
     table: "token_holding_snapshots",
     filterColumn: "user_id",
     source: "userId",

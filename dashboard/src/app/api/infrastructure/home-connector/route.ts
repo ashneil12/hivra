@@ -8,6 +8,7 @@ import { auth } from "@clerk/nextjs/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/authenticated-rate-limit";
 import { HomeConnectorError, homeConnectorEnabled, startHomeConnectorEnrolment } from "@/lib/infrastructure/home-connector";
+import { resolveHostRelayEntitlement } from "@/lib/infrastructure/host-relay-entitlement";
 import { log } from "@/lib/logger";
 import { isSameOriginMutationRequest } from "../connections/request-security";
 
@@ -30,6 +31,14 @@ export async function POST(request: NextRequest) {
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!isSameOriginMutationRequest(request)) return noStore(apiError("Same-origin request required.", 403));
     if (!homeConnectorEnabled()) return noStore(apiError("Not available.", 404));
+    if (process.env.HIVRA_HOME_CONNECTOR_REQUIRE_ENTITLEMENT === "1") {
+      const entitlement = await resolveHostRelayEntitlement(userId);
+      if (!entitlement.allowed) {
+        return noStore(
+          apiError("Connect a home machine with a Builder tier or any paid Hivra plan.", 403),
+        );
+      }
+    }
     const limited = enforceAuthenticatedRouteRateLimit(request, {
       routeKey: "infrastructure_home_connector_start",
       userId,

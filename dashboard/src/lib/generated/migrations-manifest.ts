@@ -574,4 +574,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261201173500", name: "command_holder_tier_and_box_caps" },
   { version: "20261201180000", name: "fix_external_client_event_id_bigint" },
   { version: "20261201190000", name: "user_pool_preferences" },
+  { version: "20261201193000", name: "hivra_lab_opt_in" },
 ];

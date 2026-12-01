@@ -57,6 +57,7 @@ describe("account deletion safeguards", () => {
         "wallet_verification_challenges",
         "yearly_token_subscriptions",
         "user_pool_preferences",
+        "hivra_lab_enrollments",
       ])
     );
 
