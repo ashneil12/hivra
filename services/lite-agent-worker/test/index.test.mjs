@@ -391,3 +391,108 @@ test('shared memory-worker round-trip (wake, remember, recall) and Builder maxAg
   assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/v1/wake'));
   assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/v1/recall'));
 });
+
+test('non-blocking dispatch_task, approval/cancel flow, and multi-bubble replies', async (t) => {
+  let round = 0;
+  const { call } = await worker(t, {
+    script: (_host, body) => {
+      round++;
+      const sys = body.messages?.[0]?.content ?? '';
+      if (sys.includes('focused background worker delegated')) {
+        return reply('Finished deep research summary.');
+      }
+      if (round === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 't1',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Publish release note',
+                        instructions: 'Draft and post the changelog',
+                        requiresApproval: true,
+                        approvalSummary: 'Confirm publishing the release note?',
+                      }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Got it!<<<BUBBLE>>>Queued that for your approval.<<<BUBBLE>>>Keep chatting meanwhile.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Publish the release note',
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.reply.bubbles, [
+    'Got it!',
+    'Queued that for your approval.',
+    'Keep chatting meanwhile.',
+  ]);
+
+  const tasks = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(tasks.status, 200);
+  assert.equal(tasks.body.tasks.length, 1);
+  assert.equal(tasks.body.tasks[0].status, 'awaiting_approval');
+  const taskId = tasks.body.tasks[0].id;
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${taskId}/approve`, { approved: true });
+  assert.equal(approved.status, 200);
+
+  // Give waitUntil background task a brief moment to complete
+  await new Promise((r) => setTimeout(r, 80));
+  const after = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(after.body.tasks[0].status, 'completed');
+  assert.match(after.body.tasks[0].result, /Finished deep research summary/);
+});
+
+test('Telegram webhook enforces secret token and delivers multi-bubble HTML replies', async (t) => {
+  const { mf, call, calls } = await worker(t, {
+    script: (host) => {
+      if (host === 'api.telegram.org') return { body: { ok: true } };
+      return reply('Hey **there**!<<<BUBBLE>>>Check `code` too.');
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const patch = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    telegram: { botToken: '123:abc', webhookSecret: 's'.repeat(24) },
+  });
+  assert.equal(patch.status, 200);
+  assert.equal(patch.body.agent.channels.telegramConnected, true);
+
+  // Bad secret rejected without calling Telegram or model
+  const bad = await mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'wrong' },
+    body: JSON.stringify({ message: { chat: { id: 99 }, text: 'hi' } }),
+  });
+  assert.equal(bad.status, 401);
+  assert.equal(calls.length, 0);
+
+  // Valid secret sends typing + 2 sequential HTML messages
+  const ok = await mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 's'.repeat(24) },
+    body: JSON.stringify({ message: { chat: { id: 99 }, text: 'hi' } }),
+  });
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.bubblesSent, 2);
+  const tgMessages = calls.filter((c) => c.host === 'api.telegram.org' && c.path.endsWith('/sendMessage'));
+  assert.equal(tgMessages.length, 2);
+  assert.equal(tgMessages[0].body.text, 'Hey <b>there</b>!');
+  assert.equal(tgMessages[1].body.text, 'Check <code>code</code> too.');
+});
