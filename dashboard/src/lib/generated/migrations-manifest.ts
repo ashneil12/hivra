@@ -570,4 +570,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261201100000", name: "shared_memory_tier_a" },
   { version: "20261201110000", name: "shared_memory_workflows_and_apps" },
   { version: "20261201170000", name: "shared_memory_episodes_hybrid_review" },
+  { version: "20261201180000", name: "fix_external_client_event_id_bigint" },
 ];
