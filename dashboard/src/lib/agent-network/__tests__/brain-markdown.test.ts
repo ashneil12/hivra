@@ -148,8 +148,8 @@ describe("brain-markdown", () => {
   describe("detectSensitiveMemoryContent", () => {
     it("rejects private keys and known secret token prefixes", () => {
       const samples = [
-        ["-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----", "private_key"],
-        ["-----BEGIN RSA PRIVATE KEY-----\nabc", "private_key"],
+        [["-----BEGIN ", "PRIVATE KEY-----\nMIIE...\n-----END ", "PRIVATE KEY-----"].join(""), "private_key"],
+        [["-----BEGIN RSA ", "PRIVATE KEY-----\nabc"].join(""), "private_key"],
         ["aws_access_key_id = " + ["AKIA", "IOSFODNN7EXAMPLE"].join(""), "aws_access_key"],
         ["stripe=" + ["sk_live_", "51H1234567890abcdef1234"].join(""), "stripe_or_clerk_key"],
         ["clerk=" + ["sk_test_", "51H1234567890abcdef1234"].join(""), "stripe_or_clerk_key"],

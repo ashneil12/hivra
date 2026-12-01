@@ -40,7 +40,8 @@ const UNSAFE_LESSON_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }>
 
 /**
  * Anti-contamination gate for agent-proposed or curator-synthesized lessons.
- * Rejects secrets, permission/budget tampering, auth bypasses, and auto-approve rules.
+ * Blocks sensitive credentials, permission or budget tampering, auth bypasses,
+ * and auto-approve rules.
  */
 export function isSafeLessonProposal(
   title: string,
