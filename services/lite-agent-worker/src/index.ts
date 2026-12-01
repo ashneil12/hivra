@@ -18,14 +18,19 @@
  */
 import { DurableObject } from "cloudflare:workers";
 
+import { callMemoryApi, mintMemoryKey, resolveMemoryConfig } from "./memory";
+
 export interface Env {
   LITE_AGENT: DurableObjectNamespace<LiteAgent>;
   LITE_ACCOUNT: DurableObjectNamespace<LiteAccount>;
   LITE_AGENT_SECRET?: string;
   LITE_MODELS?: string;
   LITE_MAX_AGENTS?: string;
+  LITE_MAX_AGENTS_CAP?: string;
   LITE_MAX_SESSIONS?: string;
   LITE_DAILY_MESSAGES?: string;
+  MEMORY_WORKER_URL?: string;
+  MEMORY_WORKER_SECRET?: string;
   [secret: string]: unknown;
 }
 
@@ -206,7 +211,83 @@ function qaTokens(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-async function callModel(provider: ModelProvider, messages: ChatMessage[], withTools: boolean, qa = false): Promise<CompletionChoice> {
+const SHARED_MEMORY_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "remember",
+      description:
+        "Save a lasting fact into shared long-term memory (UniiChat + OptMem). Pass `replaces` with an older memory id when updating a prior fact.",
+      parameters: {
+        type: "object",
+        properties: {
+          note: { type: "string", description: "The fact, in one concise sentence." },
+          replaces: { type: "integer", description: "Optional id of an older memory this updates." },
+        },
+        required: ["note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "recall",
+      description: "Search shared long-term memory by keyword or topic.",
+      parameters: {
+        type: "object",
+        properties: { query: { type: "string", description: "What to search for." } },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "zoom",
+      description: "Expand a compressed memory summary node into its underlying detailed entries.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "integer", description: "Summary node id from wake." } },
+        required: ["id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "summarize",
+      description: "Write a merged summary line requested by memory upkeep.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "integer", description: "Merge target id." },
+          summary: { type: "string", description: "Concise merged summary." },
+        },
+        required: ["id", "summary"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "forget",
+      description: "Delete a saved memory that is wrong or no longer true, by its number.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "integer", description: "The memory id to delete." } },
+        required: ["id"],
+      },
+    },
+  },
+] as const;
+
+async function callModel(
+  provider: ModelProvider,
+  messages: ChatMessage[],
+  withTools: boolean,
+  qa = false,
+  toolDefs: readonly unknown[] = TOOLS,
+): Promise<CompletionChoice> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
   try {
@@ -218,7 +299,7 @@ async function callModel(provider: ModelProvider, messages: ChatMessage[], withT
       body: JSON.stringify({
         model: provider.model,
         messages,
-        ...(withTools ? { tools: TOOLS, tool_choice: "auto" } : {}),
+        ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
         max_tokens: qa ? 128 : 1500,
         stream: false,
       }),
@@ -333,6 +414,7 @@ export interface AgentView {
   createdAt: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
+  sharedMemoryConnected: boolean;
   notes: Array<{ id: number; text: string; createdAt: string }>;
   sessions: Array<{ id: string; title: string; updatedAt: string }>;
 }
@@ -393,6 +475,7 @@ export class LiteAgent extends DurableObject<Env> {
       createdAt: this.get("created_at") ?? "",
       usesOwnKey: ownKey !== null,
       ownKeyModel: ownKey?.model ?? null,
+      sharedMemoryConnected: resolveMemoryConfig(this.env) !== null,
       notes: this.sql
         .exec<{ id: number; text: string; created_at: string }>(`SELECT id, text, created_at FROM notes ORDER BY id`)
         .toArray()
@@ -462,29 +545,104 @@ export class LiteAgent extends DurableObject<Env> {
     }
   }
 
-  private systemPrompt(): string {
+  private async ensureMemoryKey(owner: string): Promise<string | null> {
+    const config = resolveMemoryConfig(this.env);
+    if (!config) return null;
+    const cached = this.get("memory_key");
+    if (cached) return cached;
+    try {
+      const minted = await mintMemoryKey(config, owner, `lite-agent:${this.get("name") || "personal"}`);
+      this.set("memory_key", minted);
+      return minted;
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "lite_memory_key_mint_failed", error: String(error) }));
+      return null;
+    }
+  }
+
+  private async systemPrompt(owner: string): Promise<string> {
     const name = this.get("name") || "your agent";
     const persona = this.get("persona");
-    const notes = this.sql.exec<{ id: number; text: string }>(`SELECT id, text FROM notes ORDER BY id`).toArray();
+    const memConfig = resolveMemoryConfig(this.env);
     const lines = [
       `You are ${name}, a personal AI agent living in the cloud on Hivra. Today is ${utcDay()} (UTC).`,
       "Be warm, direct and useful. Keep replies short unless asked for detail.",
-      "You have a long-term memory. When the person tells you something lasting about themselves or their work, call `remember`. When a note is wrong, call `forget`.",
+      memConfig
+        ? "You have shared long-term memory (UniiChat + OptMem) shared across the owner's Hivra agents. Use `remember`, `recall`, `zoom`, `summarize`, and `forget`."
+        : "You have a long-term memory. When the person tells you something lasting about themselves or their work, call `remember`. When a note is wrong, call `forget`.",
       "You cannot run code, browse or use a computer yet. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
     ];
     if (persona) lines.push("", "Your personality and instructions from your owner:", persona);
+
+    if (memConfig) {
+      const memKey = await this.ensureMemoryKey(owner);
+      if (memKey) {
+        try {
+          const wake = await callMemoryApi(memConfig, memKey, "GET", "/v1/wake");
+          lines.push("", "Shared memory view (wake):", typeof wake === "string" ? wake : JSON.stringify(wake));
+          return lines.join("\n");
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "lite_memory_wake_failed", error: String(error) }));
+        }
+      }
+    }
+
+    const notes = this.sql.exec<{ id: number; text: string }>(`SELECT id, text FROM notes ORDER BY id`).toArray();
     lines.push("", notes.length ? "What you remember:" : "You have no memories saved yet.");
     for (const note of notes) lines.push(`${note.id}. ${note.text}`);
     return lines.join("\n");
   }
 
-  private runTool(call: ToolCall): string {
+  private async runTool(owner: string, call: ToolCall): Promise<string> {
     let args: Record<string, unknown> = {};
     try {
       args = JSON.parse(call.function.arguments || "{}");
     } catch {
       return "error: arguments were not valid JSON";
     }
+
+    const memConfig = resolveMemoryConfig(this.env);
+    if (memConfig) {
+      const memKey = await this.ensureMemoryKey(owner);
+      if (memKey) {
+        try {
+          if (call.function.name === "remember") {
+            const note = typeof args.note === "string" ? args.note.trim().slice(0, MAX_NOTE_CHARS) : "";
+            if (!note) return "error: note is empty";
+            const replaces = Number.isInteger(args.replaces) ? Number(args.replaces) : undefined;
+            const res = await callMemoryApi(memConfig, memKey, "POST", "/v1/remember", {
+              text: note,
+              ...(replaces !== undefined ? { replaces } : {}),
+            });
+            return JSON.stringify(res);
+          }
+          if (call.function.name === "recall") {
+            const query = typeof args.query === "string" ? args.query.trim() : "";
+            if (!query) return "error: query is empty";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/recall", { query }));
+          }
+          if (call.function.name === "zoom") {
+            const id = Number(args.id);
+            if (!Number.isInteger(id)) return "error: id must be a number";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/zoom", { id }));
+          }
+          if (call.function.name === "summarize") {
+            const id = Number(args.id);
+            const summary = typeof args.summary === "string" ? args.summary.trim() : "";
+            if (!Number.isInteger(id) || !summary) return "error: id and summary are required";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/summarize", { id, summary }));
+          }
+          if (call.function.name === "forget") {
+            const id = Number(args.id);
+            if (!Number.isInteger(id)) return "error: id must be a number";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/forget", { id }));
+          }
+        } catch (error) {
+          return `error: shared memory call failed (${String(error)})`;
+        }
+      }
+    }
+
     if (call.function.name === "remember") {
       const note = typeof args.note === "string" ? args.note.trim().slice(0, MAX_NOTE_CHARS) : "";
       if (!note) return "error: note is empty";
@@ -566,7 +724,7 @@ export class LiteAgent extends DurableObject<Env> {
           reply = text.trim();
           receipt = choice.receipt;
         } else {
-          reply = await this.converse(provider!, history);
+          reply = await this.converse(owner, provider!, history);
         }
         const createdAt = new Date().toISOString();
         const row = this.sql
@@ -597,11 +755,12 @@ export class LiteAgent extends DurableObject<Env> {
     throw new HttpError(502, ownKey ? "own_key_failed" : "model_unavailable", { detail: String(lastError) });
   }
 
-  private async converse(provider: ModelProvider, history: Array<{ role: "user" | "assistant"; content: string }>): Promise<string> {
-    const messages: ChatMessage[] = [{ role: "system", content: this.systemPrompt() }, ...history];
+  private async converse(owner: string, provider: ModelProvider, history: Array<{ role: "user" | "assistant"; content: string }>): Promise<string> {
+    const toolDefs = resolveMemoryConfig(this.env) ? SHARED_MEMORY_TOOLS : TOOLS;
+    const messages: ChatMessage[] = [{ role: "system", content: await this.systemPrompt(owner) }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const withTools = round < MAX_TOOL_ROUNDS;
-      const choice = await callModel(provider, messages, withTools);
+      const choice = await callModel(provider, messages, withTools, false, toolDefs);
       if (choice.toolCalls.length === 0 || !withTools) {
         const text = (choice.content ?? "").trim();
         if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
@@ -609,7 +768,7 @@ export class LiteAgent extends DurableObject<Env> {
       }
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
       for (const call of choice.toolCalls) {
-        messages.push({ role: "tool", tool_call_id: call.id, content: this.runTool(call) });
+        messages.push({ role: "tool", tool_call_id: call.id, content: await this.runTool(owner, call) });
       }
     }
     throw new Error("unreachable");
@@ -706,8 +865,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  const maxAgentsCap = intSetting(env.LITE_MAX_AGENTS_CAP, 10, 1, 100);
+  const requestedMaxAgents =
+    typeof input.maxAgents === "number" && Number.isInteger(input.maxAgents)
+      ? Math.min(maxAgentsCap, Math.max(1, input.maxAgents))
+      : url.searchParams.has("maxAgents")
+        ? intSetting(url.searchParams.get("maxAgents") ?? undefined, 1, 1, maxAgentsCap)
+        : null;
+
   const limits = {
-    maxAgents: intSetting(env.LITE_MAX_AGENTS, 1, 0, 100),
+    maxAgents: requestedMaxAgents ?? intSetting(env.LITE_MAX_AGENTS, 1, 0, maxAgentsCap),
     maxSessions: intSetting(env.LITE_MAX_SESSIONS, 256, 1, 10_000),
     dailyMessages: intSetting(env.LITE_DAILY_MESSAGES, 20, 0, 100_000),
   };

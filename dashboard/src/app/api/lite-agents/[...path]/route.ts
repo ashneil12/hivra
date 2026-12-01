@@ -10,6 +10,7 @@ import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/au
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import { readCanaryLiteManagedQaConfig, readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
 import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
+import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
 import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
 import { log } from "@/lib/logger";
 
@@ -43,6 +44,12 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
   const config = canary ? qa : liteWorkerConfig();
   if (!config) return enabled ? NextResponse.json({ error: "not_configured" }, { status: 503 }) : hidden();
 
+  const requireEntitlement = !canary && process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1";
+  const entitlement = requireEntitlement ? await resolveLiteAgentEntitlement(userId) : null;
+  if (entitlement && !entitlement.allowed) {
+    return NextResponse.json({ error: "holder_or_plan_required" }, { status: 403 });
+  }
+
   const isMessage = managed || ownKey || legacyMessage;
 
   const limited = enforceAuthenticatedRouteRateLimit(request, {
@@ -63,6 +70,10 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     }
   }
 
+  if (entitlement && method === "POST" && workerPath === "/v1/agents" && body && typeof body === "object" && !Array.isArray(body)) {
+    body = { ...(body as Record<string, unknown>), maxAgents: entitlement.maxAgents };
+  }
+
   try {
     const result = await callLiteWorker(config, userId, method, workerPath, body);
     if (result.status >= 500) {
@@ -75,7 +86,24 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
         failureType: typeof (result.body as { error?: unknown })?.error === "string" ? (result.body as { error: string }).error : "worker_error",
       });
     }
-    return NextResponse.json(result.body, { status: result.status, headers: { "cache-control": "no-store" } });
+    const responseBody =
+      entitlement &&
+      method === "GET" &&
+      workerPath === "/v1/me" &&
+      result.status === 200 &&
+      result.body &&
+      typeof result.body === "object" &&
+      !Array.isArray(result.body)
+        ? {
+            ...(result.body as Record<string, unknown>),
+            limits: {
+              ...(((result.body as { limits?: Record<string, unknown> }).limits) ?? {}),
+              maxAgents: entitlement.maxAgents,
+            },
+            entitlement,
+          }
+        : result.body;
+    return NextResponse.json(responseBody, { status: result.status, headers: { "cache-control": "no-store" } });
   } catch (error) {
     log.error("lite agent worker unreachable", error, {
       source: "lite_agent_proxy",

@@ -60,8 +60,8 @@ async function worker(t, { script, bindings = {} } = {}) {
     outboundService: async (request) => {
       const url = new URL(request.url);
       const raw = await request.text();
-      const body = JSON.parse(raw);
-      calls.push({ host: url.host, auth: request.headers.get('authorization'), body });
+      const body = raw ? JSON.parse(raw) : null;
+      calls.push({ host: url.host, path: url.pathname, method: request.method, auth: request.headers.get('authorization'), body });
       if (url.hostname === 'canary.hermesos.cloud') {
         const owner = request.headers.get('x-hivra-account');
         const timestamp = request.headers.get('x-hivra-timestamp');
@@ -70,7 +70,7 @@ async function worker(t, { script, bindings = {} } = {}) {
         assert.equal(owner, 'user_alice');
         assert.equal(request.headers.get('x-hivra-signature'), expected);
       }
-      const result = script ? script(url.host, body, calls) : reply('Hello!');
+      const result = script ? script(url.host, body, calls, url.pathname) : reply('Hello!');
       return new Response(JSON.stringify(result.body), { status: result.status ?? 200, headers: { 'content-type': 'application/json', ...result.headers } });
     },
     log: new Log(LogLevel.NONE),
@@ -329,4 +329,65 @@ test('explicit own-key QA returns bounded provider evidence without fallback or 
   assert.deepEqual((await call('user_alice', 'POST', endpoint, { content: 'failed prompt' })).body, { error: 'own_key_failed' });
   assert.deepEqual(calls.map(({ host }) => host), Array(3).fill('byok.example.test'));
   assert.equal((await call('user_alice', 'GET', '/v1/me')).body.allowance.used, 0);
+});
+
+test('shared memory-worker round-trip (wake, remember, recall) and Builder maxAgents override', async (t) => {
+  const memSecret = 'm'.repeat(40);
+  const remembered = [];
+  let modelRound = 0;
+  const { call, calls } = await worker(t, {
+    bindings: {
+      MEMORY_WORKER_URL: 'https://memory.example.test',
+      MEMORY_WORKER_SECRET: memSecret,
+    },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'memory.example.test') {
+        if (pathname === '/admin/keys') return { body: { key: 'hm_test_key' } };
+        if (pathname === '/v1/wake') return { body: { lines: ['1. Owner prefers dark mode'] } };
+        if (pathname === '/v1/remember') {
+          remembered.push(body.text);
+          return { body: { id: 2, saved: true } };
+        }
+        if (pathname === '/v1/recall') {
+          return { body: { matches: [{ id: 1, text: 'Owner prefers dark mode' }] } };
+        }
+      }
+      modelRound++;
+      if (modelRound === 1) {
+        assert.match(body.messages[0].content, /Owner prefers dark mode/);
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: 'c1', type: 'function', function: { name: 'remember', arguments: JSON.stringify({ note: 'Owner builds Hivra' }) } },
+                  { id: 'c2', type: 'function', function: { name: 'recall', arguments: JSON.stringify({ query: 'dark mode' }) } },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Saved to shared memory.');
+    },
+  });
+
+  // Builder maxAgents override allows creating multiple agents
+  const a1 = await call('user_alice', 'POST', '/v1/agents', { name: 'One', maxAgents: 5 });
+  assert.equal(a1.status, 201);
+  assert.equal(a1.body.agent.sharedMemoryConnected, true);
+  const a2 = await call('user_alice', 'POST', '/v1/agents', { name: 'Two', maxAgents: 5 });
+  assert.equal(a2.status, 201);
+
+  const session = await call('user_alice', 'POST', `/v1/agents/${a1.body.agent.id}/sessions`, {});
+  const res = await call('user_alice', 'POST', `/v1/agents/${a1.body.agent.id}/sessions/${session.body.session.id}/messages`, {
+    content: 'Remember I build Hivra',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.reply.content, 'Saved to shared memory.');
+  assert.deepEqual(remembered, ['Owner builds Hivra']);
+  assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/admin/keys'));
+  assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/v1/wake'));
+  assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/v1/recall'));
 });

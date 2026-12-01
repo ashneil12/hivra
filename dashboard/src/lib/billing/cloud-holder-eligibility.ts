@@ -125,6 +125,7 @@ export interface EvaluateCloudHolderParams {
   token: PlatformToken;
   now?: Date;
   geoDecision?: TokenGeoDecision;
+  tokenGeo?: TokenGeoDecision;
   db?: SupabaseLike | null;
   fetchThresholds?: () => Promise<LiveCloudHolderThresholds>;
   checkWalletClaimedByAnother?: (params: {
@@ -262,8 +263,9 @@ export async function evaluateAndRecordCloudHolderEligibility(
   let walletConflict = false;
 
   if (tiersNeedingEval.length > 0 && params.balanceRaw > 0n) {
+    const effectiveGeo = params.tokenGeo ?? params.geoDecision;
     const refusedByGeo =
-      params.geoDecision?.blocked === true ||
+      effectiveGeo?.blocked === true ||
       (await (params.checkGeoRefused ?? ((uid: string) => isNewTokenQualificationRefused(uid)))(
         params.userId
       ));

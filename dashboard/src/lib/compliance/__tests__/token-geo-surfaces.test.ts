@@ -30,7 +30,11 @@ const GATED = [
 ];
 
 /** New qualification is refused inside the evaluator; the route passes its decision. */
-const DECISION_PASSED_TO_EVALUATOR = ["billing/wallet/refresh", "billing/wallet/unlock"];
+const DECISION_PASSED_TO_EVALUATOR = [
+  "billing/wallet/refresh",
+  "billing/wallet/unlock",
+  "billing/cloud-holder/qualify",
+];
 
 /**
  * These call the tier evaluator with no request, so the evaluator decides a NEW
@@ -77,6 +81,8 @@ const NOT_A_NEW_TOKEN_ACTION: Record<string, string> = {
   "billing/withdrawals": "Read-only withdrawal history. Exits are never gated.",
   "billing/token-payments":
     "Read-only: says whether the page may offer token payments to this account ($HIVRA readiness). It starts no payment, and the routes that do are gated.",
+  "billing/cloud-holder/status":
+    "Read-only: reports existing Starter/Builder cloud-holder tier status, live thresholds, and starter allowance balance. Starts no qualification or payment.",
   "cron/reconcile-crypto-topups": "Settles crypto top-ups that were already started. Settlement never consults the policy.",
   "internal/billing/crypto/top-up/settle":
     "Settles one crypto top-up that was already started, called by the internal settlement job. Settlement never consults the policy.",
