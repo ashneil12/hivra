@@ -1,0 +1,151 @@
+{
+  "slug": "galley",
+  "checkedAt": "2026-12-01T06:42:01.183Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kevincardwell/galley is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "kevincardwell/galley",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kevincardwell/galley:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kevincardwell/galley:latest",
+        "digest": "sha256:400c2d97aac809213ed81ff77783b9ca94b6ed7db8056305a55eed2cca09f308",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-galley-8mm3pa",
+        "hostPort": 3588,
+        "image": "ghcr.io/kevincardwell/galley:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-galley-8mm3pa",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3588:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-galley-8mm3pa-galley-data:/data",
+          "ghcr.io/kevincardwell/galley:latest"
+        ],
+        "pullStdout": " Verifying Checksum\n4f4fb700ef54: Download complete\n43d1a36d3364: Verifying Checksum\n43d1a36d3364: Download complete\n43d1a36d3364: Pull complete\n8f28e2d870e3: Pull complete\n2005da486992: Pull complete\n74ea246b1628: Pull complete\n7d980ef7ac66: Pull complete\n73738baffb6b: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:400c2d97aac809213ed81ff77783b9ca94b6ed7db8056305a55eed2cca09f308\nStatus: Downloaded newer image for ghcr.io/kevincardwell/galley:latest\nghcr.io/kevincardwell/galley:latest\n",
+        "runStdout": "ae591c638a36e1491549ae5c62753fb6be4b2fdfc40051139db64bc721c8a027",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "104.1MiB / 7.652GiB",
+        "memBytes": 109156762
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-galley-8mm3pa",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 307 /login -> 200 /setup; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63281,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 3,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"instrument_sans_d2c46b06-module__NkJnFW__variable newsreader_81aeb295-module__sjxuLW__variable\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/31awgbg16wefs.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" hre",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/2i51e627rllld.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"instrument_sans_d2c46b06-module__NkJnFW__variable newsreader_81aeb295-module__sjxuLW__variable\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/31awgbg16wefs.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" hre"
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "<!DOCTYPE html><html id=\"__next_error__\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/0rqmg49wirni2.js\"/><script src=\"/_next/static/chunks/2i51e627r"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 104.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 109156762,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

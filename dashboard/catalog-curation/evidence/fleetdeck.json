@@ -1,0 +1,142 @@
+{
+  "slug": "fleetdeck",
+  "checkedAt": "2026-12-01T07:27:23.267Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "NishantJh/Fleetdeck is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "NishantJh/Fleetdeck",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nishantjh/fleetdeck:1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nishantjh/fleetdeck:1",
+        "digest": "sha256:4f55b239151147cece5a38d7e557fb4c5466a8ac4cb856eb2260f86d24a4ca03",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-fleetdeck-y5b5i7",
+        "hostPort": 3742,
+        "image": "ghcr.io/nishantjh/fleetdeck:1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fleetdeck-y5b5i7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3742:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fleetdeck-y5b5i7-fleetdeck-data:/data",
+          "ghcr.io/nishantjh/fleetdeck:1"
+        ],
+        "pullStdout": "8fec963b939: Pull complete\nd545aed48c75: Pull complete\na00c7494f00b: Pull complete\ne686e5d3a269: Verifying Checksum\ne686e5d3a269: Download complete\n841b17e60a18: Verifying Checksum\n841b17e60a18: Download complete\ne686e5d3a269: Pull complete\ndd940f84c995: Pull complete\n73c0656a6d58: Pull complete\n841b17e60a18: Pull complete\nDigest: sha256:4f55b239151147cece5a38d7e557fb4c5466a8ac4cb856eb2260f86d24a4ca03\nStatus: Downloaded newer image for ghcr.io/nishantjh/fleetdeck:1\nghcr.io/nishantjh/fleetdeck:1\n",
+        "runStdout": "f5f7bf0415d9a7d05bca6cc7b4b6ef08a20f6ee442406af3ab0f5c8c5c36af05",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "51.49MiB / 7.652GiB",
+        "memBytes": 53991178
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fleetdeck-y5b5i7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60327,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Fleetdeck setup</title>\n  <link rel=\"stylesheet\" href=\"/static/style.css?v=10\">\n  <script src=\"/static/theme.js?v=8\"></script>\n</head>\n<body>\n  <header>\n    <h1>Fleetdeck setup</h1>\n    <div class=\"toolbar\">\n      <a id=\"to-dashboard\" class=\"button\" href=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/theme.js?v=8",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "finish setup first: open /setup"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 51.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 53991178,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,132 @@
+{
+  "slug": "lsio-api",
+  "checkedAt": "2026-12-01T06:46:30.369Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-lsio-api is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-lsio-api",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/lsio-api:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/lsio-api:latest",
+        "digest": "sha256:0ee4ba2b6327cd350b459a3aed696b29ac7b7e371107e0322ca2c58a8c2ff9db",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-lsio-api-ppek5z",
+        "hostPort": 3598,
+        "image": "lscr.io/linuxserver/lsio-api:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lsio-api-ppek5z",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3598:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lsio-api-ppek5z-config:/config",
+          "lscr.io/linuxserver/lsio-api:latest"
+        ],
+        "pullStdout": "g Checksum\n45cb218c9f6a: Download complete\n33860fd69360: Pull complete\ncf986da43b40: Pull complete\n45cb218c9f6a: Pull complete\n962ca294d5af: Verifying Checksum\n962ca294d5af: Download complete\n62daf2b882d4: Verifying Checksum\n62daf2b882d4: Download complete\n62daf2b882d4: Pull complete\n962ca294d5af: Pull complete\nDigest: sha256:0ee4ba2b6327cd350b459a3aed696b29ac7b7e371107e0322ca2c58a8c2ff9db\nStatus: Downloaded newer image for lscr.io/linuxserver/lsio-api:latest\nlscr.io/linuxserver/lsio-api:latest\n",
+        "runStdout": "d10b344b2b084a122f7fb368fda8f49409ee4f58be94223c038c24fd79d337db",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "400MiB / 7.652GiB",
+        "memBytes": 419430400
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lsio-api-ppek5z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52606,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n    <!DOCTYPE html>\n    <html>\n    <head>\n    <link type=\"text/css\" rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css\">\n    <link rel=\"shortcut icon\" href=\"/static/logo.png\">\n    <title>LinuxServer API</title>\n    </head>\n    <body>\n    <div id=\"swagger-ui\">\n    </div>\n    <script src=\"https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js\"></script",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 400.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 419430400,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

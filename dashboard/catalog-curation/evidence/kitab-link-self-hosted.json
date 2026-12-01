@@ -1,0 +1,157 @@
+{
+  "slug": "kitab-link-self-hosted",
+  "checkedAt": "2026-12-01T06:39:06.441Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kurohiko-id/Kitab-Link-Self-Hosted is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kurohiko-id/Kitab-Link-Self-Hosted",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kurohiko-id/kitab-link-self-hosted:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kurohiko-id/kitab-link-self-hosted:latest",
+        "digest": "sha256:10f2bcc275abd42db0fccf371c27857ef4425ce2c6e81f1f8dad59b667d5a674",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-kitab-link-self-hosted-5lzkix",
+        "hostPort": 3575,
+        "image": "ghcr.io/kurohiko-id/kitab-link-self-hosted:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kitab-link-self-hosted-5lzkix",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3575:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kitab-link-self-hosted-5lzkix-kitab-link-data:/app/data",
+          "ghcr.io/kurohiko-id/kitab-link-self-hosted:latest"
+        ],
+        "pullStdout": "nload complete\n2c7df35c51cb: Verifying Checksum\n2c7df35c51cb: Download complete\nb5878aa443d9: Pull complete\na414e0e7aa2d: Pull complete\n7afb21dea38a: Pull complete\nce09d142c616: Verifying Checksum\nce09d142c616: Download complete\nce09d142c616: Pull complete\n2c7df35c51cb: Pull complete\nDigest: sha256:10f2bcc275abd42db0fccf371c27857ef4425ce2c6e81f1f8dad59b667d5a674\nStatus: Downloaded newer image for ghcr.io/kurohiko-id/kitab-link-self-hosted:latest\nghcr.io/kurohiko-id/kitab-link-self-hosted:latest\n",
+        "runStdout": "77a1fc391b46c66ed7d4d8fafe52998d95389afbdfa15287f8c7ba77a89bfa55",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "111.3MiB / 7.652GiB",
+        "memBytes": 116706509
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kitab-link-self-hosted-5lzkix",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 307 /dashboard -> 307 /login -> 200 /setup; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59451,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/dashboard"
+          },
+          {
+            "hop": 2,
+            "path": "/dashboard",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 3,
+            "path": "/login",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 4,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"T19VSG_variable _8Li5zG_variable l7i1kG_variable m19r5G_variable OgQJUa_variable _7yzECW_variable QdAKiW_variable atRHgW_variable P_2_Sa_variable Fk-aJq_variable EtSmBa_variable _8AyjCG_variable h-full antialiased\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3dcwcihbe-fw1.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"T19VSG_variable _8Li5zG_variable l7i1kG_variable m19r5G_variable OgQJUa_variable _7yzECW_variable QdAKiW_variable atRHgW_variable P_2_Sa_variable Fk-aJq_variable EtSmBa_variable _8AyjCG_variable h-full antialiased\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks"
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "<!DOCTYPE html><html id=\"__next_error__\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/1f898vyvgs1kb.js\"/><script src=\"/_next/static/chunks/3dcwcihbe-fw1.js\" async=\"\"></"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 111.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 116706509,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

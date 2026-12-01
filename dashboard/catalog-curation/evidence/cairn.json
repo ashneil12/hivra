@@ -1,0 +1,140 @@
+{
+  "slug": "cairn",
+  "checkedAt": "2026-12-01T07:25:55.209Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zilet/cairn is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "zilet/cairn",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zilet/cairn:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zilet/cairn:latest",
+        "digest": "sha256:64fe4b56043f9324b2323905ae321716016ceca6cf679c631cacdb1f5b41da69",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-cairn-9xukpb",
+        "hostPort": 3732,
+        "image": "ghcr.io/zilet/cairn:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cairn-9xukpb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3732:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cairn-9xukpb-cairn-data:/data",
+          "-v",
+          "hivra-verify-cairn-9xukpb-cairn-home:/home/app",
+          "-v",
+          "hivra-verify-cairn-9xukpb-cairn-tools:/home/app/.cairn-tools",
+          "ghcr.io/zilet/cairn:latest"
+        ],
+        "pullStdout": "42bd: Download complete\n0384f18f42bd: Pull complete\nf77b93f27c97: Verifying Checksum\nf77b93f27c97: Download complete\nf77b93f27c97: Pull complete\n479003a2cc0d: Verifying Checksum\n479003a2cc0d: Download complete\n479003a2cc0d: Pull complete\n0ceec8acd2a2: Verifying Checksum\n0ceec8acd2a2: Download complete\n0ceec8acd2a2: Pull complete\nDigest: sha256:64fe4b56043f9324b2323905ae321716016ceca6cf679c631cacdb1f5b41da69\nStatus: Downloaded newer image for ghcr.io/zilet/cairn:latest\nghcr.io/zilet/cairn:latest\n",
+        "runStdout": "ecd4b0f2d7fa6be9d043e109577fab10b5cbedc2aa649b29b806902a911fc788",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "151MiB / 7.652GiB",
+        "memBytes": 158334976
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cairn-9xukpb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58312,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content\">\n\n<title>Cairn — your whole-picture health OS</title>\n<meta name=\"description\" content=\"Self-hosted, connected health OS — reads your whole picture (training, food, labs, sleep, life) and suggests the one thing ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/art.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 151.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 158334976,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
