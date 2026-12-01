@@ -37,6 +37,15 @@ const previousRecovery = () => {
 const encodedRequest = (script: string) => JSON.parse(Buffer.from(script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
 
 describe("staged private native provider controller", () => {
+  it("retains the .29.5 native identity and worker after the guest runtime performance release", () => {
+    const request = recovery();
+    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.11.29.5" as const,
+      bundleSha256: "558f99c2f61d789283c2704a4f10bfcbcc09d3544c5e98000fee60e25d1f2fce" } };
+    const plan = buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock);
+    expect(plan.identity).toEqual(prior);
+    expect(plan.script).toContain("1035bcb325638a3aab5903b11ebeb08d6f18ee0fa4f8a4bad0010728429fb77b");
+    expect(() => parseProviderNativeWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
+  });
   it("retains the .27.3 native identity and worker after the stock boot release", () => {
     const request = recovery();
     const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.11.27.3" as const,

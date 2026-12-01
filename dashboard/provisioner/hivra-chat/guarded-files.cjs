@@ -53,9 +53,9 @@ function createGuardedFiles(home) {
       if (!file.info.isFile()) throw denied();
       if (file.info.size > limit) throw Object.assign(new Error('file too large'), { code: 'HIVRA_FILE_SIZE' });
       // Bound the actual read as well as stat: another process may append.
-      const bytes = Buffer.alloc(limit + 1);
-      let size = 0;
+      let bytes = Buffer.allocUnsafe(Math.min(Math.max(0, file.info.size), limit) + 1), size = 0;
       while (size <= limit) {
+        if (size === bytes.length) { const g = Buffer.allocUnsafe(Math.min(bytes.length * 2, limit + 1)); bytes.copy(g, 0, 0, size); bytes = g; }
         const count = fs.readSync(file.fd, bytes, size, bytes.length - size, size);
         if (!count) break;
         size += count;
