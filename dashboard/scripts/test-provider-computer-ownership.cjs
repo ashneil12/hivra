@@ -1037,7 +1037,24 @@ async function main() {
     });
     await db.exec(stockQga);
     assert.deepEqual(await admissionDefinitions(), admittedStockQga, "re-applying the stock guest-agent admission changes nothing");
-    await assertProductionHotfixAdmitted("after the stock guest-agent admission");
+    const perfRuntime = migration("20261201005500_provider_release_admission_2026_12_01_1.sql");
+    const perfRuntimeRelease = require("../provisioner-releases/2026.12.01.1.json");
+    const perfRuntimeRows = perfRuntimeRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const perfRuntimeDigest = createHash("sha256").update(JSON.stringify(perfRuntimeRows)).digest("hex");
+    await db.exec(perfRuntime);
+    const admittedPerfRuntime = await admissionDefinitions();
+    admittedPerfRuntime.forEach((definition, index) => {
+      for (const version of [stockQgaRelease.version, perfRuntimeRelease.version]) assert.equal(occurrences(definition, `'${version}'`), 1);
+      if (admissionFunctions[index].includes("identity_valid")) {
+        assert.equal(occurrences(definition, `'bundleSha256'='${stockQgaDigest}' and p_identity->'bundle'->>'provisionerVersion'='${stockQgaRelease.version}'`), 1);
+        assert.equal(occurrences(definition, `'bundleSha256'='${perfRuntimeDigest}' and p_identity->'bundle'->>'provisionerVersion'='${perfRuntimeRelease.version}'`), 1);
+      }
+    });
+    await db.exec(perfRuntime);
+    assert.deepEqual(await admissionDefinitions(), admittedPerfRuntime, "re-applying the guest runtime performance admission changes nothing");
+    await assertProductionHotfixAdmitted("after the guest runtime performance admission");
     const connection = "11111111-1111-4111-8111-111111111111";
     const order = "22222222-2222-4222-8222-222222222222";
     const attempt = "33333333-3333-4333-8333-333333333333";

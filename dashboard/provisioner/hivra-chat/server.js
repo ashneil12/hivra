@@ -1157,8 +1157,25 @@ function textFromContent(content) {
   if (Array.isArray(content)) return content.filter((b) => b && b.type === "text" && b.text).map((b) => b.text).join("\n");
   return "";
 }
+const TITLE_HEAD = 65536, titleCache = new Map();
+function headLines(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const b = Buffer.allocUnsafe(TITLE_HEAD);
+    return b.subarray(0, fs.readSync(fd, b, 0, TITLE_HEAD, 0)).toString("utf8").split("\n");
+  } finally { fs.closeSync(fd); }
+}
+function cachedTitle(full, mtimeMs, parse) {
+  const hit = titleCache.get(full);
+  if (hit && hit.m === mtimeMs) return hit.t;
+  let t = ""; try { t = parse(full) || ""; } catch {}
+  if (titleCache.size >= 500) titleCache.delete(titleCache.keys().next().value);
+  titleCache.set(full, { m: mtimeMs, t });
+  return t;
+}
+
 function parseClaudeJsonl(file, titleOnly) {
-  const lines = fs.readFileSync(file, "utf8").split("\n");
+  const lines = titleOnly ? headLines(file) : fs.readFileSync(file, "utf8").split("\n");
   const messages = [];
   let title = "";
   for (const line of lines) {
@@ -1195,7 +1212,7 @@ function codexIdFromFile(f) {
 // the real prompt — filter those so the title/history is the actual conversation.
 const CODEX_INJECT_RE = /^#*\s*(AGENTS\.md|CLAUDE\.md)\s+instructions|<INSTRUCTIONS>|<environment_context>|<user_instructions>|<permissions/i;
 function parseCodexRollout(file, titleOnly) {
-  const lines = fs.readFileSync(file, "utf8").split("\n");
+  const lines = titleOnly ? headLines(file) : fs.readFileSync(file, "utf8").split("\n");
   const messages = [];
   let title = "";
   for (const line of lines) {
@@ -1217,17 +1234,14 @@ function parseCodexRollout(file, titleOnly) {
 
 function handleSessionsList(res) {
   try {
-    const out = [];
+    const candidates = [];
     if (AGENT_KIND === "codex") {
       const files = []; walkJsonl(SESS_DIR, files, 0);
       for (const full of files) {
         const id = codexIdFromFile(full);
         if (!id) continue;
         let st; try { st = fs.statSync(full); } catch { continue; }
-        let title = "Session";
-        try { title = parseCodexRollout(full, true).title || "Session"; } catch {}
-        if (title === "Session") continue; // skip empty/instruction-only rollouts
-        out.push({ id, title, updatedAt: Math.floor(st.mtimeMs) });
+        candidates.push({ id, full, updatedAt: Math.floor(st.mtimeMs) });
       }
     } else {
       let dirs = []; try { dirs = fs.readdirSync(SESS_DIR); } catch {}
@@ -1237,14 +1251,18 @@ function handleSessionsList(res) {
         for (const f of files) {
           const full = path.join(sub, f);
           let st; try { st = fs.statSync(full); } catch { continue; }
-          let title = "Session";
-          try { title = parseClaudeJsonl(full, true).title || "Session"; } catch {}
-          out.push({ id: f.replace(/\.jsonl$/, ""), title, updatedAt: Math.floor(st.mtimeMs) });
+          candidates.push({ id: f.replace(/\.jsonl$/, ""), full, updatedAt: Math.floor(st.mtimeMs) });
         }
       }
     }
-    out.sort((a, b) => b.updatedAt - a.updatedAt);
-    jsonRes(res, 200, { sessions: out.slice(0, 100) });
+    candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+    const out = [], isCodex = AGENT_KIND === "codex", parse = isCodex ? parseCodexRollout : parseClaudeJsonl;
+    for (let i = 0; i < Math.min(candidates.length, 150) && out.length < 100; i++) {
+      const c = candidates[i], title = cachedTitle(c.full, c.updatedAt, (f) => parse(f, true).title) || "Session";
+      if (isCodex && title === "Session") continue;
+      out.push({ id: c.id, title, updatedAt: c.updatedAt });
+    }
+    jsonRes(res, 200, { sessions: out });
   } catch (e) { jsonRes(res, 500, { error: String((e && e.message) || e) }); }
 }
 function handleSessionRead(res, id) {

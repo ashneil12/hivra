@@ -53,6 +53,7 @@ CHROME_ARGS = ([] if os.environ.get("HIVRA_BROWSER_VIEW") == "1" else ["--headle
     "--log-level=2",
     "--disable-gpu",
     "--disable-dev-shm-usage",
+    "--disk-cache-size=268435456",
     # No window manager runs on the Xvfb display, so Chrome would otherwise open
     # wherever it likes and leave a bare root-window band around it in the Browser
     # tab. Origin plus a size equal to the Xvfb screen (hivra-xvfb.service in
