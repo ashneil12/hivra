@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
       adapter = createGbrainHttpBrainAdapter({
         endpoint: config.gbrainEndpoint,
         bearerToken: serverToken,
+        overlayDb: db,
       });
     } else {
       adapter = createHivraPostgresBrainAdapter(db);

@@ -421,6 +421,7 @@ describe("Agent-Network Brain Gateway routes", () => {
       expect(mockCreateGbrainHttpBrainAdapter).toHaveBeenCalledWith({
         endpoint: "https://gbrain.internal.example/mcp",
         bearerToken: "server-gbrain-secret",
+        overlayDb: expect.anything(),
       });
     });
   });

@@ -333,6 +333,12 @@ export interface GbrainHttpAdapterConfig {
   endpoint: string;
   bearerToken: string;
   fetchImpl?: typeof fetch;
+  /**
+   * Optional Hivra Postgres client used to keep Layer 1 episodic zoom trees
+   * (`memory_log_episode` / `memory_zoom`) and Review Memory lesson proposals
+   * (`memory_propose_lesson`) active on top of gbrain.
+   */
+  overlayDb?: SupabaseClient;
 }
 
 function validateGbrainEndpoint(endpoint: string): string {
@@ -702,6 +708,54 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
           : [];
       return list.map((item) => coerceBrainPage(item, { orgId: input.orgId }));
     },
+
+    ...(config.overlayDb
+      ? {
+          async logEpisode(input) {
+            return appendBrainEpisode(config.overlayDb!, {
+              orgId: input.orgId,
+              principalId: input.principalId,
+              rawContent: input.rawContent,
+              summaryLine: input.summaryLine ?? null,
+              tags: input.tags ?? [],
+              metadata: input.metadata ?? {},
+            });
+          },
+          async getEpisodeView(input) {
+            return getBrainEpisodeView(config.overlayDb!, {
+              orgId: input.orgId,
+              principalId: input.principalId,
+              limit: input.limit,
+            });
+          },
+          async zoomEpisode(input) {
+            return zoomBrainEpisode(config.overlayDb!, {
+              orgId: input.orgId,
+              nodeId: input.nodeId,
+            });
+          },
+          async proposeLesson(input) {
+            return createBrainProposal(config.overlayDb!, {
+              orgId: input.orgId,
+              kind: "lesson_from_mistake",
+              title: input.title,
+              rationale: input.rationale,
+              targetPageIds: [],
+              proposedPayload: {
+                source: input.source ?? "org",
+                slug: input.slug,
+                title: input.title,
+                bodyMd: input.lesson,
+                pageType: "lesson",
+                tags: input.tags ?? ["lesson"],
+              },
+              evidenceEpisodeIds: input.evidenceEpisodeIds ?? [],
+              evalPassed: true,
+              sourcePrincipalId: input.principalId,
+            });
+          },
+        }
+      : {}),
   };
 }
 

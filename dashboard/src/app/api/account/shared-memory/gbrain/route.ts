@@ -66,28 +66,6 @@ export async function POST(req: NextRequest) {
     if (!isSameOriginMutationRequest(req)) return apiError("Forbidden", 403);
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
-    const isSelfHosted = isLocalAuthMode();
-    const plan = await resolveUserPlan(userId);
-    const eligibility = evaluateGbrainPlanEligibility({
-      planKey: plan.planKey,
-      isSelfHosted,
-      poolCpuTotal: plan.poolCpuTotal,
-      poolRamMbTotal: plan.poolRamMbTotal,
-    });
-
-    if (!eligibility.eligible) {
-      return apiError(
-        eligibility.reason ??
-          "Dedicated gbrain is available on Power ($19.99/mo), Command ($49/mo), or self-hosted deployments.",
-        403,
-        undefined,
-        {
-          planKey: plan.planKey,
-          eligibility,
-        }
-      );
-    }
-
     let body: unknown;
     try {
       body = await req.json();
@@ -107,7 +85,29 @@ export async function POST(req: NextRequest) {
         ? record.instanceId.trim()
         : null;
 
+    const isSelfHosted = isLocalAuthMode();
+    const plan = await resolveUserPlan(userId);
+    const eligibility = evaluateGbrainPlanEligibility({
+      planKey: plan.planKey,
+      isSelfHosted,
+      poolCpuTotal: plan.poolCpuTotal,
+      poolRamMbTotal: plan.poolRamMbTotal,
+    });
+
     if (action === "plan") {
+      if (!eligibility.eligible) {
+        return apiError(
+          eligibility.reason ??
+            "Managed gbrain spin-up inside your workspace pool requires Power ($19.99/mo), Command ($49/mo), or a self-hosted deployment. You can still connect your own self-hosted gbrain endpoint on any plan.",
+          403,
+          undefined,
+          {
+            planKey: plan.planKey,
+            eligibility,
+            byoSelfHostedAllowed: true,
+          }
+        );
+      }
       return apiSuccess({
         action: "plan",
         eligible: true,
@@ -117,6 +117,8 @@ export async function POST(req: NextRequest) {
         poolAccounting: eligibility.poolAccounting ?? null,
       });
     }
+
+    const hostingMode = eligibility.eligible ? "managed_pool" : "byo_self_hosted";
 
     const { data: org, error: orgError } = await supabaseAdmin
       .from("hivra_orgs")
@@ -143,7 +145,7 @@ export async function POST(req: NextRequest) {
         migrationState: "idle",
         gbrainEndpoint: endpoint,
         gbrainInstanceId: instanceId,
-        gbrainPoolProfile: { ...eligibility.poolProfile },
+        gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode },
         actorUserId: userId,
       });
       return apiSuccess({ action, config });
@@ -170,7 +172,7 @@ export async function POST(req: NextRequest) {
             migrationState: state,
             gbrainEndpoint: endpoint,
             gbrainInstanceId: instanceId,
-            gbrainPoolProfile: { ...eligibility.poolProfile },
+            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode },
             actorUserId: userId,
           });
         },
@@ -208,7 +210,7 @@ export async function POST(req: NextRequest) {
             migrationState: state,
             gbrainEndpoint: effectiveEndpoint,
             gbrainInstanceId: existingConfig?.gbrainInstanceId ?? instanceId,
-            gbrainPoolProfile: { ...eligibility.poolProfile },
+            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode },
             actorUserId: userId,
           });
         },
