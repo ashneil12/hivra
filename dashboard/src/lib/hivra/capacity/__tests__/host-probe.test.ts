@@ -83,6 +83,14 @@ describe("buildHostCapacityScript", () => {
     expect(probe?.pool).toEqual({ source: "pvesm", name: "big", sizeMb: 1_843_200, usedPercent: 90 });
   });
 
+  it("reads optional LVM thin-pool metadata_percent when lvs returns 3 columns", () => {
+    const out = runOnFakeHost({ lvsVolumes: LVS_VOLUMES, lvsSizes: "  1843200.00|83.47|19.24\n", pvesm: PVESM, qm: QM_LIST });
+    const probe = parseHostCapacityOutput(out);
+    expect(probe?.pool).toEqual({
+      source: "lvm", name: "pve/data", sizeMb: 1_843_200, usedPercent: 83.5, metadataUsedPercent: 19.2,
+    });
+  });
+
   it("still gives a memory reading when nothing else can be read", () => {
     const probe = parseHostCapacityOutput(runOnFakeHost({}));
     expect(probe).toMatchObject({ pool: null, vms: null });
@@ -124,6 +132,41 @@ describe("parseHostCapacityOutput", () => {
   ])("drops a malformed part and keeps the memory reading: %p", (line) => {
     expect(parseHostCapacityOutput(`${MEM}\n${line}\n`)).toEqual({
       memTotalMb: 128_000, memAvailableMb: 64_000, pool: null, vms: null,
+    });
+  });
+
+  it("parses host density telemetry and pool metadata_percent", () => {
+    expect(parseHostCapacityOutput([
+      MEM,
+      "HIVRA_CAPACITY pool source=lvm name=vg0/pool size_mb=900000 used_percent=42.5 metadata_percent=18.3",
+      "HIVRA_CAPACITY vms running=12 paused=3 stopped=9",
+      "HIVRA_CAPACITY host physical_cores=16 ksm_run=0 mem_psi_some_avg10=1.25 mem_psi_full_avg10=0.40 swap_out_pages=120 oom_kills=0",
+    ].join("\n"))).toEqual({
+      memTotalMb: 128_000,
+      memAvailableMb: 64_000,
+      pool: { source: "lvm", name: "vg0/pool", sizeMb: 900_000, usedPercent: 42.5, metadataUsedPercent: 18.3 },
+      vms: { running: 12, paused: 3, stopped: 9 },
+      density: {
+        physicalCores: 16,
+        ksmRun: 0,
+        memPsiSomeAvg10: 1.25,
+        memPsiFullAvg10: 0.4,
+        swapOutPages: 120,
+        oomKills: 0,
+      },
+    });
+  });
+
+  it("ignores out-of-range or malformed host density fields", () => {
+    expect(parseHostCapacityOutput([
+      MEM,
+      "HIVRA_CAPACITY host physical_cores=0 ksm_run=9 mem_psi_some_avg10=101 mem_psi_full_avg10=-1 swap_out_pages=abc oom_kills=2",
+    ].join("\n"))).toEqual({
+      memTotalMb: 128_000,
+      memAvailableMb: 64_000,
+      pool: null,
+      vms: null,
+      density: { oomKills: 2 },
     });
   });
 });

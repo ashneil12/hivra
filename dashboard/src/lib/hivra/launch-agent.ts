@@ -1675,7 +1675,14 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
           }
           return admission.ok ? readiness : { ok: false, status: 503, message: "Host is at capacity — try again shortly" };
         },
-      }), { forced: Boolean(forceTargetId) });
+      }), {
+        forced: Boolean(forceTargetId),
+        densityRequest: {
+          ramMib: Math.max(ram, maximumRam) * 1024,
+          vcpus: Math.max(cpu, maximumCpu),
+          diskGib: HIVRA_AGENT_VM_DISK_GB,
+        },
+      });
       let placement = await placeOn(qaHolderEnrollment?.hostId ?? explicitClaudeHost ?? (preferSleepPlacement ? null : stickyHost));
       // A paid user's usual host may be full or unavailable. Try the rotation.
       if (!placement.ok && stickyHost && !preferSleepPlacement) {
