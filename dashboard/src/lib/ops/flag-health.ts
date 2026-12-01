@@ -8,7 +8,9 @@ import {
 import { hostCapacityAlertsEnabled } from "@/lib/hivra/capacity/classify";
 import { isReclaimAwareAdmissionEnabled } from "@/lib/hivra/capacity/density-admission";
 import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
+import { parseChannelWakeMode } from "@/lib/hivra/channel-wake/config";
 import { parseFastWakeFlags } from "@/lib/hivra/fast-wake-flags";
+import { parseTelegramWakeMode } from "@/lib/hivra/telegram-wake/config";
 import { isRamBurstEnabled } from "@/lib/services/ram-burst";
 
 /**
@@ -216,13 +218,13 @@ export function evaluateFlagHealth(env: EnvLike = process.env): FlagHealthReport
 
   const sleepMode = parseSleepModeSafe(env.HIVRA_SLEEP_MODE);
   const sleepUi = env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP === "1";
-  const channelWakeServer = isOneTrueOrOn(env.HIVRA_CHANNEL_WAKE);
+  const channelWakeServer = parseChannelWakeMode(env.HIVRA_CHANNEL_WAKE) !== "off";
   const rawChannelUi = env.NEXT_PUBLIC_HIVRA_CHANNEL_WAKE?.trim().toLowerCase();
   const channelWakeUi = sleepUi && (rawChannelUi ? rawChannelUi === "1" || rawChannelUi === "true" : environment === "canary");
   const fastWakeServer = parseFastWakeFlags(env.HIVRA_FAST_WAKE).size > 0;
   const rawFastUi = env.NEXT_PUBLIC_HIVRA_FAST_WAKE?.trim();
   const fastWakeUi = sleepUi && (rawFastUi ? parseFastWakeFlags(rawFastUi).size > 0 : environment === "canary");
-  const telegramWakeServer = isOneTrueOrOn(env.HIVRA_TELEGRAM_WAKE);
+  const telegramWakeServer = parseTelegramWakeMode(env.HIVRA_TELEGRAM_WAKE) !== "off";
   const telegramWakeUi = sleepUi && env.NEXT_PUBLIC_HIVRA_TELEGRAM_WAKE === "1";
   const idleParkFlagSet = isTrueExact(env.HIVRA_IDLE_PARK_ENABLED);
 
