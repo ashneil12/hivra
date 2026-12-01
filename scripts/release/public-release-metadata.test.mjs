@@ -379,7 +379,17 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
   assert.deepEqual(workflowActionReferences(read('.github/workflows/agent-overlay-image.yml'), 'agent-overlay-image.yml'), [
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
   ], 'the agent-overlay image workflow only uses the reviewed checkout action');
-  assert.equal(actionCount, 38, 'review the complete workflow action inventory when it changes');
+  // 44: the catalog-rolling-health workflow adds checkout, setup-node, and
+  // upload-artifact to both its registry audit and rotating Docker boot jobs.
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/catalog-rolling-health.yml'), 'catalog-rolling-health.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
+  ], 'the catalog-rolling-health workflow only uses the reviewed checkout, setup-node, and upload-artifact actions');
+  assert.equal(actionCount, 44, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {
