@@ -1,5 +1,6 @@
 import type { ComparePage } from "./types";
 import { HOSTED_COMPUTE_NEEDS_PLAN_SHORT } from "@/lib/blog/plan-facts";
+import { SELF_HOST_QUICKSTART_URL } from "@/lib/public-project-links";
 import { formatCheckedMonth, COMPETITOR_FACTS_CHECKED } from "./competitor-facts";
 import { formatPlanSize, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
 import { CLI_RUN_LIFETIME, SERVER_SIDE_AGENTS_KEEP_WORKING } from "@/lib/blog/runtime-facts";
@@ -934,7 +935,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
     ],
     closing: CLOSING,
     related: relatedLinks({
-      comparisons: ["vs-self-hosted", "ai-agent-hosting-alternatives", "vs-railway"],
+      comparisons: ["best-openclaw-hosting", "vs-self-hosted", "ai-agent-hosting-alternatives", "vs-railway"],
       blog: ["what-is-hermes-agent", "self-hosting-hermes-guide"],
       features: [{ slug: "openclaw-alternative", label: "OpenClaw alternative" }, { slug: "persistent-memory", label: "Persistent memory" }],
       agents: ["openclaw", "hermes"],
@@ -1145,10 +1146,191 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
     ],
     closing: CLOSING,
     related: relatedLinks({
-      comparisons: ["vs-fly-sprites", "vs-e2b", "vs-self-hosted", "vs-railway"],
+      comparisons: ["best-openclaw-hosting", "vs-fly-sprites", "vs-e2b", "vs-self-hosted", "vs-railway"],
       blog: ["ai-agent-hosting-guide", "managed-vs-self-hosted-ai-agents", "cost-of-running-ai-agent"],
       agents: ["hermes", "claude-code"],
       docs: ["plans-and-billing"],
+      pricing: true,
+      extra: [{ label: "Cost calculator", href: HOSTING_COST_CALCULATOR_HREF }],
+    }),
+  },
+
+  "best-openclaw-hosting": {
+    slug: "best-openclaw-hosting",
+    browserTitle: "Best OpenClaw hosting: Cloud, VPS or own server | Hivra",
+    h1: "Best ways to host OpenClaw 24/7: Cloud, VPS or your own server",
+    metaDescription: `Compare Hivra Cloud, a connected Proxmox server, a DIY VPS and managed OpenClaw hosts, with monthly costs and trade-offs. ${PRICES_AS_OF_STAMP}`,
+    sections: [
+      {
+        heading: "The real choice",
+        tone: "lede",
+        blocks: paragraphs(
+          "Running OpenClaw on a laptop stops the moment the lid shuts or the machine sleeps. Moving OpenClaw to an always-on host comes down to four practical routes: a monthly managed agent computer (Hivra Cloud), connecting your own Proxmox VE server to Hivra over SSH, renting a plain Linux VPS (such as Hetzner or DigitalOcean), or picking a prepaid managed host (such as Hostinger or KiloClaw).",
+          `With Hivra, you can launch OpenClaw on [Hivra Cloud](/pricing) (${ENTRY_PRICE_PROSE} on a standard monthly plan), or [connect a compatible Proxmox VE server over SSH](/docs/connect-your-own-server) with a free Hivra account. In both cases Launch provisions a fresh OpenClaw computer and does not adopt or import an existing OpenClaw install. If you want to run the Hivra dashboard and database on your own machine with no Hivra Cloud account, use the separate [single-operator self-host preview](${SELF_HOST_QUICKSTART_URL}). Where another host is the better fit, this page says so.`,
+        ),
+      },
+      {
+        heading: "What you are actually paying for",
+        blocks: [
+          {
+            kind: "p",
+            text: "Every OpenClaw hosting bill splits into three parts: the computer or server, your own upkeep time (OS updates, firewall, gateway restarts and backups), and AI model usage. Almost no hosting plan includes unlimited model calls, so budget your model provider separately on every option below.",
+          },
+          {
+            kind: "entries",
+            items: [
+              {
+                lead: "Hivra Cloud (monthly KVM computer):",
+                text: `${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}, billed monthly with no multi-year lock-in. Each OpenClaw agent gets its own persistent computer with a browser terminal, files and Git in the dashboard. Model usage is separate.`,
+              },
+              {
+                lead: "Your own Proxmox VE server connected to Hivra:",
+                text: "A free Hivra account works with a compatible Proxmox VE server connected over SSH, so OpenClaw runs on hardware you already pay for. Note that the one-command Ubuntu connect is for Linux Sandbox only; OpenClaw on your own server needs Proxmox VE via SSH.",
+              },
+              {
+                lead: "A plain Linux VPS (Hetzner or DigitalOcean):",
+                text: "Lowest raw infrastructure bill and full root SSH. Hetzner lists a 2 vCPU, 4 GB CX23 cloud server from €5.99 a month before VAT when in stock; a DigitalOcean 2 vCPU, 4 GiB Droplet is $24 a month. You install OpenClaw yourself, lock down the server and handle every update.",
+              },
+              {
+                lead: "Prepaid managed hosts and OpenClaw-specific hosts (Hostinger, KiloClaw, Lobsterland):",
+                text: "Hostinger sells a 1-click OpenClaw host alongside its KVM 2 VPS, priced on prepaid multi-year terms that renew higher after the intro period; check Hostinger's current OpenClaw product page for the exact term and renewal. KiloClaw and Lobsterland sell managed OpenClaw plans billed monthly; see our dedicated comparisons for their current numbers.",
+              },
+              {
+                lead: "General deployment platforms (Railway or Render):",
+                text: "Sensible if your team already deploys services there and wants OpenClaw under the same bill. Railway bills VM compute at $50 per vCPU and $50 per GB of RAM per month at full use, so an always-on agent can cost more than a flat monthly computer.",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        heading: "Where Hivra fits",
+        blocks: paragraphs(
+          `Hivra gives OpenClaw a computer of its own that you open from the dashboard, with a terminal, files, a browser and Git beside the agent. You can also run other supported agents on the same account: ${HIVRA_AGENTS_CELL}. Hivra is independent and is not affiliated with, endorsed by or a partner of OpenClaw, Hostinger, Hetzner, DigitalOcean, Railway, Render, Anthropic, OpenAI or Nous Research.`,
+          `Hivra Cloud is ${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}, on a monthly bill with a ${REFUND_LINKED}. ${STAYS_ON} ${AI_USAGE} ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT}`,
+          "If you already run an OpenClaw setup on another server, you can leave it where it is. Launching OpenClaw on Hivra creates a fresh computer rather than importing or taking over an existing install.",
+        ),
+      },
+      {
+        heading: "When the alternative is worth choosing",
+        tone: "callout",
+        blocks: paragraphs(
+          "Choose a DIY Linux VPS (Hetzner or DigitalOcean) if you enjoy Linux administration, want root SSH access, need a specific server region, or want the lowest raw monthly compute bill and do not mind handling firewalls, updates and process restarts yourself.",
+          "Hostinger makes sense if you want a general-purpose VPS with root access or a prepaid multi-year intro rate and have checked the upfront total and renewal price for the exact OpenClaw plan you are buying.",
+          "A spare home server or mini PC is often better if you already keep a Linux machine powered on at home and prefer zero recurring hosting bills. Keep your existing OpenClaw install where it is if you need an in-place takeover rather than a fresh computer.",
+        ),
+      },
+      {
+        heading: "At a glance",
+        blocks: [
+          {
+            kind: "glance",
+            caption: "Hivra and other OpenClaw hosts compared",
+            rows: [
+              { criterion: "Price model", hivra: `Flat monthly price per computer (${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}), or free account with your own Proxmox VE server`, alternative: "DIY VPS: monthly server bill (Hetzner from €5.99/mo when in stock; DigitalOcean $24/mo). Hostinger: prepaid multi-year intro offers. Railway: usage-metered VMs" },
+              { criterion: "Setup effort", hivra: "Launch OpenClaw from the dashboard on Hivra Cloud, or connect Proxmox VE via SSH", alternative: "DIY VPS: install OS security, dependencies and OpenClaw yourself. Managed hosts: 1-click templates" },
+              { criterion: "Server access", hivra: "Dashboard terminal, files and browser. No root SSH on Hivra Cloud", alternative: "DIY VPS and Hostinger KVM: full root SSH. Managed templates vary" },
+              { criterion: "Existing OpenClaw install", hivra: "Provisions a fresh OpenClaw computer; does not adopt or import an existing install", alternative: "DIY VPS: keep or migrate your own files manually via upstream backup tools" },
+              { criterion: "What stays on", hivra: STAYS_ON, alternative: "DIY VPS and prepaid hosts stay on while paid and healthy; you handle process supervision and restarts" },
+              { criterion: "Backups", hivra: "Persistent disk while the computer exists; Hivra does not promise automated backups", alternative: "Varies by vendor (some VPS plans include or sell weekly backups); always keep your own copies" },
+              { criterion: "Models and AI cost", hivra: AI_ACCESS_CELL, alternative: "Separate AI provider billing on almost every VPS and managed host" },
+              { criterion: "Money-back guarantee", hivra: `Yes: ${REFUND_LINKED}`, alternative: "Varies by provider; check each vendor's refund terms before paying upfront" },
+              { criterion: "Best for", hivra: "Predictable monthly OpenClaw hosting without server admin, or managing Proxmox VMs from one dashboard", alternative: "DIY VPS: root SSH and lowest raw server bill. Prepaid hosts: multi-year lock-in discounts" },
+            ],
+          },
+        ],
+      },
+      {
+        heading: "Who should pick which",
+        blocks: [
+          {
+            kind: "entries",
+            items: [
+              { lead: "A builder who wants OpenClaw running 24/7 without SSH or server chores:", text: `Pick Hivra Cloud at ${ENTRY_PRICE_PROSE}. You get a dedicated computer on a monthly bill with no multi-year lock-in and a ${REFUND_LINKED}.` },
+              { lead: "A Linux engineer who wants root access and the lowest compute bill:", text: "Pick a Hetzner or DigitalOcean VPS and follow the upstream OpenClaw VPS guide. You trade initial setup and ongoing maintenance for full root control." },
+              { lead: "Someone who already runs a Proxmox VE server at home or in a lab:", text: "Connect that Proxmox VE host to a free Hivra account over SSH so OpenClaw runs on your own hardware while you open it from Hivra's dashboard." },
+              { lead: "Someone happy to prepay two years for a lower intro rate:", text: "Compare Hostinger's upfront 24-month total and renewal rate against monthly hosting before deciding." },
+              { lead: "Someone who wants to self-host the entire Hivra control plane:", text: "Use the single-operator self-host preview from the repository quickstart; you run the dashboard and database yourself and supply your own compute and model keys." },
+            ],
+          },
+        ],
+      },
+      {
+        heading: "How to try both",
+        blocks: [
+          {
+            kind: "steps",
+            items: [
+              { lead: "Define one real 24/7 task.", text: "Pick a concrete recurring OpenClaw workflow and a file it writes so you can verify persistence after a restart." },
+              { lead: "Test a VPS or managed host.", text: "Provision a small VPS or managed plan, install OpenClaw, time the setup, and note how you check logs and apply updates." },
+              { lead: "Test OpenClaw on Hivra.", text: `Launch a fresh OpenClaw computer on Hivra Cloud at ${ENTRY_PRICE_PROSE} (covered by the ${REFUND_LINKED}) or on your connected Proxmox VE host.` },
+              { lead: "Restart and check persistence.", text: "Restart the computer and confirm your files, config and workspace survived cleanly." },
+              { lead: "Add model usage to both sides.", text: "Compare the full monthly total (compute plus AI API spend plus your upkeep time) before committing." },
+            ],
+          },
+        ],
+      },
+      {
+        heading: "What survives, and for how long",
+        blocks: [
+          {
+            kind: "entries",
+            items: [
+              { lead: "On Hivra:", text: `${CLI_RUN_LIFETIME} Files and workspace state remain on the computer while it exists. Hivra does not promise automated backups, so keep your own copies of anything important.` },
+              { lead: "On a DIY VPS or prepaid host:", text: "Files remain on the server disk while the subscription is active. Backups, OS patches and process restarts after crashes or reboots are your responsibility unless your host explicitly manages them." },
+            ],
+          },
+        ],
+      },
+      cautionSection(COMPETITOR_FACTS_CHECKED),
+    ],
+    sources: priceSources(
+      [
+        { label: "OpenClaw VPS documentation", href: "https://docs.openclaw.ai/vps" },
+        { label: "Hostinger OpenClaw hosting", href: "https://www.hostinger.com/vps/docker/openclaw" },
+        { label: "Hetzner Cloud pricing", href: "https://www.hetzner.com/cloud/cost-optimized/" },
+        { label: "DigitalOcean Droplet pricing", href: "https://www.digitalocean.com/pricing/droplets" },
+        { label: "Railway plans", href: "https://docs.railway.com/pricing/plans" },
+      ],
+      [
+        "Hetzner, DigitalOcean and Railway figures were checked on 2026-11-17. Hetzner's CX23 row showed as unavailable when checked.",
+        "Hostinger publishes separate SKUs for managed Hermes, 1-click OpenClaw and KVM VPS plans with promotional multi-year terms; confirm the exact OpenClaw SKU, upfront total and renewal rate on Hostinger's product page before purchasing.",
+      ],
+      true,
+    ),
+    faqs: [
+      {
+        q: "How do I keep OpenClaw running 24/7 without keeping my laptop open?",
+        a: "Move OpenClaw off your laptop onto an always-on Linux computer: a managed Hivra Cloud computer ($9.99 a month for 2 vCPU and 4 GB of RAM), a compatible Proxmox VE server you connect to Hivra over SSH, or a Linux VPS from a provider such as Hetzner or DigitalOcean.",
+      },
+      {
+        q: "If I already run OpenClaw on my own server, can Hivra connect to and manage that existing install?",
+        a: "No. Connecting a server does not adopt or import an existing OpenClaw install. You can leave your existing install running where it is. Launching OpenClaw in Hivra provisions a fresh OpenClaw computer on Hivra Cloud or on a connected Proxmox VE host via SSH.",
+      },
+      {
+        q: "Can I use the one-command Ubuntu connect to run OpenClaw on my own server?",
+        a: "No. The one-command Ubuntu connect is for Linux Sandbox only. Running OpenClaw on your own server through Hivra requires a compatible Proxmox VE server connected with SSH details.",
+      },
+      {
+        q: "What is the difference between Hivra Cloud, connecting my own server, and self-hosting Hivra?",
+        a: "Hivra Cloud is managed monthly compute run by Hivra. Connecting your own Proxmox VE server runs OpenClaw on your hardware while Hivra still runs the hosted dashboard and database. Self-hosting Hivra is a separate single-operator preview where you run the dashboard and database on your own machine with no Hivra Cloud account.",
+      },
+      {
+        q: "Is a DIY VPS cheaper than Hivra Cloud for OpenClaw?",
+        a: `A raw VPS from a provider like Hetzner can have a lower monthly compute bill than Hivra Cloud when in stock, but you handle setup, firewalling, updates and restarts yourself. Hivra Cloud trades that upkeep for a flat monthly computer (${ENTRY_PRICE_PROSE}, or ${formatPlanSize("larger")}). Model API usage is extra on both.`,
+      },
+      {
+        q: "Does Hivra include automated backups for OpenClaw?",
+        a: "No. Your files stay on the computer's persistent disk while it exists, but Hivra does not promise automated backups. Back up configs and important files yourself on any host.",
+      },
+    ],
+    closing: CLOSING,
+    related: relatedLinks({
+      comparisons: ["vs-hostinger", "vs-kiloclaw", "vs-lobsterland", "vs-self-hosted", "ai-agent-hosting-alternatives"],
+      blog: ["how-to-self-host-openclaw", "is-openclaw-free-what-it-costs-to-run", "openclaw-broken-after-update"],
+      agents: ["openclaw", "hermes"],
+      docs: ["openclaw", "connect-your-own-server"],
+      features: [{ slug: "openclaw-alternative", label: "OpenClaw alternative" }],
       pricing: true,
       extra: [{ label: "Cost calculator", href: HOSTING_COST_CALCULATOR_HREF }],
     }),
