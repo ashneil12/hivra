@@ -8,11 +8,30 @@
 // "awake" or "waking" reads as asleep, because the computer cannot be reached
 // until it is woken.
 
+import { isFastWakeEnabled } from "./fast-wake-flags";
+
 export type AgentSleepView = "awake" | "asleep" | "waking";
+
+/** Literal NEXT_PUBLIC reads so Next.js inlines Canary detection into client bundles. */
+export function isCanaryClientBuild(): boolean {
+  const deployEnv = process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV?.trim().toLowerCase();
+  if (deployEnv === "canary") return true;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase() ?? "";
+  return appUrl.includes("canary.hermesos.cloud");
+}
 
 /** The screens' own switch. Written out in full so the build can inline it. */
 export function agentSleepUiEnabled(): boolean {
   return process.env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP === "1";
+}
+
+/** Early-wake client switch: explicit NEXT_PUBLIC_HIVRA_FAST_WAKE wins, else defaults ON on Canary builds. */
+export function earlyWakeUiEnabled(): boolean {
+  const raw = process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE;
+  if (raw !== undefined && raw.trim() !== "") {
+    return isFastWakeEnabled("early_wake", raw);
+  }
+  return isCanaryClientBuild();
 }
 
 /**
