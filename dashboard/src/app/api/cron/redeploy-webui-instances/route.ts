@@ -432,15 +432,16 @@ async function runProxmoxOnlineDiskGrow(
 
   const guestCmd = [
     'BEFORE_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$4}")',
-    'ROOT_DEV=$(findmnt -no SOURCE / 2>/dev/null || true)',
-    'DISK_NAME=$(lsblk -no PKNAME "$ROOT_DEV" 2>/dev/null | head -n1 || true)',
-    'PART_NUM=$(lsblk -no PARTN "$ROOT_DEV" 2>/dev/null | head -n1 || true)',
-    'if [ -z "$PART_NUM" ] && [ -n "$ROOT_DEV" ]; then PART_NUM=$(printf "%s" "$ROOT_DEV" | sed -n "s/.*[^0-9]\\([0-9][0-9]*\\)$/\\1/p"); fi',
-    'if [ -n "$DISK_NAME" ] && [ -n "$PART_NUM" ]; then echo 1 > "/sys/block/$DISK_NAME/device/rescan" 2>/dev/null || true; if command -v growpart >/dev/null 2>&1; then growpart "/dev/$DISK_NAME" "$PART_NUM" >/dev/null 2>&1 || true; elif command -v parted >/dev/null 2>&1; then parted -s -f "/dev/$DISK_NAME" resizepart "$PART_NUM" 100% >/dev/null 2>&1 || true; partprobe "/dev/$DISK_NAME" >/dev/null 2>&1 || true; fi; resize2fs "$ROOT_DEV" >/dev/null 2>&1 || true; fi',
+    'ROOT_DEV=$(findmnt -no SOURCE / 2>/dev/null | tr -d "[:space:]" || true)',
+    'DISK_NAME=$(lsblk -rn -o PKNAME "$ROOT_DEV" 2>/dev/null | head -n1 | tr -d "[:space:]" || true)',
+    'PART_NUM=$(lsblk -rn -o PARTN "$ROOT_DEV" 2>/dev/null | head -n1 | tr -d "[:space:]" || true)',
+    'if [ -z "$PART_NUM" ] && [ -n "$ROOT_DEV" ]; then PART_NUM=$(printf "%s" "$ROOT_DEV" | sed -n "s/.*[^0-9]\\([0-9][0-9]*\\)$/\\1/p" | tr -d "[:space:]"); fi',
+    'BLK_GB=0; GROW_RC=skip; RESIZE_RC=skip',
+    'if [ -n "$DISK_NAME" ] && [ -n "$PART_NUM" ]; then echo 1 > "/sys/block/$DISK_NAME/device/rescan" 2>/dev/null || true; sleep 1; BLK_BYTES=$(blockdev --getsize64 "/dev/$DISK_NAME" 2>/dev/null || echo 0); BLK_GB=$(( ${BLK_BYTES:-0} / 1073741824 )); if command -v growpart >/dev/null 2>&1; then LC_ALL=C growpart "/dev/$DISK_NAME" "$PART_NUM" >/dev/null 2>&1; GROW_RC=$?; elif command -v parted >/dev/null 2>&1; then parted -s -f "/dev/$DISK_NAME" resizepart "$PART_NUM" 100% >/dev/null 2>&1; GROW_RC=$?; partprobe "/dev/$DISK_NAME" >/dev/null 2>&1 || true; fi; resize2fs "$ROOT_DEV" >/dev/null 2>&1; RESIZE_RC=$?; fi',
     'fstrim -a >/dev/null 2>&1 || true',
     'SIZE_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$2}")',
     'AFTER_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$4}")',
-    'echo "guest_size_mb=${SIZE_MB:-0} free_mb=${BEFORE_MB:-0}->${AFTER_MB:-0}"',
+    'echo "dev=${ROOT_DEV:-none} blk_gb=${BLK_GB} grow_rc=${GROW_RC} resize_rc=${RESIZE_RC} guest_size_mb=${SIZE_MB:-0} free_mb=${BEFORE_MB:-0}->${AFTER_MB:-0}"',
   ].join("; ");
 
   const guestRes = await sshExec(ipv4, guestCmd, { timeoutMs: 60_000, proxmoxHostConfig });
@@ -476,17 +477,23 @@ async function runGuestMigrationDiagnose(
   const safeId = instance.id.replace(/[^A-Za-z0-9_-]/g, "");
   const cmd = [
     `DIR="/opt/hermes/instances/${safeId}"`,
+    'echo "===DIR==="',
+    'ls -la "$DIR" 2>/dev/null || true',
     'echo "===DF==="',
     'df -Pm / /var/lib/docker 2>/dev/null || true',
     'echo "===PS==="',
     'docker ps --format "{{.Names}} {{.Image}} {{.Status}}" 2>/dev/null || true',
     'echo "===COMPOSE_CONFIG==="',
     '(cd "$DIR" && docker compose config --quiet 2>&1) || true',
+    'echo "===COMPOSE_EFFECTIVE==="',
+    '(cd "$DIR" && docker compose config 2>/dev/null | grep -E "^  [a-zA-Z0-9_-]+:|^[[:space:]]+(image|container_name):") || true',
     'echo "===COMPOSE_STRUCT==="',
     'grep -nE "^[[:space:]]*(image|container_name|services):|^  [a-zA-Z0-9_-]+:" "$DIR/docker-compose.yml" 2>/dev/null || true',
     'echo "===STATUS==="',
     `cat "/var/lib/hermes-nofork-migrate-${safeId}/status.json" 2>/dev/null || true`,
     'echo ""',
+    'echo "===LOG_EVENTS==="',
+    'grep -nE "ROLLBACK|REFUSED|data differences|not running the new image" /var/log/hermes-nofork-migrate.log 2>/dev/null | tail -n 20 || true',
     'echo "===LOG_TAIL==="',
     'tail -n 20 /var/log/hermes-nofork-migrate.log 2>/dev/null || true',
   ].join("; ");

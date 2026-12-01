@@ -84,6 +84,7 @@ import {
   type LaunchStage,
 } from "@/lib/launch/contracts";
 import { HERMES_LAUNCH_PROFILE, withHermesLane } from "@/lib/hermes-computer/launch-lane";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
 import {
   clearLaunchDraft,
   createLaunchDraft,
@@ -2190,7 +2191,10 @@ export function LaunchJourney(
         resumingUncertain,
         digitalOceanTarget,
         selfManagedTarget: destination.selectedTarget,
-        ...(submitting.resourceKind === "agent" && sharedMemoryAutoJoin && !sharedMemoryEnabled
+        ...(submitting.resourceKind === "agent" &&
+        isSharedMemoryCompatibleType(submitting.profileId) &&
+        sharedMemoryAutoJoin &&
+        !sharedMemoryEnabled
           ? { sharedMemoryOptOut: true }
           : {}),
         onKeySaved: (vaultKeyId, saved) => {
@@ -3039,7 +3043,7 @@ export function LaunchJourney(
             </div>
           </section>
           <dl className={styles.review} aria-label="Cost">
-            {draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryAutoJoin ? (
+            {draft.resourceKind === "agent" && !digitalOceanLane && isSharedMemoryCompatibleType(draft.profileId) && sharedMemoryAutoJoin ? (
               <div>
                 <dt>Shared Memory</dt>
                 <dd>
@@ -3055,7 +3059,7 @@ export function LaunchJourney(
                   </label>
                 </dd>
               </div>
-            ) : draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryCanOptIn ? (
+            ) : draft.resourceKind === "agent" && !digitalOceanLane && isSharedMemoryCompatibleType(draft.profileId) && sharedMemoryCanOptIn ? (
               <div>
                 <dt>Shared Memory</dt>
                 <dd style={{ display: "grid", gap: "0.5rem" }}>

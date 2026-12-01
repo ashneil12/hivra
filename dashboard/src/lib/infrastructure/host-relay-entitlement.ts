@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { CloudHolderTierKey } from "@/lib/billing/cloud-holder-tiers";
+import { resolveHolderPerks } from "@/lib/billing/holder-perks";
 import { issueConnectorConfig } from "./host-relay";
 
 const PAID_RELAY_PLANS = new Set(["operator", "fleet", "command"]);
@@ -20,6 +21,16 @@ export function canUseHomeMachineRelay(params: {
   const plan = params.plan?.trim().toLowerCase() ?? "";
   const status = params.subscriptionStatus?.trim().toLowerCase() ?? "";
   return PAID_RELAY_PLANS.has(plan) && ACTIVE_STATUSES.has(status);
+}
+
+export async function resolveHostRelayEntitlement(userId: string): Promise<{
+  allowed: boolean;
+  source: "paid" | "builder_holder" | "none";
+}> {
+  const perks = await resolveHolderPerks(userId);
+  if (perks.paidPlan) return { allowed: true, source: "paid" };
+  if (perks.cloudTier === "builder") return { allowed: true, source: "builder_holder" };
+  return { allowed: false, source: "none" };
 }
 
 /**

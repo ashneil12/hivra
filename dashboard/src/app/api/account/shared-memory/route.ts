@@ -8,6 +8,7 @@ import { auth } from "@clerk/nextjs/server";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { getAccountMemory } from "@/lib/account-memory";
 import { evaluateGbrainPlanEligibility } from "@/lib/agent-network/brain-adapter";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
 import {
   optInPersonalSharedMemory,
   optOutPersonalSharedMemory,
@@ -139,6 +140,7 @@ async function loadExistingAgentsBestEffort(
       status?: string | null;
     }>) {
       if (!row?.id) continue;
+      if (!isSharedMemoryCompatibleType(row.type)) continue;
       const status = (row.status ?? "unknown").toLowerCase();
       if (status === "deleted" || status === "archived") continue;
       const identityId = identityByAgentId.get(row.id) ?? null;

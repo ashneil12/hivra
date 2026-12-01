@@ -1271,7 +1271,9 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
       expect(hostScript).toContain('qm resize "$VMID" scsi0 "${TARGET_GB}G"');
       expect(hostScript).toContain('discard=on,aio=threads');
       const guestCmd = (sshExec as jest.Mock).mock.calls[0][1] as string;
-      expect(guestCmd).toContain("growpart");
+      expect(guestCmd).toContain("lsblk -rn -o PKNAME");
+      expect(guestCmd).toContain("lsblk -rn -o PARTN");
+      expect(guestCmd).toContain("LC_ALL=C growpart");
       expect(guestCmd).toContain("resize2fs");
       expect(guestCmd).toContain("fstrim -a");
     });

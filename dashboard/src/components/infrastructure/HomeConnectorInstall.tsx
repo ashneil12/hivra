@@ -58,7 +58,7 @@ export function HomeConnectorInstall({ onContinue }: { onContinue: (hostname: st
       <div>
         <strong>Connect it with one command. Nothing on your router changes.</strong>
         <span>
-          Your machine dials out to Hivra. Hivra never connects into your network. You can disconnect it any time by removing the connection.
+          Your machine dials out to Hivra. Hivra never connects into your network. Included with Builder and paid plans, and you can disconnect anytime.
         </span>
         {!enrolment ? (
           <button type="button" className={styles.primaryButton} onClick={() => void start()} disabled={starting}>

@@ -357,19 +357,11 @@ dedicated servers (12 threads):
    **Hivra Lab early access** and **Managed-Venice Personal Agent top-up
    bonuses** as follow-up phases after PR #1027 merges.
 
-### Implementation status snapshot (PR #1027)
+### Implementation status snapshot
 
-- **Implemented in PR #1027:** Starter (`$5`) & Builder (`$25`) billing + `$1`
-  anti-sybil allowance + cardless unlock outside `GB`, `lite-agent-worker` ↔
-  `memory-worker` shared memory, non-blocking coordinator + multi-bubble
-  Web/Telegram/WhatsApp, Community Fleets, 1-Click Agent Packs, Home-Machine
-  Relay entitlement + Nuphos/Rerun catalog descriptors, Command tier (`$99/mo`,
-  `$950/yr`, `$749/yr` token, `$3,000+` hold, `5/5/2` seats per 128 GB box, `6`
-  initial Command spots), explicit plan storage GB (`500 MB / 2 GB / 40 GB /
-  100 GB / 320 GB`), pooled agent caps (`8 / 16 / 40`), and Basic (`2.0×`) /
-  Advanced (`1.0×–3.0×`) pool oversubscription controls + telemetry API.
-- **Queued follow-up phases:** Hivra Lab early-access flag, Managed-Venice
-  `$HIVRA` top-up bonus inside Personal Agents, `host-relay-worker` Canary
-  deploy + "At home" `--outbound` UI, daily cron/heartbeat quotas (`3/day` /
-  `20/day`), Discord & custom webhook channels, and `venice-compute-boost.ts`
-  stacking.
+- **Implemented on `canary` (PR #1027 + follow-up PRs 1–3):**
+  - Starter (`$5`) & Builder (`$25`) billing + `$1` anti-sybil `DeepSeek 4.1 Flash` allowance + cardless unlock outside `GB`.
+  - `lite-agent-worker` ↔ `memory-worker` shared memory, non-blocking coordinator, multi-bubble Web/Telegram/WhatsApp/Discord/Custom Webhooks, scheduled daily check-ins (`3/day` Starter, `20/day` Builder, doubled with Venice boost), Community Fleets, 1-Click Agent Packs, and calm Agentlas-One style Personal Agent UI.
+  - Command tier (`$99/mo`, `$950/yr`, `$749/yr` token, `$3,000+` hold, `5/5/2` seats per 128 GB box, `6` initial Command spots), explicit plan storage GB (`500 MB / 2 GB / 40 GB / 100 GB / 320 GB`), pooled agent caps (`8 / 16 / 40`), persisted Basic (`2.0×`) / Advanced (`1.0×–3.0×`) pool controls wired into Billing Overview.
+  - Unified `resolveHolderPerks()` with Managed Venice credit visibility and Venice boost stacking, Hivra Lab early-access opt-in (`/dashboard/settings/lab`), and Home-Machine Relay Builder+ entitlement gate + Nuphos/Rerun Work descriptors.
+- **Ops cutover remaining:** Enable `HIVRA_LITE_REQUIRE_ENTITLEMENT=1` and `HIVRA_HOME_CONNECTOR_REQUIRE_ENTITLEMENT=1` in Canary env once Cloudflare Workers (`lite-agent-worker`, `memory-worker`, `host-relay-worker`) are deployed and Supabase migrations are applied.
