@@ -2,6 +2,7 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { canonicalRequestPath } from "@/lib/canonical-request-path";
 import { crossOriginMutationRefusal } from "@/lib/cross-origin-mutation-guard";
+import { evaluateEmergencyMitigation } from "@/lib/emergency-mitigation";
 import { isProtectedPath, PROTECTED_ROUTE_MATCHERS } from "@/lib/protected-routes";
 import { isHostedBillingPath } from "@/lib/self-host/hosted-surface-guard";
 import { isNoIndexHost } from "@/lib/seo-host";
@@ -14,6 +15,32 @@ export default clerkMiddleware(async (auth, request) => {
   const response = NextResponse.next();
   if (noIndexHost) {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+
+  const mitigation = evaluateEmergencyMitigation(request, request.nextUrl.pathname);
+  if (mitigation) {
+    // eslint-disable-next-line no-console -- Proxy runs on every request without DB/logger imports; single structured JSON line.
+    console.warn(JSON.stringify({
+      level: "warn",
+      msg: "refused request via emergency mitigation",
+      source: "proxy",
+      failureType: mitigation.code,
+      method: request.method,
+      path: request.nextUrl.pathname,
+      status: mitigation.status,
+    }));
+    const headers: Record<string, string> = { "Cache-Control": "no-store" };
+    if (mitigation.retryAfter) {
+      headers["Retry-After"] = mitigation.retryAfter;
+    }
+    const blocked = NextResponse.json(
+      { error: mitigation.reason, code: mitigation.code },
+      { status: mitigation.status, headers },
+    );
+    if (noIndexHost) {
+      blocked.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return blocked;
   }
 
   // Before Clerk: a state-changing API request that a browser sent from

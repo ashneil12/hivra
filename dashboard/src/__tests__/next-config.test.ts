@@ -398,4 +398,17 @@ describe('next config', () => {
       expect(formAction).toContain(origin);
     }
   });
+
+  it('hardens Next.js image optimization, disables X-Powered-By, and sends Permissions-Policy', async () => {
+    expect(nextConfig.poweredByHeader).toBe(false);
+    expect(nextConfig.images?.dangerouslyAllowSVG).toBe(false);
+    expect(nextConfig.images?.contentDispositionType).toBe('attachment');
+    expect(nextConfig.images?.contentSecurityPolicy).toContain("script-src 'none'");
+    expect(nextConfig.images?.remotePatterns).toEqual([]);
+
+    const headers = await resolveHeaders('/');
+    expect(headers['permissions-policy']).toContain('camera=()');
+    expect(headers['permissions-policy']).toContain('microphone=()');
+    expect(headers['permissions-policy']).toContain('geolocation=()');
+  });
 });
