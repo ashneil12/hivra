@@ -35,14 +35,9 @@ function getTwitterValue(metadataValue: unknown, key: string): unknown {
 }
 
 describe('route Open Graph metadata', () => {
-  it('words the homepage description as the website pack does, with no keep-running claim and no token', () => {
-    // Ash's website pack (20 Oct 2026) minus its "Keep them running when your laptop closes."
-    // sentence, which is not true of every run (lib/blog/runtime-facts.ts). The old tests that
-    // required "launch Ubuntu, Windows or Omarchy for yourself" here are retired: the pack's
-    // description does not name an operating system, and the ones the page names carry their
-    // conditions in the page copy, the JSON-LD feature list and llms.txt.
+  it('words the homepage description for non-brand agent hosting intent, with no keep-running claim and no token', () => {
     expect(homeMetadata.description).toBe(
-      'Run Claude Code, Codex, Hermes and other AI agents on separate computers. Open-source Hivra, hosted from $9.99 a month or self-hosted.',
+      'Run Claude Code, Codex, Hermes and OpenClaw on dedicated cloud computers. Bring your own AI key. Hivra Cloud from $9.99/month, or use your own server.',
     );
     expect(String(homeMetadata.description).length).toBeLessThanOrEqual(160);
     expect(String(homeMetadata.description)).not.toMatch(/keep(?:s)? (?:them )?running|\$HIVRA|\$HermesOS|launching now|preview/i);
@@ -50,11 +45,12 @@ describe('route Open Graph metadata', () => {
     expect(getOpenGraphValue(homeMetadata.openGraph, 'description')).toBe(homeMetadata.description);
   });
 
-  it('keeps the Hermes OS brand bridge on the homepage title, where most search clicks come from', () => {
+  it('keeps the Hermes OS brand bridge on the homepage title within 60 chars so SERPs do not truncate it', () => {
     // ~75% of hivra.cloud's Search Console clicks (Jun-Sep 2026) were "hermes os" searches.
     // The title is written finished (absoluteTitle), so the layout does not add " | Hivra" after it.
     const title = (homeMetadata.title as { absolute: string }).absolute;
-    expect(title).toBe('Hermes OS is now Hivra | Give your AI agent a computer of its own');
+    expect(title).toBe('Hermes OS is now Hivra | Cloud computers for your AI agents');
+    expect(title.length).toBeLessThanOrEqual(60);
     expect(title).toMatch(/^Hermes OS is now Hivra \| /);
     expect(getOpenGraphValue(homeMetadata.openGraph, 'title')).toBe(title);
     expect(getTwitterValue(homeMetadata.twitter, 'title')).toBe(title);

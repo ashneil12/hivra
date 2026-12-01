@@ -28,7 +28,7 @@ export default function DownloadsSection({
       <span className={styles.eyebrow}>Desktop apps</span>
       <Heading id="downloads-heading">Hivra on<br /><em>your desktop.</em></Heading>
       <p>{hasRelease ? "Choose the app for your computer, or open Hivra in your browser." : "Desktop downloads are on the way. You can use Hivra in your browser today."}</p>
-      <a className={styles.browserLink} href={PUBLIC_PROJECT_LINKS.browser}>Open Hivra in your browser<ArrowRight size={17} aria-hidden="true" /></a>
+      <a className={styles.browserLink} href={PUBLIC_PROJECT_LINKS.browser} data-cta="downloads-browser">Open Hivra in your browser<ArrowRight size={17} aria-hidden="true" /></a>
     </div>
     <div className={styles.downloads}>
       {orderedPlatforms.map((id) => {
@@ -44,9 +44,9 @@ export default function DownloadsSection({
           <p id={`download-${id}-status`}>{release.status === "published" ? release.label : "Public download coming soon."}</p>
           {release.status === "published"
             ? <div className={styles.downloadActions}>
-                <a href={release.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton}>{release.actionLabel ?? `Download for ${downloadName}`}<Download size={17} aria-hidden="true" /></a>
+                <a href={release.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton} data-cta={`download-${id}`}>{release.actionLabel ?? `Download for ${downloadName}`}<Download size={17} aria-hidden="true" /></a>
                 {release.alternates?.map((alternate) => (
-                  <a key={alternate.href} href={alternate.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton}>{alternate.label}<Download size={17} aria-hidden="true" /></a>
+                  <a key={alternate.href} href={alternate.href} target="_blank" rel="noopener noreferrer" aria-describedby={`download-${id}-status`} className={styles.downloadButton} data-cta={`download-${id}-alt`}>{alternate.label}<Download size={17} aria-hidden="true" /></a>
                 ))}
               </div>
             : <button type="button" disabled aria-describedby={`download-${id}-status`} className={styles.downloadButton}>Download for {name}<span>Coming soon</span></button>}

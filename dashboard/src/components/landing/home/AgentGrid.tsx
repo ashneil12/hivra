@@ -1,8 +1,10 @@
 "use client";
 
 import { useRef, type PointerEvent } from "react";
+import Link from "next/link";
 import { m, useMotionValue, useSpring, useTransform } from "framer-motion";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { publicLaunchHref } from "./content";
 import { EASE_OUT, useArmedEntrance, useMotionPref, useTypedLines, useVisible } from "./motion";
 import styles from "./home.module.css";
 
@@ -18,6 +20,8 @@ export interface GridAgent {
   /** A short label on the card's top edge, for the one agent most people should start with. */
   badge?: string;
   href: string;
+  detailsHref: string;
+  detailsLabel: string;
   screen: readonly string[];
 }
 
@@ -40,7 +44,7 @@ function Screen({ lines, running, delay }: { lines: readonly string[]; running: 
   );
 }
 
-function Card({ agent, index, inView }: { agent: GridAgent; index: number; inView: boolean }) {
+function Card({ agent, index, inView, isSignedIn }: { agent: GridAgent; index: number; inView: boolean; isSignedIn: boolean }) {
   const { off } = useMotionPref();
   const px = useMotionValue(0.5);
   const py = useMotionValue(0.5);
@@ -51,7 +55,7 @@ function Card({ agent, index, inView }: { agent: GridAgent; index: number; inVie
   const spotX = useTransform(sx, v => `${v * 100}%`);
   const spotY = useTransform(sy, v => `${v * 100}%`);
 
-  function onMove(event: PointerEvent<HTMLAnchorElement>) {
+  function onMove(event: PointerEvent<HTMLElement>) {
     if (off || event.pointerType !== "mouse") return;
     const rect = event.currentTarget.getBoundingClientRect();
     px.set((event.clientX - rect.left) / rect.width);
@@ -71,11 +75,8 @@ function Card({ agent, index, inView }: { agent: GridAgent; index: number; inVie
 
   return (
     <m.div className={styles.cardWrap} animate={entrance}>
-      <m.a
-        href={agent.href}
+      <m.article
         className={styles.card}
-        aria-label={`Launch ${agent.name}`}
-        data-cta={`agent-${agent.id}`}
         onPointerMove={onMove}
         onPointerLeave={onLeave}
         style={{ rotateX, rotateY, ["--spot-x" as string]: spotX, ["--spot-y" as string]: spotY }}
@@ -85,25 +86,44 @@ function Card({ agent, index, inView }: { agent: GridAgent; index: number; inVie
         <span className={styles.cardTop}>
           <span className={styles.cardDot} aria-hidden="true" />
           {agent.badge ? <span className={styles.cardBadge}>{agent.badge}</span> : null}
-          <ArrowUpRight className={styles.cardArrow} size={18} aria-hidden="true" />
         </span>
-        <span className={styles.cardName}>{agent.name}</span>
+        <h3 className={styles.cardName}>{agent.name}</h3>
         <span className={styles.cardRole}>{agent.role}</span>
-        <span className={styles.cardLine}>{agent.line}</span>
-        {agent.detail ? <span className={styles.cardDetail}>{agent.detail}</span> : null}
+        <p className={styles.cardLine}>{agent.line}</p>
+        {agent.detail ? <p className={styles.cardDetail}>{agent.detail}</p> : null}
         {agent.note ? <em className={styles.cardNote}>{agent.note}</em> : null}
         <Screen lines={agent.screen} running={inView} delay={500 + index * 260} />
-      </m.a>
+        <div className={styles.cardActions}>
+          <a
+            href={publicLaunchHref(agent.href, isSignedIn)}
+            className={styles.cardLaunch}
+            aria-label={`Launch ${agent.name}`}
+            data-cta={`agent-${agent.id}`}
+          >
+            <span>Launch {agent.name}</span>
+            <ArrowUpRight size={15} aria-hidden="true" />
+          </a>
+          <Link
+            href={agent.detailsHref}
+            className={styles.cardDetails}
+            aria-label={`Read about ${agent.name} on Hivra`}
+            data-cta={`agent-details-${agent.id}`}
+          >
+            <span>{agent.detailsLabel}</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        </div>
+      </m.article>
     </m.div>
   );
 }
 
-export default function AgentGrid({ agents }: { agents: readonly GridAgent[] }) {
+export default function AgentGrid({ agents, isSignedIn = false }: { agents: readonly GridAgent[]; isSignedIn?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const inView = useVisible(ref, { amount: 0.15, once: true });
   return (
     <div ref={ref} className={styles.cardGrid}>
-      {agents.map((agent, index) => <Card key={agent.id} agent={agent} index={index} inView={inView} />)}
+      {agents.map((agent, index) => <Card key={agent.id} agent={agent} index={index} inView={inView} isSignedIn={isSignedIn} />)}
     </div>
   );
 }

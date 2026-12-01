@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { PRICING } from "./content";
 import styles from "./home.module.css";
@@ -47,11 +48,16 @@ export default function Pricing() {
           <p className={styles.priceSize}>{larger.size}</p>
           {larger.body.map(text => <p key={text} className={styles.priceBody}>{glossify(text)}</p>)}
           <div className={styles.priceActions}>
-            <a className={styles.textCta} href={larger.href} data-cta="pricing-larger">
-              {larger.cta}
+            <a className={styles.textCta} href={PRICING.largerCheckoutHref} data-cta="pricing-larger-checkout">
+              <span>{larger.checkoutCta}</span>
               <ArrowRight size={16} aria-hidden="true" />
             </a>
+            <Link className={styles.inlineLink} href={larger.href} data-cta="pricing-larger">
+              {larger.cta}
+              <ArrowRight size={15} aria-hidden="true" />
+            </Link>
           </div>
+          <p className={styles.priceNote}>{larger.note}</p>
         </article>
         <article id="own-server" className={styles.priceCard} aria-labelledby="price-free">
           <h3 id="price-free" className={styles.priceName}>{free.name}</h3>
@@ -64,6 +70,16 @@ export default function Pricing() {
             </a>
           </div>
         </article>
+      </div>
+      <div className={styles.priceFooterLinks}>
+        <Link href={PRICING.comparePlansHref} className={styles.inlineLink} data-cta="pricing-full">
+          {PRICING.comparePlansLabel}
+          <ArrowRight size={15} aria-hidden="true" />
+        </Link>
+        <Link href={PRICING.calculatorHref} className={styles.inlineLink} data-cta="pricing-calculator">
+          {PRICING.calculatorLabel}
+          <ArrowRight size={15} aria-hidden="true" />
+        </Link>
       </div>
     </section>
   );
