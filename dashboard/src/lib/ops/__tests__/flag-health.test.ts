@@ -1,0 +1,80 @@
+import { evaluateFlagHealth } from "../flag-health";
+
+const CANONICAL_CANARY_ENV = {
+  VERCEL: "1",
+  VERCEL_ENV: "production",
+  VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+  VERCEL_GIT_COMMIT_REF: "canary",
+  VERCEL_GIT_REPO_OWNER: "ashneil12",
+  VERCEL_GIT_REPO_SLUG: "hivra",
+};
+
+const PROD_ENV = {
+  ...CANONICAL_CANARY_ENV,
+  VERCEL_PROJECT_PRODUCTION_URL: "hivra.cloud",
+  VERCEL_GIT_COMMIT_REF: "main",
+};
+
+describe("evaluateFlagHealth", () => {
+  it("reports clean default-off state on an empty env with no anomalies", () => {
+    const report = evaluateFlagHealth({});
+    expect(report.environment).toBe("other");
+    expect(report.groups.densityAndCapacity).toMatchObject({
+      masterState: "unset",
+      hostCapacityAlerts: false,
+      agentMemorySampling: false,
+      idleRamReclaim: false,
+      reclaimAwareAdmission: false,
+      memoryFloorsMode: "off",
+      wakeMakesRoom: false,
+      agentActivitySampling: false,
+    });
+    expect(report.groups.billingAndVenice.managedVeniceAutoRecover).toBe(false);
+    expect(report.anomalies).toEqual([]);
+    expect(report.retiredEnvVarsPresent).toEqual([]);
+  });
+
+  it("reports Canary defaults accurately on Canonical Git Canary", () => {
+    const report = evaluateFlagHealth(CANONICAL_CANARY_ENV);
+    expect(report.environment).toBe("canary");
+    expect(report.groups.densityAndCapacity).toMatchObject({
+      masterState: "canary-default",
+      hostCapacityAlerts: true,
+      agentMemorySampling: true,
+      idleRamReclaim: true,
+      reclaimAwareAdmission: true,
+      memoryFloorsMode: "dry",
+      wakeMakesRoom: true,
+      agentActivitySampling: true,
+    });
+    expect(report.groups.billingAndVenice.managedVeniceAutoRecover).toBe(true);
+  });
+
+  it("detects client/server split-brain mismatches, legacy idle-park fuse, and dead env vars without leaking values", () => {
+    const secretSentinel = "super-secret-value-never-leak";
+    const report = evaluateFlagHealth({
+      ...PROD_ENV,
+      HIVRA_SLEEP_MODE: "on",
+      NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+      HIVRA_CHANNEL_WAKE: "1",
+      HIVRA_FAST_WAKE: "early_wake",
+      HIVRA_COMPUTER_EXPORT_ENABLED: "true",
+      HIVRA_IDLE_PARK_ENABLED: "true",
+      HIVRA_WORKSPACE_SHELL_ENABLED: secretSentinel,
+      HIVRA_PROD_ENABLED: "true",
+    });
+
+    expect(report.environment).toBe("production");
+    const codes = report.anomalies.map((a) => a.code);
+    expect(codes).toContain("channel_wake_ui_mismatch");
+    expect(codes).toContain("fast_wake_ui_mismatch");
+    expect(codes).toContain("computer_export_ui_mismatch");
+    expect(codes).toContain("idle_park_hardcoded_fuse");
+    expect(codes).toContain("dead_env_vars_present");
+    expect(report.retiredEnvVarsPresent).toEqual([
+      "HIVRA_PROD_ENABLED",
+      "HIVRA_WORKSPACE_SHELL_ENABLED",
+    ]);
+    expect(JSON.stringify(report)).not.toContain(secretSentinel);
+  });
+});

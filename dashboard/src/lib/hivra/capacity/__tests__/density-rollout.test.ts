@@ -8,6 +8,10 @@ import { agentMemorySamplingEnabled } from "../memory-use";
 import { isIdleRamReclaimEnabled } from "../../idle-ram-reclaim";
 import { isReclaimAwareAdmissionEnabled } from "../density-admission";
 import { memoryFloorsMode } from "../memory-floor-apply";
+import { isWakeMakesRoomEnabled } from "../../sleep/wake-make-room";
+import { agentActivitySamplingEnabled } from "../../agent-activity-sampler";
+import { isManagedVeniceAutoRecoverEnabled } from "../../../billing/managed-venice-auto-recover";
+import { readComputerExportSettings } from "../../computer-export/service";
 
 const CANONICAL_CANARY_ENV = {
   VERCEL: "1",
@@ -98,5 +102,25 @@ describe("density-rollout", () => {
     expect(isIdleRamReclaimEnabled(prodMasterWithSingleOff)).toBe(false);
     expect(isReclaimAwareAdmissionEnabled(prodMasterWithSingleOff)).toBe(true);
     expect(memoryFloorsMode(prodMasterWithSingleOff)).toBe("dry");
+  });
+
+  it("wires wake-make-room, agent-activity-sampling, managed-venice auto-recover, and computer-export truthiness", () => {
+    expect(isWakeMakesRoomEnabled(PROD_ENV)).toBe(false);
+    expect(isWakeMakesRoomEnabled(CANONICAL_CANARY_ENV)).toBe(true);
+    expect(isWakeMakesRoomEnabled({ ...PROD_ENV, HIVRA_KVM_DENSITY_ENABLED: "1" })).toBe(true);
+    expect(isWakeMakesRoomEnabled({ ...CANONICAL_CANARY_ENV, HIVRA_WAKE_MAKES_ROOM: "0" })).toBe(false);
+
+    expect(agentActivitySamplingEnabled(PROD_ENV)).toBe(false);
+    expect(agentActivitySamplingEnabled(CANONICAL_CANARY_ENV)).toBe(true);
+    expect(agentActivitySamplingEnabled({ ...PROD_ENV, HIVRA_KVM_DENSITY_ENABLED: "1" })).toBe(true);
+    expect(agentActivitySamplingEnabled({ ...CANONICAL_CANARY_ENV, HIVRA_AGENT_ACTIVITY_SAMPLING: "0" })).toBe(false);
+
+    expect(isManagedVeniceAutoRecoverEnabled(PROD_ENV)).toBe(false);
+    expect(isManagedVeniceAutoRecoverEnabled(CANONICAL_CANARY_ENV)).toBe(true);
+    expect(isManagedVeniceAutoRecoverEnabled({ ...CANONICAL_CANARY_ENV, MANAGED_VENICE_AUTO_RECOVER_ENABLED: "false" })).toBe(false);
+
+    expect(readComputerExportSettings({ HIVRA_COMPUTER_EXPORT_ENABLED: "1" }).enabled).toBe(true);
+    expect(readComputerExportSettings({ HIVRA_COMPUTER_EXPORT_ENABLED: "true" }).enabled).toBe(true);
+    expect(readComputerExportSettings({ HIVRA_COMPUTER_EXPORT_ENABLED: "false" }).enabled).toBe(false);
   });
 });
