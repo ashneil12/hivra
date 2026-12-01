@@ -9,6 +9,7 @@ import {
   type BrainAuditEntry,
 } from "../brain-mcp";
 import type { BrainPage } from "../brain-types";
+import { AgentNetworkError } from "../store";
 import type { PolicySnapshot, PrincipalFacts } from "../types";
 import { ALICE, grant, ORG, policy, principal, uuid } from "./fixtures";
 
@@ -38,6 +39,14 @@ function makeMockAdapter(pages: BrainPage[] = []) {
       const matching = pages.filter((p) => sources.includes(p.source));
       return {
         pinned: matching.filter((p) => p.pinned),
+        handoffs: matching.filter(
+          (p) =>
+            p.pageType === "handoff" &&
+            ["open", "in_progress", "blocked"].includes(
+              typeof p.metadata?.workflowStatus === "string" ? p.metadata.workflowStatus : "open"
+            )
+        ),
+        apps: matching.filter((p) => p.pageType === "app_context" || p.slug.startsWith("apps/")),
         recent: matching.filter((p) => !p.pinned),
       };
     },
@@ -63,8 +72,19 @@ function makeMockAdapter(pages: BrainPage[] = []) {
     },
     async remember(input) {
       calls.push(`remember:${input.source}/${input.slug}`);
+      const existing = pages.find((p) => p.source === input.source && p.slug === input.slug);
+      if (input.expectedRevision !== null && input.expectedRevision !== undefined) {
+        const currentRev = existing?.revision ?? 0;
+        if (currentRev !== input.expectedRevision) {
+          throw new AgentNetworkError(
+            `revision conflict (expected ${input.expectedRevision}, current ${currentRev})`,
+            409,
+            "HN409"
+          );
+        }
+      }
       return {
-        id: uuid(900),
+        id: existing?.id ?? uuid(900),
         orgId: input.orgId,
         source: input.source,
         slug: input.slug,
@@ -74,13 +94,40 @@ function makeMockAdapter(pages: BrainPage[] = []) {
         bodyMd: input.content,
         pinned: input.pinned ?? false,
         status: "active",
-        revision: 1,
+        revision: (existing?.revision ?? 0) + 1,
         createdByPrincipalId: input.actorPrincipalId ?? null,
         createdByUserId: input.actorUserId ?? null,
         updatedByPrincipalId: input.actorPrincipalId ?? null,
         updatedByUserId: input.actorUserId ?? null,
+        metadata: input.metadata ?? existing?.metadata ?? {},
+        actorLabel: input.actorLabel ?? null,
         createdAt: "2026-12-01T00:00:00.000Z",
         updatedAt: "2026-12-01T00:00:00.000Z",
+      };
+    },
+    async claimHandoff(input) {
+      calls.push(`claim:${input.source}/${input.slug}@${input.expectedRevision}->${input.status}`);
+      const existing = pages.find((p) => p.source === input.source && p.slug === input.slug);
+      if (!existing) {
+        throw new AgentNetworkError("handoff page not found", 404, "HN404");
+      }
+      if (existing.revision !== input.expectedRevision) {
+        throw new AgentNetworkError(
+          `revision conflict (expected ${input.expectedRevision}, current ${existing.revision})`,
+          409,
+          "HN409"
+        );
+      }
+      return {
+        ...existing,
+        revision: existing.revision + 1,
+        metadata: {
+          ...(existing.metadata ?? {}),
+          workflowStatus: input.status,
+          claimedByPrincipalId: input.actorPrincipalId ?? null,
+          claimedByLabel: input.actorLabel ?? null,
+        },
+        actorLabel: input.actorLabel ?? null,
       };
     },
     async read({ source, slug }) {
@@ -147,6 +194,8 @@ describe("brain-mcp", () => {
       "memory_read",
       "memory_forget",
       "memory_list",
+      "memory_handoff",
+      "memory_claim",
     ]);
 
     const unknown = await handleBrainMcpRequest(
@@ -336,5 +385,154 @@ describe("brain-mcp", () => {
     expect(audits).toHaveLength(2);
     expect(audits[1].allowed).toBe(true);
     expect(JSON.stringify(audits[1])).not.toContain(safeContent);
+  });
+
+  it("handles optimistic concurrency conflicts, memory_handoff, memory_claim, and 4-section brief", async () => {
+    const handoffPage: BrainPage = {
+      ...samplePage,
+      id: uuid(610),
+      slug: "workflows/canary-qa",
+      title: "Canary QA",
+      pageType: "handoff",
+      pinned: false,
+      revision: 2,
+      metadata: { workflowStatus: "open", assignedTo: "qa-bot" },
+    };
+    const appPage: BrainPage = {
+      ...samplePage,
+      id: uuid(611),
+      slug: "apps/github",
+      title: "GitHub Conventions",
+      pageType: "app_context",
+      pinned: false,
+      revision: 1,
+    };
+    const { adapter, calls } = makeMockAdapter([samplePage, handoffPage, appPage]);
+    const audits: BrainAuditEntry[] = [];
+    const authzStore = makeAuthzStore(
+      policy({ grants: [grant({ source: "org", mode: "write" })] }),
+      principal(ALICE)
+    );
+    const ctx = {
+      orgId: ORG,
+      principalId: ALICE,
+      actorLabel: "QA Bot",
+      authzStore,
+      adapter,
+      appendAudit: (e: BrainAuditEntry) => {
+        audits.push(e);
+      },
+      env: ENABLED_ENV,
+    };
+
+    // 4-section brief renders Pinned Core, Active Handoffs, Connected Apps, Recent Pages
+    const briefRes = await handleBrainMcpRequest(
+      { jsonrpc: "2.0", id: 40, method: "tools/call", params: { name: "memory_brief", arguments: {} } },
+      ctx
+    );
+    const briefText = (briefRes.result as { content: Array<{ text: string }> }).content[0].text;
+    expect(briefText).toContain("## Pinned Core");
+    expect(briefText).toContain("## Active Handoffs");
+    expect(briefText).toContain("[open] **Canary QA** assigned=qa-bot");
+    expect(briefText).toContain("## Connected Apps");
+    expect(briefText).toContain("GitHub Conventions");
+    expect(briefText).toContain("## Recent Pages");
+
+    // memory_remember with stale expected_revision returns structured 409 conflict advice
+    const conflictRes = await handleBrainMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 41,
+        method: "tools/call",
+        params: {
+          name: "memory_remember",
+          arguments: {
+            title: "Deploy Rules",
+            slug: "deploy-rules",
+            content: "Stale edit",
+            expected_revision: 1,
+          },
+        },
+      },
+      ctx
+    );
+    const conflictResult = conflictRes.result as {
+      isError: boolean;
+      content: Array<{ text: string }>;
+      structuredContent: { conflict: boolean };
+    };
+    expect(conflictResult.isError).toBe(true);
+    expect(conflictResult.structuredContent.conflict).toBe(true);
+    expect(conflictResult.content[0].text).toMatch(/memory_read/);
+    expect(conflictResult.content[0].text).toMatch(/mode: "append"/);
+
+    // memory_handoff creates workflows/<slug>
+    const handoffRes = await handleBrainMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 42,
+        method: "tools/call",
+        params: {
+          name: "memory_handoff",
+          arguments: {
+            title: "Ship Migrations",
+            content: "Run schema tests before merge.",
+            assigned_to: "db-worker",
+            artifacts: ["dashboard/supabase/migrations/20261201110000_shared_memory_workflows_and_apps.sql"],
+          },
+        },
+      },
+      ctx
+    );
+    const handoffResult = handoffRes.result as {
+      isError?: boolean;
+      structuredContent: { slug: string; workflowStatus: string };
+    };
+    expect(handoffResult.isError).toBeUndefined();
+    expect(handoffResult.structuredContent.slug).toBe("workflows/ship-migrations");
+    expect(handoffResult.structuredContent.workflowStatus).toBe("open");
+
+    // memory_claim succeeds on matching revision and returns conflict on stale revision
+    const claimOk = await handleBrainMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 43,
+        method: "tools/call",
+        params: {
+          name: "memory_claim",
+          arguments: {
+            slug: "workflows/canary-qa",
+            expected_revision: 2,
+            status: "in_progress",
+            note: "Running smoke suite",
+          },
+        },
+      },
+      ctx
+    );
+    expect((claimOk.result as { isError?: boolean }).isError).toBeUndefined();
+    expect((claimOk.result as { structuredContent: { revision: number } }).structuredContent.revision).toBe(3);
+
+    const claimConflict = await handleBrainMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 44,
+        method: "tools/call",
+        params: {
+          name: "memory_claim",
+          arguments: {
+            slug: "workflows/canary-qa",
+            expected_revision: 1,
+            status: "done",
+          },
+        },
+      },
+      ctx
+    );
+    expect((claimConflict.result as { isError: boolean; structuredContent: { conflict: boolean } }).isError).toBe(true);
+    expect((claimConflict.result as { structuredContent: { conflict: boolean } }).structuredContent.conflict).toBe(true);
+
+    expect(calls).toContain("remember:org/workflows/ship-migrations");
+    expect(calls).toContain("claim:org/workflows/canary-qa@2->in_progress");
   });
 });

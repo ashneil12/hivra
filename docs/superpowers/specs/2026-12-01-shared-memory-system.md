@@ -95,7 +95,26 @@ Gateway access tokens (`hvra_brain_v1.<payload>.<sig>`, HMAC-SHA256, max TTL 360
   3. Verify page count and content digests match.
   4. Flip `hivra_org_brain_config.backend` atomically; running boxes switch transparently on next MCP call.
 
-## 6. Threat Model and Acceptance Criteria
+## 6. Multi-Agent Workflows, Late Backfill, Self-Porting & Apps
+
+### 6.1 Multi-agent workflow coordination
+When multiple agents share one brain concurrently, naive last-write-wins overwrites silently lose work. Hivra prevents this with four mechanisms:
+- **Optimistic concurrency (`expected_revision`):** `memory_remember` accepts an optional `expected_revision`; if another agent updated the page first, Postgres raises `HN409` (`revision_conflict`) and the gateway returns the current revision so the agent can re-read and merge or switch to `mode: "append"`.
+- **Conflict-free append logs & private scratchpads:** Agents keep noisy intermediate scratch work in their private `agent/<principalId>` scope and publish durable outcomes to `org` (or append dated entries without clobbering teammates).
+- **Structured handoffs & atomic claim (`memory_handoff`, `memory_claim`):** Workflow pages (`page_type = 'handoff'`, `workflows/<slug>`) carry structured `metadata` (`workflowStatus: open | in_progress | blocked | done`, `assignedTo`, `fromAgent`, `claimedByPrincipalId`, `artifacts`) and `actor_label`. `memory_claim` locks the row `FOR UPDATE` with compare-and-swap on `expected_revision` so two agents racing to pick up a handoff never duplicate it.
+- **4-section `memory_brief()`:** Returns Pinned Core Facts, Active Handoffs (`open` / `in_progress` / `blocked`), Connected Apps Context (`apps/*`), and Recent Shared Pages within the 2,400-char wake-up budget.
+
+### 6.2 Late backfill & agent self-porting prompt
+Users who enable Shared Memory after already running agents can backfill without manual re-entry:
+- **1-click Account `USER.md` & Connected Apps backfill:** Opt-in (or `/api/account/shared-memory/backfill`) imports existing `public.user_memory` warm-start notes into pinned `org / core/user-profile` and syncs active Composio connected app slugs (non-secret conventions only — never OAuth tokens) into `org / apps/connected-apps`.
+- **1-click Connect Existing Agents:** Enrolls existing Hivra agents into the personal org, creates principals + single-use join nonces, and generates per-agent self-porting prompts.
+- **Copy-paste Agent Self-Porting Prompt (`/api/account/shared-memory/port-prompt`):** Generates a tailored instruction prompt for any agent (Claude Code, Codex, Hermes, Aeon, Cursor, Claude Desktop, OpenClaw, or external agents) to connect with a short-lived single-use nonce, audit its local memory files (`~/USER.md`, `~/MEMORY.md`, `CLAUDE.md`, `~/.claude/projects/*/memory/`, Hermes memory), organize durable facts cleanly into Shared Memory while skipping all secrets, and verify with `memory_brief()` + `memory_recall()`.
+
+### 6.3 Connected apps & external app clients
+- **Connected Apps (`apps/*`):** Agents store non-secret conventions (repo URLs, Slack channels, Linear teams, email style) under `apps/<app>` (`page_type = 'app_context'`); the secret guard rejects tokens/keys.
+- **External Apps & Clients (`/api/account/shared-memory/clients`):** Users can register named external MCP clients (`claude_desktop`, `cursor`, `windsurf`, `local_cli`, `custom_app`) as first-class principals in their personal org (`hivra_brain_external_clients`), receiving a zero-secret MCP snippet, `hivra-mem init` command, and 1-click Suspend/Revoke alongside Hivra agents.
+
+## 7. Threat Model and Acceptance Criteria
 
 | # | Threat | Mitigation | Proving test |
 | --- | --- | --- | --- |

@@ -157,4 +157,78 @@ describe("LaunchJourney Shared Memory toggle", () => {
     await waitFor(() => expect(createAgentMock).toHaveBeenCalledTimes(1));
     expect(createAgentMock.mock.calls[0][0]).not.toHaveProperty("sharedMemoryOptOut");
   });
+
+  it("renders inline opt-in card when enabled and not opted in, and flips to connected checkbox on click", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory" && init?.method === "POST") {
+        return jsonResponse({ success: true, data: { optedIn: true } });
+      }
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({
+          success: true,
+          data: {
+            enabled: true,
+            optedIn: false,
+            config: null,
+          },
+        });
+      }
+      if (url.startsWith("/api/vault")) {
+        return jsonResponse({ success: true, data: [] });
+      }
+      if (url.startsWith("/api/instances")) {
+        return jsonResponse({ success: true, data: [] });
+      }
+      if (url.startsWith("/api/hivra/agents")) {
+        return jsonResponse({ success: true, data: { agents: [] } });
+      }
+      return jsonResponse({ success: true, data: { targets: [] } });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await advanceToCodexReview();
+
+    expect(
+      await screen.findByText(/Enable Shared Memory across all your agents/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable Shared Memory" }));
+
+    await waitFor(() => {
+      const postCall = fetchMock.mock.calls.find(
+        ([u, init]) => u === "/api/account/shared-memory" && init?.method === "POST",
+      );
+      expect(postCall).toBeDefined();
+      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+        action: "opt_in",
+        autoJoinPersonalDefault: true,
+      });
+    });
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /Connect to Shared Memory \(uncheck to keep this agent isolated\)/i,
+    });
+    expect(checkbox).toBeChecked();
+  });
+
+  it("renders nothing for Shared Memory when feature flag is disabled", async () => {
+    setupFetch({
+      success: true,
+      data: {
+        enabled: false,
+        optedIn: false,
+        config: null,
+      },
+    });
+
+    await advanceToCodexReview();
+
+    expect(
+      screen.queryByRole("checkbox", { name: /Connect to Shared Memory/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Enable Shared Memory" }),
+    ).not.toBeInTheDocument();
+  });
 });

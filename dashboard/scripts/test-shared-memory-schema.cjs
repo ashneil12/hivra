@@ -25,6 +25,10 @@ const TIER_A_MIGRATION = path.resolve(
   __dirname,
   "../supabase/migrations/20261201100000_shared_memory_tier_a.sql"
 );
+const WORKFLOWS_MIGRATION = path.resolve(
+  __dirname,
+  "../supabase/migrations/20261201110000_shared_memory_workflows_and_apps.sql"
+);
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const KEY = (n) => String(n).padStart(43, "B");
@@ -42,10 +46,13 @@ async function main() {
 
     const b1Sql = fs.readFileSync(B1_MIGRATION, "utf8");
     const tierASql = fs.readFileSync(TIER_A_MIGRATION, "utf8");
+    const workflowsSql = fs.readFileSync(WORKFLOWS_MIGRATION, "utf8");
 
     await db.exec(b1Sql);
     await db.exec(tierASql);
     await db.exec(tierASql); // 100% idempotent on re-run
+    await db.exec(workflowsSql);
+    await db.exec(workflowsSql); // 100% idempotent on re-run
 
     const one = async (q, args = []) => (await db.query(q, args)).rows[0];
     const rows = async (q, args = []) => (await db.query(q, args)).rows;
@@ -94,6 +101,7 @@ async function main() {
       "hivra_brain_page_revisions",
       "hivra_brain_join_nonces",
       "hivra_brain_enrollments",
+      "hivra_brain_external_clients",
     ];
     for (const table of brainTables) {
       const rls = await one("select relrowsecurity r from pg_class where oid=('public.'||$1)::regclass", [table]);
@@ -139,9 +147,14 @@ async function main() {
       "hivra_brain_erase_all_pages",
       "hivra_brain_set_backend",
       "hivra_brain_record_enrollment",
+      "hivra_brain_claim_handoff",
+      "hivra_brain_register_external_client",
     ]);
-    assert.equal(exposedFns.size, 15);
-    assert.ok(brainFns.length >= 19, `expected >=19 hivra_brain_* functions, got ${brainFns.length}`);
+    assert.equal(exposedFns.size, 17);
+    assert.ok(brainFns.length >= 21, `expected >=21 hivra_brain_* functions, got ${brainFns.length}`);
+    // Ensure there is only ONE hivra_brain_put_page overload (no ambiguous 12-arg leftover)
+    const putOverloads = brainFns.filter((f) => f.proname === "hivra_brain_put_page");
+    assert.equal(putOverloads.length, 1, "exactly one hivra_brain_put_page overload");
     for (const { fn, proname } of brainFns) {
       for (const role of ["anon", "authenticated"]) {
         assert.equal(
@@ -427,13 +440,123 @@ async function main() {
     assert.equal(enr1.status, "enrolled");
     assert.ok(enr1.link_seeded_at, "link_seeded_at set");
 
+    // ---- 10. Multi-agent workflows: expected_revision, claim_handoff, 4-section brief, external clients ----
+    // Optimistic concurrency on create: expected_revision != 0 fails with HN409
+    await rejects(
+      callRow(
+        "public.hivra_brain_put_page($1,'org','workflows/release-check','Release Check','Initial steps.','handoff',$2::text[],false,'replace','create',$3,$4,1,$5::jsonb,'Planner')",
+        [orgA, ["workflow"], agentA, OWNER, JSON.stringify({ workflowStatus: "open", assignedTo: "worker-1" })]
+      ),
+      /HN409|revision conflict/,
+      "put_page rejects non-zero expected_revision on missing page"
+    );
+
+    // Create with expected_revision = 0 succeeds and persists metadata + actor_label
+    const handoff1 = await callRow(
+      "public.hivra_brain_put_page($1,'org','workflows/release-check','Release Check','Verify canary SHA and smoke checks.','handoff',$2::text[],false,'replace','create',$3,$4,0,$5::jsonb,'Planner')",
+      [orgA, ["workflow"], agentA, OWNER, JSON.stringify({ workflowStatus: "open", assignedTo: "worker-1" })]
+    );
+    assert.equal(handoff1.revision, 1);
+    assert.deepEqual(handoff1.metadata, { workflowStatus: "open", assignedTo: "worker-1" });
+    assert.equal(handoff1.actor_label, "Planner");
+
+    // Stale expected_revision on update fails with HN409
+    await rejects(
+      callRow(
+        "public.hivra_brain_put_page($1,'org','workflows/release-check','Release Check','Overwrite','handoff',$2::text[],false,'replace','stale',$3,$4,99,null,'Worker')",
+        [orgA, ["workflow"], agentA, OWNER]
+      ),
+      /HN409|revision conflict/,
+      "put_page rejects stale expected_revision"
+    );
+
+    // Update without p_metadata preserves existing metadata
+    const handoff2 = await callRow(
+      "public.hivra_brain_put_page($1,'org','workflows/release-check','Release Check','Added checklist item.','handoff',$2::text[],false,'append','add item',$3,$4,1,null,'Planner')",
+      [orgA, ["workflow"], agentA, OWNER]
+    );
+    assert.equal(handoff2.revision, 2);
+    assert.deepEqual(handoff2.metadata, { workflowStatus: "open", assignedTo: "worker-1" });
+
+    // Atomic claim_handoff: invalid status -> HN422, stale revision -> HN409, valid -> succeeds
+    await rejects(
+      callRow("public.hivra_brain_claim_handoff($1,'org','workflows/release-check',2,'invalid','note',$2,$3,'Runner')", [orgA, agentA, OWNER]),
+      /HN422/,
+      "claim_handoff rejects invalid status"
+    );
+    await rejects(
+      callRow("public.hivra_brain_claim_handoff($1,'org','workflows/release-check',1,'in_progress','note',$2,$3,'Runner')", [orgA, agentA, OWNER]),
+      /HN409|revision conflict/,
+      "claim_handoff rejects stale revision"
+    );
+    const claimed = await callRow(
+      "public.hivra_brain_claim_handoff($1,'org','workflows/release-check',2,'in_progress','Starting verification now',$2,$3,'Runner')",
+      [orgA, agentA, OWNER]
+    );
+    assert.equal(claimed.revision, 3);
+    assert.equal(claimed.metadata.workflowStatus, "in_progress");
+    assert.equal(claimed.metadata.claimedByPrincipalId, agentA);
+    assert.equal(claimed.metadata.claimedByLabel, "Runner");
+    assert.ok(claimed.metadata.claimedAt, "claimedAt recorded");
+    assert.match(claimed.body_md, /Runner, status: in_progress\): Starting verification now/);
+
+    // Connected app context page
+    await callRow(
+      "public.hivra_brain_put_page($1,'org','apps/github','GitHub Conventions','Always open PRs against canary.','app_context',$2::text[],false,'replace','app setup',$3,$4,null,$5::jsonb,'Planner')",
+      [orgA, ["github"], agentA, OWNER, JSON.stringify({ app: "github" })]
+    );
+
+    // 4-section brief includes pinned, handoffs, apps, recent
+    const fullBrief = await call("public.hivra_brain_brief($1,$2::text[],15)", [orgA, ["org"]]);
+    assert.equal(fullBrief.handoffs.length, 1);
+    assert.equal(fullBrief.handoffs[0].slug, "workflows/release-check");
+    assert.equal(fullBrief.handoffs[0].metadata.workflowStatus, "in_progress");
+    assert.equal(fullBrief.handoffs[0].actor_label, "Runner");
+    assert.equal(fullBrief.apps.length, 1);
+    assert.equal(fullBrief.apps[0].slug, "apps/github");
+
+    // Marking handoff 'done' removes it from active handoffs in brief
+    const doneHandoff = await callRow(
+      "public.hivra_brain_claim_handoff($1,'org','workflows/release-check',3,'done','All checks passed',$2,$3,'Runner')",
+      [orgA, agentA, OWNER]
+    );
+    assert.equal(doneHandoff.revision, 4);
+    const briefAfterDone = await call("public.hivra_brain_brief($1,$2::text[],15)", [orgA, ["org"]]);
+    assert.equal(briefAfterDone.handoffs.length, 0, "done handoff excluded from brief.handoffs");
+
+    // Register external MCP client
+    const extClient = await callRow(
+      "public.hivra_brain_register_external_client($1,$2,'My Cursor IDE','cursor')",
+      [orgA, OWNER]
+    );
+    assert.ok(extClient.client_id, "client_id returned");
+    assert.ok(extClient.principal_id, "principal_id returned");
+    assert.equal(extClient.nonce.length, 64, "join nonce issued");
+    assert.ok(extClient.expires_at, "expires_at returned");
+
+    // Non-member cannot register external client
+    await rejects(
+      callRow("public.hivra_brain_register_external_client($1,$2,'Intruder','cursor')", [orgA, OTHER]),
+      /HN403/,
+      "non-member cannot register external client"
+    );
+    // Invalid client_kind rejected
+    await rejects(
+      callRow("public.hivra_brain_register_external_client($1,$2,'Bad Kind','unknown_app')", [orgA, OWNER]),
+      /HN422/,
+      "invalid client_kind rejected"
+    );
+
+    // Also register an external client on orgB to verify cascade on personal org erase
+    await callRow("public.hivra_brain_register_external_client($1,$2,'Bob Desktop','claude_desktop')", [orgB, OTHER]);
+
     // Audit chain intact across all operations
     assert.equal((await verifyAudit(orgA)).ok, true, "org A audit chain valid");
     assert.equal((await verifyAudit(orgB)).ok, true, "org B audit chain valid");
 
-    // ---- 10. hivra_brain_erase_all_pages ----------------------------------
+    // ---- 11. hivra_brain_erase_all_pages ----------------------------------
     const deletedCount = Number(await call("public.hivra_brain_erase_all_pages($1,$2)", [orgA, OWNER]));
-    assert.equal(deletedCount, 3, "deleted all 3 pages in org A");
+    assert.equal(deletedCount, 5, "deleted all 5 pages in org A");
     assert.equal((await one("select count(*)::int n from public.hivra_brain_pages where org_id=$1", [orgA])).n, 0);
     assert.equal((await one("select count(*)::int n from public.hivra_brain_page_revisions where org_id=$1", [orgA])).n, 0);
     const cfgReset = await svc(() => one("select * from public.hivra_org_brain_config where org_id=$1", [orgA]));

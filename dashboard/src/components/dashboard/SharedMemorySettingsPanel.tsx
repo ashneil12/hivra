@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import type { BrainPage, BrainPageRevision } from "@/lib/agent-network/brain-types";
@@ -23,6 +23,25 @@ export interface SharedMemoryPrincipalView {
   state: string;
   createdAt: string;
   keyRegistered: boolean;
+}
+
+export interface SharedMemoryExistingAgentView {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  connected: boolean;
+  principalId: string | null;
+  principalState: string | null;
+}
+
+export interface SharedMemoryExternalClientView {
+  id: string;
+  label: string;
+  clientKind: string;
+  principalId: string;
+  state: string;
+  createdAt: string;
 }
 
 export interface SharedMemoryGbrainEligibilityView {
@@ -48,9 +67,66 @@ export interface SharedMemoryStateView {
   principals: SharedMemoryPrincipalView[];
   gbrainEligibility: SharedMemoryGbrainEligibilityView | null;
   isSelfHosted: boolean;
+  hasWarmStartMemory?: boolean;
+  connectedApps?: string[];
+  existingAgents?: SharedMemoryExistingAgentView[];
+  externalClients?: SharedMemoryExternalClientView[];
 }
 
+export type SharedMemoryPageView = BrainPage;
+
+export interface SharedMemoryMcpSnippet {
+  initCommand: string;
+  mcpConfigJson: string;
+  configPathHint: string;
+}
+
+export interface SharedMemoryPortPromptResult {
+  prompt: string;
+  mode: string;
+  principalId?: string;
+  joinNonce?: string;
+  expiresAt?: string;
+  mcpSnippet?: SharedMemoryMcpSnippet | null;
+}
+
+export interface SharedMemoryCreatedClientResult {
+  clientId: string;
+  principalId: string;
+  label: string;
+  clientKind: string;
+  joinNonce: string;
+  expiresAt: string;
+  mcpSnippet: SharedMemoryMcpSnippet;
+  selfPortPrompt: string;
+}
+
+type ExplorerTab = "all" | "pinned" | "handoffs" | "apps" | "scratchpads";
+type PortPromptMode = "connect_and_port" | "port_memory_only";
+type ExternalClientKind =
+  | "claude_desktop"
+  | "cursor"
+  | "windsurf"
+  | "local_cli"
+  | "custom_app";
+
 const ERASE_CONFIRM_PHRASE = "ERASE SHARED MEMORY";
+
+const EXPLORER_TABS: ReadonlyArray<{ id: ExplorerTab; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "pinned", label: "Pinned Core" },
+  { id: "handoffs", label: "Active Handoffs" },
+  { id: "apps", label: "Connected Apps" },
+  { id: "scratchpads", label: "Private Scratchpads" },
+];
+
+const EXTERNAL_CLIENT_KINDS: ReadonlyArray<{ value: ExternalClientKind; label: string }> = [
+  { value: "claude_desktop", label: "Claude Desktop" },
+  { value: "cursor", label: "Cursor" },
+  { value: "windsurf", label: "Windsurf" },
+  { value: "local_cli", label: "Local CLI" },
+  { value: "custom_app", label: "Custom App" },
+];
 
 function formatTimestamp(value: string | null | undefined): string {
   if (!value) return "—";
@@ -65,6 +141,40 @@ function backendDisplayLabel(backend: "hivra_pg" | "gbrain" | undefined): string
     : "Hivra Shared Memory (Tier A)";
 }
 
+function clientKindLabel(kind: string): string {
+  return EXTERNAL_CLIENT_KINDS.find((item) => item.value === kind)?.label ?? kind;
+}
+
+function workflowStatusClass(status: string): string {
+  switch (status) {
+    case "open":
+      return styles.statusOpen;
+    case "in_progress":
+      return styles.statusInProgress;
+    case "blocked":
+      return styles.statusBlocked;
+    case "done":
+      return styles.statusDone;
+    default:
+      return "";
+  }
+}
+
+function matchesExplorerTab(page: SharedMemoryPageView, tab: ExplorerTab): boolean {
+  switch (tab) {
+    case "all":
+      return true;
+    case "pinned":
+      return page.pinned === true;
+    case "handoffs":
+      return page.pageType === "handoff" || page.slug.startsWith("workflows/");
+    case "apps":
+      return page.pageType === "app_context" || page.slug.startsWith("apps/");
+    case "scratchpads":
+      return page.source.startsWith("agent/");
+  }
+}
+
 export function SharedMemorySettingsPanel() {
   const [state, setState] = useState<SharedMemoryStateView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,15 +182,32 @@ export function SharedMemorySettingsPanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
+  // Copy feedback
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
   // Pre-opt-in state
   const [optInAutoJoin, setOptInAutoJoin] = useState(true);
+  const [optInImportWarmStart, setOptInImportWarmStart] = useState(true);
+  const [optInImportConnectedApps, setOptInImportConnectedApps] = useState(true);
+
+  // Backfill & Self-Port Prompt state
+  const [portPromptMode, setPortPromptMode] = useState<PortPromptMode>("connect_and_port");
+  const [portPromptAgentId, setPortPromptAgentId] = useState<string>("");
+  const [portPromptResult, setPortPromptResult] = useState<SharedMemoryPortPromptResult | null>(null);
+
+  // Connect External Apps & Clients state
+  const [newClientKind, setNewClientKind] = useState<ExternalClientKind>("cursor");
+  const [newClientLabel, setNewClientLabel] = useState("");
+  const [createdClient, setCreatedClient] = useState<SharedMemoryCreatedClientResult | null>(null);
 
   // Memory Explorer state
-  const [pages, setPages] = useState<BrainPage[]>([]);
+  const [pages, setPages] = useState<SharedMemoryPageView[]>([]);
   const [pagesLoading, setPagesLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [explorerTab, setExplorerTab] = useState<ExplorerTab>("all");
 
   // Add / Pin Memory inline form
   const [showAddForm, setShowAddForm] = useState(false);
@@ -91,7 +218,7 @@ export function SharedMemorySettingsPanel() {
 
   // Page detail drawer
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
-  const [selectedPage, setSelectedPage] = useState<BrainPage | null>(null);
+  const [selectedPage, setSelectedPage] = useState<SharedMemoryPageView | null>(null);
   const [selectedRevisions, setSelectedRevisions] = useState<BrainPageRevision[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -102,6 +229,31 @@ export function SharedMemorySettingsPanel() {
 
   // Danger Zone — Erase
   const [eraseConfirmInput, setEraseConfirmInput] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = useCallback(async (key: string, text: string) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 2000);
+    } catch {
+      setError("Could not copy to clipboard.");
+    }
+  }, []);
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -145,7 +297,7 @@ export function SharedMemorySettingsPanel() {
       const payload = await res.json().catch(() => null) as {
         success?: boolean;
         error?: string;
-        data?: { pages?: BrainPage[] };
+        data?: { pages?: SharedMemoryPageView[] };
       } | null;
       if (!res.ok || !payload?.success) {
         setError(payload?.error || "Could not load shared memory pages.");
@@ -171,7 +323,7 @@ export function SharedMemorySettingsPanel() {
       const payload = await res.json().catch(() => null) as {
         success?: boolean;
         error?: string;
-        data?: { page?: BrainPage; revisions?: BrainPageRevision[] };
+        data?: { page?: SharedMemoryPageView; revisions?: BrainPageRevision[] };
       } | null;
       if (!res.ok || !payload?.success || !payload.data?.page) {
         setError(payload?.error || "Could not load page details.");
@@ -199,6 +351,11 @@ export function SharedMemorySettingsPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.enabled, state?.optedIn]);
 
+  const filteredPages = useMemo(
+    () => pages.filter((page) => matchesExplorerTab(page, explorerTab)),
+    [pages, explorerTab],
+  );
+
   const postAccountAction = async (
     actionKey: string,
     body: Record<string, unknown>,
@@ -222,6 +379,118 @@ export function SharedMemorySettingsPanel() {
       await loadState();
     } catch {
       setError("Shared memory update failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleBackfillAction = async (
+    action: "seed_account_memory" | "seed_connected_apps" | "connect_agents",
+    agentId?: string,
+  ) => {
+    const key = agentId ? `backfill-${action}-${agentId}` : `backfill-${action}`;
+    setBusyAction(key);
+    setError(null);
+    setNotice(null);
+    try {
+      const body: Record<string, unknown> = { action };
+      if (agentId) body.agentId = agentId;
+      const res = await fetch("/api/account/shared-memory/backfill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = await res.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      if (!res.ok || !payload?.success) {
+        setError(payload?.error || "Backfill request failed.");
+        return;
+      }
+      setNotice(
+        action === "seed_account_memory"
+          ? "Imported warm-start notes (USER.md) into pinned core memory."
+          : action === "seed_connected_apps"
+            ? "Synced connected apps list (non-secret conventions only) into app memory."
+            : agentId
+              ? "Connected agent to Shared Memory."
+              : "Connected and backfilled existing agents.",
+      );
+      await Promise.all([loadState(), loadPages()]);
+    } catch {
+      setError("Backfill request failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleGeneratePortPrompt = async () => {
+    setBusyAction("generate-port-prompt");
+    setError(null);
+    setNotice(null);
+    try {
+      const selectedAgent = (state?.existingAgents ?? []).find((a) => a.id === portPromptAgentId);
+      const body: Record<string, unknown> = { mode: portPromptMode };
+      if (selectedAgent) {
+        body.agentId = selectedAgent.id;
+        body.agentName = selectedAgent.name;
+        body.runtime = selectedAgent.type;
+      }
+      const res = await fetch("/api/account/shared-memory/port-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = await res.json().catch(() => null) as {
+        success?: boolean;
+        error?: string;
+        data?: SharedMemoryPortPromptResult;
+      } | null;
+      if (!res.ok || !payload?.success || !payload.data?.prompt) {
+        setError(payload?.error || "Could not generate agent self-port prompt.");
+        return;
+      }
+      setPortPromptResult(payload.data);
+      setNotice("Generated agent self-port prompt.");
+    } catch {
+      setError("Could not generate agent self-port prompt.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateExternalClient = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmedLabel = newClientLabel.trim();
+    if (!trimmedLabel) {
+      setError("Enter a label for the external app or client.");
+      return;
+    }
+    setBusyAction("create-external-client");
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/account/shared-memory/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: trimmedLabel,
+          clientKind: newClientKind,
+        }),
+      });
+      const payload = await res.json().catch(() => null) as {
+        success?: boolean;
+        error?: string;
+        data?: SharedMemoryCreatedClientResult;
+      } | null;
+      if (!res.ok || !payload?.success || !payload.data) {
+        setError(payload?.error || "Could not create external app connection.");
+        return;
+      }
+      setCreatedClient(payload.data);
+      setNewClientLabel("");
+      setNotice(`Created connection for ${payload.data.label}.`);
+      await loadState();
+    } catch {
+      setError("Could not create external app connection.");
     } finally {
       setBusyAction(null);
     }
@@ -255,7 +524,7 @@ export function SharedMemorySettingsPanel() {
       const payload = await res.json().catch(() => null) as {
         success?: boolean;
         error?: string;
-        data?: { page?: BrainPage };
+        data?: { page?: SharedMemoryPageView };
       } | null;
       if (!res.ok || !payload?.success) {
         setError(payload?.error || "Could not save memory page.");
@@ -347,10 +616,10 @@ export function SharedMemorySettingsPanel() {
       }
       setNotice(
         nextState === "left"
-          ? "Agent access revoked."
+          ? "Access revoked."
           : nextState === "suspended"
-            ? "Agent access suspended."
-            : "Agent access resumed.",
+            ? "Access suspended."
+            : "Access resumed.",
       );
       await loadState();
     } catch {
@@ -477,9 +746,25 @@ export function SharedMemorySettingsPanel() {
   const autoJoinEnabled = Boolean(state.config?.autoJoinPersonalDefault);
   const eligibility = state.gbrainEligibility;
   const pool = eligibility?.poolProfile;
+  const hasWarmStartMemory = Boolean(state.hasWarmStartMemory);
+  const connectedApps = state.connectedApps ?? [];
+  const existingAgents = state.existingAgents ?? [];
+  const unconnectedAgents = existingAgents.filter((agent) => !agent.connected);
+  const externalClients = state.externalClients ?? [];
 
   // ── Pre-Opt-In Consent Card ──────────────────────────────────────────────
   if (!state.optedIn) {
+    const optInPayload: Record<string, unknown> = {
+      action: "opt_in",
+      autoJoinPersonalDefault: optInAutoJoin,
+    };
+    if (hasWarmStartMemory) {
+      optInPayload.importWarmStart = optInImportWarmStart;
+    }
+    if (connectedApps.length > 0) {
+      optInPayload.importConnectedApps = optInImportConnectedApps;
+    }
+
     return (
       <div className={styles.root} data-testid="shared-memory-panel">
         <section className={styles.section} aria-labelledby="shared-memory-opt-in-heading">
@@ -514,6 +799,32 @@ export function SharedMemorySettingsPanel() {
             <span>Automatically connect newly launched agents (can be turned off per launch)</span>
           </label>
 
+          {hasWarmStartMemory ? (
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                checked={optInImportWarmStart}
+                onChange={(e) => setOptInImportWarmStart(e.target.checked)}
+                disabled={busyAction !== null}
+              />
+              <span>Import my existing warm-start notes (USER.md) into pinned core memory</span>
+            </label>
+          ) : null}
+
+          {connectedApps.length > 0 ? (
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                checked={optInImportConnectedApps}
+                onChange={(e) => setOptInImportConnectedApps(e.target.checked)}
+                disabled={busyAction !== null}
+              />
+              <span>
+                Sync my connected apps list (non-secret conventions only) into app memory
+              </span>
+            </label>
+          ) : null}
+
           {error ? <div className={styles.bannerError} role="alert">{error}</div> : null}
           {notice ? <div className={styles.bannerInfo} role="status">{notice}</div> : null}
 
@@ -525,7 +836,7 @@ export function SharedMemorySettingsPanel() {
               onClick={() =>
                 void postAccountAction(
                   "opt-in",
-                  { action: "opt_in", autoJoinPersonalDefault: optInAutoJoin },
+                  optInPayload,
                   "Shared Memory enabled.",
                 )
               }
@@ -655,13 +966,385 @@ export function SharedMemorySettingsPanel() {
         </div>
       </section>
 
-      {/* 2. Memory Explorer */}
+      {/* 2. Backfill & Port Existing Agents */}
+      <section className={styles.section} aria-labelledby="backfill-port-heading">
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Backfill &amp; Self-Porting</span>
+            <h2 id="backfill-port-heading" className={styles.heading}>
+              Backfill &amp; Port Existing Agents
+            </h2>
+          </div>
+        </div>
+
+        {(unconnectedAgents.length > 0 || hasWarmStartMemory || connectedApps.length > 0) ? (
+          <div className={styles.inlineForm}>
+            {unconnectedAgents.length > 0 ? (
+              <div className={styles.field}>
+                <div className={styles.pageRowTop}>
+                  <span className={styles.fieldLabel}>
+                    Unconnected Existing Agents ({unconnectedAgents.length})
+                  </span>
+                  <button
+                    type="button"
+                    className={`${styles.primaryButton} ${styles.smallButton}`}
+                    disabled={busyAction !== null}
+                    onClick={() => void handleBackfillAction("connect_agents")}
+                  >
+                    {busyAction === "backfill-connect_agents"
+                      ? "Connecting…"
+                      : "Connect & Backfill All"}
+                  </button>
+                </div>
+                <ul className={styles.principalList}>
+                  {unconnectedAgents.map((agent) => (
+                    <li key={agent.id} className={styles.principalRow}>
+                      <div className={styles.principalInfo}>
+                        <span className={styles.principalId}>{agent.name}</span>
+                        <div className={styles.badgeRow}>
+                          <span className={styles.badge}>{agent.type}</span>
+                          <span className={styles.badge}>{agent.status}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.secondaryButton} ${styles.smallButton}`}
+                        disabled={busyAction !== null}
+                        onClick={() => void handleBackfillAction("connect_agents", agent.id)}
+                      >
+                        {busyAction === `backfill-connect_agents-${agent.id}`
+                          ? "Connecting…"
+                          : "Connect"}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {(hasWarmStartMemory || connectedApps.length > 0) ? (
+              <div className={styles.field}>
+                <span className={styles.fieldLabel}>Account Context Backfill</span>
+                <div className={styles.actionsRow}>
+                  {hasWarmStartMemory ? (
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      disabled={busyAction !== null}
+                      onClick={() => void handleBackfillAction("seed_account_memory")}
+                    >
+                      {busyAction === "backfill-seed_account_memory"
+                        ? "Importing…"
+                        : "Import USER.md"}
+                    </button>
+                  ) : null}
+                  {connectedApps.length > 0 ? (
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      disabled={busyAction !== null}
+                      onClick={() => void handleBackfillAction("seed_connected_apps")}
+                    >
+                      {busyAction === "backfill-seed_connected_apps"
+                        ? "Syncing…"
+                        : "Sync Connected Apps"}
+                    </button>
+                  ) : null}
+                </div>
+                {connectedApps.length > 0 ? (
+                  <p className={styles.subcopy}>
+                    Connected apps ({connectedApps.join(", ")}): syncs non-secret conventions only — no OAuth tokens or credentials are ever stored.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Agent Self-Port Prompt Generator */}
+        <div className={styles.inlineForm}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Agent Self-Port Prompt Generator</span>
+            <p className={styles.subcopy}>
+              Generate a copy-paste prompt so any running or local agent can connect with a
+              single-use nonce, audit its local notes, and port durable facts into Shared Memory.
+            </p>
+          </div>
+
+          <div className={styles.fieldRow}>
+            <div className={styles.field}>
+              <label htmlFor="sm-port-mode" className={styles.fieldLabel}>
+                Prompt Mode
+              </label>
+              <select
+                id="sm-port-mode"
+                className={styles.select}
+                value={portPromptMode}
+                onChange={(e) => setPortPromptMode(e.target.value as PortPromptMode)}
+                disabled={busyAction !== null}
+              >
+                <option value="connect_and_port">Connect &amp; Port All Memory</option>
+                <option value="port_memory_only">Port Local Memory Only</option>
+              </select>
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="sm-port-agent" className={styles.fieldLabel}>
+                Target Agent (optional)
+              </label>
+              <select
+                id="sm-port-agent"
+                className={styles.select}
+                value={portPromptAgentId}
+                onChange={(e) => setPortPromptAgentId(e.target.value)}
+                disabled={busyAction !== null}
+              >
+                <option value="">Any / External Agent</option>
+                {existingAgents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name} ({agent.type})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className={styles.actionsRow}>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={busyAction !== null}
+              onClick={() => void handleGeneratePortPrompt()}
+            >
+              {busyAction === "generate-port-prompt"
+                ? "Generating…"
+                : "Generate Agent Prompt"}
+            </button>
+          </div>
+
+          {portPromptResult ? (
+            <div className={styles.codeCard} data-testid="port-prompt-output">
+              <div className={styles.codeCardHeader}>
+                <span className={styles.fieldLabel}>
+                  Self-Port Prompt ({portPromptResult.mode})
+                </span>
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${styles.smallButton}`}
+                  onClick={() => void handleCopy("port-prompt", portPromptResult.prompt)}
+                >
+                  {copiedKey === "port-prompt" ? "Copied!" : "Copy Prompt"}
+                </button>
+              </div>
+              <pre className={styles.codeBlock}>{portPromptResult.prompt}</pre>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      {/* 3. Connect External Apps & Clients */}
+      <section className={styles.section} aria-labelledby="external-clients-heading">
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>External MCP Clients</span>
+            <h2 id="external-clients-heading" className={styles.heading}>
+              Connect External Apps &amp; Clients ({externalClients.length})
+            </h2>
+          </div>
+        </div>
+
+        <form className={styles.inlineForm} onSubmit={(e) => void handleCreateExternalClient(e)}>
+          <p className={styles.subcopy}>
+            Register Claude Desktop, Cursor, Windsurf, or a local CLI as a first-class principal
+            using zero-secret MCP config and a short-lived join nonce.
+          </p>
+
+          <div className={styles.fieldRow}>
+            <div className={styles.field}>
+              <label htmlFor="sm-client-kind" className={styles.fieldLabel}>
+                Client Kind
+              </label>
+              <select
+                id="sm-client-kind"
+                className={styles.select}
+                value={newClientKind}
+                onChange={(e) => setNewClientKind(e.target.value as ExternalClientKind)}
+                disabled={busyAction !== null}
+              >
+                {EXTERNAL_CLIENT_KINDS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="sm-client-label" className={styles.fieldLabel}>
+                Client Label
+              </label>
+              <input
+                id="sm-client-label"
+                className={styles.input}
+                value={newClientLabel}
+                onChange={(e) => setNewClientLabel(e.target.value)}
+                placeholder="e.g. My Cursor IDE"
+                disabled={busyAction !== null}
+              />
+            </div>
+          </div>
+
+          <div className={styles.actionsRow}>
+            <button
+              type="submit"
+              className={styles.primaryButton}
+              disabled={busyAction !== null}
+            >
+              {busyAction === "create-external-client"
+                ? "Generating…"
+                : "Generate App Connection"}
+            </button>
+          </div>
+        </form>
+
+        {createdClient ? (
+          <div className={styles.inlineForm} data-testid="created-client-output">
+            <div className={styles.pageRowTop}>
+              <span className={styles.fieldLabel}>
+                Setup for {createdClient.label} ({clientKindLabel(createdClient.clientKind)})
+              </span>
+              <span className={styles.badge}>
+                Expires {formatTimestamp(createdClient.expiresAt)}
+              </span>
+            </div>
+
+            <div className={styles.codeCard}>
+              <div className={styles.codeCardHeader}>
+                <span className={styles.fieldLabel}>1. Init Command</span>
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${styles.smallButton}`}
+                  onClick={() =>
+                    void handleCopy("client-init", createdClient.mcpSnippet.initCommand)
+                  }
+                >
+                  {copiedKey === "client-init" ? "Copied!" : "Copy Command"}
+                </button>
+              </div>
+              <pre className={styles.codeBlock}>{createdClient.mcpSnippet.initCommand}</pre>
+            </div>
+
+            <div className={styles.codeCard}>
+              <div className={styles.codeCardHeader}>
+                <span className={styles.fieldLabel}>
+                  2. Zero-Secret MCP Config ({createdClient.mcpSnippet.configPathHint})
+                </span>
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${styles.smallButton}`}
+                  onClick={() =>
+                    void handleCopy("client-mcp-json", createdClient.mcpSnippet.mcpConfigJson)
+                  }
+                >
+                  {copiedKey === "client-mcp-json" ? "Copied!" : "Copy JSON"}
+                </button>
+              </div>
+              <pre className={styles.codeBlock}>{createdClient.mcpSnippet.mcpConfigJson}</pre>
+            </div>
+
+            {createdClient.selfPortPrompt ? (
+              <div className={styles.codeCard}>
+                <div className={styles.codeCardHeader}>
+                  <span className={styles.fieldLabel}>3. Self-Port Prompt</span>
+                  <button
+                    type="button"
+                    className={`${styles.secondaryButton} ${styles.smallButton}`}
+                    onClick={() =>
+                      void handleCopy("client-port-prompt", createdClient.selfPortPrompt)
+                    }
+                  >
+                    {copiedKey === "client-port-prompt" ? "Copied!" : "Copy Prompt"}
+                  </button>
+                </div>
+                <pre className={styles.codeBlock}>{createdClient.selfPortPrompt}</pre>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {externalClients.length === 0 ? (
+          <div className={styles.emptyState}>
+            No external apps or clients connected yet.
+          </div>
+        ) : (
+          <ul className={styles.principalList}>
+            {externalClients.map((client) => (
+              <li key={client.id} className={styles.principalRow}>
+                <div className={styles.principalInfo}>
+                  <span className={styles.principalId}>{client.label}</span>
+                  <div className={styles.badgeRow}>
+                    <span className={styles.badge}>{clientKindLabel(client.clientKind)}</span>
+                    <span
+                      className={`${styles.badge} ${
+                        client.state === "joined"
+                          ? styles.badgeActive
+                          : client.state === "suspended"
+                            ? styles.badgePaused
+                            : client.state === "left"
+                              ? styles.badgeDanger
+                              : ""
+                      }`}
+                    >
+                      {client.state}
+                    </span>
+                  </div>
+                </div>
+
+                <div className={styles.actionsRow}>
+                  {client.state === "joined" ? (
+                    <button
+                      type="button"
+                      className={`${styles.secondaryButton} ${styles.smallButton}`}
+                      disabled={busyAction !== null}
+                      onClick={() => void handlePrincipalState(client.principalId, "suspended")}
+                    >
+                      Suspend
+                    </button>
+                  ) : null}
+                  {client.state === "suspended" ? (
+                    <button
+                      type="button"
+                      className={`${styles.secondaryButton} ${styles.smallButton}`}
+                      disabled={busyAction !== null}
+                      onClick={() => void handlePrincipalState(client.principalId, "joined")}
+                    >
+                      Resume
+                    </button>
+                  ) : null}
+                  {client.state !== "left" ? (
+                    <button
+                      type="button"
+                      className={`${styles.dangerButton} ${styles.smallButton}`}
+                      disabled={busyAction !== null}
+                      onClick={() => void handlePrincipalState(client.principalId, "left")}
+                    >
+                      Revoke
+                    </button>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 4. Memory Explorer */}
       <section className={styles.section} aria-labelledby="memory-explorer-heading">
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitleGroup}>
             <span className={styles.eyebrow}>Memory Explorer</span>
             <h2 id="memory-explorer-heading" className={styles.heading}>
-              Stored Pages ({pages.length})
+              Stored Pages ({filteredPages.length})
             </h2>
           </div>
           <button
@@ -671,6 +1354,21 @@ export function SharedMemorySettingsPanel() {
           >
             {showAddForm ? "Close Form" : "Add / Pin Memory"}
           </button>
+        </div>
+
+        <div className={styles.tabBar} role="tablist" aria-label="Filter shared memory by scope">
+          {EXPLORER_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={explorerTab === tab.id}
+              className={`${styles.tabButton} ${explorerTab === tab.id ? styles.tabButtonActive : ""}`}
+              onClick={() => setExplorerTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         <form
@@ -770,38 +1468,54 @@ export function SharedMemorySettingsPanel() {
         ) : null}
 
         <div className={styles.explorerLayout}>
-          {pages.length === 0 ? (
+          {filteredPages.length === 0 ? (
             <div className={styles.emptyState}>
               {pagesLoading ? "Loading pages…" : "No shared memory pages found."}
             </div>
           ) : (
             <ul className={styles.pageList}>
-              {pages.map((page) => (
-                <li key={page.id}>
-                  <button
-                    type="button"
-                    className={styles.pageRowButton}
-                    data-selected={selectedPageId === page.id}
-                    onClick={() => void loadPageDetail(page.id)}
-                  >
-                    <div className={styles.pageRowTop}>
-                      <span className={styles.pageTitle}>{page.title}</span>
-                      <div className={styles.badgeRow}>
-                        <span className={styles.badge}>{page.source}</span>
-                        {page.pinned ? <span className={`${styles.badge} ${styles.badgeActive}`}>Pinned</span> : null}
-                        {page.status === "archived" ? (
-                          <span className={`${styles.badge} ${styles.badgePaused}`}>Archived</span>
-                        ) : null}
-                        <span className={styles.badge}>rev {page.revision}</span>
+              {filteredPages.map((page) => {
+                const workflowStatus =
+                  typeof page.metadata?.workflowStatus === "string"
+                    ? page.metadata.workflowStatus
+                    : null;
+                return (
+                  <li key={page.id}>
+                    <button
+                      type="button"
+                      className={styles.pageRowButton}
+                      data-selected={selectedPageId === page.id}
+                      onClick={() => void loadPageDetail(page.id)}
+                    >
+                      <div className={styles.pageRowTop}>
+                        <span className={styles.pageTitle}>{page.title}</span>
+                        <div className={styles.badgeRow}>
+                          <span className={styles.badge}>{page.source}</span>
+                          {page.pinned ? <span className={`${styles.badge} ${styles.badgeActive}`}>Pinned</span> : null}
+                          {workflowStatus ? (
+                            <span className={`${styles.badge} ${workflowStatusClass(workflowStatus)}`}>
+                              {workflowStatus}
+                            </span>
+                          ) : null}
+                          {page.actorLabel ? (
+                            <span className={`${styles.badge} ${styles.actorBadge}`}>
+                              {page.actorLabel}
+                            </span>
+                          ) : null}
+                          {page.status === "archived" ? (
+                            <span className={`${styles.badge} ${styles.badgePaused}`}>Archived</span>
+                          ) : null}
+                          <span className={styles.badge}>rev {page.revision}</span>
+                        </div>
                       </div>
-                    </div>
-                    <span className={styles.pageMeta}>
-                      {page.slug}
-                      {page.tags.length > 0 ? ` · ${page.tags.join(", ")}` : ""}
-                    </span>
-                  </button>
-                </li>
-              ))}
+                      <span className={styles.pageMeta}>
+                        {page.slug}
+                        {page.tags.length > 0 ? ` · ${page.tags.join(", ")}` : ""}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -817,6 +1531,26 @@ export function SharedMemorySettingsPanel() {
                         {selectedPage.source} / {selectedPage.slug} · rev {selectedPage.revision}
                       </span>
                       <h3 className={styles.heading}>{selectedPage.title}</h3>
+                      <div className={styles.badgeRow}>
+                        {selectedPage.actorLabel ? (
+                          <span className={`${styles.badge} ${styles.actorBadge}`}>
+                            {selectedPage.actorLabel}
+                          </span>
+                        ) : null}
+                        {typeof selectedPage.metadata?.workflowStatus === "string" ? (
+                          <span
+                            className={`${styles.badge} ${workflowStatusClass(selectedPage.metadata.workflowStatus)}`}
+                          >
+                            {selectedPage.metadata.workflowStatus}
+                          </span>
+                        ) : null}
+                        {typeof selectedPage.metadata?.assignedTo === "string" &&
+                        selectedPage.metadata.assignedTo ? (
+                          <span className={styles.badge}>
+                            Assigned: {selectedPage.metadata.assignedTo}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <div className={styles.actionsRow}>
                       {selectedPage.status === "active" ? (
@@ -887,7 +1621,7 @@ export function SharedMemorySettingsPanel() {
         </div>
       </section>
 
-      {/* 3. Connected Agents */}
+      {/* 5. Connected Agents */}
       <section className={styles.section} aria-labelledby="connected-agents-heading">
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitleGroup}>
@@ -966,7 +1700,7 @@ export function SharedMemorySettingsPanel() {
         )}
       </section>
 
-      {/* 4. Dedicated gbrain Engine (Tier B) */}
+      {/* 6. Dedicated gbrain Engine (Tier B) */}
       <section className={styles.section} aria-labelledby="gbrain-engine-heading">
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitleGroup}>
@@ -1087,7 +1821,7 @@ export function SharedMemorySettingsPanel() {
         )}
       </section>
 
-      {/* 5. Danger Zone — Erase All Shared Memory */}
+      {/* 7. Danger Zone — Erase All Shared Memory */}
       <section
         className={`${styles.section} ${styles.dangerSection}`}
         aria-labelledby="erase-shared-memory-heading"

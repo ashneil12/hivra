@@ -7,6 +7,7 @@ import type {
   BrainBriefResult,
   BrainEnrollment,
   BrainEnrollmentStatus,
+  BrainExternalClient,
   BrainMigrationState,
   BrainNoncePurpose,
   BrainPage,
@@ -14,7 +15,9 @@ import type {
   BrainPageStatus,
   BrainPutMode,
   BrainSearchHit,
+  ExternalClientKind,
   OrgBrainConfig,
+  WorkflowStatus,
 } from "./brain-types";
 import { AgentNetworkError } from "./store";
 
@@ -99,6 +102,8 @@ interface BrainPageRow {
   created_by_user_id: string | null;
   updated_by_principal_id: string | null;
   updated_by_user_id: string | null;
+  metadata?: Record<string, unknown> | null;
+  actor_label?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -119,6 +124,8 @@ interface BrainPageRevisionRow {
   change_reason: string | null;
   actor_principal_id: string | null;
   actor_user_id: string | null;
+  metadata?: Record<string, unknown> | null;
+  actor_label?: string | null;
   created_at: string;
 }
 
@@ -147,6 +154,16 @@ interface BrainEnrollmentRow {
   status: BrainEnrollmentStatus;
   link_seeded_at: string | null;
   updated_at: string;
+}
+
+interface BrainExternalClientRow {
+  id: string;
+  org_id: string;
+  principal_id: string;
+  user_id: string;
+  label: string;
+  client_kind: ExternalClientKind;
+  created_at: string;
 }
 
 export function mapOrgBrainConfigRow(row: OrgBrainConfigRow): OrgBrainConfig {
@@ -183,6 +200,8 @@ export function mapBrainPageRow(row: BrainPageRow): BrainPage {
     createdByUserId: row.created_by_user_id ?? null,
     updatedByPrincipalId: row.updated_by_principal_id ?? null,
     updatedByUserId: row.updated_by_user_id ?? null,
+    metadata: row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+    actorLabel: row.actor_label ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -205,6 +224,8 @@ export function mapBrainPageRevisionRow(row: BrainPageRevisionRow): BrainPageRev
     changeReason: row.change_reason ?? null,
     actorPrincipalId: row.actor_principal_id ?? null,
     actorUserId: row.actor_user_id ?? null,
+    metadata: row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+    actorLabel: row.actor_label ?? null,
     createdAt: row.created_at,
   };
 }
@@ -240,6 +261,18 @@ export function mapBrainEnrollmentRow(row: BrainEnrollmentRow): BrainEnrollment 
   };
 }
 
+export function mapBrainExternalClientRow(row: BrainExternalClientRow): BrainExternalClient {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    principalId: row.principal_id,
+    userId: row.user_id,
+    label: row.label,
+    clientKind: row.client_kind,
+    createdAt: row.created_at,
+  };
+}
+
 export async function getOrgBrainConfig(db: SupabaseClient, orgId: string): Promise<OrgBrainConfig | null> {
   const { data, error } = await db
     .from("hivra_org_brain_config")
@@ -269,6 +302,9 @@ export async function putBrainPage(
     changeReason?: string | null;
     actorPrincipalId?: string | null;
     actorUserId?: string | null;
+    expectedRevision?: number | null;
+    metadata?: Record<string, unknown> | null;
+    actorLabel?: string | null;
   }
 ): Promise<BrainPage> {
   const row = await rpc<BrainPageRow>(
@@ -287,8 +323,44 @@ export async function putBrainPage(
       p_change_reason: input.changeReason ?? null,
       p_actor_principal_id: input.actorPrincipalId ?? null,
       p_actor_user_id: input.actorUserId ?? null,
+      p_expected_revision: input.expectedRevision ?? null,
+      p_metadata: input.metadata ?? null,
+      p_actor_label: input.actorLabel ?? null,
     },
     "put brain page"
+  );
+  return mapBrainPageRow(row);
+}
+
+export async function claimBrainHandoff(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    source: string;
+    slug: string;
+    expectedRevision: number;
+    status: WorkflowStatus;
+    note?: string | null;
+    actorPrincipalId?: string | null;
+    actorUserId?: string | null;
+    actorLabel?: string | null;
+  }
+): Promise<BrainPage> {
+  const row = await rpc<BrainPageRow>(
+    db,
+    "hivra_brain_claim_handoff",
+    {
+      p_org_id: input.orgId,
+      p_source: input.source,
+      p_slug: input.slug,
+      p_expected_revision: input.expectedRevision,
+      p_status: input.status,
+      p_note: input.note ?? null,
+      p_actor_principal_id: input.actorPrincipalId ?? null,
+      p_actor_user_id: input.actorUserId ?? null,
+      p_actor_label: input.actorLabel ?? null,
+    },
+    "claim brain handoff"
   );
   return mapBrainPageRow(row);
 }
@@ -318,7 +390,7 @@ export async function getBrainPageById(
   const { data, error } = await db
     .from("hivra_brain_pages")
     .select(
-      "id, org_id, source, slug, title, page_type, tags, body_md, pinned, status, revision, created_by_principal_id, created_by_user_id, updated_by_principal_id, updated_by_user_id, created_at, updated_at"
+      "id, org_id, source, slug, title, page_type, tags, body_md, pinned, status, revision, created_by_principal_id, created_by_user_id, updated_by_principal_id, updated_by_user_id, metadata, actor_label, created_at, updated_at"
     )
     .eq("org_id", input.orgId)
     .eq("id", input.pageId)
@@ -337,7 +409,7 @@ export async function getBrainPageRevisions(
   const { data, error } = await db
     .from("hivra_brain_page_revisions")
     .select(
-      "id, org_id, page_id, revision, source, slug, title, page_type, tags, body_md, pinned, status, change_reason, actor_principal_id, actor_user_id, created_at"
+      "id, org_id, page_id, revision, source, slug, title, page_type, tags, body_md, pinned, status, change_reason, actor_principal_id, actor_user_id, metadata, actor_label, created_at"
     )
     .eq("org_id", input.orgId)
     .eq("page_id", input.pageId)
@@ -370,7 +442,12 @@ export async function getBrainBrief(
   db: SupabaseClient,
   input: { orgId: string; sources: string[]; recentLimit?: number }
 ): Promise<BrainBriefResult> {
-  const data = await rpc<{ pinned?: BrainPageRow[]; recent?: BrainPageRow[] } | null>(
+  const data = await rpc<{
+    pinned?: BrainPageRow[];
+    handoffs?: BrainPageRow[];
+    apps?: BrainPageRow[];
+    recent?: BrainPageRow[];
+  } | null>(
     db,
     "hivra_brain_brief",
     {
@@ -382,6 +459,8 @@ export async function getBrainBrief(
   );
   return {
     pinned: Array.isArray(data?.pinned) ? data.pinned.map(mapBrainPageRow) : [],
+    handoffs: Array.isArray(data?.handoffs) ? data.handoffs.map(mapBrainPageRow) : [],
+    apps: Array.isArray(data?.apps) ? data.apps.map(mapBrainPageRow) : [],
     recent: Array.isArray(data?.recent) ? data.recent.map(mapBrainPageRow) : [],
   };
 }
@@ -585,4 +664,56 @@ export async function recordBrainEnrollment(
     "record brain enrollment"
   );
   return mapBrainEnrollmentRow(row);
+}
+
+export async function registerExternalBrainClient(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    ownerUserId: string;
+    label: string;
+    clientKind: ExternalClientKind;
+  }
+): Promise<{ clientId: string; principalId: string; nonce: string; expiresAt: string }> {
+  const rows = await rpc<
+    | Array<{ client_id: string; principal_id: string; nonce: string; expires_at: string }>
+    | { client_id: string; principal_id: string; nonce: string; expires_at: string }
+    | null
+  >(
+    db,
+    "hivra_brain_register_external_client",
+    {
+      p_org_id: input.orgId,
+      p_owner_user_id: input.ownerUserId,
+      p_label: input.label,
+      p_client_kind: input.clientKind,
+    },
+    "register external brain client"
+  );
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.client_id || !row?.principal_id || !row?.nonce || !row?.expires_at) {
+    throw new AgentNetworkError("register external brain client failed", 500);
+  }
+  return {
+    clientId: row.client_id,
+    principalId: row.principal_id,
+    nonce: row.nonce,
+    expiresAt: row.expires_at,
+  };
+}
+
+export async function listExternalBrainClients(
+  db: SupabaseClient,
+  input: { orgId: string; userId?: string }
+): Promise<BrainExternalClient[]> {
+  let query = db
+    .from("hivra_brain_external_clients")
+    .select("id, org_id, principal_id, user_id, label, client_kind, created_at")
+    .eq("org_id", input.orgId);
+  if (input.userId) {
+    query = query.eq("user_id", input.userId);
+  }
+  const { data, error } = await query.order("created_at", { ascending: false });
+  if (error) fail("list external brain clients", error as RpcError);
+  return ((data ?? []) as BrainExternalClientRow[]).map(mapBrainExternalClientRow);
 }

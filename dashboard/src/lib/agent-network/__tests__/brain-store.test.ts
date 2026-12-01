@@ -7,6 +7,7 @@ import {
   optOutPersonalSharedMemory,
 } from "../brain-consent";
 import {
+  claimBrainHandoff,
   consumeBrainNonce,
   eraseAllBrainPages,
   forgetBrainPage,
@@ -17,13 +18,16 @@ import {
   getOrgBrainConfig,
   issueBrainNonce,
   listBrainPages,
+  listExternalBrainClients,
   mapBrainEnrollmentRow,
+  mapBrainExternalClientRow,
   mapBrainPageRevisionRow,
   mapBrainPageRow,
   mapBrainSearchHitRow,
   mapOrgBrainConfigRow,
   putBrainPage,
   recordBrainEnrollment,
+  registerExternalBrainClient,
   restoreBrainPageRevision,
   searchBrainPages,
   setOrgBrainBackend,
@@ -187,11 +191,39 @@ describe("brain-store RPCs and table reads", () => {
     expect(hits).toHaveLength(1);
     expect(hits[0].rank).toBe(0.75);
 
-    const brief = await getBrainBrief(rpcDb({ data: { pinned: [SAMPLE_PAGE_ROW], recent: [] } }).db, {
-      orgId: ORG,
-      sources: ["org"],
-    });
+    const brief = await getBrainBrief(
+      rpcDb({
+        data: {
+          pinned: [SAMPLE_PAGE_ROW],
+          handoffs: [
+            {
+              ...SAMPLE_PAGE_ROW,
+              slug: "workflows/check",
+              page_type: "handoff",
+              metadata: { workflowStatus: "open", assignedTo: "worker-1" },
+              actor_label: "Planner",
+            },
+          ],
+          apps: [
+            {
+              ...SAMPLE_PAGE_ROW,
+              slug: "apps/github",
+              page_type: "app_context",
+            },
+          ],
+          recent: [],
+        },
+      }).db,
+      {
+        orgId: ORG,
+        sources: ["org"],
+      }
+    );
     expect(brief.pinned).toHaveLength(1);
+    expect(brief.handoffs).toHaveLength(1);
+    expect(brief.handoffs?.[0].metadata).toEqual({ workflowStatus: "open", assignedTo: "worker-1" });
+    expect(brief.handoffs?.[0].actorLabel).toBe("Planner");
+    expect(brief.apps).toHaveLength(1);
     expect(brief.recent).toHaveLength(0);
 
     const listed = await listBrainPages(rpcDb({ data: [SAMPLE_PAGE_ROW] }).db, {
@@ -219,6 +251,121 @@ describe("brain-store RPCs and table reads", () => {
     expect(restored.revision).toBe(4);
 
     expect(await eraseAllBrainPages(rpcDb({ data: "3" }).db, { orgId: ORG, actorUserId: "user_1" })).toBe(3);
+  });
+
+  it("supports expectedRevision/metadata/actorLabel in putBrainPage, claimBrainHandoff, and external client RPCs", async () => {
+    const putMock = rpcDb({
+      data: {
+        ...SAMPLE_PAGE_ROW,
+        metadata: { workflowStatus: "open" },
+        actor_label: "Planner",
+      },
+    });
+    const page = await putBrainPage(putMock.db, {
+      orgId: ORG,
+      source: "org",
+      slug: "workflows/task-1",
+      title: "Task 1",
+      bodyMd: "Run checks.",
+      pageType: "handoff",
+      expectedRevision: 0,
+      metadata: { workflowStatus: "open" },
+      actorLabel: "Planner",
+    });
+    expect(page.metadata).toEqual({ workflowStatus: "open" });
+    expect(page.actorLabel).toBe("Planner");
+    expect(putMock.rpc).toHaveBeenCalledWith(
+      "hivra_brain_put_page",
+      expect.objectContaining({
+        p_expected_revision: 0,
+        p_metadata: { workflowStatus: "open" },
+        p_actor_label: "Planner",
+      })
+    );
+
+    const claimMock = rpcDb({
+      data: {
+        ...SAMPLE_PAGE_ROW,
+        slug: "workflows/task-1",
+        revision: 2,
+        metadata: { workflowStatus: "in_progress", claimedByLabel: "Worker A" },
+        actor_label: "Worker A",
+      },
+    });
+    const claimed = await claimBrainHandoff(claimMock.db, {
+      orgId: ORG,
+      source: "org",
+      slug: "workflows/task-1",
+      expectedRevision: 1,
+      status: "in_progress",
+      note: "Starting work",
+      actorPrincipalId: ALICE,
+      actorLabel: "Worker A",
+    });
+    expect(claimed.revision).toBe(2);
+    expect(claimed.metadata).toEqual({ workflowStatus: "in_progress", claimedByLabel: "Worker A" });
+    expect(claimMock.rpc).toHaveBeenCalledWith("hivra_brain_claim_handoff", {
+      p_org_id: ORG,
+      p_source: "org",
+      p_slug: "workflows/task-1",
+      p_expected_revision: 1,
+      p_status: "in_progress",
+      p_note: "Starting work",
+      p_actor_principal_id: ALICE,
+      p_actor_user_id: null,
+      p_actor_label: "Worker A",
+    });
+
+    const regMock = rpcDb({
+      data: [
+        {
+          client_id: PAGE_ID,
+          principal_id: ALICE,
+          nonce: "b".repeat(64),
+          expires_at: NOW,
+        },
+      ],
+    });
+    const registered = await registerExternalBrainClient(regMock.db, {
+      orgId: ORG,
+      ownerUserId: "user_1",
+      label: "Cursor IDE",
+      clientKind: "cursor",
+    });
+    expect(registered).toEqual({
+      clientId: PAGE_ID,
+      principalId: ALICE,
+      nonce: "b".repeat(64),
+      expiresAt: NOW,
+    });
+
+    const listClients = await listExternalBrainClients(
+      tableDb({
+        data: [
+          {
+            id: PAGE_ID,
+            org_id: ORG,
+            principal_id: ALICE,
+            user_id: "user_1",
+            label: "Cursor IDE",
+            client_kind: "cursor",
+            created_at: NOW,
+          },
+        ],
+      }).db,
+      { orgId: ORG, userId: "user_1" }
+    );
+    expect(listClients).toEqual([
+      mapBrainExternalClientRow({
+        id: PAGE_ID,
+        org_id: ORG,
+        principal_id: ALICE,
+        user_id: "user_1",
+        label: "Cursor IDE",
+        client_kind: "cursor",
+        created_at: NOW,
+      }),
+    ]);
   });
 
   it("handles nonces, backend config, enrollments, and table queries", async () => {

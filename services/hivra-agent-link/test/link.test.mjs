@@ -178,6 +178,8 @@ function startMockGateway({ validJoinNonce = "join-nonce-1234567890abcdef" } = {
               { name: "memory_read" },
               { name: "memory_forget" },
               { name: "memory_list" },
+              { name: "memory_handoff" },
+              { name: "memory_claim" },
             ],
           },
         });
@@ -308,6 +310,85 @@ function startMockGateway({ validJoinNonce = "join-nonce-1234567890abcdef" } = {
                 {
                   type: "text",
                   text: active.map((p) => p.slug).join("\n") || "(empty)",
+                },
+              ],
+            },
+          });
+        }
+
+        if (name === "memory_handoff") {
+          const baseSlug =
+            args.slug ||
+            String(args.title || "handoff")
+              .toLowerCase()
+              .replace(/[^a-z0-9/]+/g, "-")
+              .replace(/^-|-$/g, "");
+          const slug = baseSlug.startsWith("workflows/") ? baseSlug : `workflows/${baseSlug}`;
+          const existing = state.pages.get(slug);
+          const rev = (existing?.revision || 0) + 1;
+          state.pages.set(slug, {
+            slug,
+            title: String(args.title || slug),
+            content: String(args.content || ""),
+            tags: Array.isArray(args.tags) ? args.tags : ["workflow"],
+            pinned: false,
+            status: "active",
+            revision: rev,
+            workflowStatus: args.status || "open",
+            assignedTo: args.assigned_to || null,
+          });
+          return sendJson(200, {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: `Published handoff org/${slug} [${args.status || "open"}] (revision ${rev}).`,
+                },
+              ],
+            },
+          });
+        }
+
+        if (name === "memory_claim") {
+          const page = state.pages.get(args.slug);
+          if (!page) {
+            return sendJson(200, {
+              jsonrpc: "2.0",
+              id,
+              result: {
+                content: [{ type: "text", text: `Handoff page not found: org/${args.slug}` }],
+                isError: true,
+              },
+            });
+          }
+          if (page.revision !== args.expected_revision) {
+            return sendJson(200, {
+              jsonrpc: "2.0",
+              id,
+              result: {
+                content: [
+                  {
+                    type: "text",
+                    text: `Handoff claim conflict on org/${args.slug}: expected ${args.expected_revision}, current ${page.revision}`,
+                  },
+                ],
+                isError: true,
+              },
+            });
+          }
+          page.revision += 1;
+          page.workflowStatus = args.status;
+          if (args.note) page.content += `\n${args.note}`;
+          return sendJson(200, {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: `Claimed handoff org/${page.slug} -> ${args.status} (revision ${page.revision}).`,
                 },
               ],
             },
@@ -497,7 +578,7 @@ describe("hivra-agent-link", () => {
       assert.equal(responses[1].id, 2);
       assert.deepEqual(responses[1].result, {});
       assert.equal(responses[2].id, 3);
-      assert.equal(responses[2].result.tools.length, 6);
+      assert.equal(responses[2].result.tools.length, 8);
       assert.equal(responses[3].id, 4);
       assert.match(responses[3].result.content[0].text, /Saved memory page "release-policy"/);
       assert.equal(responses[4].id, 5);
@@ -532,7 +613,7 @@ describe("hivra-agent-link", () => {
         rpcRequest: { jsonrpc: "2.0", id: 99, method: "tools/list" },
       });
       assert.equal(resp.id, 99);
-      assert.equal(resp.result.tools.length, 6);
+      assert.equal(resp.result.tools.length, 8);
       assert.equal(gw.state.tokenIssueCount, 2, "should refresh token once after 401");
     } finally {
       clearTokenCache(dir);
@@ -606,6 +687,63 @@ describe("hivra-agent-link", () => {
         env,
       );
       assert.match(forgetOut, /Archived "db-rule"/);
+
+      const handoffOut = await runNodeBin(
+        MEM_BIN,
+        [
+          "handoff",
+          "Canary Smoke Check",
+          "Verify shared memory brief and handoff flow.",
+          "--slug",
+          "canary-smoke",
+          "--status",
+          "open",
+          "--assigned-to",
+          "qa-agent",
+          "--from",
+          "planner",
+          "--artifacts",
+          "PR#42,sha:abc123",
+        ],
+        env,
+      );
+      assert.match(handoffOut, /Published handoff org\/workflows\/canary-smoke \[open\] \(revision 1\)/);
+
+      const claimOut = await runNodeBin(
+        MEM_BIN,
+        [
+          "claim",
+          "workflows/canary-smoke",
+          "--expected-revision",
+          "1",
+          "--status",
+          "in_progress",
+          "--note",
+          "Picked up by qa-agent",
+          "--actor-label",
+          "qa-agent",
+        ],
+        env,
+      );
+      assert.match(claimOut, /Claimed handoff org\/workflows\/canary-smoke -> in_progress \(revision 2\)/);
+
+      // Stale revision claim must fail with non-zero exit code
+      await assert.rejects(
+        () =>
+          runNodeBin(
+            MEM_BIN,
+            [
+              "claim",
+              "workflows/canary-smoke",
+              "--expected-revision",
+              "1",
+              "--status",
+              "done",
+            ],
+            env,
+          ),
+        /conflict/i,
+      );
     } finally {
       await gw.close();
       fs.rmSync(dir, { recursive: true, force: true });

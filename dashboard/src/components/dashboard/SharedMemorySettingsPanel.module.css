@@ -467,3 +467,120 @@
   font-size: 13px;
   color: var(--text-secondary);
 }
+
+.select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--etched-border);
+  border-radius: 0;
+  background: var(--bg-surface);
+  color: var(--ink-black);
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.75rem;
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.tabButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--etched-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tabButton:hover {
+  border-color: var(--ink-black);
+  color: var(--ink-black);
+}
+
+.tabButtonActive {
+  border-color: var(--ink-black);
+  background: var(--ink-black);
+  color: var(--bg-surface);
+}
+
+.tabButtonActive:hover {
+  color: var(--bg-surface);
+}
+
+.actorBadge {
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #2563eb;
+}
+
+.statusOpen {
+  border-color: rgba(59, 130, 246, 0.5);
+  color: #2563eb;
+}
+
+.statusInProgress {
+  border-color: rgba(224, 160, 56, 0.6);
+  color: #b7791f;
+}
+
+.statusBlocked {
+  border-color: var(--red, #ef4444);
+  color: var(--red, #ef4444);
+}
+
+.statusDone {
+  border-color: rgba(22, 163, 74, 0.5);
+  color: #16a34a;
+}
+
+.codeCard {
+  border: 1px solid var(--etched-border);
+  background: var(--bg-surface);
+  display: grid;
+}
+
+.codeCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid var(--etched-border);
+  background: var(--bg-elevated);
+}
+
+.codeBlock {
+  margin: 0;
+  padding: 0.85rem;
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.compactCard {
+  margin: 1rem 1.25rem 0;
+}

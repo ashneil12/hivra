@@ -3,7 +3,14 @@ import { createHash } from "node:crypto";
 import { authorizeNetworkRequest, type AuthzStore } from "./authorize";
 import type { BrainBackendAdapter } from "./brain-adapter";
 import { detectSensitiveMemoryContent, slugifyMemoryTitle } from "./brain-markdown";
-import type { BrainBriefResult, BrainPage, BrainSearchHit } from "./brain-types";
+import {
+  WORKFLOW_STATUSES,
+  type BrainBriefResult,
+  type BrainPage,
+  type BrainSearchHit,
+  type WorkflowStatus,
+} from "./brain-types";
+import { AgentNetworkError } from "./store";
 import type { Decision } from "./types";
 
 // Hivra Brain MCP Gateway JSON-RPC 2.0 handler.
@@ -24,7 +31,9 @@ export type BrainMcpToolName =
   | "memory_remember"
   | "memory_read"
   | "memory_forget"
-  | "memory_list";
+  | "memory_list"
+  | "memory_handoff"
+  | "memory_claim";
 
 export interface BrainMcpToolDefinition {
   name: BrainMcpToolName;
@@ -129,6 +138,16 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
           type: "string",
           description: "Optional short reason for the revision log.",
         },
+        expected_revision: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "Optional optimistic concurrency guard. Pass 0 to require creation, or the last read revision to prevent overwriting concurrent updates.",
+        },
+        metadata: {
+          type: "object",
+          description: "Optional structured non-secret JSON metadata stored with the page.",
+        },
       },
       additionalProperties: false,
     },
@@ -205,6 +224,107 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "memory_handoff",
+    description:
+      "Create or update a structured workflow handoff page under workflows/<slug> for multi-agent coordination.",
+    inputSchema: {
+      type: "object",
+      required: ["title", "content"],
+      properties: {
+        title: {
+          type: "string",
+          minLength: 1,
+          description: "Handoff title.",
+        },
+        content: {
+          type: "string",
+          minLength: 1,
+          description: "Markdown handoff brief, checklist, or status update.",
+        },
+        slug: {
+          type: "string",
+          description: "Optional handoff slug (automatically placed under workflows/<slug>).",
+        },
+        source: {
+          type: "string",
+          description: "Target scope ('org' or 'agent/<principalId>'). Defaults to 'org'.",
+        },
+        status: {
+          type: "string",
+          enum: [...WORKFLOW_STATUSES],
+          description: "Workflow status ('open', 'in_progress', 'blocked', or 'done'). Defaults to 'open'.",
+        },
+        assigned_to: {
+          type: "string",
+          description: "Optional target agent name or role.",
+        },
+        from_agent: {
+          type: "string",
+          description: "Optional label of the agent publishing the handoff.",
+        },
+        artifacts: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional non-secret links, PRs, commit SHAs, or file paths.",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional tags.",
+        },
+        expected_revision: {
+          type: "integer",
+          minimum: 0,
+          description: "Optional optimistic concurrency guard (0 for new, or current revision for update).",
+        },
+        reason: {
+          type: "string",
+          description: "Optional short reason for the revision log.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_claim",
+    description:
+      "Atomically claim or transition a workflow handoff page using compare-and-swap on expected_revision.",
+    inputSchema: {
+      type: "object",
+      required: ["slug", "expected_revision", "status"],
+      properties: {
+        slug: {
+          type: "string",
+          minLength: 1,
+          description: "Handoff page slug (e.g. 'workflows/release-check').",
+        },
+        expected_revision: {
+          type: "integer",
+          minimum: 1,
+          description: "Current revision read from memory_brief or memory_read for atomic compare-and-swap.",
+        },
+        status: {
+          type: "string",
+          enum: [...WORKFLOW_STATUSES],
+          description: "New workflow status ('open', 'in_progress', 'blocked', or 'done').",
+        },
+        note: {
+          type: "string",
+          description: "Optional dated status note appended to the handoff page.",
+        },
+        source: {
+          type: "string",
+          description: "Memory scope ('org' or 'agent/<principalId>'). Defaults to 'org'.",
+        },
+        actor_label: {
+          type: "string",
+          description: "Optional human-readable label for the claiming agent.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 const TOOL_NAME_SET: ReadonlySet<string> = new Set(BRAIN_MCP_TOOLS.map((t) => t.name));
@@ -225,6 +345,7 @@ export interface BrainAuditEntry {
 export interface BrainMcpContext {
   orgId: string;
   principalId: string;
+  actorLabel?: string | null;
   authzStore: AuthzStore;
   adapter: BrainBackendAdapter;
   appendAudit: (entry: BrainAuditEntry) => Promise<void> | void;
@@ -268,25 +389,62 @@ function provenanceLine(meta: {
 }
 
 function formatBriefText(brief: BrainBriefResult): string {
+  const handoffs = brief.handoffs ?? [];
+  const apps = brief.apps ?? [];
   const lines: string[] = [UNTRUSTED_MEMORY_BANNER, ""];
-  if (brief.pinned.length === 0 && brief.recent.length === 0) {
+  if (
+    brief.pinned.length === 0 &&
+    handoffs.length === 0 &&
+    apps.length === 0 &&
+    brief.recent.length === 0
+  ) {
     lines.push("No shared memory pages found.");
     return enforceCharCap(lines.join("\n"), BRIEF_MAX_CHARS);
   }
 
   if (brief.pinned.length > 0) {
-    lines.push("## Pinned");
+    lines.push("## Pinned Core");
     for (const page of brief.pinned) {
       const updatedBy = page.updatedByPrincipalId ?? page.updatedByUserId ?? null;
       lines.push(`- **${page.title}** (${provenanceLine({ source: page.source, slug: page.slug, revision: page.revision, updatedBy })})`);
-      const summary = page.bodyMd.trim().slice(0, 240);
+      const summary = page.bodyMd.trim().slice(0, 200);
       if (summary) lines.push(`  ${summary.replace(/\n+/g, " ")}`);
     }
     lines.push("");
   }
 
+  if (handoffs.length > 0) {
+    lines.push("## Active Handoffs");
+    for (const page of handoffs) {
+      const updatedBy = page.updatedByPrincipalId ?? page.updatedByUserId ?? null;
+      const wfStatus =
+        typeof page.metadata?.workflowStatus === "string" ? page.metadata.workflowStatus : "open";
+      const assigned =
+        typeof page.metadata?.assignedTo === "string" && page.metadata.assignedTo
+          ? ` assigned=${page.metadata.assignedTo}`
+          : "";
+      const claimedBy =
+        typeof page.metadata?.claimedByLabel === "string" && page.metadata.claimedByLabel
+          ? ` claimedBy=${page.metadata.claimedByLabel}`
+          : "";
+      lines.push(
+        `- [${wfStatus}] **${page.title}**${assigned}${claimedBy} (${provenanceLine({ source: page.source, slug: page.slug, revision: page.revision, updatedBy })})`
+      );
+    }
+    lines.push("");
+  }
+
+  if (apps.length > 0) {
+    lines.push("## Connected Apps");
+    for (const page of apps) {
+      const updatedBy = page.updatedByPrincipalId ?? page.updatedByUserId ?? null;
+      lines.push(`- ${page.title} (${provenanceLine({ source: page.source, slug: page.slug, revision: page.revision, updatedBy })})`);
+    }
+    lines.push("");
+  }
+
   if (brief.recent.length > 0) {
-    lines.push("## Recent");
+    lines.push("## Recent Pages");
     for (const page of brief.recent) {
       const updatedBy = page.updatedByPrincipalId ?? page.updatedByUserId ?? null;
       lines.push(`- ${page.title} (${provenanceLine({ source: page.source, slug: page.slug, revision: page.revision, updatedBy })})`);
@@ -563,6 +721,26 @@ export async function handleBrainMcpRequest(
                 revision: p.revision,
                 updatedBy: p.updatedByPrincipalId ?? p.updatedByUserId ?? null,
               })),
+              handoffs: (brief.handoffs ?? []).map((p) => ({
+                source: p.source,
+                slug: p.slug,
+                title: p.title,
+                revision: p.revision,
+                workflowStatus:
+                  typeof p.metadata?.workflowStatus === "string" ? p.metadata.workflowStatus : "open",
+                assignedTo:
+                  typeof p.metadata?.assignedTo === "string" ? p.metadata.assignedTo : null,
+                claimedByLabel:
+                  typeof p.metadata?.claimedByLabel === "string" ? p.metadata.claimedByLabel : null,
+                updatedBy: p.updatedByPrincipalId ?? p.updatedByUserId ?? null,
+              })),
+              apps: (brief.apps ?? []).map((p) => ({
+                source: p.source,
+                slug: p.slug,
+                title: p.title,
+                revision: p.revision,
+                updatedBy: p.updatedByPrincipalId ?? p.updatedByUserId ?? null,
+              })),
               recent: brief.recent.map((p) => ({
                 source: p.source,
                 slug: p.slug,
@@ -816,7 +994,20 @@ export async function handleBrainMcpRequest(
           return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
         }
 
-        const sensitiveCheck = detectSensitiveMemoryContent(`${title}\n${content}`);
+        const expectedRevision =
+          typeof args.expected_revision === "number" &&
+          Number.isInteger(args.expected_revision) &&
+          args.expected_revision >= 0
+            ? args.expected_revision
+            : null;
+        const metadata =
+          args.metadata && typeof args.metadata === "object" && !Array.isArray(args.metadata)
+            ? (args.metadata as Record<string, unknown>)
+            : null;
+
+        const sensitiveCheck = detectSensitiveMemoryContent(
+          metadata ? `${title}\n${content}\n${JSON.stringify(metadata)}` : `${title}\n${content}`
+        );
         if (!sensitiveCheck.ok) {
           await context.appendAudit({
             orgId: context.orgId,
@@ -842,19 +1033,57 @@ export async function handleBrainMcpRequest(
           };
         }
 
-        const saved = await context.adapter.remember({
-          orgId: context.orgId,
-          source,
-          slug,
-          title,
-          content,
-          mode: args.mode === "append" ? "append" : "replace",
-          pageType: typeof args.type === "string" && args.type.trim() ? args.type.trim() : "note",
-          tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
-          pinned: args.pinned === true,
-          actorPrincipalId: context.principalId,
-          reason: typeof args.reason === "string" ? args.reason : null,
-        });
+        let saved: BrainPage;
+        try {
+          saved = await context.adapter.remember({
+            orgId: context.orgId,
+            source,
+            slug,
+            title,
+            content,
+            mode: args.mode === "append" ? "append" : "replace",
+            pageType: typeof args.type === "string" && args.type.trim() ? args.type.trim() : "note",
+            tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+            pinned: args.pinned === true,
+            actorPrincipalId: context.principalId,
+            actorLabel: context.actorLabel ?? null,
+            reason: typeof args.reason === "string" ? args.reason : null,
+            expectedRevision,
+            metadata,
+          });
+        } catch (err) {
+          if (err instanceof AgentNetworkError && err.status === 409) {
+            await context.appendAudit({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              tool: name,
+              action: "brain.write",
+              source,
+              slug,
+              allowed: false,
+              reason: "revision_conflict",
+              ...contentDigest,
+            });
+            return {
+              jsonrpc: "2.0",
+              id,
+              result: toolResult(
+                `Revision conflict saving ${source}/${slug}: ${err.message}. Call memory_read to fetch the latest revision and merge, or retry with mode: "append".`,
+                {
+                  isError: true,
+                  structuredContent: {
+                    conflict: true,
+                    source,
+                    slug,
+                    expectedRevision,
+                    message: err.message,
+                  },
+                }
+              ),
+            };
+          }
+          throw err;
+        }
 
         await context.appendAudit({
           orgId: context.orgId,
@@ -880,6 +1109,393 @@ export async function handleBrainMcpRequest(
                 title: saved.title,
                 revision: saved.revision,
                 updatedBy: saved.updatedByPrincipalId ?? context.principalId,
+              },
+            }
+          ),
+        };
+      }
+
+      if (name === "memory_handoff") {
+        const title = typeof args.title === "string" ? args.title.trim() : "";
+        const content = typeof args.content === "string" ? args.content : "";
+        if (!title || !content.trim()) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("title and content are required", { isError: true }),
+          };
+        }
+
+        const source =
+          typeof args.source === "string" && args.source.trim() ? args.source.trim() : "org";
+        const rawSlug = slugifyMemoryTitle(
+          typeof args.slug === "string" && args.slug.trim() ? args.slug.trim() : title
+        );
+        const slug = rawSlug.startsWith("workflows/") ? rawSlug : `workflows/${rawSlug}`;
+
+        const rawStatus = typeof args.status === "string" ? args.status.trim() : "open";
+        if (!(WORKFLOW_STATUSES as readonly string[]).includes(rawStatus)) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(`Invalid status "${rawStatus}". Expected one of: ${WORKFLOW_STATUSES.join(", ")}.`, {
+              isError: true,
+            }),
+          };
+        }
+        const workflowStatus = rawStatus as WorkflowStatus;
+        const assignedTo = typeof args.assigned_to === "string" && args.assigned_to.trim() ? args.assigned_to.trim() : null;
+        const fromAgent =
+          typeof args.from_agent === "string" && args.from_agent.trim()
+            ? args.from_agent.trim()
+            : context.actorLabel ?? null;
+        const artifacts = Array.isArray(args.artifacts)
+          ? args.artifacts.map(String).map((s) => s.trim()).filter(Boolean)
+          : [];
+        const expectedRevision =
+          typeof args.expected_revision === "number" &&
+          Number.isInteger(args.expected_revision) &&
+          args.expected_revision >= 0
+            ? args.expected_revision
+            : null;
+        const metadata: Record<string, unknown> = {
+          workflowStatus,
+          ...(assignedTo ? { assignedTo } : {}),
+          ...(fromAgent ? { fromAgent } : {}),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        };
+        const contentDigest = payloadDigest(`${title}\n${content}\n${JSON.stringify(metadata)}`);
+
+        const decision = await authorizeNetworkRequest(context.authzStore, {
+          orgId: context.orgId,
+          principalId: context.principalId,
+          action: "brain.write",
+          source,
+        });
+        if (!decision.allow) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            slug,
+            allowed: false,
+            reason: decision.reason,
+            ...contentDigest,
+          });
+          return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
+        }
+
+        const sensitiveCheck = detectSensitiveMemoryContent(
+          `${title}\n${content}\n${JSON.stringify(metadata)}`
+        );
+        if (!sensitiveCheck.ok) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            slug,
+            allowed: false,
+            reason: `sensitive_content:${sensitiveCheck.kind}`,
+            ...contentDigest,
+          });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(sensitiveCheck.message, {
+              isError: true,
+              structuredContent: {
+                blocked: true,
+                kind: sensitiveCheck.kind,
+              },
+            }),
+          };
+        }
+
+        const tags = Array.from(
+          new Set(["workflow", ...(Array.isArray(args.tags) ? args.tags.map(String) : [])])
+        );
+
+        let saved: BrainPage;
+        try {
+          saved = await context.adapter.remember({
+            orgId: context.orgId,
+            source,
+            slug,
+            title,
+            content,
+            mode: "replace",
+            pageType: "handoff",
+            tags,
+            pinned: false,
+            actorPrincipalId: context.principalId,
+            actorLabel: fromAgent,
+            reason: typeof args.reason === "string" ? args.reason : `handoff:${workflowStatus}`,
+            expectedRevision,
+            metadata,
+          });
+        } catch (err) {
+          if (err instanceof AgentNetworkError && err.status === 409) {
+            await context.appendAudit({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              tool: name,
+              action: "brain.write",
+              source,
+              slug,
+              allowed: false,
+              reason: "revision_conflict",
+              ...contentDigest,
+            });
+            return {
+              jsonrpc: "2.0",
+              id,
+              result: toolResult(
+                `Revision conflict updating handoff ${source}/${slug}: ${err.message}. Call memory_read to fetch the latest revision before retrying.`,
+                {
+                  isError: true,
+                  structuredContent: {
+                    conflict: true,
+                    source,
+                    slug,
+                    expectedRevision,
+                    message: err.message,
+                  },
+                }
+              ),
+            };
+          }
+          throw err;
+        }
+
+        await context.appendAudit({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          tool: name,
+          action: "brain.write",
+          source,
+          slug: saved.slug,
+          allowed: true,
+          reason: "granted",
+          ...contentDigest,
+        });
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolResult(
+            `Published handoff ${saved.source}/${saved.slug} [${workflowStatus}] (revision ${saved.revision}).`,
+            {
+              structuredContent: {
+                source: saved.source,
+                slug: saved.slug,
+                title: saved.title,
+                revision: saved.revision,
+                workflowStatus,
+                metadata: saved.metadata ?? metadata,
+                updatedBy: saved.updatedByPrincipalId ?? context.principalId,
+              },
+            }
+          ),
+        };
+      }
+
+      if (name === "memory_claim") {
+        const rawSlug = typeof args.slug === "string" ? args.slug.trim() : "";
+        if (!rawSlug) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("slug is required", { isError: true }),
+          };
+        }
+        const expectedRevision =
+          typeof args.expected_revision === "number" &&
+          Number.isInteger(args.expected_revision) &&
+          args.expected_revision >= 1
+            ? args.expected_revision
+            : null;
+        if (expectedRevision === null) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("expected_revision must be a positive integer", { isError: true }),
+          };
+        }
+        const rawStatus = typeof args.status === "string" ? args.status.trim() : "";
+        if (!(WORKFLOW_STATUSES as readonly string[]).includes(rawStatus)) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(`status must be one of: ${WORKFLOW_STATUSES.join(", ")}`, {
+              isError: true,
+            }),
+          };
+        }
+        const workflowStatus = rawStatus as WorkflowStatus;
+        const source =
+          typeof args.source === "string" && args.source.trim() ? args.source.trim() : "org";
+        const note = typeof args.note === "string" && args.note.trim() ? args.note.trim() : null;
+        const actorLabel =
+          typeof args.actor_label === "string" && args.actor_label.trim()
+            ? args.actor_label.trim()
+            : context.actorLabel ?? null;
+
+        const decision = await authorizeNetworkRequest(context.authzStore, {
+          orgId: context.orgId,
+          principalId: context.principalId,
+          action: "brain.write",
+          source,
+        });
+        if (!decision.allow) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            slug: rawSlug,
+            allowed: false,
+            reason: decision.reason,
+            ...digest,
+          });
+          return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
+        }
+
+        if (note) {
+          const sensitiveCheck = detectSensitiveMemoryContent(note);
+          if (!sensitiveCheck.ok) {
+            await context.appendAudit({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              tool: name,
+              action: "brain.write",
+              source,
+              slug: rawSlug,
+              allowed: false,
+              reason: `sensitive_content:${sensitiveCheck.kind}`,
+              ...digest,
+            });
+            return {
+              jsonrpc: "2.0",
+              id,
+              result: toolResult(sensitiveCheck.message, {
+                isError: true,
+                structuredContent: {
+                  blocked: true,
+                  kind: sensitiveCheck.kind,
+                },
+              }),
+            };
+          }
+        }
+
+        if (!context.adapter.claimHandoff) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("Handoff claim is not supported by this brain backend.", {
+              isError: true,
+            }),
+          };
+        }
+
+        let claimed: BrainPage;
+        try {
+          claimed = await context.adapter.claimHandoff({
+            orgId: context.orgId,
+            source,
+            slug: rawSlug,
+            expectedRevision,
+            status: workflowStatus,
+            note,
+            actorPrincipalId: context.principalId,
+            actorLabel,
+          });
+        } catch (err) {
+          if (err instanceof AgentNetworkError && err.status === 409) {
+            await context.appendAudit({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              tool: name,
+              action: "brain.write",
+              source,
+              slug: rawSlug,
+              allowed: false,
+              reason: "revision_conflict",
+              ...digest,
+            });
+            return {
+              jsonrpc: "2.0",
+              id,
+              result: toolResult(
+                `Handoff claim conflict on ${source}/${rawSlug}: ${err.message}. Another agent updated it first — call memory_read to inspect the latest revision.`,
+                {
+                  isError: true,
+                  structuredContent: {
+                    conflict: true,
+                    source,
+                    slug: rawSlug,
+                    expectedRevision,
+                    message: err.message,
+                  },
+                }
+              ),
+            };
+          }
+          if (err instanceof AgentNetworkError && err.status === 404) {
+            await context.appendAudit({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              tool: name,
+              action: "brain.write",
+              source,
+              slug: rawSlug,
+              allowed: true,
+              reason: "not_found",
+              ...digest,
+            });
+            return {
+              jsonrpc: "2.0",
+              id,
+              result: toolResult(`Handoff page not found: ${source}/${rawSlug}`, {
+                isError: true,
+                structuredContent: { found: false, source, slug: rawSlug },
+              }),
+            };
+          }
+          throw err;
+        }
+
+        await context.appendAudit({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          tool: name,
+          action: "brain.write",
+          source,
+          slug: claimed.slug,
+          allowed: true,
+          reason: `claimed:${workflowStatus}`,
+          ...digest,
+        });
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolResult(
+            `Claimed handoff ${claimed.source}/${claimed.slug} -> ${workflowStatus} (revision ${claimed.revision}).`,
+            {
+              structuredContent: {
+                source: claimed.source,
+                slug: claimed.slug,
+                title: claimed.title,
+                revision: claimed.revision,
+                workflowStatus,
+                metadata: claimed.metadata ?? {},
+                updatedBy: claimed.updatedByPrincipalId ?? context.principalId,
               },
             }
           ),

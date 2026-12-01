@@ -391,4 +391,313 @@ describe("SharedMemorySettingsPanel", () => {
       });
     });
   });
+
+  it("shows warm-start and connected-apps opt-in checkboxes when available and sends flags on opt_in", async () => {
+    let optedIn = false;
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory" && (!init?.method || init.method === "GET")) {
+        return jsonResponse({
+          success: true,
+          data: makeState({
+            optedIn,
+            hasWarmStartMemory: true,
+            connectedApps: ["github", "slack"],
+          }),
+        });
+      }
+      if (url === "/api/account/shared-memory" && init?.method === "POST") {
+        optedIn = true;
+        return jsonResponse({ success: true, data: { optedIn: true } });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    const warmStartBox = await screen.findByRole("checkbox", {
+      name: /Import my existing warm-start notes \(USER\.md\)/i,
+    });
+    const appsBox = screen.getByRole("checkbox", {
+      name: /Sync my connected apps list \(non-secret conventions only\)/i,
+    });
+    expect(warmStartBox).toBeChecked();
+    expect(appsBox).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable Shared Memory" }));
+
+    await waitFor(() => {
+      const postCall = fetchMock.mock.calls.find(
+        ([u, init]) => u === "/api/account/shared-memory" && init?.method === "POST",
+      );
+      expect(postCall).toBeDefined();
+      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+        action: "opt_in",
+        autoJoinPersonalDefault: true,
+        importWarmStart: true,
+        importConnectedApps: true,
+      });
+    });
+  });
+
+  it("supports Backfill & Port Existing Agents and Agent Self-Port Prompt Generator with clipboard copy", async () => {
+    const writeTextMock = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({
+          success: true,
+          data: makeState({
+            hasWarmStartMemory: true,
+            connectedApps: ["github", "linear"],
+            existingAgents: [
+              {
+                id: "agent_old_1",
+                name: "Builder Codex",
+                type: "codex",
+                status: "running",
+                connected: false,
+                principalId: null,
+                principalState: null,
+              },
+            ],
+          }),
+        });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url === "/api/account/shared-memory/backfill" && init?.method === "POST") {
+        return jsonResponse({ success: true, data: { ok: true } });
+      }
+      if (url === "/api/account/shared-memory/port-prompt" && init?.method === "POST") {
+        return jsonResponse({
+          success: true,
+          data: {
+            prompt: "Run hivra-mem init --nonce abc123 and port USER.md into Shared Memory.",
+            mode: "connect_and_port",
+          },
+        });
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    expect(await screen.findByText("Builder Codex")).toBeInTheDocument();
+    expect(screen.getByText(/no OAuth tokens or credentials are ever stored/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect & Backfill All" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            u === "/api/account/shared-memory/backfill"
+            && init?.method === "POST"
+            && JSON.parse(String(init.body)).action === "connect_agents",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Import USER.md" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            u === "/api/account/shared-memory/backfill"
+            && init?.method === "POST"
+            && JSON.parse(String(init.body)).action === "seed_account_memory",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Connected Apps" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            u === "/api/account/shared-memory/backfill"
+            && init?.method === "POST"
+            && JSON.parse(String(init.body)).action === "seed_connected_apps",
+        ),
+      ).toBe(true);
+    });
+
+    // Generate Agent Self-Port Prompt & copy
+    fireEvent.change(screen.getByLabelText("Target Agent (optional)"), {
+      target: { value: "agent_old_1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate Agent Prompt" }));
+
+    const promptCard = await screen.findByTestId("port-prompt-output");
+    expect(within(promptCard).getByText(/Run hivra-mem init --nonce abc123/)).toBeInTheDocument();
+
+    fireEvent.click(within(promptCard).getByRole("button", { name: "Copy Prompt" }));
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith(
+        "Run hivra-mem init --nonce abc123 and port USER.md into Shared Memory.",
+      );
+    });
+    expect(await within(promptCard).findByRole("button", { name: "Copied!" })).toBeInTheDocument();
+  });
+
+  it("creates an external MCP client connection and manages connected external clients", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({
+          success: true,
+          data: makeState({
+            externalClients: [
+              {
+                id: "ext_1",
+                label: "Work Claude Desktop",
+                clientKind: "claude_desktop",
+                principalId: "prin_ext_1",
+                state: "joined",
+                createdAt: "2026-12-01T00:30:00Z",
+              },
+            ],
+          }),
+        });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url === "/api/account/shared-memory/clients" && init?.method === "POST") {
+        return jsonResponse({
+          success: true,
+          data: {
+            clientId: "ext_2",
+            principalId: "prin_ext_2",
+            label: "My Cursor IDE",
+            clientKind: "cursor",
+            joinNonce: "nonce_xyz",
+            expiresAt: "2026-12-01T01:00:00Z",
+            mcpSnippet: {
+              initCommand: "npx hivra-mem init --nonce nonce_xyz",
+              mcpConfigJson: '{"mcpServers":{"hivra_shared_memory":{"command":"hivra-agent-link"}}}',
+              configPathHint: "~/.cursor/mcp.json",
+            },
+            selfPortPrompt: "Use memory_brief() to verify your Cursor connection.",
+          },
+        });
+      }
+      if (url === "/api/account/shared-memory/principals/prin_ext_1" && init?.method === "PATCH") {
+        return jsonResponse({ success: true, data: { state: "suspended" } });
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    expect(await screen.findByText("Work Claude Desktop")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Client Kind"), { target: { value: "cursor" } });
+    fireEvent.change(screen.getByLabelText("Client Label"), { target: { value: "My Cursor IDE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate App Connection" }));
+
+    const clientOutput = await screen.findByTestId("created-client-output");
+    expect(within(clientOutput).getByText(/npx hivra-mem init --nonce nonce_xyz/)).toBeInTheDocument();
+    expect(within(clientOutput).getByText(/~\/\.cursor\/mcp\.json/)).toBeInTheDocument();
+    expect(within(clientOutput).getByText(/Use memory_brief\(\) to verify/)).toBeInTheDocument();
+
+    const extRow = screen.getByText("Work Claude Desktop").closest("li")!;
+    fireEvent.click(within(extRow).getByRole("button", { name: "Suspend" }));
+
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        ([u, init]) => u === "/api/account/shared-memory/principals/prin_ext_1" && init?.method === "PATCH",
+      );
+      expect(patchCall).toBeDefined();
+      expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({ state: "suspended" });
+    });
+  });
+
+  it("filters Memory Explorer by scope tabs and displays actorLabel and workflowStatus badges", async () => {
+    const pages = [
+      {
+        ...SAMPLE_PAGE,
+        id: "p_core",
+        title: "Pinned Core Note",
+        slug: "core/user-profile",
+        pinned: true,
+        actorLabel: "Owner",
+      },
+      {
+        ...SAMPLE_PAGE,
+        id: "p_handoff",
+        title: "API Migration Handoff",
+        slug: "workflows/api-migration",
+        pageType: "handoff",
+        pinned: false,
+        actorLabel: "Codex Builder",
+        metadata: { workflowStatus: "in_progress", assignedTo: "Claude Reviewer" },
+      },
+      {
+        ...SAMPLE_PAGE,
+        id: "p_app",
+        title: "GitHub Conventions",
+        slug: "apps/github",
+        pageType: "app_context",
+        pinned: false,
+        actorLabel: "System",
+      },
+      {
+        ...SAMPLE_PAGE,
+        id: "p_scratch",
+        title: "Agent Scratchpad",
+        source: "agent/prin_1",
+        slug: "scratch/notes",
+        pageType: "note",
+        pinned: false,
+        actorLabel: "Codex Builder",
+      },
+    ];
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({ success: true, data: makeState() });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages } });
+      }
+      return jsonResponse({ success: false }, 404);
+    }) as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    expect(await screen.findByText("API Migration Handoff")).toBeInTheDocument();
+    expect(screen.getByText("in_progress")).toBeInTheDocument();
+    expect(screen.getAllByText("Codex Builder").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active Handoffs" }));
+    expect(screen.getByText("API Migration Handoff")).toBeInTheDocument();
+    expect(screen.queryByText("Pinned Core Note")).not.toBeInTheDocument();
+    expect(screen.queryByText("GitHub Conventions")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Connected Apps" }));
+    expect(screen.getByText("GitHub Conventions")).toBeInTheDocument();
+    expect(screen.queryByText("API Migration Handoff")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Private Scratchpads" }));
+    expect(screen.getByText("Agent Scratchpad")).toBeInTheDocument();
+    expect(screen.queryByText("GitHub Conventions")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pinned Core" }));
+    expect(screen.getByText("Pinned Core Note")).toBeInTheDocument();
+    expect(screen.queryByText("Agent Scratchpad")).not.toBeInTheDocument();
+  });
 });

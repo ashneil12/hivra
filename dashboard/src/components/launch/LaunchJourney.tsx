@@ -805,9 +805,12 @@ export function LaunchJourney(
   const [observation, setObservation] = useState<LaunchObservation | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
-  // Shared Memory (Canary): best-effort check for personal auto-join default.
+  // Shared Memory (Canary): best-effort check for personal auto-join default or inline opt-in.
   const [sharedMemoryAutoJoin, setSharedMemoryAutoJoin] = useState(false);
   const [sharedMemoryEnabled, setSharedMemoryEnabled] = useState(true);
+  const [sharedMemoryCanOptIn, setSharedMemoryCanOptIn] = useState(false);
+  const [sharedMemoryOptingIn, setSharedMemoryOptingIn] = useState(false);
+  const [sharedMemoryOptInError, setSharedMemoryOptInError] = useState<string | null>(null);
   // The prepared desktop computer (Omarchy) is offered only where this
   // deployment holds a slot it can claim. The page reads that from the same
   // server configuration the claim route uses, so the tile cannot appear where
@@ -1281,16 +1284,47 @@ export function LaunchJourney(
         };
       } | null) => {
         if (!active) return;
+        const featureEnabled = body?.success === true && body.data?.enabled === true;
         const autoJoin = Boolean(
-          body?.success === true
-            && body.data?.optedIn === true
-            && body.data?.config?.autoJoinPersonalDefault === true,
+          featureEnabled
+            && body?.data?.optedIn === true
+            && body?.data?.config?.autoJoinPersonalDefault === true,
         );
-        if (autoJoin) setSharedMemoryAutoJoin(true);
+        if (autoJoin) {
+          setSharedMemoryAutoJoin(true);
+          setSharedMemoryCanOptIn(false);
+        } else if (featureEnabled && body?.data?.optedIn === false) {
+          setSharedMemoryCanOptIn(true);
+        }
       })
       .catch(() => { /* Silent if offline or unmocked. */ });
     return () => { active = false; };
   }, [isAgentLaunch]);
+
+  const handleInlineSharedMemoryOptIn = async () => {
+    setSharedMemoryOptingIn(true);
+    setSharedMemoryOptInError(null);
+    try {
+      const response = await fetch("/api/account/shared-memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "opt_in", autoJoinPersonalDefault: true }),
+      });
+      const body = await response.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      if (!response.ok || !body?.success) {
+        setSharedMemoryOptInError(body?.error || "Could not enable Shared Memory.");
+        return;
+      }
+      setSharedMemoryCanOptIn(false);
+      setSharedMemoryAutoJoin(true);
+      setSharedMemoryEnabled(true);
+    } catch {
+      setSharedMemoryOptInError("Could not enable Shared Memory.");
+    } finally {
+      setSharedMemoryOptingIn(false);
+    }
+  };
 
   // Until the owner chooses, every agent that can use Hivra credits (Venice)
   // starts on them, even at $0, where the choice offers to add credit. An
@@ -2980,6 +3014,28 @@ export function LaunchJourney(
                       <strong>Connect to Shared Memory (uncheck to keep this agent isolated)</strong>
                     </span>
                   </label>
+                </dd>
+              </div>
+            ) : draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryCanOptIn ? (
+              <div>
+                <dt>Shared Memory</dt>
+                <dd style={{ display: "grid", gap: "0.5rem" }}>
+                  <span>
+                    Enable Shared Memory across all your agents (stores shared notes on Hivra Cloud — inspect, export, or erase anytime)
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={styles.secondaryAction}
+                      disabled={sharedMemoryOptingIn}
+                      onClick={() => void handleInlineSharedMemoryOptIn()}
+                    >
+                      {sharedMemoryOptingIn ? "Enabling…" : "Enable Shared Memory"}
+                    </button>
+                    {sharedMemoryOptInError ? (
+                      <small role="alert">{sharedMemoryOptInError}</small>
+                    ) : null}
+                  </span>
                 </dd>
               </div>
             ) : null}

@@ -15,7 +15,16 @@ const VALUE_FLAGS = new Set([
   "principal",
   "nonce",
   "state-dir",
+  "status",
+  "assigned-to",
+  "from",
+  "artifacts",
+  "expected-revision",
+  "note",
+  "actor-label",
 ]);
+
+const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
 
 const BOOLEAN_FLAGS = new Set(["pinned", "stdin-json", "help"]);
 
@@ -75,10 +84,10 @@ function extractTextFromMcpResponse(resp) {
   };
 }
 
-function parseIntFlag(value, name) {
+function parseIntFlag(value, name, min = 1) {
   const n = Number.parseInt(String(value), 10);
-  if (!Number.isFinite(n) || n <= 0) {
-    throw new Error(`Invalid --${name}: expected a positive integer`);
+  if (!Number.isFinite(n) || n < min) {
+    throw new Error(`Invalid --${name}: expected an integer >= ${min}`);
   }
   return n;
 }
@@ -91,10 +100,14 @@ export function formatUsage() {
     "  brief                                                 Show compact shared memory wake-up brief",
     "  recall <query> [--limit N] [--source S]               Search shared memory",
     "  remember <title> <content> [--tags a,b] [--pinned]    Save or append a shared memory page",
-    "           [--slug s] [--mode replace|append] [--source S]",
+    "           [--slug s] [--mode replace|append] [--expected-revision N] [--source S]",
     "  read <slug> [--source S]                              Read a full memory page",
     "  forget <slug> [--reason R] [--source S]               Archive (soft-delete) a memory page",
     "  list [--tag T] [--pinned] [--limit N]                 List memory pages",
+    "  handoff <title> <content> [--slug s] [--status S]     Create or update a workflow handoff page",
+    "          [--assigned-to A] [--from F] [--artifacts a,b] [--expected-revision N] [--source S]",
+    "  claim <slug> --expected-revision N --status S         Atomically claim or update a workflow handoff",
+    "        [--note text] [--actor-label L] [--source S]",
     "  init --gateway <url> --org <id> --principal <id> --nonce <n>",
     "                                                        Generate keypair and join Shared Memory",
     "  status                                                Show local link configuration status",
@@ -254,6 +267,68 @@ export async function runCli(
         }
         toolArgs.mode = flags.mode;
       }
+      if (typeof flags.source === "string") toolArgs.source = flags.source;
+      if (flags["expected-revision"] !== undefined) {
+        toolArgs.expected_revision = parseIntFlag(flags["expected-revision"], "expected-revision", 0);
+      }
+    } else if (cmd === "handoff") {
+      const title = positionals[1];
+      const content = positionals.slice(2).join(" ");
+      if (!title || !content) {
+        stderr.write(
+          "Usage: hivra-mem handoff <title> <content> [--slug s] [--status open|in_progress|blocked|done] [--assigned-to A] [--from F] [--artifacts a,b] [--expected-revision N] [--source S]\n",
+        );
+        return 1;
+      }
+      toolName = "memory_handoff";
+      toolArgs = { title, content };
+      if (typeof flags.slug === "string") toolArgs.slug = flags.slug;
+      if (typeof flags.status === "string") {
+        if (!WORKFLOW_STATUSES.has(flags.status)) {
+          stderr.write("Invalid --status: expected open, in_progress, blocked, or done\n");
+          return 1;
+        }
+        toolArgs.status = flags.status;
+      }
+      if (typeof flags["assigned-to"] === "string") toolArgs.assigned_to = flags["assigned-to"];
+      if (typeof flags.from === "string") toolArgs.from_agent = flags.from;
+      if (typeof flags.artifacts === "string") {
+        toolArgs.artifacts = flags.artifacts
+          .split(",")
+          .map((a) => a.trim())
+          .filter(Boolean);
+      }
+      if (typeof flags.tags === "string") {
+        toolArgs.tags = flags.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+      }
+      if (flags["expected-revision"] !== undefined) {
+        toolArgs.expected_revision = parseIntFlag(flags["expected-revision"], "expected-revision", 0);
+      }
+      if (typeof flags.source === "string") toolArgs.source = flags.source;
+    } else if (cmd === "claim") {
+      const slug = positionals[1];
+      const status = typeof flags.status === "string" ? flags.status : "";
+      if (!slug || flags["expected-revision"] === undefined || !status) {
+        stderr.write(
+          "Usage: hivra-mem claim <slug> --expected-revision N --status open|in_progress|blocked|done [--note text] [--actor-label L] [--source S]\n",
+        );
+        return 1;
+      }
+      if (!WORKFLOW_STATUSES.has(status)) {
+        stderr.write("Invalid --status: expected open, in_progress, blocked, or done\n");
+        return 1;
+      }
+      toolName = "memory_claim";
+      toolArgs = {
+        slug,
+        expected_revision: parseIntFlag(flags["expected-revision"], "expected-revision", 1),
+        status,
+      };
+      if (typeof flags.note === "string") toolArgs.note = flags.note;
+      if (typeof flags["actor-label"] === "string") toolArgs.actor_label = flags["actor-label"];
       if (typeof flags.source === "string") toolArgs.source = flags.source;
     } else if (cmd === "read") {
       const slug = positionals[1];

@@ -9,6 +9,7 @@ import {
   slugifyMemoryTitle,
 } from "./brain-markdown";
 import {
+  claimBrainHandoff,
   forgetBrainPage,
   getBrainBrief,
   getBrainPage,
@@ -22,6 +23,7 @@ import type {
   BrainMigrationState,
   BrainPage,
   BrainSearchHit,
+  WorkflowStatus,
 } from "./brain-types";
 
 // Unified adapter layer for Tier A (`hivra_pg`) and Tier B (`gbrain`), plan
@@ -55,6 +57,21 @@ export interface BrainAdapterRememberInput {
   actorPrincipalId?: string | null;
   actorUserId?: string | null;
   reason?: string | null;
+  expectedRevision?: number | null;
+  metadata?: Record<string, unknown> | null;
+  actorLabel?: string | null;
+}
+
+export interface BrainAdapterClaimHandoffInput {
+  orgId: string;
+  source: string;
+  slug: string;
+  expectedRevision: number;
+  status: WorkflowStatus;
+  note?: string | null;
+  actorPrincipalId?: string | null;
+  actorUserId?: string | null;
+  actorLabel?: string | null;
 }
 
 export interface BrainAdapterReadInput {
@@ -89,6 +106,7 @@ export interface BrainBackendAdapter {
   read(input: BrainAdapterReadInput): Promise<BrainPage | null>;
   forget(input: BrainAdapterForgetInput): Promise<BrainPage | null>;
   list(input: BrainAdapterListInput): Promise<BrainPage[]>;
+  claimHandoff?(input: BrainAdapterClaimHandoffInput): Promise<BrainPage>;
 }
 
 /**
@@ -129,6 +147,23 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         actorPrincipalId: input.actorPrincipalId ?? null,
         actorUserId: input.actorUserId ?? null,
         changeReason: input.reason ?? null,
+        expectedRevision: input.expectedRevision ?? null,
+        metadata: input.metadata ?? null,
+        actorLabel: input.actorLabel ?? null,
+      });
+    },
+
+    async claimHandoff(input) {
+      return claimBrainHandoff(db, {
+        orgId: input.orgId,
+        source: input.source,
+        slug: input.slug,
+        expectedRevision: input.expectedRevision,
+        status: input.status,
+        note: input.note ?? null,
+        actorPrincipalId: input.actorPrincipalId ?? null,
+        actorUserId: input.actorUserId ?? null,
+        actorLabel: input.actorLabel ?? null,
       });
     },
 
@@ -171,6 +206,8 @@ export const GBRAIN_ALLOWED_TOOLS = new Set([
   "memory_read",
   "memory_forget",
   "memory_list",
+  "memory_handoff",
+  "memory_claim",
 ] as const);
 
 export interface GbrainHttpAdapterConfig {
@@ -269,6 +306,16 @@ function coerceBrainPage(raw: unknown, fallback: { orgId: string; source?: strin
           ? obj.updatedBy
           : null,
     updatedByUserId: typeof obj.updatedByUserId === "string" ? obj.updatedByUserId : null,
+    metadata:
+      obj.metadata && typeof obj.metadata === "object" && !Array.isArray(obj.metadata)
+        ? (obj.metadata as Record<string, unknown>)
+        : {},
+    actorLabel:
+      typeof obj.actorLabel === "string"
+        ? obj.actorLabel
+        : typeof obj.actor_label === "string"
+          ? obj.actor_label
+          : null,
     createdAt: typeof obj.createdAt === "string" ? obj.createdAt : now,
     updatedAt: typeof obj.updatedAt === "string" ? obj.updatedAt : now,
   };
@@ -407,10 +454,16 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
       const pinned = Array.isArray(obj.pinned)
         ? obj.pinned.map((p) => coerceBrainPage(p, { orgId: input.orgId }))
         : [];
+      const handoffs = Array.isArray(obj.handoffs)
+        ? obj.handoffs.map((p) => coerceBrainPage(p, { orgId: input.orgId }))
+        : [];
+      const apps = Array.isArray(obj.apps)
+        ? obj.apps.map((p) => coerceBrainPage(p, { orgId: input.orgId }))
+        : [];
       const recent = Array.isArray(obj.recent)
         ? obj.recent.map((p) => coerceBrainPage(p, { orgId: input.orgId }))
         : [];
-      return { pinned, recent };
+      return { pinned, handoffs, apps, recent };
     },
 
     async recall(input) {
@@ -442,6 +495,32 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
         actorPrincipalId: input.actorPrincipalId ?? null,
         actorUserId: input.actorUserId ?? null,
         reason: input.reason ?? null,
+        ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+        ...(input.actorLabel !== undefined ? { actorLabel: input.actorLabel } : {}),
+      });
+      const obj =
+        raw && typeof raw === "object" && "page" in (raw as Record<string, unknown>)
+          ? (raw as Record<string, unknown>).page
+          : raw;
+      return coerceBrainPage(obj, {
+        orgId: input.orgId,
+        source: input.source,
+        slug: input.slug,
+      });
+    },
+
+    async claimHandoff(input) {
+      const raw = await callGbrainTool("memory_claim", {
+        orgId: input.orgId,
+        source: input.source,
+        slug: input.slug,
+        expectedRevision: input.expectedRevision,
+        status: input.status,
+        note: input.note ?? null,
+        actorPrincipalId: input.actorPrincipalId ?? null,
+        actorUserId: input.actorUserId ?? null,
+        actorLabel: input.actorLabel ?? null,
       });
       const obj =
         raw && typeof raw === "object" && "page" in (raw as Record<string, unknown>)

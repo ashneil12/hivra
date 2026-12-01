@@ -6,20 +6,52 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
+import { getAccountMemory } from "@/lib/account-memory";
 import { evaluateGbrainPlanEligibility } from "@/lib/agent-network/brain-adapter";
 import {
   optInPersonalSharedMemory,
   optOutPersonalSharedMemory,
 } from "@/lib/agent-network/brain-consent";
+import { detectSensitiveMemoryContent } from "@/lib/agent-network/brain-markdown";
+import { formatConnectedAppsPageBody } from "@/lib/agent-network/brain-port-prompt";
 import {
   eraseAllBrainPages,
   getOrgBrainConfig,
+  listExternalBrainClients,
+  putBrainPage,
 } from "@/lib/agent-network/brain-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { isComposioConnectFlagOn } from "@/lib/composio/config";
+import { listComposioConnectedApps } from "@/lib/composio/connect";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { supabaseAdmin } from "@/lib/supabase";
+
+interface ExistingAgentSummary {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  connected: boolean;
+  principalId: string | null;
+  principalState: string | null;
+}
+
+interface ExternalClientSummary {
+  id: string;
+  label: string;
+  clientKind: string;
+  principalId: string;
+  state: string;
+  createdAt: string;
+}
+
+interface PrincipalRow {
+  id: string;
+  agent_identity_id?: string | null;
+  state?: string | null;
+}
 
 async function resolveUserPlanForGbrain(userId: string): Promise<{
   planKey: string;
@@ -41,6 +73,119 @@ async function resolveUserPlanForGbrain(userId: string): Promise<{
   return { planKey: "free" };
 }
 
+async function loadHasWarmStartMemory(userId: string): Promise<boolean> {
+  try {
+    const content = await getAccountMemory(userId);
+    return typeof content === "string" && content.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function loadConnectedAppsBestEffort(userId: string): Promise<string[]> {
+  try {
+    if (!isComposioConnectFlagOn()) return [];
+    const apps = await listComposioConnectedApps(userId);
+    return Array.isArray(apps) ? apps : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadExistingAgentsBestEffort(
+  userId: string,
+  principals: readonly PrincipalRow[]
+): Promise<ExistingAgentSummary[]> {
+  if (!supabaseAdmin) return [];
+  try {
+    const [agentsRes, mappingsRes] = await Promise.all([
+      supabaseAdmin
+        .from("hivra_agents")
+        .select("id, name, type, status")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("hivra_canonical_source_mappings")
+        .select("source_id, agent_identity_id")
+        .eq("user_id", userId)
+        .eq("source_kind", "hivra"),
+    ]);
+
+    const rawAgents = Array.isArray(agentsRes?.data) ? agentsRes.data : [];
+    const identityByAgentId = new Map<string, string>();
+    if (Array.isArray(mappingsRes?.data)) {
+      for (const row of mappingsRes.data as Array<{
+        source_id?: string;
+        agent_identity_id?: string | null;
+      }>) {
+        if (row.source_id && row.agent_identity_id) {
+          identityByAgentId.set(row.source_id, row.agent_identity_id);
+        }
+      }
+    }
+
+    const principalByIdentity = new Map<string, PrincipalRow>();
+    for (const p of principals) {
+      if (p.agent_identity_id) {
+        principalByIdentity.set(p.agent_identity_id, p);
+      }
+    }
+
+    const result: ExistingAgentSummary[] = [];
+    for (const row of rawAgents as Array<{
+      id?: string;
+      name?: string | null;
+      type?: string | null;
+      status?: string | null;
+    }>) {
+      if (!row?.id) continue;
+      const status = (row.status ?? "unknown").toLowerCase();
+      if (status === "deleted" || status === "archived") continue;
+      const identityId = identityByAgentId.get(row.id) ?? null;
+      const principal = identityId ? principalByIdentity.get(identityId) ?? null : null;
+      const principalState = principal?.state ?? null;
+      result.push({
+        id: row.id,
+        name: (row.name ?? "").trim() || row.id,
+        type: (row.type ?? "").trim() || "agent",
+        status: row.status ?? "unknown",
+        connected: principalState === "joined",
+        principalId: principal?.id ?? null,
+        principalState,
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+async function loadExternalClientsBestEffort(
+  orgId: string,
+  userId: string,
+  principals: readonly PrincipalRow[]
+): Promise<ExternalClientSummary[]> {
+  if (!supabaseAdmin || typeof listExternalBrainClients !== "function") return [];
+  try {
+    const clients = await listExternalBrainClients(supabaseAdmin, { orgId, userId });
+    if (!Array.isArray(clients)) return [];
+    const stateByPrincipalId = new Map<string, string>();
+    for (const p of principals) {
+      if (p.id && p.state) stateByPrincipalId.set(p.id, p.state);
+    }
+    return clients.map((c) => ({
+      id: c.id,
+      label: c.label,
+      clientKind: c.clientKind,
+      principalId: c.principalId,
+      state: stateByPrincipalId.get(c.principalId) ?? "pending",
+      createdAt: c.createdAt,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function GET() {
   try {
     const { userId } = await auth();
@@ -52,7 +197,18 @@ export async function GET() {
       return apiError("Database not configured", 503);
     }
 
-    const plan = await resolveUserPlanForGbrain(userId);
+    const [plan, hasWarmStartMemory, connectedApps, orgRes] = await Promise.all([
+      resolveUserPlanForGbrain(userId),
+      loadHasWarmStartMemory(userId),
+      loadConnectedAppsBestEffort(userId),
+      supabaseAdmin
+        .from("hivra_orgs")
+        .select("id")
+        .eq("kind", "personal")
+        .eq("personal_owner_user_id", userId)
+        .maybeSingle(),
+    ]);
+
     const gbrainEligibility = evaluateGbrainPlanEligibility({
       planKey: plan.planKey,
       isSelfHosted,
@@ -60,18 +216,13 @@ export async function GET() {
       poolRamMbTotal: plan.poolRamMbTotal,
     });
 
-    const { data: org, error: orgError } = await supabaseAdmin
-      .from("hivra_orgs")
-      .select("id")
-      .eq("kind", "personal")
-      .eq("personal_owner_user_id", userId)
-      .maybeSingle();
-
-    if (orgError) {
+    if (orgRes.error) {
       return apiError("Failed to load shared memory organization", 500);
     }
 
+    const org = orgRes.data;
     if (!org?.id) {
+      const existingAgents = await loadExistingAgentsBestEffort(userId, []);
       return apiSuccess({
         enabled: true,
         optedIn: false,
@@ -81,6 +232,10 @@ export async function GET() {
         principals: [],
         gbrainEligibility,
         isSelfHosted,
+        hasWarmStartMemory,
+        connectedApps,
+        existingAgents,
+        externalClients: [],
       });
     }
 
@@ -100,6 +255,12 @@ export async function GET() {
         )
         .eq("org_id", orgId)
         .order("created_at", { ascending: false }),
+    ]);
+
+    const principals = (principalsRes.data ?? []) as PrincipalRow[];
+    const [existingAgents, externalClients] = await Promise.all([
+      loadExistingAgentsBestEffort(userId, principals),
+      loadExternalClientsBestEffort(orgId, userId, principals),
     ]);
 
     const settingsRow = settingsRes.data as {
@@ -130,9 +291,13 @@ export async function GET() {
       orgId,
       config,
       policySettings,
-      principals: principalsRes.data ?? [],
+      principals,
       gbrainEligibility,
       isSelfHosted,
+      hasWarmStartMemory,
+      connectedApps,
+      existingAgents,
+      externalClients,
     });
   } catch (err) {
     if (err instanceof AgentNetworkError) {
@@ -163,7 +328,12 @@ export async function POST(req: NextRequest) {
     const action = record.action;
 
     if (action === "opt_in") {
-      const autoJoin = typeof record.autoJoin === "boolean" ? record.autoJoin : true;
+      const autoJoin =
+        typeof record.autoJoinPersonalDefault === "boolean"
+          ? record.autoJoinPersonalDefault
+          : typeof record.autoJoin === "boolean"
+            ? record.autoJoin
+            : true;
       const consentVersion =
         typeof record.consentVersion === "string" && record.consentVersion.trim()
           ? record.consentVersion.trim()
@@ -173,8 +343,68 @@ export async function POST(req: NextRequest) {
         autoJoin,
         consentVersion,
       });
+
+      let importedWarmStart = false;
+      let warmStartSkippedReason: string | undefined;
+      if (record.importWarmStart === true) {
+        const warmStartText = (await getAccountMemory(userId)).trim();
+        if (!warmStartText) {
+          warmStartSkippedReason = "empty";
+        } else {
+          const sensitive = detectSensitiveMemoryContent(warmStartText);
+          if (!sensitive.ok) {
+            warmStartSkippedReason = sensitive.kind;
+          } else {
+            await putBrainPage(supabaseAdmin, {
+              orgId,
+              source: "org",
+              slug: "core/user-profile",
+              title: "User Profile",
+              bodyMd: warmStartText,
+              pageType: "profile",
+              tags: ["core", "profile", "warm-start"],
+              pinned: true,
+              mode: "replace",
+              changeReason: "Imported from account warm-start memory during opt-in",
+              actorUserId: userId,
+            });
+            importedWarmStart = true;
+          }
+        }
+      }
+
+      let importedConnectedApps: string[] = [];
+      if (record.importConnectedApps === true) {
+        const apps = await loadConnectedAppsBestEffort(userId);
+        if (apps.length > 0) {
+          await putBrainPage(supabaseAdmin, {
+            orgId,
+            source: "org",
+            slug: "apps/connected-apps",
+            title: "Connected Apps",
+            bodyMd: formatConnectedAppsPageBody(apps),
+            pageType: "app_context",
+            tags: ["apps", "composio", ...apps],
+            pinned: false,
+            mode: "replace",
+            changeReason: "Imported active Composio connected apps during opt-in",
+            actorUserId: userId,
+          });
+          importedConnectedApps = apps;
+        }
+      }
+
       const config = await getOrgBrainConfig(supabaseAdmin, orgId);
-      return apiSuccess({ action, orgId, optedIn: true, config });
+      return apiSuccess({
+        action,
+        orgId,
+        optedIn: true,
+        config,
+        ...(record.importWarmStart === true
+          ? { importedWarmStart, ...(warmStartSkippedReason ? { warmStartSkippedReason } : {}) }
+          : {}),
+        ...(record.importConnectedApps === true ? { importedConnectedApps } : {}),
+      });
     }
 
     if (action === "opt_out") {

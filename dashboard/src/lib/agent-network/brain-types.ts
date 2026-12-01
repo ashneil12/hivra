@@ -19,6 +19,18 @@ export type BrainPageStatus = (typeof BRAIN_PAGE_STATUSES)[number];
 export const BRAIN_ENROLLMENT_STATUSES = ["pending", "enrolled", "opted_out", "revoked"] as const;
 export type BrainEnrollmentStatus = (typeof BRAIN_ENROLLMENT_STATUSES)[number];
 
+export const WORKFLOW_STATUSES = ["open", "in_progress", "blocked", "done"] as const;
+export type WorkflowStatus = (typeof WORKFLOW_STATUSES)[number];
+
+export const EXTERNAL_CLIENT_KINDS = [
+  "claude_desktop",
+  "cursor",
+  "windsurf",
+  "local_cli",
+  "custom_app",
+] as const;
+export type ExternalClientKind = (typeof EXTERNAL_CLIENT_KINDS)[number];
+
 export type BrainPutMode = "replace" | "append";
 export type BrainNoncePurpose = "join" | "token";
 
@@ -53,6 +65,8 @@ export interface BrainPage {
   createdByUserId: string | null;
   updatedByPrincipalId: string | null;
   updatedByUserId: string | null;
+  metadata?: Record<string, unknown>;
+  actorLabel?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -73,6 +87,8 @@ export interface BrainPageRevision {
   changeReason: string | null;
   actorPrincipalId: string | null;
   actorUserId: string | null;
+  metadata?: Record<string, unknown>;
+  actorLabel?: string | null;
   createdAt: string;
 }
 
@@ -94,7 +110,19 @@ export interface BrainSearchHit {
 
 export interface BrainBriefResult {
   pinned: BrainPage[];
+  handoffs?: BrainPage[];
+  apps?: BrainPage[];
   recent: BrainPage[];
+}
+
+export interface BrainExternalClient {
+  id: string;
+  orgId: string;
+  principalId: string;
+  userId: string;
+  label: string;
+  clientKind: ExternalClientKind;
+  createdAt: string;
 }
 
 export interface BrainEnrollment {
