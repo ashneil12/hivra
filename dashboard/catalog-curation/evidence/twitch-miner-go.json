@@ -1,0 +1,138 @@
+{
+  "slug": "twitch-miner-go",
+  "checkedAt": "2026-12-01T05:49:21.539Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Guliveer/twitch-miner-go is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Guliveer/twitch-miner-go",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/guliveer/twitch-miner-go:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/guliveer/twitch-miner-go:latest",
+        "digest": "sha256:d64793456a2838d66f8f142760657c559775d481ddc78133c092944090abafbe",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-twitch-miner-go-5t31e7",
+        "hostPort": 3502,
+        "image": "ghcr.io/guliveer/twitch-miner-go:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-twitch-miner-go-5t31e7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3502:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-twitch-miner-go-5t31e7-configs:/configs",
+          "-v",
+          "hivra-verify-twitch-miner-go-5t31e7-twitch-miner-data:/data",
+          "ghcr.io/guliveer/twitch-miner-go:latest"
+        ],
+        "pullStdout": "aa5a89b0cc: Verifying Checksum\ndcaa5a89b0cc: Download complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Download complete\n4db96f2c7ae9: Pull complete\n12a0df04dc2e: Verifying Checksum\n12a0df04dc2e: Download complete\n12a0df04dc2e: Pull complete\n9148428ef457: Verifying Checksum\n9148428ef457: Pull complete\nDigest: sha256:d64793456a2838d66f8f142760657c559775d481ddc78133c092944090abafbe\nStatus: Downloaded newer image for ghcr.io/guliveer/twitch-miner-go:latest\nghcr.io/guliveer/twitch-miner-go:latest\n",
+        "runStdout": "902e45e474c9d63f5ade855469f6055e7c3599cd52760900d7931ccd5bfe49f7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "7.176MiB / 7.652GiB",
+        "memBytes": 7524581
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-twitch-miner-go-5t31e7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64895,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n    <head>\n        <meta charset=\"UTF-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n        <title>Dashboard — Twitch Miner Go</title>\n        <link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230e0e0e'/%3E%3Cg fill='none' strok",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7524581,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

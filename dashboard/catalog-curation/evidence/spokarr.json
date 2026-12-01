@@ -1,0 +1,138 @@
+{
+  "slug": "spokarr",
+  "checkedAt": "2026-12-01T05:31:13.357Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "BlugDeg/Spokarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "BlugDeg/Spokarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/blugdeg/spokarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/blugdeg/spokarr:latest",
+        "digest": "sha256:5b01ac1ddc5b1da1921de7cf39b52236ab5b377f17e239a4003270fd9cad1483",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-spokarr-7xcxtp",
+        "hostPort": 3474,
+        "image": "ghcr.io/blugdeg/spokarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-spokarr-7xcxtp",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3474:5057",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-spokarr-7xcxtp-data:/data",
+          "-v",
+          "hivra-verify-spokarr-7xcxtp-media:/media",
+          "ghcr.io/blugdeg/spokarr:latest"
+        ],
+        "pullStdout": "m\n4a9b967d7741: Download complete\n3a895890f154: Verifying Checksum\n3a895890f154: Download complete\n1d0a73052429: Pull complete\nbec7aaabd7f9: Pull complete\nd7c36ecc3656: Pull complete\nb2ea64b44152: Pull complete\ndab089912dac: Pull complete\n63bedacd21fc: Pull complete\n4a9b967d7741: Pull complete\n3a895890f154: Pull complete\nDigest: sha256:5b01ac1ddc5b1da1921de7cf39b52236ab5b377f17e239a4003270fd9cad1483\nStatus: Downloaded newer image for ghcr.io/blugdeg/spokarr:latest\nghcr.io/blugdeg/spokarr:latest\n",
+        "runStdout": "070f90e07b269c8b3d5b13c0cf1bf98b7b13b19b15e2f97f4c5119fd351b4752",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "17.02MiB / 7.652GiB",
+        "memBytes": 17846764
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-spokarr-7xcxtp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57131,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"theme-color\" content=\"#0f1420\">\n  <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n  <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">\n  <meta name=\"apple-mobile-web-app-title\" content=\"Spokar",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"theme-color\" content=\"#0f1420\">\n  <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n  <meta name=\"apple-mobile-web-app-stat"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17846764,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

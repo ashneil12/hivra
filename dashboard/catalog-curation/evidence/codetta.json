@@ -1,0 +1,141 @@
+{
+  "slug": "codetta",
+  "checkedAt": "2026-12-01T05:24:09.838Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gavndev/codetta is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "gavndev/codetta",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gavndev/codetta:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gavndev/codetta:latest",
+        "digest": "sha256:5c3155071125ebc899c7d83da3890aec933be36b4c104074eda1b4b113504f09",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-codetta-bfs05h",
+        "hostPort": 3454,
+        "image": "ghcr.io/gavndev/codetta:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-codetta-bfs05h",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3454:8111",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-codetta-bfs05h-music:/music",
+          "-v",
+          "hivra-verify-codetta-bfs05h-codetta-config:/config",
+          "ghcr.io/gavndev/codetta:latest"
+        ],
+        "pullStdout": "e1219: Verifying Checksum\n8a9ddb8e1219: Download complete\n9af37f480511: Pull complete\ne07946cc46da: Pull complete\n397c359d0c43: Pull complete\n8a9ddb8e1219: Pull complete\n60bb9fa75e09: Download complete\n60bb9fa75e09: Pull complete\nce630727106d: Verifying Checksum\nce630727106d: Download complete\nce630727106d: Pull complete\nDigest: sha256:5c3155071125ebc899c7d83da3890aec933be36b4c104074eda1b4b113504f09\nStatus: Downloaded newer image for ghcr.io/gavndev/codetta:latest\nghcr.io/gavndev/codetta:latest\n",
+        "runStdout": "c56490f52a05b0ebda3650f8a4a5b9fba8e9364a8d553b36720012840a98956d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "58.19MiB / 7.652GiB",
+        "memBytes": 61016637
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-codetta-bfs05h",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 405",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64463,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"theme-color\" content=\"#f7f8f8\" media=\"(prefers-color-scheme: light)\">\n  <meta name=\"theme-color\" content=\"#131418\" media=\"(prefers-color-scheme: dark)\">\n  <meta name=\"apple-mobile-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/theme.js?v=1",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/",
+          "status": 405,
+          "location": null,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        },
+        "loginProbe": {
+          "status": 411,
+          "bodyHead": "{\"detail\": \"Send a Content-Length header.\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 58.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 61016637,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

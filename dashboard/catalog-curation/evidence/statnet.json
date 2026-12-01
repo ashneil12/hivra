@@ -1,0 +1,142 @@
+{
+  "slug": "statnet",
+  "checkedAt": "2026-12-01T05:54:42.124Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Airoflare/statnet is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Airoflare/statnet",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/airoflare/statnet:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/airoflare/statnet:latest",
+        "digest": "sha256:daa7633c5bb9120cc91adb643a71674f23b47905a535f4ac49af606aa7fbb067",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-statnet-jiim14",
+        "hostPort": 3504,
+        "image": "ghcr.io/airoflare/statnet:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-statnet-jiim14",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3504:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-statnet-jiim14-container-names-json:/app/container-names.json",
+          "-v",
+          "hivra-verify-statnet-jiim14-coolify-db:/var/lib/docker/volumes/coolify-db",
+          "-v",
+          "hivra-verify-statnet-jiim14-coolify-redis:/var/lib/docker/volumes/coolify-redis",
+          "-v",
+          "hivra-verify-statnet-jiim14-coolify:/data/coolify",
+          "ghcr.io/airoflare/statnet:latest"
+        ],
+        "pullStdout": "fs layer\ndd6d55d5b735: Pulling fs layer\nc3e2532317b4: Verifying Checksum\nc3e2532317b4: Download complete\nc3e2532317b4: Pull complete\ndd6d55d5b735: Verifying Checksum\ndd6d55d5b735: Download complete\n7ca96ba0a038: Verifying Checksum\n7ca96ba0a038: Download complete\n7ca96ba0a038: Pull complete\ndd6d55d5b735: Pull complete\nDigest: sha256:daa7633c5bb9120cc91adb643a71674f23b47905a535f4ac49af606aa7fbb067\nStatus: Downloaded newer image for ghcr.io/airoflare/statnet:latest\nghcr.io/airoflare/statnet:latest\n",
+        "runStdout": "8b0440def0eb8f9d843a9476ddde7cbb1750ef5197a9e6a4604052e10ac8f3cd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "4.422MiB / 7.652GiB",
+        "memBytes": 4636803
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-statnet-jiim14",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56236,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/e4af272ccee01ff0-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/css/75cf9697f6df61e9.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-c2e75ff2f3507519.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4636803,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

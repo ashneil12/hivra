@@ -1,0 +1,134 @@
+{
+  "slug": "natel",
+  "checkedAt": "2026-12-01T05:58:11.708Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "KewinDousse/natel is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "KewinDousse/natel",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kewindousse/natel:0.8.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kewindousse/natel:0.8.0",
+        "digest": "sha256:6ace0214ace4b94f1c213776246115f8b85ced5bb3599c9b9af29e1cea6d3736",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-natel-dainp1",
+        "hostPort": 3512,
+        "image": "ghcr.io/kewindousse/natel:0.8.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-natel-dainp1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3512:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-natel-dainp1-data:/data",
+          "ghcr.io/kewindousse/natel:0.8.0"
+        ],
+        "pullStdout": "fying Checksum\nafa3089a0933: Download complete\nafa3089a0933: Pull complete\n79441d90a54b: Verifying Checksum\n79441d90a54b: Download complete\n79441d90a54b: Pull complete\na8ddec7592ee: Download complete\na8ddec7592ee: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nDigest: sha256:6ace0214ace4b94f1c213776246115f8b85ced5bb3599c9b9af29e1cea6d3736\nStatus: Downloaded newer image for ghcr.io/kewindousse/natel:0.8.0\nghcr.io/kewindousse/natel:0.8.0\n",
+        "runStdout": "257e1c091c934232b3a5f8506f8254334ac1049f8d0046d42c1986af5134540e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "15.39MiB / 7.652GiB",
+        "memBytes": 16137585
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-natel-dainp1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60574,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Natel</title>\n    <meta name=\"description\" content=\"A directory for your contacts, on your own server.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta property=\"og:title\" content=\"Natel\" />\n    <meta property=\"og:description\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16137585,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

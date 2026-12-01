@@ -1,0 +1,138 @@
+{
+  "slug": "notetrace",
+  "checkedAt": "2026-12-01T06:01:42.665Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TraceApps/notetrace is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TraceApps/notetrace",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/traceapps/notetrace:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/traceapps/notetrace:latest",
+        "digest": "sha256:cfef79baff5d61712f38c48136e4275d2067d107280b1990866e26fb57c4ae7a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-notetrace-rwz4jb",
+        "hostPort": 3514,
+        "image": "ghcr.io/traceapps/notetrace:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-notetrace-rwz4jb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3514:3004",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-notetrace-rwz4jb-data-db-path:/data/db",
+          "-v",
+          "hivra-verify-notetrace-rwz4jb-data-uploads-path:/data/uploads",
+          "ghcr.io/traceapps/notetrace:latest"
+        ],
+        "pullStdout": "um\n5bb37e3b5a6a: Download complete\ndc45ba8de93a: Pull complete\n10e71ed5a74b: Pull complete\nf773ce3af7ac: Pull complete\n51d03958dfdb: Pull complete\n42bc419be999: Pull complete\n05db25ad8d26: Pull complete\n855861796e8d: Pull complete\n5c06c31a0d8f: Pull complete\n5bb37e3b5a6a: Pull complete\n9750d1d5cdef: Pull complete\nDigest: sha256:cfef79baff5d61712f38c48136e4275d2067d107280b1990866e26fb57c4ae7a\nStatus: Downloaded newer image for ghcr.io/traceapps/notetrace:latest\nghcr.io/traceapps/notetrace:latest\n",
+        "runStdout": "caa7fe8c956dffe9c8c7c52367664cac830ae07aceeea19d90579447e1f4ab1a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "132.6MiB / 7.652GiB",
+        "memBytes": 139041178
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-notetrace-rwz4jb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65006,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <!--\n    Workbox also precaches the build-time index so an installed app can open\n    offline. That document has no Express-injected config. A controlled page\n    can recover the same mount path from its active worker's URL before the\n    app's module graph reads __NOTE_CONFIG__; a server-injected value remains\n    authoritative ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-d5P6P3MC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 132.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 139041178,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

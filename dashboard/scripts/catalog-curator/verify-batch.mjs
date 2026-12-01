@@ -54,11 +54,15 @@ function loadRegisteredManifestState() {
   return { usedPorts, existingIds, existingUrls };
 }
 
+let portCursor = CATALOG_APP_PORT_MIN;
 function nextFreePort(usedPorts) {
-  for (let p = CATALOG_APP_PORT_MIN; p <= CATALOG_APP_PORT_MAX; p += 1) {
+  const span = CATALOG_APP_PORT_MAX - CATALOG_APP_PORT_MIN + 1;
+  for (let offset = 0; offset < span; offset += 1) {
+    const p = CATALOG_APP_PORT_MIN + ((portCursor - CATALOG_APP_PORT_MIN + offset) % span);
     if (p === GITHUB_APP_HOST_PORT) continue;
     if (!usedPorts.has(p)) {
       usedPorts.add(p);
+      portCursor = CATALOG_APP_PORT_MIN + ((p - CATALOG_APP_PORT_MIN + 1) % span);
       return p;
     }
   }

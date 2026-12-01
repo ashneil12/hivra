@@ -1,0 +1,136 @@
+{
+  "slug": "seedsync",
+  "checkedAt": "2026-12-01T05:42:50.866Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nitrobass24/seedsync is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nitrobass24/seedsync",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nitrobass24/seedsync:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nitrobass24/seedsync:latest",
+        "digest": "sha256:6d47d0f385ea0709df50a102e5c12faf9c5595ff22b784b9668d62440f635786",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-seedsync-a20fhu",
+        "hostPort": 3494,
+        "image": "ghcr.io/nitrobass24/seedsync:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-seedsync-a20fhu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3494:8800",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-seedsync-a20fhu-config:/config",
+          "-v",
+          "hivra-verify-seedsync-a20fhu-downloads:/downloads",
+          "ghcr.io/nitrobass24/seedsync:latest"
+        ],
+        "pullStdout": "g Checksum\n34ad2558f114: Download complete\n8989e95b1160: Verifying Checksum\n8989e95b1160: Download complete\n112c3920e7a4: Verifying Checksum\n112c3920e7a4: Download complete\na56eb410ac0f: Pull complete\nf7ea809f0c03: Pull complete\n34ad2558f114: Pull complete\n112c3920e7a4: Pull complete\n8989e95b1160: Pull complete\nDigest: sha256:6d47d0f385ea0709df50a102e5c12faf9c5595ff22b784b9668d62440f635786\nStatus: Downloaded newer image for ghcr.io/nitrobass24/seedsync:latest\nghcr.io/nitrobass24/seedsync:latest\n",
+        "runStdout": "46f4ded944e69e95ea49ec07e9f95758aaef6a3cca7238da8ad8ef5e13ffa56e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "32.41MiB / 7.652GiB",
+        "memBytes": 33984348
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-seedsync-a20fhu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57173,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\">\n    <title>SeedSync</title>\n    <base href=\"/\">\n\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <link rel=\"icon\" type=\"image/png\" href=\"assets/favicon.png\">\n    <script src=\"theme-init.js\"></script>\n<link rel=\"stylesheet\" href=\"styles-LIKHXOEC.css\"></head>\n<body>\n    <app-root></app-root>\n<script src=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "\n    <!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">\n    <html>\n        <head>\n            <title>Error: 403 Forbidden</title>\n            <style type=\"text/css\">\n              html {background-color: #eee; font-family: sans-serif;}\n              body {background-color: #fff; border: 1px solid #d"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 32.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 33984348,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

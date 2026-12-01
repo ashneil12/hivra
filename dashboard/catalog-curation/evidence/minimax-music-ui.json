@@ -1,0 +1,136 @@
+{
+  "slug": "minimax-music-ui",
+  "checkedAt": "2026-12-01T05:27:11.822Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "adambenhassen/minimax-music-ui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "adambenhassen/minimax-music-ui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/adambenhassen/minimax-music-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/adambenhassen/minimax-music-ui:latest",
+        "digest": "sha256:0c417527c0990534fcd4b497d5b6ee6a5333ea85423af6db61f8a354820779d0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-minimax-music-ui-8dvoy5",
+        "hostPort": 3460,
+        "image": "ghcr.io/adambenhassen/minimax-music-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-minimax-music-ui-8dvoy5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3460:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-minimax-music-ui-8dvoy5-data:/data",
+          "ghcr.io/adambenhassen/minimax-music-ui:latest"
+        ],
+        "pullStdout": "Pull complete\nc6f02787d1d4: Verifying Checksum\nc6f02787d1d4: Download complete\nc6f02787d1d4: Pull complete\necd78b47c416: Verifying Checksum\necd78b47c416: Download complete\necd78b47c416: Pull complete\na35d23c67a09: Verifying Checksum\na35d23c67a09: Download complete\na35d23c67a09: Pull complete\nDigest: sha256:0c417527c0990534fcd4b497d5b6ee6a5333ea85423af6db61f8a354820779d0\nStatus: Downloaded newer image for ghcr.io/adambenhassen/minimax-music-ui:latest\nghcr.io/adambenhassen/minimax-music-ui:latest\n",
+        "runStdout": "897ce0bab9d918283537c0651bca7d5e8c7762b59a6c344747154784acca0ba0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.69MiB / 7.652GiB",
+        "memBytes": 30083645
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-minimax-music-ui-8dvoy5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51870,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>MiniMax Music</title>\n    <link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>\" />\n    <script type=\"module\" crossorigin src=\"/assets/index-Crgp",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CrgpcGb0.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30083645,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

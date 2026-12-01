@@ -1,0 +1,142 @@
+{
+  "slug": "sofascore-scraper",
+  "checkedAt": "2026-12-01T05:49:31.213Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tunjayoff/sofascore_scraper is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "tunjayoff/sofascore_scraper",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tunjayoff/sofascore_scraper:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/tunjayoff/sofascore_scraper:latest",
+        "digest": "sha256:9d5fa68669a72acad6281652a62cd114146a29db3fbbc2dabe7ad475c74a995e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-sofascore-scraper-i3wj7z",
+        "hostPort": 3499,
+        "image": "ghcr.io/tunjayoff/sofascore_scraper:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-sofascore-scraper-i3wj7z",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3499:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-sofascore-scraper-i3wj7z-data:/app/data",
+          "-v",
+          "hivra-verify-sofascore-scraper-i3wj7z-config:/app/config",
+          "-v",
+          "hivra-verify-sofascore-scraper-i3wj7z-browser-profile:/app/browser-profile",
+          "-v",
+          "hivra-verify-sofascore-scraper-i3wj7z-logs:/app/logs",
+          "ghcr.io/tunjayoff/sofascore_scraper:latest"
+        ],
+        "pullStdout": "fying Checksum\n467f63df405b: Download complete\n467f63df405b: Pull complete\n9891046c3a75: Pull complete\n7d8babdd9813: Pull complete\n58d2bea57997: Pull complete\na00e6232fdac: Pull complete\nb0258e969cc1: Pull complete\n59aaeaf6d1fe: Pull complete\n441253ad8772: Pull complete\n76bb6437f50f: Pull complete\nDigest: sha256:9d5fa68669a72acad6281652a62cd114146a29db3fbbc2dabe7ad475c74a995e\nStatus: Downloaded newer image for ghcr.io/tunjayoff/sofascore_scraper:latest\nghcr.io/tunjayoff/sofascore_scraper:latest\n",
+        "runStdout": "5f860b6ae9dd5e601a568671be7369f0a75a6fa980e512e30e02fc6833e075fd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "72.37MiB / 7.652GiB",
+        "memBytes": 75885445
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-sofascore-scraper-i3wj7z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65034,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" />\n    <title>SofaScore Scraper</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-COfVPTmC.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/errors-CDRCBc0Z.js\">\n    <link rel=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-COfVPTmC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 72.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 75885445,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

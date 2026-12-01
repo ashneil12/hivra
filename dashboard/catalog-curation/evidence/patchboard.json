@@ -1,0 +1,136 @@
+{
+  "slug": "patchboard",
+  "checkedAt": "2026-12-01T05:51:20.903Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sourpatchdad/patchboard is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sourpatchdad/patchboard",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sourpatchdad/patchboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sourpatchdad/patchboard:latest",
+        "digest": "sha256:8dc5c6b9b97ab02864b4d7eeed0d6779350359ba32d33fccafdcc695ccbe4044",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-patchboard-z1yo5w",
+        "hostPort": 3506,
+        "image": "ghcr.io/sourpatchdad/patchboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-patchboard-z1yo5w",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3506:3200",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-patchboard-z1yo5w-data:/data",
+          "ghcr.io/sourpatchdad/patchboard:latest"
+        ],
+        "pullStdout": "d8: Pull complete\n68f58ceeb2e7: Pull complete\nee2bd9d3e061: Pull complete\n2037493d98f9: Pull complete\n6e7ac2b888e2: Pull complete\n8e0b18ced389: Pull complete\nfb50e58342cb: Pull complete\na3d6ba762a07: Pull complete\n97b0506aff1a: Verifying Checksum\n97b0506aff1a: Download complete\n97b0506aff1a: Pull complete\nDigest: sha256:8dc5c6b9b97ab02864b4d7eeed0d6779350359ba32d33fccafdcc695ccbe4044\nStatus: Downloaded newer image for ghcr.io/sourpatchdad/patchboard:latest\nghcr.io/sourpatchdad/patchboard:latest\n",
+        "runStdout": "649cf425e000fc00472aa8e9db0383972107c70dc2057c7800f9d2528e8be66b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "60.98MiB / 7.652GiB",
+        "memBytes": 63942164
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-patchboard-z1yo5w",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51343,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\" />\n    <title>Patchboard</title>\n    <meta name=\"description\" content=\"A control center for your home server\" />\n    <meta name=\"theme-color\" content=\"#0b0c0e\" media=\"(prefers-color-scheme: dark)\" />\n  ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BQSqByhr.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 61.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 63942164,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

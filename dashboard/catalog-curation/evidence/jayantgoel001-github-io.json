@@ -1,0 +1,135 @@
+{
+  "slug": "jayantgoel001-github-io",
+  "checkedAt": "2026-12-01T05:16:16.329Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "JayantGoel001/JayantGoel001.github.io is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "JayantGoel001/JayantGoel001.github.io",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jayantgoel001/jayantgoel001.github.io:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/jayantgoel001/jayantgoel001.github.io:latest",
+        "digest": "sha256:7ab811b8d4a9b2e06ccca11038a6da9c1ccd4d71bac7e181c6a7c42d05fc1fe3",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-jayantgoel001-github-io-zlj1kd",
+        "hostPort": 3448,
+        "image": "ghcr.io/jayantgoel001/jayantgoel001.github.io:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-jayantgoel001-github-io-zlj1kd",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3448:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-jayantgoel001-github-io-zlj1kd-data:/data",
+          "ghcr.io/jayantgoel001/jayantgoel001.github.io:latest"
+        ],
+        "pullStdout": "34a64644b756: Verifying Checksum\n34a64644b756: Download complete\n34a64644b756: Pull complete\n8cb1d2da41ba: Verifying Checksum\n8cb1d2da41ba: Download complete\n39c2ddfd6010: Verifying Checksum\n39c2ddfd6010: Download complete\n39c2ddfd6010: Pull complete\n8cb1d2da41ba: Pull complete\nDigest: sha256:7ab811b8d4a9b2e06ccca11038a6da9c1ccd4d71bac7e181c6a7c42d05fc1fe3\nStatus: Downloaded newer image for ghcr.io/jayantgoel001/jayantgoel001.github.io:latest\nghcr.io/jayantgoel001/jayantgoel001.github.io:latest\n",
+        "runStdout": "afbc053742908c6914d684b99aacea4897837637372a57ac51bf2f9cb6da768c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "26.89MiB / 7.652GiB",
+        "memBytes": 28196209
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-jayantgoel001-github-io-zlj1kd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53204,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" itemscope itemtype=\"https://schema.org/Person\" data-beasties-container><head><meta charset=\"UTF-8\"><meta name=\"robots\" content=\"all\"><base href=\"/\"><link rel=\"preload\" as=\"font\" href=\"assets/fonts/BlackOpsOne.woff2\" type=\"font/woff2\" crossorigin=\"anonymous\"><link rel=\"alternate\" href=\"https://JayantGoel001.github.io/\" hreflang=\"en-us\"><meta content=\"width=device-widt",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/runtime.3d350319ac2fb11e.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 26.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 28196209,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
