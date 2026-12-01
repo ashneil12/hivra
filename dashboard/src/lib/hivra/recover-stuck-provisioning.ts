@@ -39,6 +39,11 @@ import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane"
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import {
+  needsCatalogAppPublicReadiness,
+  verifyCatalogAppPublicRuntime,
+} from "@/lib/hivra/catalog-app-readiness";
+import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
+import {
   checkHivraAgentRecoveryAuthority,
   hivraAgentProvisionLogPath,
   hivraAgentProvisionSecretPath,
@@ -105,7 +110,7 @@ import { preparedComputerForDelete, releasePreparedComputerClaim } from "./prepa
 
 const LOG_SOURCE = "hivra/recover-stuck-provisioning";
 
-const STUCK_AGENT_COLUMNS = "id, user_id, type, computer_profile, computer_substrate, status, vmid, ip, proxmox_host, deployment_mode, managed_provisioner_channel, infrastructure_connection_id, deployment_target_id, infrastructure_connection_revision, infrastructure_binding_token_hash, infrastructure_binding_token_enforced, cf_tunnel_id, cf_hostname, chat_url, api_token, provisioned_at, desired_state, operation_id, operation_kind, operation_started_at, operation_payload, allocation_operation_id, created_at";
+const STUCK_AGENT_COLUMNS = "id, user_id, name, type, computer_profile, computer_substrate, status, vmid, ip, proxmox_host, deployment_mode, managed_provisioner_channel, infrastructure_connection_id, deployment_target_id, infrastructure_connection_revision, infrastructure_binding_token_hash, infrastructure_binding_token_enforced, cf_tunnel_id, cf_hostname, chat_url, api_token, provisioned_at, desired_state, operation_id, operation_kind, operation_started_at, operation_payload, allocation_operation_id, created_at";
 
 /**
  * Start observing after the normal provisioning window and the DB recovery
@@ -149,6 +154,7 @@ const SSH_TIMEOUT_MS = 120_000;
 interface StuckAgentRow {
   id: string;
   user_id: string;
+  name?: string | null;
   type: string | null;
   computer_profile: string | null;
   computer_substrate: string | null;
@@ -628,6 +634,24 @@ async function flipToRunning(
   ) ? row.operation_kind as "provision" | "start" | "restart" | "resize" : null;
   if (!row.operation_id || !operationKind || row.desired_state !== "running") return false;
   const isFirstProvision = operationKind === "provision" && !row.provisioned_at;
+  if (needsCatalogAppPublicReadiness(row.type) && fields.chat_url) {
+    const appReadiness = await verifyCatalogAppPublicRuntime(
+      fields.chat_url,
+      fields.api_token || row.api_token || null,
+    );
+    if (!appReadiness.ok) {
+      const startedAtMs = Date.parse(row.operation_started_at || row.created_at);
+      const elapsedMs = Number.isFinite(startedAtMs) ? now.getTime() - startedAtMs : 0;
+      if (elapsedMs >= STUCK_PROVISIONING_THRESHOLD_MS * 2) {
+        await markError(
+          row,
+          "catalog_app_unresponsive",
+          "The computer started, but the app inside it did not come online. Delete it and try again, or check its container settings.",
+        );
+      }
+      return false;
+    }
+  }
   if (operationKind !== "provision" && row.status !== "provisioning") {
     const envelope = operationKind === "resize" ? resizeEnvelope(row) : null;
     if (operationKind === "resize" && !envelope) return false;
@@ -673,6 +697,11 @@ async function flipToRunning(
       vmid: row.vmid,
       evidence: via === "log_marker" ? "recovery_log_marker" : "recovery_tunnel_healthz",
     });
+    void sendAgentLaunchReadyEmail({
+      userId: row.user_id,
+      agentId: row.id,
+      agentName: row.name ?? null,
+    }).catch(() => undefined);
   }
   log.info("recovered stuck hivra agent to running", {
     source: LOG_SOURCE,

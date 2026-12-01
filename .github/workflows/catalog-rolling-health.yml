@@ -1,0 +1,111 @@
+name: Catalog Rolling Health (linux/amd64)
+
+on:
+  schedule:
+    # Runs nightly at 04:15 UTC on native linux/amd64 runners, cycling through
+    # 1/10th of the universal catalog (~51 apps/night -> all 510 every 10 days).
+    - cron: "15 4 * * *"
+  workflow_dispatch:
+    inputs:
+      shard:
+        description: "Optional shard index (0-9). Leave blank to use today's rotating shard."
+        required: false
+        default: ""
+      slug:
+        description: "Optional single catalog slug to verify immediately."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-rolling-health
+  cancel-in-progress: false
+
+jobs:
+  amd64-registry-audit:
+    name: Registry linux/amd64 manifest audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Audit all catalog images for linux/amd64 support
+        working-directory: dashboard
+        run: node scripts/catalog-curator/audit-amd64-digests.mjs --concurrency 10 --out /tmp/amd64-audit.json --fail-on-missing-amd64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-amd64-audit
+          path: /tmp/amd64-audit.json
+          retention-days: 14
+
+  rolling-docker-boot:
+    name: Rotating linux/amd64 Docker boot check
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: npm ci --ignore-scripts
+      - name: Run rotating shard through verify-candidate.mjs
+        working-directory: dashboard
+        env:
+          INPUT_SHARD: ${{ inputs.shard }}
+          INPUT_SLUG: ${{ inputs.slug }}
+        run: |
+          node --input-type=module -e '
+          import { execFileSync } from "node:child_process";
+          import fs from "node:fs";
+          import { loadCatalog } from "./scripts/catalog-certification/certification-plan.mjs";
+
+          const catalog = loadCatalog(".");
+          const dockerApps = catalog.filter(a => a.runtimeKind === "docker-web" || a.runtimeKind === "docker-stack");
+          let selected;
+          if (process.env.INPUT_SLUG) {
+            selected = dockerApps.filter(a => a.id === process.env.INPUT_SLUG.trim());
+          } else {
+            const dayOfYear = Math.floor((Date.now() - Date.UTC(new Date().getUTCFullYear(), 0, 0)) / 86400000);
+            const shard = process.env.INPUT_SHARD !== "" ? Number(process.env.INPUT_SHARD) : dayOfYear % 10;
+            selected = dockerApps.filter((_, idx) => idx % 10 === shard);
+            console.log(`Selected shard ${shard}/10 (${selected.length} apps of ${dockerApps.length})`);
+          }
+
+          const results = [];
+          for (const app of selected) {
+            try {
+              execFileSync("node", ["scripts/catalog-curator/verify-candidate.mjs", app.id, "--force", "--prune-image", "--out", "/tmp/rolling-evidence"], {
+                stdio: "pipe",
+                timeout: 180_000,
+              });
+              results.push({ slug: app.id, status: "pass" });
+            } catch (err) {
+              const stderr = err.stderr ? String(err.stderr).slice(-400) : String(err.message);
+              results.push({ slug: app.id, status: "fail", error: stderr });
+            }
+          }
+          const failed = results.filter(r => r.status === "fail");
+          fs.writeFileSync("/tmp/rolling-health-summary.json", JSON.stringify({ total: results.length, passed: results.length - failed.length, failed }, null, 2));
+          console.log(`Rolling health: ${results.length - failed.length}/${results.length} passed`);
+          if (failed.length > 0) {
+            console.error("Failed slugs:", failed.map(f => f.slug).join(", "));
+            process.exit(1);
+          }
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-rolling-health-summary
+          path: /tmp/rolling-health-summary.json
+          retention-days: 14
