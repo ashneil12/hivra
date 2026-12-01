@@ -22,6 +22,10 @@ const VALUE_FLAGS = new Set([
   "expected-revision",
   "note",
   "actor-label",
+  "summary",
+  "rationale",
+  "evidence",
+  "source-node-id",
 ]);
 
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
@@ -108,6 +112,10 @@ export function formatUsage() {
     "          [--assigned-to A] [--from F] [--artifacts a,b] [--expected-revision N] [--source S]",
     "  claim <slug> --expected-revision N --status S         Atomically claim or update a workflow handoff",
     "        [--note text] [--actor-label L] [--source S]",
+    "  episode <content> [--summary S] [--tags a,b]          Log an episodic memory event",
+    "  zoom [node_id] [--limit N]                            View episodic zoom tree or drill into a node",
+    "  propose-lesson <title> <lesson> [--rationale R]       Propose a lesson for human review",
+    "                 [--slug s] [--tags a,b] [--evidence id1,id2] [--source S]",
     "  init --gateway <url> --org <id> --principal <id> --nonce <n>",
     "                                                        Generate keypair and join Shared Memory",
     "  status                                                Show local link configuration status",
@@ -270,6 +278,56 @@ export async function runCli(
       if (typeof flags.source === "string") toolArgs.source = flags.source;
       if (flags["expected-revision"] !== undefined) {
         toolArgs.expected_revision = parseIntFlag(flags["expected-revision"], "expected-revision", 0);
+      }
+      if (typeof flags["source-node-id"] === "string") {
+        toolArgs.source_node_id = flags["source-node-id"];
+      }
+    } else if (cmd === "episode") {
+      const content = positionals.slice(1).join(" ").trim();
+      if (!content) {
+        stderr.write("Usage: hivra-mem episode <content> [--summary S] [--tags a,b]\n");
+        return 1;
+      }
+      toolName = "memory_log_episode";
+      toolArgs = { content };
+      if (typeof flags.summary === "string") toolArgs.summary = flags.summary;
+      if (typeof flags.tags === "string") {
+        toolArgs.tags = flags.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+      }
+    } else if (cmd === "zoom") {
+      const nodeId = positionals[1];
+      toolName = "memory_zoom";
+      toolArgs = {};
+      if (nodeId) toolArgs.node_id = nodeId;
+      if (flags.limit !== undefined) toolArgs.limit = parseIntFlag(flags.limit, "limit");
+    } else if (cmd === "propose-lesson") {
+      const title = positionals[1];
+      const lesson = positionals.slice(2).join(" ").trim();
+      if (!title || !lesson) {
+        stderr.write(
+          "Usage: hivra-mem propose-lesson <title> <lesson> [--rationale R] [--slug s] [--tags a,b] [--evidence id1,id2] [--source S]\n",
+        );
+        return 1;
+      }
+      toolName = "memory_propose_lesson";
+      toolArgs = { title, lesson };
+      if (typeof flags.rationale === "string") toolArgs.rationale = flags.rationale;
+      if (typeof flags.slug === "string") toolArgs.slug = flags.slug;
+      if (typeof flags.source === "string") toolArgs.source = flags.source;
+      if (typeof flags.tags === "string") {
+        toolArgs.tags = flags.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+      }
+      if (typeof flags.evidence === "string") {
+        toolArgs.evidence_episode_ids = flags.evidence
+          .split(",")
+          .map((e) => e.trim())
+          .filter(Boolean);
       }
     } else if (cmd === "handoff") {
       const title = positionals[1];

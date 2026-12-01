@@ -584,3 +584,117 @@
 .compactCard {
   margin: 1rem 1.25rem 0;
 }
+
+.bannerWarning {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid rgba(224, 160, 56, 0.65);
+  border-left-width: 3px;
+  background: color-mix(in srgb, #e0a038 10%, var(--bg-surface));
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-black);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.briefGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.85rem;
+}
+
+.briefGroup {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
+
+.simpleList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-surface);
+}
+
+.simpleListRow {
+  padding: 0.7rem 0.85rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.simpleListRow + .simpleListRow {
+  border-top: 1px solid var(--etched-border);
+}
+
+.fileInputRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.fileInput {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.proposalList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--etched-border);
+}
+
+.proposalRow {
+  padding: 0.9rem 1rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.proposalRow + .proposalRow {
+  border-top: 1px solid var(--etched-border);
+}
+
+.proposalRationale {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.episodeTree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--etched-border);
+}
+
+.episodeNode {
+  padding: 0.85rem 1rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.episodeNode + .episodeNode {
+  border-top: 1px solid var(--etched-border);
+}
+
+.episodeBranch {
+  margin-top: 0.35rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--etched-border);
+  border-left: 3px solid var(--ink-black);
+  background: var(--bg-elevated);
+  display: grid;
+  gap: 0.65rem;
+}
+
+.episodeBreadcrumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}

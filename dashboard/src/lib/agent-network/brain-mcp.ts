@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 
 import { authorizeNetworkRequest, type AuthzStore } from "./authorize";
 import type { BrainBackendAdapter } from "./brain-adapter";
+import { isSafeLessonProposal } from "./brain-dream-curator";
 import { detectSensitiveMemoryContent, slugifyMemoryTitle } from "./brain-markdown";
 import {
   WORKFLOW_STATUSES,
   type BrainBriefResult,
+  type BrainEpisodeNode,
+  type BrainEpisodeZoomResult,
   type BrainPage,
   type BrainSearchHit,
   type WorkflowStatus,
@@ -33,7 +36,10 @@ export type BrainMcpToolName =
   | "memory_forget"
   | "memory_list"
   | "memory_handoff"
-  | "memory_claim";
+  | "memory_claim"
+  | "memory_log_episode"
+  | "memory_zoom"
+  | "memory_propose_lesson";
 
 export interface BrainMcpToolDefinition {
   name: BrainMcpToolName;
@@ -147,6 +153,10 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
         metadata: {
           type: "object",
           description: "Optional structured non-secret JSON metadata stored with the page.",
+        },
+        source_node_id: {
+          type: "string",
+          description: "Optional episodic memory node ID that this page was distilled from.",
         },
       },
       additionalProperties: false,
@@ -320,6 +330,101 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
         actor_label: {
           type: "string",
           description: "Optional human-readable label for the claiming agent.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_log_episode",
+    description:
+      "Append a raw episodic memory event to this agent's hierarchical zoom tree. Automatically summarizes older leaves while keeping recent events verbatim.",
+    inputSchema: {
+      type: "object",
+      required: ["content"],
+      properties: {
+        content: {
+          type: "string",
+          minLength: 1,
+          description: "Raw episode text to record (never include secrets or credentials).",
+        },
+        summary: {
+          type: "string",
+          description: "Optional 1-line summary (auto-derived from content if omitted).",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional tags (e.g. 'deploy', 'mistake', 'research').",
+        },
+        metadata: {
+          type: "object",
+          description: "Optional structured non-secret JSON metadata.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_zoom",
+    description:
+      "Inspect this agent's episodic memory zoom tree. Omit node_id to see the top-level compressed view; pass node_id to drill into a summary node and its children.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        node_id: {
+          type: "string",
+          description: "Optional episode node UUID to zoom into.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          description: "Maximum top-level nodes when node_id is omitted.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_propose_lesson",
+    description:
+      "Submit a mistake-derived lesson proposal to the human review queue (never mutates shared memory without approval).",
+    inputSchema: {
+      type: "object",
+      required: ["title", "lesson"],
+      properties: {
+        title: {
+          type: "string",
+          minLength: 1,
+          description: "Short lesson title.",
+        },
+        lesson: {
+          type: "string",
+          minLength: 1,
+          description: "Markdown lesson describing the pitfall and preventive practice.",
+        },
+        rationale: {
+          type: "string",
+          description: "Why this lesson should be added to shared memory.",
+        },
+        slug: {
+          type: "string",
+          description: "Optional target slug (placed under lessons/<slug> if omitted).",
+        },
+        source: {
+          type: "string",
+          description: "Target scope ('org' or 'agent/<principalId>'). Defaults to 'org'.",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional tags.",
+        },
+        evidence_episode_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional episode node UUIDs supporting this lesson.",
         },
       },
       additionalProperties: false,
@@ -514,6 +619,48 @@ function formatListText(pages: readonly BrainPage[]): string {
     );
   }
   return lines.join("\n");
+}
+
+function formatEpisodeViewText(nodes: readonly BrainEpisodeNode[]): string {
+  const lines: string[] = [UNTRUSTED_MEMORY_BANNER, ""];
+  if (nodes.length === 0) {
+    lines.push("No episodic memory nodes found.");
+    return enforceCharCap(lines.join("\n"), RECALL_MAX_CHARS);
+  }
+  lines.push("## Episodic Zoom View");
+  for (const node of nodes) {
+    const label = node.level === 0 ? `L0 #${node.seq} [verbatim]` : `L${node.level} #${node.seq} [summary, ${node.childCount} children]`;
+    lines.push(`- (${node.id}) ${label}: ${node.summaryLine}`);
+    if (node.level === 0 && node.rawContent && node.rawContent.trim() !== node.summaryLine.trim()) {
+      lines.push(`  ${node.rawContent.trim().slice(0, 300)}`);
+    }
+  }
+  return enforceCharCap(lines.join("\n"), RECALL_MAX_CHARS);
+}
+
+function formatEpisodeZoomText(result: BrainEpisodeZoomResult): string {
+  const lines: string[] = [
+    UNTRUSTED_MEMORY_BANNER,
+    "",
+    `## Episode Node ${result.node.id} (L${result.node.level} #${result.node.seq})`,
+    `summary: ${result.node.summaryLine}`,
+  ];
+  if (result.node.tags.length > 0) {
+    lines.push(`tags: ${result.node.tags.join(", ")}`);
+  }
+  if (result.node.rawContent) {
+    lines.push("", result.node.rawContent);
+  }
+  if (result.children.length > 0) {
+    lines.push("", "### Children");
+    for (const child of result.children) {
+      lines.push(`- (${child.id}) L${child.level} #${child.seq}: ${child.summaryLine}`);
+      if (child.rawContent) {
+        lines.push(`  ${child.rawContent.trim().slice(0, 300)}`);
+      }
+    }
+  }
+  return enforceCharCap(lines.join("\n"), RECALL_MAX_CHARS);
 }
 
 function toolResult(text: string, options: { isError?: boolean; structuredContent?: unknown } = {}) {
@@ -947,6 +1094,7 @@ export async function handleBrainMcpRequest(
               status: page.status,
               pinned: page.pinned,
               tags: page.tags,
+              metadata: page.metadata ?? {},
               bodyMd: page.bodyMd,
             },
           }),
@@ -1000,10 +1148,17 @@ export async function handleBrainMcpRequest(
           args.expected_revision >= 0
             ? args.expected_revision
             : null;
-        const metadata =
+        const baseMetadata =
           args.metadata && typeof args.metadata === "object" && !Array.isArray(args.metadata)
-            ? (args.metadata as Record<string, unknown>)
+            ? { ...(args.metadata as Record<string, unknown>) }
             : null;
+        const sourceNodeId =
+          typeof args.source_node_id === "string" && args.source_node_id.trim()
+            ? args.source_node_id.trim()
+            : null;
+        const metadata = sourceNodeId
+          ? { ...(baseMetadata ?? {}), source_node_id: sourceNodeId }
+          : baseMetadata;
 
         const sensitiveCheck = detectSensitiveMemoryContent(
           metadata ? `${title}\n${content}\n${JSON.stringify(metadata)}` : `${title}\n${content}`
@@ -1579,6 +1734,406 @@ export async function handleBrainMcpRequest(
               revision: archived.revision,
             },
           }),
+        };
+      }
+
+      if (name === "memory_log_episode") {
+        const content = typeof args.content === "string" ? args.content : "";
+        if (!content.trim()) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("content is required", { isError: true }),
+          };
+        }
+        const summaryLine =
+          typeof args.summary === "string" && args.summary.trim() ? args.summary.trim() : null;
+        const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
+        const metadata =
+          args.metadata && typeof args.metadata === "object" && !Array.isArray(args.metadata)
+            ? (args.metadata as Record<string, unknown>)
+            : {};
+        const source = `agent/${context.principalId}`;
+        const episodeDigest = payloadDigest(
+          `${summaryLine ?? ""}\n${content}\n${JSON.stringify(metadata)}`
+        );
+
+        const decision = await authorizeNetworkRequest(context.authzStore, {
+          orgId: context.orgId,
+          principalId: context.principalId,
+          action: "brain.write",
+          source,
+        });
+        if (!decision.allow) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            allowed: false,
+            reason: decision.reason,
+            ...episodeDigest,
+          });
+          return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
+        }
+
+        const sensitiveCheck = detectSensitiveMemoryContent(
+          `${summaryLine ?? ""}\n${content}\n${JSON.stringify(metadata)}`
+        );
+        if (!sensitiveCheck.ok) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            allowed: false,
+            reason: `sensitive_content:${sensitiveCheck.kind}`,
+            ...episodeDigest,
+          });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(sensitiveCheck.message, {
+              isError: true,
+              structuredContent: {
+                blocked: true,
+                kind: sensitiveCheck.kind,
+              },
+            }),
+          };
+        }
+
+        if (!context.adapter.logEpisode) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("Episodic memory is not supported by this brain backend.", {
+              isError: true,
+            }),
+          };
+        }
+
+        const node = await context.adapter.logEpisode({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          rawContent: content,
+          summaryLine,
+          tags,
+          metadata,
+        });
+
+        await context.appendAudit({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          tool: name,
+          action: "brain.write",
+          source,
+          allowed: true,
+          reason: "granted",
+          ...episodeDigest,
+        });
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolResult(
+            `Logged episode ${node.id} (L${node.level} #${node.seq}): ${node.summaryLine}`,
+            {
+              structuredContent: {
+                id: node.id,
+                level: node.level,
+                seq: node.seq,
+                summaryLine: node.summaryLine,
+                tags: node.tags,
+              },
+            }
+          ),
+        };
+      }
+
+      if (name === "memory_zoom") {
+        const nodeId = typeof args.node_id === "string" && args.node_id.trim() ? args.node_id.trim() : null;
+        const limit =
+          typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : undefined;
+        const source = `agent/${context.principalId}`;
+
+        const decision = await authorizeNetworkRequest(context.authzStore, {
+          orgId: context.orgId,
+          principalId: context.principalId,
+          action: "brain.read",
+          source,
+        });
+        if (!decision.allow) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.read",
+            source,
+            allowed: false,
+            reason: decision.reason,
+            ...digest,
+          });
+          return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
+        }
+
+        if (nodeId) {
+          if (!context.adapter.zoomEpisode) {
+            return {
+              jsonrpc: "2.0",
+              id,
+              result: toolResult("Episodic zoom is not supported by this brain backend.", {
+                isError: true,
+              }),
+            };
+          }
+
+          let zoomed: BrainEpisodeZoomResult;
+          try {
+            zoomed = await context.adapter.zoomEpisode({
+              orgId: context.orgId,
+              nodeId,
+            });
+          } catch (err) {
+            if (err instanceof AgentNetworkError && err.status === 404) {
+              await context.appendAudit({
+                orgId: context.orgId,
+                principalId: context.principalId,
+                tool: name,
+                action: "brain.read",
+                source,
+                allowed: true,
+                reason: "not_found",
+                ...digest,
+              });
+              return {
+                jsonrpc: "2.0",
+                id,
+                result: toolResult(`${UNTRUSTED_MEMORY_BANNER}\n\nEpisode node not found: ${nodeId}`, {
+                  isError: true,
+                  structuredContent: { found: false, nodeId },
+                }),
+              };
+            }
+            throw err;
+          }
+
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.read",
+            source,
+            allowed: true,
+            reason: "granted",
+            ...digest,
+          });
+
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(formatEpisodeZoomText(zoomed), {
+              structuredContent: {
+                banner: UNTRUSTED_MEMORY_BANNER,
+                node: zoomed.node,
+                children: zoomed.children,
+              },
+            }),
+          };
+        }
+
+        if (!context.adapter.getEpisodeView) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("Episodic zoom view is not supported by this brain backend.", {
+              isError: true,
+            }),
+          };
+        }
+
+        const nodes = await context.adapter.getEpisodeView({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          limit,
+        });
+
+        await context.appendAudit({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          tool: name,
+          action: "brain.read",
+          source,
+          allowed: true,
+          reason: "granted",
+          ...digest,
+        });
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolResult(formatEpisodeViewText(nodes), {
+            structuredContent: {
+              banner: UNTRUSTED_MEMORY_BANNER,
+              nodes,
+            },
+          }),
+        };
+      }
+
+      if (name === "memory_propose_lesson") {
+        const title = typeof args.title === "string" ? args.title.trim() : "";
+        const lesson = typeof args.lesson === "string" ? args.lesson.trim() : "";
+        if (!title || !lesson) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("title and lesson are required", { isError: true }),
+          };
+        }
+
+        const source =
+          typeof args.source === "string" && args.source.trim() ? args.source.trim() : "org";
+        const rawSlug = slugifyMemoryTitle(
+          typeof args.slug === "string" && args.slug.trim() ? args.slug.trim() : title
+        );
+        const slug = rawSlug.startsWith("lessons/") ? rawSlug : `lessons/${rawSlug}`;
+        const rationale =
+          typeof args.rationale === "string" && args.rationale.trim()
+            ? args.rationale.trim()
+            : `Lesson proposed by principal ${context.principalId}`;
+        const tags = Array.from(
+          new Set(["lesson", ...(Array.isArray(args.tags) ? args.tags.map(String) : [])])
+        );
+        const evidenceEpisodeIds = Array.isArray(args.evidence_episode_ids)
+          ? args.evidence_episode_ids.map(String).map((s) => s.trim()).filter(Boolean)
+          : [];
+        const lessonDigest = payloadDigest(`${title}\n${lesson}\n${rationale}`);
+
+        const decision = await authorizeNetworkRequest(context.authzStore, {
+          orgId: context.orgId,
+          principalId: context.principalId,
+          action: "brain.write",
+          source,
+        });
+        if (!decision.allow) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            slug,
+            allowed: false,
+            reason: decision.reason,
+            ...lessonDigest,
+          });
+          return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
+        }
+
+        const sensitiveCheck = detectSensitiveMemoryContent(`${title}\n${lesson}\n${rationale}`);
+        if (!sensitiveCheck.ok) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            slug,
+            allowed: false,
+            reason: `sensitive_content:${sensitiveCheck.kind}`,
+            ...lessonDigest,
+          });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(sensitiveCheck.message, {
+              isError: true,
+              structuredContent: {
+                blocked: true,
+                kind: sensitiveCheck.kind,
+              },
+            }),
+          };
+        }
+
+        const safetyCheck = isSafeLessonProposal(title, `${lesson}\n${rationale}`);
+        if (!safetyCheck.safe) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            slug,
+            allowed: false,
+            reason: "unsafe_lesson_proposal",
+            ...lessonDigest,
+          });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(safetyCheck.reason ?? "Lesson proposal rejected by safety gate.", {
+              isError: true,
+              structuredContent: {
+                blocked: true,
+                reason: safetyCheck.reason,
+              },
+            }),
+          };
+        }
+
+        if (!context.adapter.proposeLesson) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("Lesson proposals are not supported by this brain backend.", {
+              isError: true,
+            }),
+          };
+        }
+
+        const proposal = await context.adapter.proposeLesson({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          title,
+          lesson,
+          rationale,
+          slug,
+          source,
+          tags,
+          evidenceEpisodeIds,
+        });
+
+        await context.appendAudit({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          tool: name,
+          action: "brain.write",
+          source,
+          slug,
+          allowed: true,
+          reason: "proposed",
+          ...lessonDigest,
+        });
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolResult(
+            `Submitted lesson proposal "${proposal.title}" (${proposal.id}) for human review.`,
+            {
+              structuredContent: {
+                proposalId: proposal.id,
+                kind: proposal.kind,
+                status: proposal.status,
+                slug,
+                source,
+              },
+            }
+          ),
         };
       }
 

@@ -127,4 +127,47 @@ Users who enable Shared Memory after already running agents can backfill without
 | SM-T7 | History tampering or unrecoverable overwrite | Append-only `hivra_brain_page_revisions` trigger + 1-click revert | `test-shared-memory-schema.cjs`, `test-shared-memory-e2e.cjs` (scenario 5) |
 | SM-T8 | Nonce replay or token key reuse | Single-use atomic nonce consume; `HIVRA_BRAIN_TOKEN_KEY !== ENCRYPTION_KEY` | `brain-token.test.ts`, `test-shared-memory-schema.cjs` |
 | SM-T9 | Lossy upgrade/downgrade lock-in | Deterministic Markdown bundle serializer/parser + digest check | `brain-markdown.test.ts`, `brain-adapter.test.ts`, `test-shared-memory-e2e.cjs` (scenario 8) |
-| SM-T10 | Incomplete erasure on account/memory delete | `hivra_brain_erase_all_pages` and `hivra_net_erase_personal_org` cascade cleanly | `test-shared-memory-schema.cjs`, `test-shared-memory-e2e.cjs` (scenario 9) |
+| SM-T10 | Incomplete erasure on account/memory delete | `hivra_brain_erase_all_pages`, `hivra_brain_erase_org`, and `hivra_net_erase_personal_org` cascade cleanly across pages, revisions, embeddings, episodes, and review proposals | `test-shared-memory-schema.cjs`, `test-shared-memory-e2e.cjs` (scenario 9) |
+| SM-T11 | Agent self-evolution mutating permissions, spend limits, or rules without consent | `memory_propose_lesson` and quiet-hours curator write only `pending` proposals into `hivra_brain_review_proposals`, enforce `isSafeLessonProposal` anti-contamination guard, and support 1-click Undo | `brain-embeddings-and-curator.test.ts`, `test-shared-memory-e2e.cjs` (scenario 15) |
+
+---
+
+## 9. Layer 1: Per-Agent Lossless Episodic Zoom Trees (UniiChat / OptMem Model)
+
+To give agents infinite recall without bloating context windows or invalidating prompt caches, each joined principal maintains an append-only binary summary tree in `hivra_brain_episodes`:
+
+- **Prompt-cache-stable structure:** Level `0` rows store verbatim episodic leaves (`raw_content`, `summary_line`). When unparented leaves accumulate (`>= 4` at level `0`, keeping the 2 newest leaves verbatim; `>= 2` at level `>= 1`), `hivra_brain_append_episode` deterministically merges the oldest pair into a parent summary node at `level + 1`.
+- **Bounded wake-up view:** `hivra_brain_get_episode_view(org_id, principal_id)` returns top-level (`parent_id IS NULL`) roots ordered `(level DESC, seq ASC)` so older high-level summaries remain a stable prefix and newest turns remain verbatim at the tail.
+- **Lossless drill-down:** `memory_zoom(node_id)` (`hivra_brain_zoom_episode`) expands any summary node into its direct children down to exact verbatim `raw_content`, subject to live B1 read authorization. Shared org facts written via `memory_remember` may attach `source_node_id` so collaborating agents can trace a compiled fact back to its verbatim origin when policy permits.
+
+---
+
+## 10. Tier A Hybrid BM25 + Semantic Cosine RRF Search
+
+Tier A (`hivra_pg`) provides hybrid keyword + semantic search with zero external infrastructure requirement:
+
+- `hivra_brain_page_embeddings` stores normalized `real[]` vectors per page (cascade-deleted with the page).
+- `hivra_brain_cosine_similarity(real[], real[])` computes cosine similarity in pure SQL so hybrid retrieval runs identically in both PGlite verification and production PostgreSQL.
+- `hivra_brain_search_hybrid` combines full-text search (`websearch_to_tsquery` + `ts_rank_cd`) and vector cosine similarity using Reciprocal Rank Fusion (`1/(60 + rank_kw) + 1/(60 + rank_vec)`) with a small pinned boost, degrading cleanly to keyword + ILIKE fallback when no embedding is supplied.
+- `brain-embeddings.ts` ships a deterministic zero-dependency `local-trigram-v1` embedding generator (64-dim L2-normalized) and supports optional OpenAI-compatible remote embedding endpoints via `HIVRA_BRAIN_EMBEDDING_URL` + `HIVRA_BRAIN_EMBEDDING_API_KEY`.
+
+---
+
+## 11. Row-Bot UX & Self-Evolution Layer
+
+- **1-Click External Memory Importer (`brain-importer.ts`, `POST /api/account/shared-memory/import`):** Parses memory exports from **ChatGPT**, **Claude**, **Gemini**, and **Markdown** (plain text or JSON), previews parsed pages (`dryRun: true`), strips/flags any secret-bearing blocks via `detectSensitiveMemoryContent`, and imports clean pages into `org` memory with embeddings.
+- **Review Memory & Lessons Inbox (`hivra_brain_review_proposals`, `/api/account/shared-memory/review`):**
+  - Agents (`memory_propose_lesson`) and the quiet-hours curator (`runBrainCuratorScan`) detect duplicate pages (`merge_duplicate`), contradictions (`resolve_contradiction`), stale notes (`archive_stale`), and repeated mistake corrections (`lesson_from_mistake`).
+  - **Ask me first:** Every proposal lands as `pending`. An anti-contamination guard (`isSafeLessonProposal`) rejects any lesson that attempts to alter permissions, spend limits, auth checks, or auto-approval rules.
+  - **1-Click Undo:** Approving a proposal records an `undo_snapshot` of affected page revisions so owners can revert any approved merge, archive, or lesson in one click.
+- **Cross-Agent Morning Brief (`GET /api/account/shared-memory/morning-brief`):** Summarizes active handoffs, blocked work, pending review proposals, recent learned rules, and episodic summary counts in one scannable card.
+
+---
+
+## 12. Tier B Scale-to-Zero Hosted `gbrain` Supervisor (`services/gbrain-runner/`)
+
+Hivra does **not** fork `garrytan/gbrain`. Instead, `services/gbrain-runner/` wraps the unmodified pinned upstream binary (`v0.60.791.0`, `stable` channel):
+
+- **On-demand wake (~300ms):** Coalesces concurrent requests per org, spawns `gbrain serve --http --port <ephemeral> --bind 127.0.0.1 --suppress-bootstrap-token` with isolated `GBRAIN_HOME`, per-org `GBRAIN_DATABASE_URL`, and an ephemeral per-wake bearer token, waits for `GET /health` 200, and proxies `POST /mcp`.
+- **Idle sleep reaper (0 MB idle RAM):** Sends `SIGTERM` (fallback `SIGKILL`) after `idleTimeoutMs` (default 15 minutes), freeing 100% of worker RAM between sessions while preserving all state in PostgreSQL.
+- **Authenticated runner boundary:** All `/orgs/:orgId/*` endpoints require timing-safe `Authorization: Bearer <HIVRA_GBRAIN_RUNNER_SECRET>` and reject invalid org IDs to prevent path traversal.

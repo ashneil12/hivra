@@ -7,13 +7,19 @@ import type {
   BrainBriefResult,
   BrainEnrollment,
   BrainEnrollmentStatus,
+  BrainEpisodeNode,
+  BrainEpisodeZoomResult,
   BrainExternalClient,
   BrainMigrationState,
+  BrainMorningBrief,
   BrainNoncePurpose,
   BrainPage,
   BrainPageRevision,
   BrainPageStatus,
+  BrainProposalKind,
+  BrainProposalStatus,
   BrainPutMode,
+  BrainReviewProposal,
   BrainSearchHit,
   ExternalClientKind,
   OrgBrainConfig,
@@ -716,4 +722,339 @@ export async function listExternalBrainClients(
   const { data, error } = await query.order("created_at", { ascending: false });
   if (error) fail("list external brain clients", error as RpcError);
   return ((data ?? []) as BrainExternalClientRow[]).map(mapBrainExternalClientRow);
+}
+
+interface BrainEpisodeRow {
+  id: string;
+  org_id: string;
+  principal_id: string;
+  parent_id: string | null;
+  level: number | string;
+  seq: number | string;
+  summary_line: string;
+  raw_content: string | null;
+  child_count: number | string;
+  tags: string[] | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+}
+
+interface BrainReviewProposalRow {
+  id: string;
+  org_id: string;
+  kind: BrainProposalKind;
+  status: BrainProposalStatus;
+  title: string;
+  rationale: string;
+  target_page_ids: string[] | null;
+  proposed_payload: Record<string, unknown> | null;
+  undo_snapshot: Record<string, unknown> | null;
+  evidence_episode_ids: string[] | null;
+  eval_passed: boolean;
+  source_principal_id: string | null;
+  resolved_by_user_id: string | null;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export function mapBrainEpisodeRow(row: BrainEpisodeRow): BrainEpisodeNode {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    principalId: row.principal_id,
+    parentId: row.parent_id ?? null,
+    level: Number(row.level),
+    seq: Number(row.seq),
+    summaryLine: row.summary_line,
+    rawContent: row.raw_content ?? null,
+    childCount: Number(row.child_count),
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    metadata: row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+    createdAt: row.created_at,
+  };
+}
+
+export function mapBrainProposalRow(row: BrainReviewProposalRow): BrainReviewProposal {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    kind: row.kind,
+    status: row.status,
+    title: row.title,
+    rationale: row.rationale,
+    targetPageIds: Array.isArray(row.target_page_ids) ? row.target_page_ids : [],
+    proposedPayload:
+      row.proposed_payload && typeof row.proposed_payload === "object" ? row.proposed_payload : {},
+    undoSnapshot:
+      row.undo_snapshot && typeof row.undo_snapshot === "object" ? row.undo_snapshot : null,
+    evidenceEpisodeIds: Array.isArray(row.evidence_episode_ids) ? row.evidence_episode_ids : [],
+    evalPassed: Boolean(row.eval_passed),
+    sourcePrincipalId: row.source_principal_id ?? null,
+    resolvedByUserId: row.resolved_by_user_id ?? null,
+    resolvedAt: row.resolved_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+export async function appendBrainEpisode(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    principalId: string;
+    rawContent: string;
+    summaryLine?: string | null;
+    tags?: string[];
+    metadata?: Record<string, unknown> | null;
+  }
+): Promise<BrainEpisodeNode> {
+  const row = await rpc<BrainEpisodeRow>(
+    db,
+    "hivra_brain_append_episode",
+    {
+      p_org_id: input.orgId,
+      p_principal_id: input.principalId,
+      p_raw_content: input.rawContent,
+      p_summary_line: input.summaryLine ?? null,
+      p_tags: input.tags ?? [],
+      p_metadata: input.metadata ?? {},
+    },
+    "append brain episode"
+  );
+  return mapBrainEpisodeRow(row);
+}
+
+export async function getBrainEpisodeView(
+  db: SupabaseClient,
+  input: { orgId: string; principalId: string; limit?: number }
+): Promise<BrainEpisodeNode[]> {
+  const rows = await rpc<BrainEpisodeRow[] | null>(
+    db,
+    "hivra_brain_get_episode_view",
+    {
+      p_org_id: input.orgId,
+      p_principal_id: input.principalId,
+      p_limit: input.limit ?? 24,
+    },
+    "get brain episode view"
+  );
+  return (rows ?? []).map(mapBrainEpisodeRow);
+}
+
+export async function zoomBrainEpisode(
+  db: SupabaseClient,
+  input: { orgId: string; nodeId: string }
+): Promise<BrainEpisodeZoomResult> {
+  const rows = await rpc<
+    Array<{ node: BrainEpisodeRow; children: BrainEpisodeRow[] }> | { node: BrainEpisodeRow; children: BrainEpisodeRow[] } | null
+  >(
+    db,
+    "hivra_brain_zoom_episode",
+    {
+      p_org_id: input.orgId,
+      p_node_id: input.nodeId,
+    },
+    "zoom brain episode"
+  );
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.node) {
+    throw new AgentNetworkError("episode node not found", 404, "HN404");
+  }
+  return {
+    node: mapBrainEpisodeRow(row.node),
+    children: Array.isArray(row.children) ? row.children.map(mapBrainEpisodeRow) : [],
+  };
+}
+
+export async function listBrainEpisodePrincipals(
+  db: SupabaseClient,
+  input: { orgId: string; limit?: number }
+): Promise<string[]> {
+  const { data, error } = await db
+    .from("hivra_brain_episodes")
+    .select("principal_id")
+    .eq("org_id", input.orgId)
+    .order("created_at", { ascending: false })
+    .limit(Math.max(1, Math.min(input.limit ?? 200, 1000)));
+  if (error) fail("list brain episode principals", error as RpcError);
+  const seen = new Set<string>();
+  for (const row of (data ?? []) as Array<{ principal_id?: string }>) {
+    if (typeof row.principal_id === "string" && row.principal_id) {
+      seen.add(row.principal_id);
+    }
+  }
+  return Array.from(seen);
+}
+
+export async function upsertBrainPageEmbedding(
+  db: SupabaseClient,
+  input: { orgId: string; pageId: string; model: string; embedding: number[] }
+): Promise<void> {
+  await rpc<null>(
+    db,
+    "hivra_brain_upsert_page_embedding",
+    {
+      p_org_id: input.orgId,
+      p_page_id: input.pageId,
+      p_model: input.model,
+      p_embedding: input.embedding,
+    },
+    "upsert brain page embedding"
+  );
+}
+
+export async function searchBrainPagesHybrid(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    sources: string[];
+    query: string;
+    queryEmbedding?: number[] | null;
+    limit?: number;
+  }
+): Promise<BrainSearchHit[]> {
+  const rows = await rpc<BrainSearchHitRow[] | null>(
+    db,
+    "hivra_brain_search_hybrid",
+    {
+      p_org_id: input.orgId,
+      p_sources: input.sources,
+      p_query: input.query,
+      p_query_embedding: input.queryEmbedding ?? null,
+      p_limit: input.limit ?? 10,
+    },
+    "search brain pages hybrid"
+  );
+  return (rows ?? []).map(mapBrainSearchHitRow);
+}
+
+export async function createBrainProposal(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    kind: BrainProposalKind;
+    title: string;
+    rationale: string;
+    targetPageIds?: string[];
+    proposedPayload?: Record<string, unknown>;
+    evidenceEpisodeIds?: string[];
+    evalPassed?: boolean;
+    sourcePrincipalId?: string | null;
+  }
+): Promise<BrainReviewProposal> {
+  const row = await rpc<BrainReviewProposalRow>(
+    db,
+    "hivra_brain_create_proposal",
+    {
+      p_org_id: input.orgId,
+      p_kind: input.kind,
+      p_title: input.title,
+      p_rationale: input.rationale,
+      p_target_page_ids: input.targetPageIds ?? [],
+      p_proposed_payload: input.proposedPayload ?? {},
+      p_evidence_episode_ids: input.evidenceEpisodeIds ?? [],
+      p_eval_passed: input.evalPassed ?? false,
+      p_source_principal_id: input.sourcePrincipalId ?? null,
+    },
+    "create brain proposal"
+  );
+  return mapBrainProposalRow(row);
+}
+
+export async function listBrainProposals(
+  db: SupabaseClient,
+  input: { orgId: string; status?: BrainProposalStatus | null; limit?: number }
+): Promise<BrainReviewProposal[]> {
+  const rows = await rpc<BrainReviewProposalRow[] | null>(
+    db,
+    "hivra_brain_list_proposals",
+    {
+      p_org_id: input.orgId,
+      p_status: input.status ?? null,
+      p_limit: input.limit ?? 50,
+    },
+    "list brain proposals"
+  );
+  return (rows ?? []).map(mapBrainProposalRow);
+}
+
+export async function resolveBrainProposal(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    proposalId: string;
+    decision: "approve" | "reject" | "undo";
+    actorUserId: string;
+  }
+): Promise<BrainReviewProposal> {
+  const row = await rpc<BrainReviewProposalRow>(
+    db,
+    "hivra_brain_resolve_proposal",
+    {
+      p_org_id: input.orgId,
+      p_proposal_id: input.proposalId,
+      p_decision: input.decision,
+      p_actor_user_id: input.actorUserId,
+    },
+    "resolve brain proposal"
+  );
+  return mapBrainProposalRow(row);
+}
+
+export async function getBrainMorningBrief(
+  db: SupabaseClient,
+  input: { orgId: string }
+): Promise<BrainMorningBrief> {
+  const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const [proposals, brief, pagesCountRes, episodesCountRes] = await Promise.all([
+    listBrainProposals(db, { orgId: input.orgId, limit: 50 }),
+    getBrainBrief(db, { orgId: input.orgId, sources: ["org"], recentLimit: 10 }),
+    db
+      .from("hivra_brain_pages")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", input.orgId)
+      .eq("status", "active"),
+    db
+      .from("hivra_brain_episodes")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", input.orgId)
+      .eq("level", 0)
+      .gte("created_at", sinceIso),
+  ]);
+
+  const pendingProposals = proposals.filter((p) => p.status === "pending");
+  const recentResolvedProposals = proposals
+    .filter((p) => p.status !== "pending")
+    .slice(0, 10);
+  const allHandoffs = brief.handoffs ?? [];
+  const blockedHandoffs = allHandoffs.filter(
+    (p) => p.metadata?.workflow_status === "blocked"
+  );
+  const activeHandoffs = allHandoffs.filter(
+    (p) => p.metadata?.workflow_status !== "blocked"
+  );
+  const seenLessonIds = new Set<string>();
+  const recentLessons = [...brief.pinned, ...brief.recent]
+    .filter((p) => {
+      if (seenLessonIds.has(p.id)) return false;
+      const isLesson = p.pageType === "lesson" || p.tags.includes("lesson");
+      if (isLesson) seenLessonIds.add(p.id);
+      return isLesson;
+    })
+    .slice(0, 10);
+  const episodeCount24h = episodesCountRes.count ?? 0;
+
+  return {
+    orgId: input.orgId,
+    generatedAt: new Date().toISOString(),
+    pendingProposals,
+    pendingProposalsCount: pendingProposals.length,
+    recentResolvedProposals,
+    recentPages: brief.recent,
+    activeHandoffs,
+    blockedHandoffs,
+    recentLessons,
+    episodeCount24h,
+    episodeSummaryCount: episodeCount24h,
+    pageCount: pagesCountRes.count ?? brief.pinned.length + brief.recent.length,
+  };
 }

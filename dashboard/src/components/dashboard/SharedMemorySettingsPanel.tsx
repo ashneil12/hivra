@@ -101,6 +101,87 @@ export interface SharedMemoryCreatedClientResult {
   selfPortPrompt: string;
 }
 
+export interface MorningBriefItem {
+  id: string;
+  slug: string;
+  title: string;
+  updatedAt: string;
+  actorLabel?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface MorningBriefView {
+  activeHandoffs: MorningBriefItem[];
+  blockedHandoffs: MorningBriefItem[];
+  pendingProposalsCount: number;
+  recentLessons: Array<{ id: string; slug: string; title: string; updatedAt: string }>;
+  recentPages: MorningBriefItem[];
+  episodeSummaryCount: number;
+  generatedAt: string;
+}
+
+export type ImportProvider = "chatgpt" | "claude" | "gemini" | "markdown";
+
+export interface ImportedMemoryPagePreview {
+  slug: string;
+  title: string;
+  pageType: string;
+  tags: string[];
+  bodyMd: string;
+}
+
+export interface SkippedSensitiveItem {
+  title: string;
+  reason: string;
+}
+
+export interface MemoryImportResult {
+  dryRun: boolean;
+  importedCount: number;
+  pages: ImportedMemoryPagePreview[];
+  skippedSensitive: SkippedSensitiveItem[];
+}
+
+export interface MemoryReviewProposal {
+  id: string;
+  kind: string;
+  status: "pending" | "approved" | "rejected" | "undone";
+  title: string;
+  rationale: string;
+  evalPassed: boolean;
+  createdAt: string;
+  proposedPayload?: Record<string, unknown>;
+}
+
+export interface MemoryReviewCounts {
+  pending: number;
+  approved: number;
+  rejected: number;
+  undone: number;
+}
+
+export interface EpisodePrincipalSummary {
+  principalId: string;
+  rootCount: number;
+  latestAt: string;
+}
+
+export interface EpisodeNodeView {
+  id: string;
+  level: number;
+  seq: number;
+  summaryLine: string;
+  rawContent: string | null;
+  childCount: number;
+  tags: string[];
+  createdAt: string;
+}
+
+interface EpisodeZoomView {
+  node: EpisodeNodeView;
+  children: EpisodeNodeView[];
+}
+
 type ExplorerTab = "all" | "pinned" | "handoffs" | "apps" | "scratchpads";
 type PortPromptMode = "connect_and_port" | "port_memory_only";
 type ExternalClientKind =
@@ -127,6 +208,78 @@ const EXTERNAL_CLIENT_KINDS: ReadonlyArray<{ value: ExternalClientKind; label: s
   { value: "local_cli", label: "Local CLI" },
   { value: "custom_app", label: "Custom App" },
 ];
+
+const IMPORT_PROVIDERS: ReadonlyArray<{ id: ImportProvider; label: string; placeholder: string }> = [
+  {
+    id: "chatgpt",
+    label: "ChatGPT",
+    placeholder: "Paste exported ChatGPT memories or custom instructions…",
+  },
+  {
+    id: "claude",
+    label: "Claude",
+    placeholder: "Paste exported Claude project knowledge or memory notes…",
+  },
+  {
+    id: "gemini",
+    label: "Gemini",
+    placeholder: "Paste exported Gemini saved info or notes…",
+  },
+  {
+    id: "markdown",
+    label: "Markdown",
+    placeholder: "Paste Markdown notes (sections split by headings)…",
+  },
+];
+
+function unwrapPayload<T>(payload: unknown): T | null {
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  if (record.success === false) return null;
+  if ("data" in record && record.data !== undefined && record.data !== null) {
+    return record.data as T;
+  }
+  return payload as T;
+}
+
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string") {
+    return (payload as { error: string }).error;
+  }
+  return fallback;
+}
+
+function proposalKindLabel(kind: string): string {
+  switch (kind) {
+    case "merge_duplicate":
+      return "Merge duplicate";
+    case "resolve_contradiction":
+      return "Resolve contradiction";
+    case "archive_stale":
+      return "Archive stale";
+    case "lesson_from_mistake":
+    case "lesson":
+      return "Lesson from mistake";
+    case "promote_to_shared":
+    case "promote":
+      return "Promote to shared";
+    default:
+      return kind.replace(/_/g, " ");
+  }
+}
+
+function proposalStatusClass(status: MemoryReviewProposal["status"]): string {
+  switch (status) {
+    case "approved":
+      return styles.badgeActive;
+    case "pending":
+      return styles.badgePaused;
+    case "rejected":
+      return styles.badgeDanger;
+    default:
+      return "";
+  }
+}
 
 function formatTimestamp(value: string | null | undefined): string {
   if (!value) return "—";
@@ -229,6 +382,28 @@ export function SharedMemorySettingsPanel() {
 
   // Danger Zone — Erase
   const [eraseConfirmInput, setEraseConfirmInput] = useState("");
+
+  // Wave 4 — Cross-Agent Morning Brief state
+  const [morningBrief, setMorningBrief] = useState<MorningBriefView | null>(null);
+  const [briefLoading, setBriefLoading] = useState(false);
+
+  // Wave 4 — Import from ChatGPT / Claude / Gemini / Markdown state
+  const [importProvider, setImportProvider] = useState<ImportProvider>("chatgpt");
+  const [importRawText, setImportRawText] = useState("");
+  const [importResult, setImportResult] = useState<MemoryImportResult | null>(null);
+
+  // Wave 4 — Review Memory & Lessons Inbox state
+  const [reviewProposals, setReviewProposals] = useState<MemoryReviewProposal[]>([]);
+  const [reviewCounts, setReviewCounts] = useState<MemoryReviewCounts | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+
+  // Wave 4 — Episodic Memory Tree & Zoom Viewer state
+  const [episodePrincipals, setEpisodePrincipals] = useState<EpisodePrincipalSummary[]>([]);
+  const [selectedEpisodePrincipalId, setSelectedEpisodePrincipalId] = useState<string>("");
+  const [episodeNodes, setEpisodeNodes] = useState<EpisodeNodeView[]>([]);
+  const [episodesLoading, setEpisodesLoading] = useState(false);
+  const [zoomedNodesById, setZoomedNodesById] = useState<Record<string, EpisodeZoomView>>({});
+  const [zoomLoadingId, setZoomLoadingId] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -339,6 +514,133 @@ export function SharedMemorySettingsPanel() {
     }
   }, []);
 
+  const loadMorningBrief = useCallback(async (opts?: { silent?: boolean }) => {
+    setBriefLoading(true);
+    try {
+      const res = await fetch("/api/account/shared-memory/morning-brief", { cache: "no-store" });
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (!opts?.silent) {
+          setError(extractErrorMessage(raw, "Could not load morning brief."));
+        }
+        setBriefLoading(false);
+        return;
+      }
+      const data = unwrapPayload<{ brief?: MorningBriefView } & Partial<MorningBriefView>>(raw);
+      const candidate = data?.brief ?? (Array.isArray(data?.activeHandoffs) ? (data as MorningBriefView) : null);
+      if (candidate && Array.isArray(candidate.activeHandoffs)) {
+        setMorningBrief(candidate);
+      } else {
+        setMorningBrief(null);
+      }
+      setBriefLoading(false);
+    } catch {
+      if (!opts?.silent) {
+        setError("Could not load morning brief.");
+      }
+      setBriefLoading(false);
+    }
+  }, []);
+
+  const loadReviewInbox = useCallback(async (opts?: { silent?: boolean }) => {
+    setReviewLoading(true);
+    try {
+      const res = await fetch("/api/account/shared-memory/review", { cache: "no-store" });
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (!opts?.silent) {
+          setError(extractErrorMessage(raw, "Could not load review inbox."));
+        }
+        setReviewLoading(false);
+        return;
+      }
+      const data = unwrapPayload<{
+        proposals?: MemoryReviewProposal[];
+        counts?: MemoryReviewCounts;
+      }>(raw);
+      if (data && Array.isArray(data.proposals)) {
+        setReviewProposals(data.proposals);
+        if (data.counts) {
+          setReviewCounts(data.counts);
+        }
+      } else {
+        setReviewProposals([]);
+        setReviewCounts(null);
+      }
+      setReviewLoading(false);
+    } catch {
+      if (!opts?.silent) {
+        setError("Could not load review inbox.");
+      }
+      setReviewLoading(false);
+    }
+  }, []);
+
+  const loadEpisodeNodes = useCallback(async (principalId: string, opts?: { silent?: boolean }) => {
+    if (!principalId) {
+      setEpisodeNodes([]);
+      setZoomedNodesById({});
+      return;
+    }
+    setEpisodesLoading(true);
+    try {
+      const res = await fetch(
+        `/api/account/shared-memory/episodes?principalId=${encodeURIComponent(principalId)}`,
+        { cache: "no-store" },
+      );
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (!opts?.silent) {
+          setError(extractErrorMessage(raw, "Could not load episodic memory nodes."));
+        }
+        setEpisodesLoading(false);
+        return;
+      }
+      const data = unwrapPayload<{ nodes?: EpisodeNodeView[] }>(raw);
+      setEpisodeNodes(Array.isArray(data?.nodes) ? data.nodes : []);
+      setZoomedNodesById({});
+      setEpisodesLoading(false);
+    } catch {
+      if (!opts?.silent) {
+        setError("Could not load episodic memory nodes.");
+      }
+      setEpisodesLoading(false);
+    }
+  }, []);
+
+  const loadEpisodePrincipals = useCallback(async (opts?: { silent?: boolean }) => {
+    setEpisodesLoading(true);
+    try {
+      const res = await fetch("/api/account/shared-memory/episodes", { cache: "no-store" });
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (!opts?.silent) {
+          setError(extractErrorMessage(raw, "Could not load episodic memory trees."));
+        }
+        setEpisodesLoading(false);
+        return;
+      }
+      const data = unwrapPayload<{ principals?: EpisodePrincipalSummary[] }>(raw);
+      const list = Array.isArray(data?.principals) ? data.principals : [];
+      setEpisodePrincipals(list);
+      if (list.length > 0) {
+        const nextId = list[0].principalId;
+        setSelectedEpisodePrincipalId((prev) => (prev && list.some((p) => p.principalId === prev) ? prev : nextId));
+        await loadEpisodeNodes(nextId, opts);
+      } else {
+        setSelectedEpisodePrincipalId("");
+        setEpisodeNodes([]);
+        setZoomedNodesById({});
+        setEpisodesLoading(false);
+      }
+    } catch {
+      if (!opts?.silent) {
+        setError("Could not load episodic memory trees.");
+      }
+      setEpisodesLoading(false);
+    }
+  }, [loadEpisodeNodes]);
+
   useEffect(() => {
     void loadState();
   }, [loadState]);
@@ -346,8 +648,11 @@ export function SharedMemorySettingsPanel() {
   useEffect(() => {
     if (state?.enabled && state.optedIn) {
       void loadPages({ q: "", pinnedOnly: false, includeArchived: false });
+      void loadMorningBrief({ silent: true });
+      void loadReviewInbox({ silent: true });
+      void loadEpisodePrincipals({ silent: true });
     }
-    // Load initial pages once opted in.
+    // Load initial pages and Wave 4 auxiliary views once opted in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.enabled, state?.optedIn]);
 
@@ -684,6 +989,179 @@ export function SharedMemorySettingsPanel() {
     }
   };
 
+  const handleImportFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = typeof file.text === "function"
+        ? await file.text()
+        : await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ""));
+            reader.onerror = () => reject(new Error("Could not read file."));
+            reader.readAsText(file);
+          });
+      setImportRawText(text);
+      setImportResult(null);
+    } catch {
+      setError("Could not read the selected import file.");
+    }
+  };
+
+  const handleImportMemory = async (dryRun: boolean) => {
+    if (!importRawText.trim()) {
+      setError("Paste exported memory text or select a file first.");
+      return;
+    }
+    const actionKey = dryRun ? "import-preview" : "import-commit";
+    setBusyAction(actionKey);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/account/shared-memory/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: importProvider,
+          rawText: importRawText,
+          dryRun,
+        }),
+      });
+      const raw = await res.json().catch(() => null);
+      const data = unwrapPayload<MemoryImportResult>(raw);
+      if (!res.ok || !data || !Array.isArray(data.pages)) {
+        setError(extractErrorMessage(raw, "Could not process memory import."));
+        return;
+      }
+      setImportResult({
+        dryRun: Boolean(data.dryRun),
+        importedCount: typeof data.importedCount === "number" ? data.importedCount : data.pages.length,
+        pages: data.pages,
+        skippedSensitive: Array.isArray(data.skippedSensitive) ? data.skippedSensitive : [],
+      });
+      if (!dryRun) {
+        setNotice(`Imported ${data.importedCount ?? data.pages.length} memory page(s) into Shared Memory.`);
+        await Promise.all([loadPages(), loadMorningBrief({ silent: true })]);
+      }
+    } catch {
+      setError("Could not process memory import.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReviewScan = async () => {
+    setBusyAction("review-scan");
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/account/shared-memory/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "scan" }),
+      });
+      const raw = await res.json().catch(() => null);
+      const data = unwrapPayload<{
+        created?: MemoryReviewProposal[];
+        scannedPages?: number;
+        scannedEpisodes?: number;
+      }>(raw);
+      if (!res.ok || !data) {
+        setError(extractErrorMessage(raw, "Could not run tidy-up scan."));
+        return;
+      }
+      const createdCount = Array.isArray(data.created) ? data.created.length : 0;
+      setNotice(
+        `Tidy-up scan complete: ${createdCount} new proposal${createdCount === 1 ? "" : "s"} found.`,
+      );
+      await Promise.all([loadReviewInbox({ silent: true }), loadMorningBrief({ silent: true })]);
+    } catch {
+      setError("Could not run tidy-up scan.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReviewAction = async (
+    action: "approve" | "reject" | "undo",
+    proposalId: string,
+  ) => {
+    setBusyAction(`review-${action}-${proposalId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/account/shared-memory/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, proposalId }),
+      });
+      const raw = await res.json().catch(() => null);
+      const data = unwrapPayload<{ proposal?: MemoryReviewProposal }>(raw);
+      if (!res.ok || !data) {
+        setError(extractErrorMessage(raw, `Could not ${action} proposal.`));
+        return;
+      }
+      if (data.proposal) {
+        setReviewProposals((prev) =>
+          prev.map((item) => (item.id === proposalId ? data.proposal! : item)),
+        );
+      }
+      setNotice(
+        action === "approve"
+          ? "Proposal approved and applied."
+          : action === "reject"
+            ? "Proposal rejected."
+            : "Proposal undone and reverted.",
+      );
+      await Promise.all([
+        loadReviewInbox({ silent: true }),
+        loadMorningBrief({ silent: true }),
+        loadPages(),
+      ]);
+    } catch {
+      setError(`Could not ${action} proposal.`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleZoomEpisodeNode = async (nodeId: string) => {
+    setZoomLoadingId(nodeId);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/account/shared-memory/episodes?nodeId=${encodeURIComponent(nodeId)}`,
+        { cache: "no-store" },
+      );
+      const raw = await res.json().catch(() => null);
+      const data = unwrapPayload<{ zoom?: EpisodeZoomView } & Partial<EpisodeZoomView>>(raw);
+      const zoom = data?.zoom ?? (data?.node ? { node: data.node, children: data.children ?? [] } : null);
+      if (!res.ok || !zoom) {
+        setError(extractErrorMessage(raw, "Could not zoom into episodic node."));
+        return;
+      }
+      setZoomedNodesById((prev) => ({
+        ...prev,
+        [nodeId]: {
+          node: zoom.node,
+          children: Array.isArray(zoom.children) ? zoom.children : [],
+        },
+      }));
+    } catch {
+      setError("Could not zoom into episodic node.");
+    } finally {
+      setZoomLoadingId(null);
+    }
+  };
+
+  const handleCollapseEpisodeNode = (nodeId: string) => {
+    setZoomedNodesById((prev) => {
+      const next = { ...prev };
+      delete next[nodeId];
+      return next;
+    });
+  };
+
   const handleEraseAll = async () => {
     if (eraseConfirmInput !== ERASE_CONFIRM_PHRASE) return;
     setBusyAction("erase");
@@ -705,6 +1183,14 @@ export function SharedMemorySettingsPanel() {
       setSelectedPageId(null);
       setSelectedPage(null);
       setSelectedRevisions([]);
+      setMorningBrief(null);
+      setImportResult(null);
+      setReviewProposals([]);
+      setReviewCounts(null);
+      setEpisodePrincipals([]);
+      setSelectedEpisodePrincipalId("");
+      setEpisodeNodes([]);
+      setZoomedNodesById({});
       setNotice("All shared memory pages and revisions have been erased.");
       await loadState();
     } catch {
@@ -849,6 +1335,96 @@ export function SharedMemorySettingsPanel() {
     );
   }
 
+  const resolveEpisodePrincipalLabel = (principalId: string): string => {
+    const match = state.principals.find((p) => p.principalId === principalId);
+    if (match?.agentIdentityId) return match.agentIdentityId;
+    const extMatch = externalClients.find((c) => c.principalId === principalId);
+    if (extMatch?.label) return extMatch.label;
+    return principalId;
+  };
+
+  const renderEpisodeNode = (node: EpisodeNodeView, depth = 0): React.ReactNode => {
+    const zoomed = zoomedNodesById[node.id];
+    const isSummaryNode = node.level > 0 || node.childCount > 0;
+    const levelLabel = node.level > 0 ? `Level ${node.level}` : "Raw";
+    const isZooming = zoomLoadingId === node.id;
+
+    return (
+      <li key={node.id} className={styles.episodeNode} data-testid={`episode-node-${node.id}`}>
+        <div className={styles.pageRowTop}>
+          <div className={styles.badgeRow}>
+            <span className={`${styles.badge} ${node.level > 0 ? styles.actorBadge : ""}`}>
+              {levelLabel}
+            </span>
+            <span className={styles.badge}>#{node.seq}</span>
+            {node.childCount > 0 ? (
+              <span className={styles.badge}>{node.childCount} children</span>
+            ) : null}
+          </div>
+          {isSummaryNode ? (
+            zoomed ? (
+              <button
+                type="button"
+                className={`${styles.secondaryButton} ${styles.smallButton}`}
+                onClick={() => handleCollapseEpisodeNode(node.id)}
+              >
+                Collapse
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`${styles.secondaryButton} ${styles.smallButton}`}
+                disabled={isZooming}
+                onClick={() => void handleZoomEpisodeNode(node.id)}
+              >
+                {isZooming ? "Zooming…" : "Zoom in"}
+              </button>
+            )
+          ) : null}
+        </div>
+
+        <span className={styles.pageTitle}>{node.summaryLine}</span>
+
+        <span className={styles.pageMeta}>
+          {formatTimestamp(node.createdAt)}
+          {node.tags.length > 0 ? ` · ${node.tags.join(", ")}` : ""}
+        </span>
+
+        {node.rawContent ? (
+          <pre className={styles.codeBlock}>{node.rawContent}</pre>
+        ) : null}
+
+        {zoomed ? (
+          <div className={styles.episodeBranch} data-testid={`episode-zoom-${node.id}`}>
+            <div className={styles.episodeBreadcrumb}>
+              <span className={styles.fieldLabel}>
+                {levelLabel} → {zoomed.children.length} child
+                {zoomed.children.length === 1 ? " node" : " nodes"}
+              </span>
+              <button
+                type="button"
+                className={`${styles.secondaryButton} ${styles.smallButton}`}
+                onClick={() => handleCollapseEpisodeNode(node.id)}
+              >
+                Hide children
+              </button>
+            </div>
+            {zoomed.node.rawContent && zoomed.node.rawContent !== node.rawContent ? (
+              <pre className={styles.codeBlock}>{zoomed.node.rawContent}</pre>
+            ) : null}
+            {zoomed.children.length === 0 ? (
+              <div className={styles.emptyState}>No child nodes recorded for this summary.</div>
+            ) : depth < 6 ? (
+              <ul className={styles.episodeTree}>
+                {zoomed.children.map((child) => renderEpisodeNode(child, depth + 1))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </li>
+    );
+  };
+
   // ── Post-Opt-In Full Management Console ──────────────────────────────────
   return (
     <div className={styles.root} data-testid="shared-memory-panel">
@@ -964,6 +1540,413 @@ export function SharedMemorySettingsPanel() {
             </a>
           </div>
         </div>
+      </section>
+
+      {/* 1b. Cross-Agent Morning Brief */}
+      <section
+        className={styles.section}
+        aria-labelledby="morning-brief-heading"
+        data-testid="morning-brief-section"
+      >
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Morning Brief</span>
+            <h2 id="morning-brief-heading" className={styles.heading}>
+              Cross-Agent Morning Brief
+            </h2>
+          </div>
+          <div className={styles.actionsRow}>
+            {morningBrief?.generatedAt ? (
+              <span className={styles.pageMeta}>
+                Updated {formatTimestamp(morningBrief.generatedAt)}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className={`${styles.secondaryButton} ${styles.smallButton}`}
+              disabled={briefLoading || busyAction !== null}
+              onClick={() => void loadMorningBrief({ silent: false })}
+            >
+              {briefLoading ? "Refreshing…" : "Refresh brief"}
+            </button>
+          </div>
+        </div>
+
+        <div className={styles.metaGrid}>
+          <div className={styles.metaItem}>
+            <span className={styles.metaLabel}>Active Handoffs</span>
+            <span className={styles.metaValue} data-testid="brief-stat-active-handoffs">
+              {morningBrief?.activeHandoffs.length ?? 0}
+            </span>
+          </div>
+          <div className={styles.metaItem}>
+            <span className={styles.metaLabel}>Blocked Work</span>
+            <span className={styles.metaValue} data-testid="brief-stat-blocked-work">
+              {morningBrief?.blockedHandoffs.length ?? 0}
+            </span>
+          </div>
+          <div className={styles.metaItem}>
+            <span className={styles.metaLabel}>Pending Reviews</span>
+            <span className={styles.metaValue} data-testid="brief-stat-pending-reviews">
+              {morningBrief?.pendingProposalsCount ?? 0}
+            </span>
+          </div>
+          <div className={styles.metaItem}>
+            <span className={styles.metaLabel}>Learned Rules</span>
+            <span className={styles.metaValue} data-testid="brief-stat-learned-rules">
+              {morningBrief?.recentLessons.length ?? 0}
+            </span>
+          </div>
+        </div>
+
+        {morningBrief &&
+        (morningBrief.activeHandoffs.length > 0 ||
+          morningBrief.blockedHandoffs.length > 0 ||
+          morningBrief.recentLessons.length > 0) ? (
+          <div className={styles.briefGrid}>
+            {morningBrief.activeHandoffs.length > 0 ? (
+              <div className={styles.briefGroup}>
+                <span className={styles.fieldLabel}>
+                  Active Handoffs ({morningBrief.activeHandoffs.length})
+                </span>
+                <ul className={styles.simpleList}>
+                  {morningBrief.activeHandoffs.map((item) => {
+                    const wfStatus =
+                      typeof item.metadata?.workflowStatus === "string"
+                        ? item.metadata.workflowStatus
+                        : null;
+                    return (
+                      <li key={item.id} className={styles.simpleListRow}>
+                        <div className={styles.pageRowTop}>
+                          <span className={styles.pageTitle}>{item.title}</span>
+                          <div className={styles.badgeRow}>
+                            {wfStatus ? (
+                              <span className={`${styles.badge} ${workflowStatusClass(wfStatus)}`}>
+                                {wfStatus}
+                              </span>
+                            ) : null}
+                            {item.actorLabel ? (
+                              <span className={`${styles.badge} ${styles.actorBadge}`}>
+                                {item.actorLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <span className={styles.pageMeta}>
+                          {item.slug} · {formatTimestamp(item.updatedAt)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+
+            {morningBrief.blockedHandoffs.length > 0 ? (
+              <div className={styles.briefGroup}>
+                <span className={styles.fieldLabel}>
+                  Blocked Work ({morningBrief.blockedHandoffs.length})
+                </span>
+                <ul className={styles.simpleList}>
+                  {morningBrief.blockedHandoffs.map((item) => (
+                    <li key={item.id} className={styles.simpleListRow}>
+                      <div className={styles.pageRowTop}>
+                        <span className={styles.pageTitle}>{item.title}</span>
+                        <div className={styles.badgeRow}>
+                          <span className={`${styles.badge} ${styles.statusBlocked}`}>
+                            blocked
+                          </span>
+                          {item.actorLabel ? (
+                            <span className={`${styles.badge} ${styles.actorBadge}`}>
+                              {item.actorLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <span className={styles.pageMeta}>
+                        {item.slug} · {formatTimestamp(item.updatedAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {morningBrief.recentLessons.length > 0 ? (
+              <div className={styles.briefGroup}>
+                <span className={styles.fieldLabel}>
+                  Recent Lessons ({morningBrief.recentLessons.length})
+                </span>
+                <ul className={styles.simpleList}>
+                  {morningBrief.recentLessons.map((lesson) => (
+                    <li key={lesson.id} className={styles.simpleListRow}>
+                      <span className={styles.pageTitle}>{lesson.title}</span>
+                      <span className={styles.pageMeta}>
+                        {lesson.slug} · {formatTimestamp(lesson.updatedAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className={styles.emptyState}>
+            {briefLoading
+              ? "Loading cross-agent morning brief…"
+              : "No active handoffs, blocked work, or recent lessons yet."}
+          </div>
+        )}
+      </section>
+
+      {/* 1c. Review Memory & Lessons Inbox */}
+      <section
+        className={styles.section}
+        aria-labelledby="review-inbox-heading"
+        data-testid="review-inbox-section"
+      >
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Review Inbox</span>
+            <h2 id="review-inbox-heading" className={styles.heading}>
+              Review Memory &amp; Lessons Inbox
+            </h2>
+          </div>
+          <div className={styles.actionsRow}>
+            {reviewCounts ? (
+              <div className={styles.badgeRow}>
+                <span className={`${styles.badge} ${styles.badgePaused}`}>
+                  Pending: {reviewCounts.pending}
+                </span>
+                <span className={`${styles.badge} ${styles.badgeActive}`}>
+                  Approved: {reviewCounts.approved}
+                </span>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className={`${styles.secondaryButton} ${styles.smallButton}`}
+              disabled={busyAction !== null || reviewLoading}
+              onClick={() => void handleReviewScan()}
+            >
+              {busyAction === "review-scan" ? "Scanning…" : "Run Tidy-Up Scan"}
+            </button>
+          </div>
+        </div>
+
+        <div className={styles.disclosure}>
+          <p>
+            Ask me first — agents propose tidy-ups and lessons from mistakes, and never auto-change
+            permissions, spend limits, or rules without your approval.
+          </p>
+        </div>
+
+        {reviewProposals.length === 0 ? (
+          <div className={styles.emptyState}>
+            {reviewLoading
+              ? "Loading review proposals…"
+              : "No memory tidy-up or lesson proposals yet. Run a tidy-up scan to check for duplicates, contradictions, or lessons."}
+          </div>
+        ) : (
+          <ul className={styles.proposalList}>
+            {reviewProposals.map((proposal) => (
+              <li key={proposal.id} className={styles.proposalRow} data-testid={`proposal-row-${proposal.id}`}>
+                <div className={styles.pageRowTop}>
+                  <span className={styles.pageTitle}>{proposal.title}</span>
+                  <div className={styles.badgeRow}>
+                    <span className={styles.badge}>{proposalKindLabel(proposal.kind)}</span>
+                    <span className={`${styles.badge} ${proposalStatusClass(proposal.status)}`}>
+                      {proposal.status}
+                    </span>
+                    {!proposal.evalPassed ? (
+                      <span className={`${styles.badge} ${styles.badgePaused}`}>Needs check</span>
+                    ) : null}
+                  </div>
+                </div>
+                <p className={styles.proposalRationale}>{proposal.rationale}</p>
+                <div className={styles.pageRowTop}>
+                  <span className={styles.pageMeta}>
+                    Proposed {formatTimestamp(proposal.createdAt)}
+                  </span>
+                  <div className={styles.actionsRow}>
+                    {proposal.status === "pending" ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`${styles.primaryButton} ${styles.smallButton}`}
+                          disabled={busyAction !== null}
+                          onClick={() => void handleReviewAction("approve", proposal.id)}
+                        >
+                          {busyAction === `review-approve-${proposal.id}` ? "Approving…" : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.secondaryButton} ${styles.smallButton}`}
+                          disabled={busyAction !== null}
+                          onClick={() => void handleReviewAction("reject", proposal.id)}
+                        >
+                          {busyAction === `review-reject-${proposal.id}` ? "Rejecting…" : "Reject"}
+                        </button>
+                      </>
+                    ) : null}
+                    {proposal.status === "approved" ? (
+                      <button
+                        type="button"
+                        className={`${styles.secondaryButton} ${styles.smallButton}`}
+                        disabled={busyAction !== null}
+                        onClick={() => void handleReviewAction("undo", proposal.id)}
+                      >
+                        {busyAction === `review-undo-${proposal.id}` ? "Undoing…" : "Undo"}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 1d. Import from ChatGPT, Claude, or Gemini */}
+      <section
+        className={styles.section}
+        aria-labelledby="memory-import-heading"
+        data-testid="memory-import-section"
+      >
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Import Memory</span>
+            <h2 id="memory-import-heading" className={styles.heading}>
+              Import from ChatGPT, Claude, or Gemini
+            </h2>
+          </div>
+        </div>
+
+        <p className={styles.subcopy}>
+          Bring your existing memories from ChatGPT, Claude, Gemini, or Markdown files into Shared
+          Memory. Secrets and credentials are automatically scrubbed before import.
+        </p>
+
+        <div className={styles.tabBar} role="tablist" aria-label="Import source provider">
+          {IMPORT_PROVIDERS.map((provider) => (
+            <button
+              key={provider.id}
+              type="button"
+              role="tab"
+              aria-selected={importProvider === provider.id}
+              className={`${styles.tabButton} ${importProvider === provider.id ? styles.tabButtonActive : ""}`}
+              onClick={() => {
+                setImportProvider(provider.id);
+                setImportResult(null);
+              }}
+            >
+              {provider.label}
+            </button>
+          ))}
+        </div>
+
+        <div className={styles.inlineForm}>
+          <div className={styles.field}>
+            <label htmlFor="sm-import-raw-text" className={styles.fieldLabel}>
+              Exported Memory Text
+            </label>
+            <textarea
+              id="sm-import-raw-text"
+              className={styles.textarea}
+              value={importRawText}
+              onChange={(e) => setImportRawText(e.target.value)}
+              placeholder={
+                IMPORT_PROVIDERS.find((p) => p.id === importProvider)?.placeholder ??
+                "Paste exported memory text…"
+              }
+              disabled={busyAction !== null}
+            />
+          </div>
+
+          <div className={styles.fileInputRow}>
+            <label htmlFor="sm-import-file" className={styles.fieldLabel}>
+              Or load file (.txt, .md, .json)
+            </label>
+            <input
+              id="sm-import-file"
+              type="file"
+              accept=".txt,.md,.json"
+              className={styles.fileInput}
+              disabled={busyAction !== null}
+              onChange={(e) => void handleImportFileChange(e)}
+            />
+          </div>
+
+          <div className={styles.actionsRow}>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              disabled={busyAction !== null || !importRawText.trim()}
+              onClick={() => void handleImportMemory(true)}
+            >
+              {busyAction === "import-preview" ? "Previewing…" : "Preview Import"}
+            </button>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={busyAction !== null || !importRawText.trim()}
+              onClick={() => void handleImportMemory(false)}
+            >
+              {busyAction === "import-commit" ? "Importing…" : "Import into Shared Memory"}
+            </button>
+          </div>
+        </div>
+
+        {importResult ? (
+          <div className={styles.inlineForm} data-testid="memory-import-result">
+            <div className={styles.pageRowTop}>
+              <span className={styles.fieldLabel}>
+                {importResult.dryRun
+                  ? `Preview: ${importResult.pages.length} page${importResult.pages.length === 1 ? "" : "s"} ready`
+                  : `Imported ${importResult.importedCount} page${importResult.importedCount === 1 ? "" : "s"}`}
+              </span>
+              <span className={`${styles.badge} ${importResult.dryRun ? "" : styles.badgeActive}`}>
+                {importResult.dryRun ? "Dry Run" : "Committed"}
+              </span>
+            </div>
+
+            {importResult.skippedSensitive.length > 0 ? (
+              <div className={styles.bannerWarning} role="status" data-testid="import-skipped-sensitive">
+                <strong>
+                  Skipped {importResult.skippedSensitive.length} sensitive item
+                  {importResult.skippedSensitive.length === 1 ? "" : "s"} (secret scrubbing):
+                </strong>
+                <ul className={styles.simpleList}>
+                  {importResult.skippedSensitive.map((item, idx) => (
+                    <li key={`${item.title}-${idx}`} className={styles.simpleListRow}>
+                      <span className={styles.pageTitle}>{item.title}</span>
+                      <span className={styles.pageMeta}>{item.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {importResult.pages.length === 0 ? (
+              <div className={styles.emptyState}>No importable pages detected in this text.</div>
+            ) : (
+              <ul className={styles.simpleList}>
+                {importResult.pages.map((page) => (
+                  <li key={page.slug} className={styles.simpleListRow}>
+                    <div className={styles.pageRowTop}>
+                      <span className={styles.pageTitle}>{page.title}</span>
+                      <span className={styles.badge}>{page.pageType}</span>
+                    </div>
+                    <span className={styles.pageMeta}>
+                      {page.slug}
+                      {page.tags.length > 0 ? ` · ${page.tags.join(", ")}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
       </section>
 
       {/* 2. Backfill & Port Existing Agents */}
@@ -1619,6 +2602,80 @@ export function SharedMemorySettingsPanel() {
             </div>
           ) : null}
         </div>
+      </section>
+
+      {/* 4b. Episodic Memory Tree & Zoom Viewer */}
+      <section
+        className={styles.section}
+        aria-labelledby="episodic-tree-heading"
+        data-testid="episodic-tree-section"
+      >
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Episodic Memory</span>
+            <h2 id="episodic-tree-heading" className={styles.heading}>
+              Episodic Memory Tree &amp; Zoom Viewer
+            </h2>
+          </div>
+          <button
+            type="button"
+            className={`${styles.secondaryButton} ${styles.smallButton}`}
+            disabled={episodesLoading || busyAction !== null}
+            onClick={() => void loadEpisodePrincipals({ silent: false })}
+          >
+            {episodesLoading ? "Loading…" : "Refresh tree"}
+          </button>
+        </div>
+
+        <p className={styles.subcopy}>
+          Inspect hierarchical agent session summaries in chronological order. Zoom into any summary
+          node to reveal its child summaries or exact raw leaf entries.
+        </p>
+
+        {episodePrincipals.length === 0 ? (
+          <div className={styles.emptyState}>
+            {episodesLoading
+              ? "Loading episodic memory trees…"
+              : "No agent episodic trees recorded yet."}
+          </div>
+        ) : (
+          <>
+            <div className={styles.field}>
+              <label htmlFor="sm-episode-principal" className={styles.fieldLabel}>
+                Agent Episodic Tree
+              </label>
+              <select
+                id="sm-episode-principal"
+                className={styles.select}
+                value={selectedEpisodePrincipalId}
+                disabled={episodesLoading}
+                onChange={(e) => {
+                  const nextPrincipalId = e.target.value;
+                  setSelectedEpisodePrincipalId(nextPrincipalId);
+                  void loadEpisodeNodes(nextPrincipalId, { silent: false });
+                }}
+              >
+                {episodePrincipals.map((entry) => (
+                  <option key={entry.principalId} value={entry.principalId}>
+                    {resolveEpisodePrincipalLabel(entry.principalId)} ({entry.rootCount} roots)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {episodeNodes.length === 0 ? (
+              <div className={styles.emptyState}>
+                {episodesLoading
+                  ? "Loading episodic nodes…"
+                  : "No top-level episodic nodes found for this agent."}
+              </div>
+            ) : (
+              <ul className={styles.episodeTree}>
+                {episodeNodes.map((node) => renderEpisodeNode(node, 0))}
+              </ul>
+            )}
+          </>
+        )}
       </section>
 
       {/* 5. Connected Agents */}

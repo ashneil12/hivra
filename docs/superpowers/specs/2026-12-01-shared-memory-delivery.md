@@ -44,3 +44,10 @@
 
 - Live Canary Supabase migration application and Vercel Canary Git deployment (occurs after PR merge into `canary`).
 - Disposable Canary VM acceptance test with live SSH box seeding (`brain-link-seed.ts`) and live hosted `gbrain` container provisioning (awaits D2 hosting/capacity decision).
+
+## Wave 4 Additions (Episodic Zoom Trees, Hybrid RRF, Review Memory, Importer & Scale-to-Zero `gbrain-runner`)
+- **Migration `20261201170000_shared_memory_episodes_hybrid_review.sql`:** Adds RLS-locked `hivra_brain_episodes` (prompt-cache-stable binary summary trees + `hivra_brain_append_episode` / `hivra_brain_get_episode_view` / `hivra_brain_zoom_episode`), `hivra_brain_page_embeddings` + pure-SQL `hivra_brain_cosine_similarity` + `hivra_brain_search_hybrid` (BM25 + vector cosine RRF), and `hivra_brain_review_proposals` (`approve` / `reject` / 1-click `undo` snapshots), plus updated `hivra_brain_erase_all_pages` cascade.
+- **Embeddings, Curator & 11 MCP Tools:** `brain-embeddings.ts` (`local-trigram-v1` + optional OpenAI-compatible remote endpoint), `brain-dream-curator.ts` (quiet-hours duplicate/stale/mistake curator with `isSafeLessonProposal` anti-contamination guard), `memory_log_episode` / `memory_zoom` / `memory_propose_lesson` + `source_node_id` provenance in `brain-mcp.ts` and `hivra-mem` CLI.
+- **External Importer, Review Inbox, Morning Brief & UI:** `brain-importer.ts` (ChatGPT, Claude, Gemini, Markdown with secret scrubbing), 4 account routes (`/import`, `/review`, `/episodes`, `/morning-brief`), and full interactive cards in `SharedMemorySettingsPanel.tsx`.
+- **Scale-to-Zero Hosted `gbrain` Supervisor (`services/gbrain-runner/`):** Wraps unmodified pinned upstream `garrytan/gbrain@v0.60.791.0` with ~300ms on-demand wake, per-org isolation, timing-safe Bearer auth, and idle sleep reaper (0 MB idle RAM).
+- **15-Scenario Real E2E Proof:** `test-shared-memory-e2e.cjs` + `test-shared-memory-schema.cjs` + `services/hivra-agent-link/test/link.test.mjs` + `services/gbrain-runner/test/runner.test.mjs`, all wired into CI via `shared-memory-e2e-and-schema.test.ts`.

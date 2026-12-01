@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { PlanKey } from "@/lib/subscription/plans";
 
+import { generateTextEmbedding } from "./brain-embeddings";
 import {
   exportBrainToMarkdownBundle,
   importMarkdownBundleToPages,
@@ -9,19 +10,28 @@ import {
   slugifyMemoryTitle,
 } from "./brain-markdown";
 import {
+  appendBrainEpisode,
   claimBrainHandoff,
+  createBrainProposal,
   forgetBrainPage,
   getBrainBrief,
+  getBrainEpisodeView,
   getBrainPage,
   listBrainPages,
   putBrainPage,
   searchBrainPages,
+  searchBrainPagesHybrid,
+  upsertBrainPageEmbedding,
+  zoomBrainEpisode,
 } from "./brain-store";
 import type {
   BrainBackend,
   BrainBriefResult,
+  BrainEpisodeNode,
+  BrainEpisodeZoomResult,
   BrainMigrationState,
   BrainPage,
+  BrainReviewProposal,
   BrainSearchHit,
   WorkflowStatus,
 } from "./brain-types";
@@ -98,6 +108,38 @@ export interface BrainAdapterListInput {
   limit?: number;
 }
 
+export interface BrainAdapterLogEpisodeInput {
+  orgId: string;
+  principalId: string;
+  rawContent: string;
+  summaryLine?: string | null;
+  tags?: string[];
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface BrainAdapterGetEpisodeViewInput {
+  orgId: string;
+  principalId: string;
+  limit?: number;
+}
+
+export interface BrainAdapterZoomEpisodeInput {
+  orgId: string;
+  nodeId: string;
+}
+
+export interface BrainAdapterProposeLessonInput {
+  orgId: string;
+  principalId: string;
+  title: string;
+  lesson: string;
+  rationale: string;
+  slug: string;
+  source?: string;
+  tags?: string[];
+  evidenceEpisodeIds?: string[];
+}
+
 export interface BrainBackendAdapter {
   readonly backend: BrainBackend;
   brief(input: BrainAdapterBriefInput): Promise<BrainBriefResult>;
@@ -107,6 +149,10 @@ export interface BrainBackendAdapter {
   forget(input: BrainAdapterForgetInput): Promise<BrainPage | null>;
   list(input: BrainAdapterListInput): Promise<BrainPage[]>;
   claimHandoff?(input: BrainAdapterClaimHandoffInput): Promise<BrainPage>;
+  logEpisode?(input: BrainAdapterLogEpisodeInput): Promise<BrainEpisodeNode>;
+  getEpisodeView?(input: BrainAdapterGetEpisodeViewInput): Promise<BrainEpisodeNode[]>;
+  zoomEpisode?(input: BrainAdapterZoomEpisodeInput): Promise<BrainEpisodeZoomResult>;
+  proposeLesson?(input: BrainAdapterProposeLessonInput): Promise<BrainReviewProposal>;
 }
 
 /**
@@ -125,16 +171,27 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
     },
 
     async recall(input) {
-      return searchBrainPages(db, {
-        orgId: input.orgId,
-        sources: input.sources,
-        query: input.query,
-        limit: input.limit,
-      });
+      try {
+        const { vector } = await generateTextEmbedding(input.query);
+        return await searchBrainPagesHybrid(db, {
+          orgId: input.orgId,
+          sources: input.sources,
+          query: input.query,
+          queryEmbedding: vector,
+          limit: input.limit,
+        });
+      } catch {
+        return searchBrainPages(db, {
+          orgId: input.orgId,
+          sources: input.sources,
+          query: input.query,
+          limit: input.limit,
+        });
+      }
     },
 
     async remember(input) {
-      return putBrainPage(db, {
+      const page = await putBrainPage(db, {
         orgId: input.orgId,
         source: input.source,
         slug: input.slug,
@@ -151,6 +208,21 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         metadata: input.metadata ?? null,
         actorLabel: input.actorLabel ?? null,
       });
+
+      // Best-effort embedding generation so hybrid search stays warm without breaking writes.
+      try {
+        const { model, vector } = await generateTextEmbedding(`${page.title}\n${page.bodyMd}`);
+        await upsertBrainPageEmbedding(db, {
+          orgId: input.orgId,
+          pageId: page.id,
+          model,
+          embedding: vector,
+        });
+      } catch {
+        // Non-fatal: FTS search still works if embedding RPC is unavailable.
+      }
+
+      return page;
     },
 
     async claimHandoff(input) {
@@ -164,6 +236,53 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         actorPrincipalId: input.actorPrincipalId ?? null,
         actorUserId: input.actorUserId ?? null,
         actorLabel: input.actorLabel ?? null,
+      });
+    },
+
+    async logEpisode(input) {
+      return appendBrainEpisode(db, {
+        orgId: input.orgId,
+        principalId: input.principalId,
+        rawContent: input.rawContent,
+        summaryLine: input.summaryLine ?? null,
+        tags: input.tags ?? [],
+        metadata: input.metadata ?? {},
+      });
+    },
+
+    async getEpisodeView(input) {
+      return getBrainEpisodeView(db, {
+        orgId: input.orgId,
+        principalId: input.principalId,
+        limit: input.limit,
+      });
+    },
+
+    async zoomEpisode(input) {
+      return zoomBrainEpisode(db, {
+        orgId: input.orgId,
+        nodeId: input.nodeId,
+      });
+    },
+
+    async proposeLesson(input) {
+      return createBrainProposal(db, {
+        orgId: input.orgId,
+        kind: "lesson_from_mistake",
+        title: input.title,
+        rationale: input.rationale,
+        targetPageIds: [],
+        proposedPayload: {
+          source: input.source ?? "org",
+          slug: input.slug,
+          title: input.title,
+          bodyMd: input.lesson,
+          pageType: "lesson",
+          tags: input.tags ?? ["lesson"],
+        },
+        evidenceEpisodeIds: input.evidenceEpisodeIds ?? [],
+        evalPassed: true,
+        sourcePrincipalId: input.principalId,
       });
     },
 

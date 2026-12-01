@@ -135,3 +135,68 @@ export interface BrainEnrollment {
   linkSeededAt: string | null;
   updatedAt: string;
 }
+
+export interface BrainEpisodeNode {
+  id: string;
+  orgId: string;
+  principalId: string;
+  parentId: string | null;
+  level: number;
+  seq: number;
+  summaryLine: string;
+  rawContent: string | null;
+  childCount: number;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface BrainEpisodeZoomResult {
+  node: BrainEpisodeNode;
+  children: BrainEpisodeNode[];
+}
+
+export const BRAIN_PROPOSAL_KINDS = [
+  "merge_duplicate",
+  "resolve_contradiction",
+  "archive_stale",
+  "lesson_from_mistake",
+  "promote_shared",
+] as const;
+export type BrainProposalKind = (typeof BRAIN_PROPOSAL_KINDS)[number];
+
+export const BRAIN_PROPOSAL_STATUSES = ["pending", "approved", "rejected", "undone"] as const;
+export type BrainProposalStatus = (typeof BRAIN_PROPOSAL_STATUSES)[number];
+
+export interface BrainReviewProposal {
+  id: string;
+  orgId: string;
+  kind: BrainProposalKind;
+  status: BrainProposalStatus;
+  title: string;
+  rationale: string;
+  targetPageIds: string[];
+  proposedPayload: Record<string, unknown>;
+  undoSnapshot: Record<string, unknown> | null;
+  evidenceEpisodeIds: string[];
+  evalPassed: boolean;
+  sourcePrincipalId: string | null;
+  resolvedByUserId: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface BrainMorningBrief {
+  orgId: string;
+  generatedAt: string;
+  pendingProposals: BrainReviewProposal[];
+  pendingProposalsCount: number;
+  recentResolvedProposals: BrainReviewProposal[];
+  recentPages: BrainPage[];
+  activeHandoffs: BrainPage[];
+  blockedHandoffs: BrainPage[];
+  recentLessons: BrainPage[];
+  episodeCount24h: number;
+  episodeSummaryCount: number;
+  pageCount: number;
+}

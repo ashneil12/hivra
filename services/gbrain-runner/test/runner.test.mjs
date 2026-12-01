@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { createGbrainRunnerServer } from "../src/server.mjs";
+import {
+  GBRAIN_PINNED_VERSION,
+  createGbrainSupervisor,
+  validateOrgId,
+} from "../src/supervisor.mjs";
+
+const MOCK_GBRAIN_SOURCE = `#!/usr/bin/env node
+import http from "node:http";
+
+const args = process.argv.slice(2);
+const portIdx = args.indexOf("--port");
+const bindIdx = args.indexOf("--bind");
+const port = portIdx >= 0 ? Number(args[portIdx + 1]) : 0;
+const bind = bindIdx >= 0 ? args[bindIdx + 1] : "127.0.0.1";
+const suppressed = args.includes("--suppress-bootstrap-token");
+const expectedToken = process.env.GBRAIN_ADMIN_BOOTSTRAP_TOKEN || "";
+
+if (!args.includes("serve") || !args.includes("--http") || !port || !suppressed) {
+  process.stderr.write("Unexpected mock gbrain args: " + JSON.stringify(args) + "\\n");
+  process.exit(2);
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, pid: process.pid }));
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/mcp") {
+    const auth = req.headers.authorization || "";
+    if (!expectedToken || auth !== "Bearer " + expectedToken) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "invalid bootstrap token" }));
+      return;
+    }
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: body.id ?? 1,
+          result: {
+            echoedMethod: body.method ?? null,
+            pid: process.pid,
+            home: process.env.GBRAIN_HOME || null,
+          },
+        })
+      );
+    });
+    return;
+  }
+
+  res.writeHead(404);
+  res.end();
+});
+
+server.listen(port, bind);
+
+const exitClean = () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 100).unref();
+};
+process.on("SIGTERM", exitClean);
+process.on("SIGINT", exitClean);
+`;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe("gbrain-runner supervisor & HTTP server", () => {
+  let tmpDir;
+  let mockBinPath;
+  let dataRoot;
+  let supervisor;
+  let server;
+  let baseUrl;
+  const secret = "test-runner-secret-111111111111";
+
+  before(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gbrain-runner-test-"));
+    mockBinPath = path.join(tmpDir, "mock-gbrain.mjs");
+    dataRoot = path.join(tmpDir, "orgs");
+
+    await fs.writeFile(mockBinPath, MOCK_GBRAIN_SOURCE, { mode: 0o755 });
+    await fs.chmod(mockBinPath, 0o755);
+
+    supervisor = createGbrainSupervisor({
+      gbrainBin: mockBinPath,
+      dataRoot,
+      idleTimeoutMs: 350,
+      reaperIntervalMs: 80,
+      startupTimeoutMs: 5_000,
+      healthPollIntervalMs: 25,
+      killGraceMs: 1_000,
+    });
+
+    server = createGbrainRunnerServer({ supervisor, secret });
+    await new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const addr = server.address();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    if (supervisor) {
+      await supervisor.shutdownAll();
+    }
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    if (tmpDir) {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns 200 on unauthenticated /health and 401 without Bearer secret on protected routes", async () => {
+    const healthRes = await fetch(`${baseUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    const healthBody = await healthRes.json();
+    assert.equal(healthBody.ok, true);
+    assert.equal(healthBody.pinnedVersion, GBRAIN_PINNED_VERSION);
+    assert.equal(healthBody.activeOrgs, 0);
+
+    const noAuthRes = await fetch(`${baseUrl}/orgs`);
+    assert.equal(noAuthRes.status, 401);
+
+    const badAuthRes = await fetch(`${baseUrl}/orgs/org_alpha/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer wrong-secret",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+    assert.equal(badAuthRes.status, 401);
+  });
+
+  it("rejects path traversal and invalid orgIds with 400", async () => {
+    assert.throws(() => validateOrgId("../etc/passwd"), { status: 400 });
+    assert.throws(() => validateOrgId("org/sub"), { status: 400 });
+    assert.throws(() => validateOrgId(""), { status: 400 });
+
+    const traversalRes = await fetch(`${baseUrl}/orgs/..%2Fetc/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+    assert.equal(traversalRes.status, 400);
+
+    const badCharsRes = await fetch(`${baseUrl}/orgs/bad%20org!/wake`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secret}`,
+      },
+    });
+    assert.equal(badCharsRes.status, 400);
+  });
+
+  it("wakes cold on first MCP call, reuses warm worker, reaps on idle, and transparently re-wakes", async () => {
+    const orgId = "org_11111111";
+
+    // 1. Cold start MCP proxy
+    const coldRes = await fetch(`${baseUrl}/orgs/${orgId}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/list" }),
+    });
+    assert.equal(coldRes.status, 200);
+    assert.equal(coldRes.headers.get("x-gbrain-cold-start"), "true");
+    const coldBody = await coldRes.json();
+    assert.equal(coldBody.result.echoedMethod, "tools/list");
+    assert.equal(coldBody.result.home, path.join(dataRoot, orgId));
+    const firstPid = coldBody.result.pid;
+    assert.ok(typeof firstPid === "number" && firstPid > 0);
+
+    // 2. Warm second MCP proxy reuses same worker PID
+    const warmRes = await fetch(`${baseUrl}/orgs/${orgId}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call" }),
+    });
+    assert.equal(warmRes.status, 200);
+    assert.equal(warmRes.headers.get("x-gbrain-cold-start"), "false");
+    const warmBody = await warmRes.json();
+    assert.equal(warmBody.result.pid, firstPid);
+
+    const statusRes = await fetch(`${baseUrl}/orgs`, {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.orgs.length, 1);
+    assert.equal(statusBody.orgs[0].orgId, orgId);
+
+    // 3. Wait for automatic idle sleep reaper -> 0 active orgs
+    let reaped = false;
+    for (let i = 0; i < 20; i++) {
+      await sleep(75);
+      const h = await (await fetch(`${baseUrl}/health`)).json();
+      if (h.activeOrgs === 0) {
+        reaped = true;
+        break;
+      }
+    }
+    assert.equal(reaped, true, "expected idle reaper to sleep worker to 0 active orgs");
+
+    // 4. Transparent re-wake on next MCP call with a fresh worker PID
+    const rewakeRes = await fetch(`${baseUrl}/orgs/${orgId}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 12, method: "resources/list" }),
+    });
+    assert.equal(rewakeRes.status, 200);
+    assert.equal(rewakeRes.headers.get("x-gbrain-cold-start"), "true");
+    const rewakeBody = await rewakeRes.json();
+    assert.equal(rewakeBody.result.echoedMethod, "resources/list");
+    assert.notEqual(rewakeBody.result.pid, firstPid);
+  });
+
+  it("cleanly terminates all workers on shutdownAll()", async () => {
+    const dedicated = createGbrainSupervisor({
+      gbrainBin: mockBinPath,
+      dataRoot,
+      idleTimeoutMs: 60_000,
+      reaperIntervalMs: 10_000,
+      startupTimeoutMs: 5_000,
+      healthPollIntervalMs: 25,
+      killGraceMs: 1_000,
+    });
+
+    await dedicated.ensureRunning("org_22222222");
+    await dedicated.ensureRunning("org_33333333");
+    assert.equal(dedicated.listStatus().length, 2);
+
+    await dedicated.shutdownAll();
+    assert.equal(dedicated.listStatus().length, 0);
+  });
+});

@@ -196,6 +196,9 @@ describe("brain-mcp", () => {
       "memory_list",
       "memory_handoff",
       "memory_claim",
+      "memory_log_episode",
+      "memory_zoom",
+      "memory_propose_lesson",
     ]);
 
     const unknown = await handleBrainMcpRequest(

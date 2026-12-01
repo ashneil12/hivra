@@ -29,6 +29,10 @@ const WORKFLOWS_MIGRATION = path.resolve(
   __dirname,
   "../supabase/migrations/20261201110000_shared_memory_workflows_and_apps.sql"
 );
+const WAVE4_MIGRATION = path.resolve(
+  __dirname,
+  "../supabase/migrations/20261201170000_shared_memory_episodes_hybrid_review.sql"
+);
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const KEY = (n) => String(n).padStart(43, "B");
@@ -47,12 +51,15 @@ async function main() {
     const b1Sql = fs.readFileSync(B1_MIGRATION, "utf8");
     const tierASql = fs.readFileSync(TIER_A_MIGRATION, "utf8");
     const workflowsSql = fs.readFileSync(WORKFLOWS_MIGRATION, "utf8");
+    const wave4Sql = fs.readFileSync(WAVE4_MIGRATION, "utf8");
 
     await db.exec(b1Sql);
     await db.exec(tierASql);
     await db.exec(tierASql); // 100% idempotent on re-run
     await db.exec(workflowsSql);
     await db.exec(workflowsSql); // 100% idempotent on re-run
+    await db.exec(wave4Sql);
+    await db.exec(wave4Sql); // 100% idempotent on re-run
 
     const one = async (q, args = []) => (await db.query(q, args)).rows[0];
     const rows = async (q, args = []) => (await db.query(q, args)).rows;
@@ -102,6 +109,9 @@ async function main() {
       "hivra_brain_join_nonces",
       "hivra_brain_enrollments",
       "hivra_brain_external_clients",
+      "hivra_brain_episodes",
+      "hivra_brain_page_embeddings",
+      "hivra_brain_review_proposals",
     ];
     for (const table of brainTables) {
       const rls = await one("select relrowsecurity r from pg_class where oid=('public.'||$1)::regclass", [table]);
@@ -149,9 +159,18 @@ async function main() {
       "hivra_brain_record_enrollment",
       "hivra_brain_claim_handoff",
       "hivra_brain_register_external_client",
+      "hivra_brain_append_episode",
+      "hivra_brain_get_episode_view",
+      "hivra_brain_zoom_episode",
+      "hivra_brain_cosine_similarity",
+      "hivra_brain_upsert_page_embedding",
+      "hivra_brain_search_hybrid",
+      "hivra_brain_create_proposal",
+      "hivra_brain_list_proposals",
+      "hivra_brain_resolve_proposal",
     ]);
-    assert.equal(exposedFns.size, 17);
-    assert.ok(brainFns.length >= 21, `expected >=21 hivra_brain_* functions, got ${brainFns.length}`);
+    assert.equal(exposedFns.size, 26);
+    assert.ok(brainFns.length >= 30, `expected >=30 hivra_brain_* functions, got ${brainFns.length}`);
     // Ensure there is only ONE hivra_brain_put_page overload (no ambiguous 12-arg leftover)
     const putOverloads = brainFns.filter((f) => f.proname === "hivra_brain_put_page");
     assert.equal(putOverloads.length, 1, "exactly one hivra_brain_put_page overload");
@@ -550,15 +569,172 @@ async function main() {
     // Also register an external client on orgB to verify cascade on personal org erase
     await callRow("public.hivra_brain_register_external_client($1,$2,'Bob Desktop','claude_desktop')", [orgB, OTHER]);
 
+    // ---- 10b. Wave 4: Episodic zoom tree, hybrid RRF, review proposals ----
+    // Empty raw_content rejected with HN422
+    await rejects(
+      callRow("public.hivra_brain_append_episode($1,$2,'   ',null,$3::text[],'{}'::jsonb)", [orgA, agentA, []]),
+      /HN422/,
+      "append_episode rejects empty raw_content"
+    );
+
+    // Append 6 episodes -> L0 #1..#4 merge into L1 #1 & L1 #2 -> merge into L2 #1; L0 #5 & #6 stay verbatim
+    const epLeaves = [];
+    for (let i = 1; i <= 6; i += 1) {
+      const leaf = await callRow(
+        "public.hivra_brain_append_episode($1,$2,$3,$4,$5::text[],'{}'::jsonb)",
+        [orgA, agentA, `Raw episode content number ${i}`, `Step ${i}`, ["wave4", `step-${i}`]]
+      );
+      assert.equal(leaf.level, 0);
+      assert.equal(Number(leaf.seq), i);
+      epLeaves.push(leaf);
+    }
+
+    const epView = await callRows("public.hivra_brain_get_episode_view($1,$2,24)", [orgA, agentA]);
+    assert.equal(epView.length, 3, "6 leaves compress to 1 L2 root + 2 verbatim L0 leaves");
+    assert.equal(epView[0].level, 2, "highest level summary comes first");
+    assert.equal(epView[1].level, 0);
+    assert.equal(Number(epView[1].seq), 5);
+    assert.equal(epView[2].level, 0);
+    assert.equal(Number(epView[2].seq), 6);
+
+    // Zoom into L2 root -> 2 L1 children -> zoom into L1 #1 -> 2 L0 leaves (#1, #2)
+    const zoomL2 = await callRow("public.hivra_brain_zoom_episode($1,$2)", [orgA, epView[0].id]);
+    assert.equal(zoomL2.node.id, epView[0].id);
+    assert.equal(zoomL2.children.length, 2);
+    assert.equal(zoomL2.children[0].level, 1);
+    const zoomL1 = await callRow("public.hivra_brain_zoom_episode($1,$2)", [orgA, zoomL2.children[0].id]);
+    assert.equal(zoomL1.children.length, 2);
+    assert.equal(zoomL1.children[0].raw_content, "Raw episode content number 1");
+    assert.equal(zoomL1.children[1].raw_content, "Raw episode content number 2");
+
+    // Cross-org zoom denied with HN404
+    await rejects(
+      callRow("public.hivra_brain_zoom_episode($1,$2)", [orgB, epView[0].id]),
+      /HN404/,
+      "org B cannot zoom org A episode"
+    );
+
+    // Pure-SQL cosine similarity & hybrid RRF search
+    assert.ok(
+      Math.abs(Number(await call("public.hivra_brain_cosine_similarity(array[1,0,0]::real[], array[1,0,0]::real[])")) - 1.0) < 1e-6,
+      "identical unit vectors have cosine 1.0"
+    );
+    assert.equal(
+      Number(await call("public.hivra_brain_cosine_similarity(array[1,0]::real[], array[0,1]::real[])")),
+      0,
+      "orthogonal vectors have cosine 0"
+    );
+    assert.equal(
+      Number(await call("public.hivra_brain_cosine_similarity(null::real[], array[1,0]::real[])")),
+      0,
+      "null vector returns 0 safely"
+    );
+
+    // Upsert embeddings on p1 (prefs/editor) and p2 (notes/deploy-runbook)
+    await call("public.hivra_brain_upsert_page_embedding($1,$2,'local-trigram-v1',array[1,0,0,0]::real[])", [orgA, p1.id]);
+    await call("public.hivra_brain_upsert_page_embedding($1,$2,'local-trigram-v1',array[0,1,0,0]::real[])", [orgA, p2.id]);
+
+    // Pure semantic query (zero keyword match) finds p2 via vector cosine
+    const vecOnlyHits = await callRows(
+      "public.hivra_brain_search_hybrid($1,$2::text[],'zzzznonexistenttoken',array[0,1,0,0]::real[],10)",
+      [orgA, ["org"]]
+    );
+    assert.equal(vecOnlyHits.length, 1);
+    assert.equal(vecOnlyHits[0].id, p2.id, "pure vector query finds matching page");
+
+    // Hybrid query matching p2 by both FTS ('canary') and vector ranks p2 first
+    const hybridHits = await callRows(
+      "public.hivra_brain_search_hybrid($1,$2::text[],'canary',array[0,1,0,0]::real[],10)",
+      [orgA, ["org"]]
+    );
+    assert.ok(hybridHits.length >= 1);
+    assert.equal(hybridHits[0].id, p2.id, "FTS + vector RRF ranks p2 first");
+
+    // Review proposals: lesson_from_mistake approve -> creates page -> undo -> archives page
+    const lessonProp = await callRow(
+      "public.hivra_brain_create_proposal($1,'lesson_from_mistake','Verify Double Apply','Avoid non-idempotent DDL','{}'::uuid[],$2::jsonb,$3::uuid[],true,$4)",
+      [
+        orgA,
+        JSON.stringify({
+          source: "org",
+          slug: "lessons/double-apply",
+          title: "Verify Double Apply",
+          bodyMd: "Always apply migrations twice in PGlite.",
+          pageType: "lesson",
+          tags: ["sql", "lesson"],
+        }),
+        [epLeaves[0].id],
+        agentA,
+      ]
+    );
+    assert.equal(lessonProp.status, "pending");
+
+    const listedPending = await callRows("public.hivra_brain_list_proposals($1,'pending',50)", [orgA]);
+    assert.equal(listedPending.length, 1);
+
+    const approvedLesson = await callRow(
+      "public.hivra_brain_resolve_proposal($1,$2,'approve',$3)",
+      [orgA, lessonProp.id, OWNER]
+    );
+    assert.equal(approvedLesson.status, "approved");
+    assert.equal(approvedLesson.undo_snapshot.createdNew, true);
+
+    const createdLessonPage = await callRow("public.hivra_brain_get_page($1,'org','lessons/double-apply')", [orgA]);
+    assert.equal(createdLessonPage.status, "active");
+
+    // Double approve fails with HN409
+    await rejects(
+      callRow("public.hivra_brain_resolve_proposal($1,$2,'approve',$3)", [orgA, lessonProp.id, OWNER]),
+      /HN409/,
+      "cannot approve already-approved proposal"
+    );
+
+    // Undo archives the newly created lesson page
+    const undoneLesson = await callRow(
+      "public.hivra_brain_resolve_proposal($1,$2,'undo',$3)",
+      [orgA, lessonProp.id, OWNER]
+    );
+    assert.equal(undoneLesson.status, "undone");
+    const afterUndoLessonPage = await callRow("public.hivra_brain_get_page($1,'org','lessons/double-apply')", [orgA]);
+    assert.equal(afterUndoLessonPage.status, "archived", "undo archives newly created page");
+
+    // Archive_stale approve -> archives p2 -> undo -> restores p2 to active
+    const staleProp = await callRow(
+      "public.hivra_brain_create_proposal($1,'archive_stale','Archive stale runbook','Old page',$2::uuid[],'{}'::jsonb,'{}'::uuid[],true,null)",
+      [orgA, [p2.id]]
+    );
+    await callRow("public.hivra_brain_resolve_proposal($1,$2,'approve',$3)", [orgA, staleProp.id, OWNER]);
+    assert.equal((await callRow("public.hivra_brain_get_page($1,'org','notes/deploy-runbook')", [orgA])).status, "archived");
+    await callRow("public.hivra_brain_resolve_proposal($1,$2,'undo',$3)", [orgA, staleProp.id, OWNER]);
+    assert.equal((await callRow("public.hivra_brain_get_page($1,'org','notes/deploy-runbook')", [orgA])).status, "active");
+
+    // Reject a proposal
+    const rejProp = await callRow(
+      "public.hivra_brain_create_proposal($1,'promote_shared','Reject me','Not needed','{}'::uuid[],'{}'::jsonb,'{}'::uuid[],false,null)",
+      [orgA]
+    );
+    const rejected = await callRow("public.hivra_brain_resolve_proposal($1,$2,'reject',$3)", [orgA, rejProp.id, OWNER]);
+    assert.equal(rejected.status, "rejected");
+
+    // Seed orgB episode + proposal to verify cascade on hivra_net_erase_personal_org
+    await callRow("public.hivra_brain_append_episode($1,$2,'Bob episode','Bob ep','{}'::text[],'{}'::jsonb)", [orgB, agentB]);
+    await callRow(
+      "public.hivra_brain_create_proposal($1,'archive_stale','Bob stale','Old','{}'::uuid[],'{}'::jsonb,'{}'::uuid[],false,null)",
+      [orgB]
+    );
+
     // Audit chain intact across all operations
     assert.equal((await verifyAudit(orgA)).ok, true, "org A audit chain valid");
     assert.equal((await verifyAudit(orgB)).ok, true, "org B audit chain valid");
 
     // ---- 11. hivra_brain_erase_all_pages ----------------------------------
     const deletedCount = Number(await call("public.hivra_brain_erase_all_pages($1,$2)", [orgA, OWNER]));
-    assert.equal(deletedCount, 5, "deleted all 5 pages in org A");
+    assert.equal(deletedCount, 6, "deleted all 6 pages in org A");
     assert.equal((await one("select count(*)::int n from public.hivra_brain_pages where org_id=$1", [orgA])).n, 0);
     assert.equal((await one("select count(*)::int n from public.hivra_brain_page_revisions where org_id=$1", [orgA])).n, 0);
+    assert.equal((await one("select count(*)::int n from public.hivra_brain_episodes where org_id=$1", [orgA])).n, 0);
+    assert.equal((await one("select count(*)::int n from public.hivra_brain_page_embeddings where org_id=$1", [orgA])).n, 0);
+    assert.equal((await one("select count(*)::int n from public.hivra_brain_review_proposals where org_id=$1", [orgA])).n, 0);
     const cfgReset = await svc(() => one("select * from public.hivra_org_brain_config where org_id=$1", [orgA]));
     assert.equal(cfgReset.backend, "hivra_pg", "backend reset on erase_all");
     assert.equal(cfgReset.gbrain_endpoint, null);

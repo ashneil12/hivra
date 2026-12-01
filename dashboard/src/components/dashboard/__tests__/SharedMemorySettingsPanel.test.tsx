@@ -700,4 +700,356 @@ describe("SharedMemorySettingsPanel", () => {
     expect(screen.getByText("Pinned Core Note")).toBeInTheDocument();
     expect(screen.queryByText("Agent Scratchpad")).not.toBeInTheDocument();
   });
+
+  it("renders Cross-Agent Morning Brief summary stats, handoffs, lessons, and supports refresh", async () => {
+    let briefCalls = 0;
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({ success: true, data: makeState() });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url === "/api/account/shared-memory/morning-brief") {
+        briefCalls += 1;
+        return jsonResponse({
+          data: {
+            brief: {
+              activeHandoffs: [
+                {
+                  id: "11111111-1111-4111-8111-111111111111",
+                  slug: "workflows/release-checklist",
+                  title: "Release Checklist Handoff",
+                  updatedAt: "2026-12-01T08:00:00Z",
+                  actorLabel: "Codex Builder",
+                  metadata: { workflowStatus: "in_progress" },
+                },
+              ],
+              blockedHandoffs: [
+                {
+                  id: "22222222-2222-4222-8222-222222222222",
+                  slug: "workflows/dns-cutover",
+                  title: "DNS Cutover Verification",
+                  updatedAt: "2026-12-01T07:30:00Z",
+                  actorLabel: "Ops Agent",
+                },
+              ],
+              pendingProposalsCount: 3,
+              recentLessons: [
+                {
+                  id: "33333333-3333-4333-8333-333333333333",
+                  slug: "lessons/always-run-migrations",
+                  title: "Always run schema checks before deploy",
+                  updatedAt: "2026-12-01T06:00:00Z",
+                },
+              ],
+              recentPages: [],
+              episodeSummaryCount: 4,
+              generatedAt: "2026-12-01T08:15:00Z",
+            },
+          },
+        });
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    const briefSection = await screen.findByTestId("morning-brief-section");
+    expect(await within(briefSection).findByText("Release Checklist Handoff")).toBeInTheDocument();
+    expect(within(briefSection).getByText("DNS Cutover Verification")).toBeInTheDocument();
+    expect(within(briefSection).getByText("Always run schema checks before deploy")).toBeInTheDocument();
+    expect(within(briefSection).getByTestId("brief-stat-active-handoffs")).toHaveTextContent("1");
+    expect(within(briefSection).getByTestId("brief-stat-blocked-work")).toHaveTextContent("1");
+    expect(within(briefSection).getByTestId("brief-stat-pending-reviews")).toHaveTextContent("3");
+    expect(within(briefSection).getByTestId("brief-stat-learned-rules")).toHaveTextContent("1");
+
+    const initialCalls = briefCalls;
+    fireEvent.click(within(briefSection).getByRole("button", { name: "Refresh brief" }));
+    await waitFor(() => expect(briefCalls).toBe(initialCalls + 1));
+  });
+
+  it("supports ChatGPT memory import preview with skipped-secret warnings and commit", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({ success: true, data: makeState() });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url === "/api/account/shared-memory/import" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return jsonResponse({
+          data: {
+            dryRun: Boolean(body.dryRun),
+            importedCount: 1,
+            pages: [
+              {
+                slug: "imported/chatgpt/work-preferences",
+                title: "Work Preferences",
+                pageType: "note",
+                tags: ["imported", "chatgpt"],
+                bodyMd: "Prefers TypeScript and concise answers.",
+              },
+            ],
+            skippedSensitive: [
+              {
+                title: "API Key Note",
+                reason: "Matched secret token pattern",
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    const importSection = await screen.findByTestId("memory-import-section");
+    expect(within(importSection).getByRole("tab", { name: "ChatGPT" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    const textarea = within(importSection).getByLabelText("Exported Memory Text");
+    fireEvent.change(textarea, {
+      target: { value: "- Prefers TypeScript\n- API key sk-secret-placeholder" },
+    });
+
+    fireEvent.click(within(importSection).getByRole("button", { name: "Preview Import" }));
+
+    const previewBox = await within(importSection).findByTestId("memory-import-result");
+    expect(within(previewBox).getByText("Work Preferences")).toBeInTheDocument();
+    expect(within(previewBox).getByTestId("import-skipped-sensitive")).toBeInTheDocument();
+    expect(within(previewBox).getByText("API Key Note")).toBeInTheDocument();
+    expect(within(previewBox).getByText("Matched secret token pattern")).toBeInTheDocument();
+
+    const previewCall = fetchMock.mock.calls.find(
+      ([u, init]) => u === "/api/account/shared-memory/import" && init?.method === "POST",
+    );
+    expect(JSON.parse(String(previewCall?.[1]?.body))).toEqual({
+      provider: "chatgpt",
+      rawText: "- Prefers TypeScript\n- API key sk-secret-placeholder",
+      dryRun: true,
+    });
+
+    fireEvent.click(within(importSection).getByRole("button", { name: "Import into Shared Memory" }));
+
+    await waitFor(() => {
+      const commitCall = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          u === "/api/account/shared-memory/import"
+          && init?.method === "POST"
+          && JSON.parse(String(init.body)).dryRun === false,
+      );
+      expect(commitCall).toBeDefined();
+    });
+    expect(await within(importSection).findByText("Committed")).toBeInTheDocument();
+  });
+
+  it("supports Review Memory scan, Approve, and 1-click Undo", async () => {
+    const proposalId = "44444444-4444-4444-8444-444444444444";
+    let proposals = [
+      {
+        id: proposalId,
+        kind: "lesson_from_mistake",
+        status: "pending" as "pending" | "approved" | "rejected" | "undone",
+        title: "Pin retry backoff rule after rate limit",
+        rationale: "Agent retried immediately on 429; adding backoff avoids throttling.",
+        evalPassed: true,
+        createdAt: "2026-12-01T09:00:00Z",
+      },
+    ];
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({ success: true, data: makeState() });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url === "/api/account/shared-memory/review" && (!init?.method || init.method === "GET")) {
+        return jsonResponse({
+          data: {
+            proposals,
+            counts: {
+              pending: proposals.filter((p) => p.status === "pending").length,
+              approved: proposals.filter((p) => p.status === "approved").length,
+              rejected: proposals.filter((p) => p.status === "rejected").length,
+              undone: proposals.filter((p) => p.status === "undone").length,
+            },
+          },
+        });
+      }
+      if (url === "/api/account/shared-memory/review" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.action === "scan") {
+          return jsonResponse({
+            data: {
+              action: "scan",
+              created: proposals,
+              scannedPages: 12,
+              scannedEpisodes: 5,
+            },
+          });
+        }
+        if (body.action === "approve") {
+          proposals = proposals.map((p) =>
+            p.id === body.proposalId ? { ...p, status: "approved" } : p,
+          );
+          return jsonResponse({ data: { action: "approve", proposal: proposals[0] } });
+        }
+        if (body.action === "undo") {
+          proposals = proposals.map((p) =>
+            p.id === body.proposalId ? { ...p, status: "undone" } : p,
+          );
+          return jsonResponse({ data: { action: "undo", proposal: proposals[0] } });
+        }
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    const reviewSection = await screen.findByTestId("review-inbox-section");
+    expect(
+      within(reviewSection).getByText(
+        /Ask me first — agents propose tidy-ups and lessons from mistakes, and never auto-change permissions, spend limits, or rules without your approval\./i,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(reviewSection).getByRole("button", { name: "Run Tidy-Up Scan" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            u === "/api/account/shared-memory/review"
+            && init?.method === "POST"
+            && JSON.parse(String(init.body)).action === "scan",
+        ),
+      ).toBe(true);
+    });
+
+    const row = await within(reviewSection).findByTestId(`proposal-row-${proposalId}`);
+    expect(within(row).getByText("Lesson from mistake")).toBeInTheDocument();
+    expect(within(row).getByText("Pin retry backoff rule after rate limit")).toBeInTheDocument();
+
+    fireEvent.click(within(row).getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(within(row).getByText("approved")).toBeInTheDocument();
+    });
+
+    const undoBtn = within(row).getByRole("button", { name: "Undo" });
+    fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            u === "/api/account/shared-memory/review"
+            && init?.method === "POST"
+            && JSON.parse(String(init.body)).action === "undo"
+            && JSON.parse(String(init.body)).proposalId === proposalId,
+        ),
+      ).toBe(true);
+    });
+    expect(await within(row).findByText("undone")).toBeInTheDocument();
+  });
+
+  it("supports Episodic Memory Tree viewing and Zoom drill-down to raw leaf content", async () => {
+    const principalUuid = "55555555-5555-4555-8555-555555555555";
+    const summaryNodeId = "66666666-6666-4666-8666-666666666666";
+    const rawLeafId = "88888888-8888-4888-8888-888888888888";
+
+    const summaryNode = {
+      id: summaryNodeId,
+      level: 1,
+      seq: 1,
+      summaryLine: "Debugged webhook retry storm and tightened timeout",
+      rawContent: null,
+      childCount: 1,
+      tags: ["webhooks", "incident"],
+      createdAt: "2026-12-01T10:00:00Z",
+    };
+
+    const rawLeafNode = {
+      id: rawLeafId,
+      level: 0,
+      seq: 1,
+      summaryLine: "Raw tool trace from webhook handler",
+      rawContent: "POST /hooks/stripe returned 504 after 30s; reduced timeout to 10s.",
+      childCount: 0,
+      tags: ["webhooks"],
+      createdAt: "2026-12-01T09:58:00Z",
+    };
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({ success: true, data: makeState() });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url === "/api/account/shared-memory/episodes") {
+        return jsonResponse({
+          data: {
+            principals: [
+              {
+                principalId: principalUuid,
+                rootCount: 1,
+                latestAt: "2026-12-01T10:00:00Z",
+              },
+            ],
+          },
+        });
+      }
+      if (url === `/api/account/shared-memory/episodes?principalId=${principalUuid}`) {
+        return jsonResponse({
+          data: {
+            principalId: principalUuid,
+            nodes: [summaryNode],
+          },
+        });
+      }
+      if (url === `/api/account/shared-memory/episodes?nodeId=${summaryNodeId}`) {
+        return jsonResponse({
+          data: {
+            zoom: {
+              node: summaryNode,
+              children: [rawLeafNode],
+            },
+          },
+        });
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+
+    const episodicSection = await screen.findByTestId("episodic-tree-section");
+    const rootNode = await within(episodicSection).findByTestId(`episode-node-${summaryNodeId}`);
+    expect(within(rootNode).getByText("Level 1")).toBeInTheDocument();
+    expect(
+      within(rootNode).getByText("Debugged webhook retry storm and tightened timeout"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(rootNode).getByRole("button", { name: "Zoom in" }));
+
+    const zoomBranch = await within(rootNode).findByTestId(`episode-zoom-${summaryNodeId}`);
+    expect(within(zoomBranch).getByText("Raw")).toBeInTheDocument();
+    expect(
+      within(zoomBranch).getByText("POST /hooks/stripe returned 504 after 30s; reduced timeout to 10s."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(zoomBranch).getByRole("button", { name: "Hide children" }));
+    expect(within(rootNode).queryByTestId(`episode-zoom-${summaryNodeId}`)).not.toBeInTheDocument();
+  });
 });
