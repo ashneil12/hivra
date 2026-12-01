@@ -1,0 +1,136 @@
+{
+  "slug": "kept",
+  "checkedAt": "2026-12-01T03:08:05.511Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ericerkz/kept is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ericerkz/kept",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ericerkz/kept:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ericerkz/kept:latest",
+        "digest": "sha256:eb405f090bc3a5d04ee747f058ea2c9d6dcb6510ecb247a1ef8b3b0a33abb4a8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-kept-e091d3",
+        "hostPort": 3309,
+        "image": "ghcr.io/ericerkz/kept:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kept-e091d3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3309:6767",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kept-e091d3-data:/app/data",
+          "ghcr.io/ericerkz/kept:latest"
+        ],
+        "pullStdout": "cksum\n01a79cb94c98: Download complete\nf75f6fa11fb1: Verifying Checksum\nf75f6fa11fb1: Download complete\nf75f6fa11fb1: Pull complete\n83b0883d612f: Pull complete\n5fdc5a2e2f10: Pull complete\n293aa72cc526: Pull complete\ncbdecdeeb8ee: Pull complete\n6dfb90a85f06: Pull complete\n9213eee0e5b7: Pull complete\n01a79cb94c98: Pull complete\nDigest: sha256:eb405f090bc3a5d04ee747f058ea2c9d6dcb6510ecb247a1ef8b3b0a33abb4a8\nStatus: Downloaded newer image for ghcr.io/ericerkz/kept:latest\nghcr.io/ericerkz/kept:latest\n",
+        "runStdout": "2ac41969bdb83cb70ce53cc5ef45424a3601f46948fa4c1006594bedbee2849b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "44.9MiB / 7.652GiB",
+        "memBytes": 47081062
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kept-e091d3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49526,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<!doctype html>\n<html lang=\"en\">\n\n  <head>\n    <meta charset=\"utf-8\">\n    <title>Kept</title>\n    <base href=\"/\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0\">\n    <meta name=\"description\" content=\"Kept: self-hosted sticky notes, inspired by Google Keep\">\n    <meta name=\"theme-color\" content=\"#feefc3\">\n    <meta name=\"mob",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/runtime.5822b8c6e813e2bc.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 44.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 47081062,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

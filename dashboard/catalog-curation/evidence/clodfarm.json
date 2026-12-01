@@ -1,0 +1,138 @@
+{
+  "slug": "clodfarm",
+  "checkedAt": "2026-12-01T03:12:18.011Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "matank001/clodfarm is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "matank001/clodfarm",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/matank001/clodfarm:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/matank001/clodfarm:latest",
+        "digest": "sha256:d7c5e1e285adfcdd95f8527749e8d47b4184ddf25973fa2661bcb42cdcbe2017",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-clodfarm-xb90xk",
+        "hostPort": 3338,
+        "image": "ghcr.io/matank001/clodfarm:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-clodfarm-xb90xk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3338:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-clodfarm-xb90xk-claude-home:/home/farm/.claude",
+          "-v",
+          "hivra-verify-clodfarm-xb90xk-workspace:/workspace",
+          "ghcr.io/matank001/clodfarm:latest"
+        ],
+        "pullStdout": "83e: Pull complete\n13b8039e1f87: Verifying Checksum\n13b8039e1f87: Download complete\n13b8039e1f87: Pull complete\n382568273228: Pull complete\n9ff467680931: Pull complete\ne5f22472320c: Pull complete\n4f4fb700ef54: Pull complete\n9e1bc941b851: Verifying Checksum\n9e1bc941b851: Download complete\n9e1bc941b851: Pull complete\nDigest: sha256:d7c5e1e285adfcdd95f8527749e8d47b4184ddf25973fa2661bcb42cdcbe2017\nStatus: Downloaded newer image for ghcr.io/matank001/clodfarm:latest\nghcr.io/matank001/clodfarm:latest\n",
+        "runStdout": "5293716de505ba527a97216f580b4fcf06b2e66c12694637a581adb16443c734",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "32.16MiB / 7.652GiB",
+        "memBytes": 33722204
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-clodfarm-xb90xk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57445,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"color-scheme\" content=\"light\">\n<meta name=\"theme-color\" content=\"#4f6b25\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<title>clodfarm</title>\n<link rel=\"icon\" href=\"favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"preload\" href=\"font",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "{\"error\": \"missing X-Clodfarm header or JSON body\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 32.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 33722204,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

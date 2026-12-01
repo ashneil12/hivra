@@ -1,0 +1,148 @@
+{
+  "slug": "dobase",
+  "checkedAt": "2026-12-01T03:17:28.386Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "smgdkngt/dobase is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "smgdkngt/dobase",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/smgdkngt/dobase:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/smgdkngt/dobase:latest",
+        "digest": "sha256:503481b6c6979d67b3106a28a0cb5749f307fc0ab441c7eeb86ee9301d8e5055",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-dobase-84gjoy",
+        "hostPort": 3361,
+        "image": "ghcr.io/smgdkngt/dobase:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dobase-84gjoy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3361:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dobase-84gjoy-storage:/rails/storage",
+          "ghcr.io/smgdkngt/dobase:latest"
+        ],
+        "pullStdout": "a2dc81c49: Pull complete\n6c40c3c1df31: Pull complete\n48517d82921e: Pull complete\n2313ab76de19: Pull complete\n8ab56efa3ce9: Pull complete\n89338be8b17b: Verifying Checksum\n89338be8b17b: Download complete\n403ae612eead: Verifying Checksum\n403ae612eead: Download complete\n89338be8b17b: Pull complete\n403ae612eead: Pull complete\nDigest: sha256:503481b6c6979d67b3106a28a0cb5749f307fc0ab441c7eeb86ee9301d8e5055\nStatus: Downloaded newer image for ghcr.io/smgdkngt/dobase:latest\nghcr.io/smgdkngt/dobase:latest\n",
+        "runStdout": "890e8b14ebbb0032f9499feb6c2503cb876958574f5146d946ed7f29b0248719",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "345.6MiB / 7.652GiB",
+        "memBytes": 362387866
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dobase-84gjoy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /session/new -> 200 /signup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50475,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "https://box-verify.example.test/session/new"
+          },
+          {
+            "hop": 2,
+            "path": "/session/new",
+            "status": 302,
+            "location": "https://box-verify.example.test/signup"
+          },
+          {
+            "hop": 3,
+            "path": "/signup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/signup",
+        "bodyHead": "<!DOCTYPE html>\n<html data-turbo-not-loaded lang=\"en\" dir=\"ltr\" data-theme-version=\"default\">\n  <head>\n    <title>Sign Up - Dobase</title>\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">\n    <meta name=\"applicati",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/altcha.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n\n<html lang=\"en\">\n\n  <head>\n\n    <title>The page you were looking for doesn't exist (404 Not found)</title>\n\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"initial-scale=1, width=device-width\">\n    <meta name=\"robots\" content=\"noindex, nofollow\">\n\n    <style>\n\n      *,"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 345.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 362387866,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

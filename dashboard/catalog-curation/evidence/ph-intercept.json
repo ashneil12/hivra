@@ -1,0 +1,148 @@
+{
+  "slug": "ph-intercept",
+  "checkedAt": "2026-12-01T03:15:35.490Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "m00grin/ph-intercept is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "m00grin/ph-intercept",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/m00grin/ph-intercept:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/m00grin/ph-intercept:latest",
+        "digest": "sha256:6874e0eed1d4a1aac82379004fa8246493fb8a71ac07324dbc5854f650398364",
+        "platforms": [
+          "linux/amd64",
+          "linux/386",
+          "linux/arm64",
+          "linux/arm/v7",
+          "linux/arm/v6",
+          "linux/riscv64",
+          "linux/ppc64le",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ph-intercept-lfai6q",
+        "hostPort": 3350,
+        "image": "ghcr.io/m00grin/ph-intercept:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ph-intercept-lfai6q",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3350:4653",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ph-intercept-lfai6q-bg:/app/static/bg",
+          "-v",
+          "hivra-verify-ph-intercept-lfai6q-data:/app/data",
+          "ghcr.io/m00grin/ph-intercept:latest"
+        ],
+        "pullStdout": "ecksum\n23397dd647d4: Download complete\n23397dd647d4: Pull complete\n75ecba9e69e1: Verifying Checksum\n75ecba9e69e1: Download complete\n7bbe228fdffd: Verifying Checksum\n7bbe228fdffd: Download complete\n80b9a8e1f5e3: Download complete\n80b9a8e1f5e3: Pull complete\n75ecba9e69e1: Pull complete\n7bbe228fdffd: Pull complete\nDigest: sha256:6874e0eed1d4a1aac82379004fa8246493fb8a71ac07324dbc5854f650398364\nStatus: Downloaded newer image for ghcr.io/m00grin/ph-intercept:latest\nghcr.io/m00grin/ph-intercept:latest\n",
+        "runStdout": "e6451e6f85e361a9e0dcacf078f8dfeeaba295964049c1017c384bdd1d2898d6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "31.73MiB / 7.652GiB",
+        "memBytes": 33271316
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ph-intercept-lfai6q",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62953,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <title>ph-intercept</title>\n  <meta name=\"description\" content=\"Pi-hole network dashboard with an interceptor-class defense grid. Monitor DNS queries and block threats in real time.\">\n  <link rel=\"icon\" href=\"/static/icons/favicon.ico\" sizes=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/star-catalog.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 31.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 33271316,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

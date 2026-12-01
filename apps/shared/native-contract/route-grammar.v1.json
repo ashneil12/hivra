@@ -960,7 +960,7 @@
     },
     {
       "family": "security",
-      "input": "/dashboard/agent/\u00e9",
+      "input": "/dashboard/agent/é",
       "expect": null
     },
     {
@@ -2084,6 +2084,606 @@
       "family": "value-set",
       "input": "/dashboard/infrastructure?launch=librespeed",
       "expect": "/dashboard/infrastructure?launch=librespeed"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=bentopdf&stage=choose",
+      "expect": "/dashboard/launch?profile=bentopdf&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=bentopdf",
+      "expect": "/dashboard/infrastructure?launch=bentopdf"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=metube&stage=choose",
+      "expect": "/dashboard/launch?profile=metube&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=metube",
+      "expect": "/dashboard/infrastructure?launch=metube"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=gatus&stage=choose",
+      "expect": "/dashboard/launch?profile=gatus&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=gatus",
+      "expect": "/dashboard/infrastructure?launch=gatus"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=huginn&stage=choose",
+      "expect": "/dashboard/launch?profile=huginn&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=huginn",
+      "expect": "/dashboard/infrastructure?launch=huginn"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=pinchflat&stage=choose",
+      "expect": "/dashboard/launch?profile=pinchflat&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=pinchflat",
+      "expect": "/dashboard/infrastructure?launch=pinchflat"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=radicale&stage=choose",
+      "expect": "/dashboard/launch?profile=radicale&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=radicale",
+      "expect": "/dashboard/infrastructure?launch=radicale"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=redis-commander&stage=choose",
+      "expect": "/dashboard/launch?profile=redis-commander&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=redis-commander",
+      "expect": "/dashboard/infrastructure?launch=redis-commander"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=code-server&stage=choose",
+      "expect": "/dashboard/launch?profile=code-server&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=code-server",
+      "expect": "/dashboard/infrastructure?launch=code-server"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=opengym&stage=choose",
+      "expect": "/dashboard/launch?profile=opengym&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=opengym",
+      "expect": "/dashboard/infrastructure?launch=opengym"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=neko&stage=choose",
+      "expect": "/dashboard/launch?profile=neko&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=neko",
+      "expect": "/dashboard/infrastructure?launch=neko"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=qui&stage=choose",
+      "expect": "/dashboard/launch?profile=qui&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=qui",
+      "expect": "/dashboard/infrastructure?launch=qui"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=fugleramme&stage=choose",
+      "expect": "/dashboard/launch?profile=fugleramme&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=fugleramme",
+      "expect": "/dashboard/infrastructure?launch=fugleramme"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=edgeever&stage=choose",
+      "expect": "/dashboard/launch?profile=edgeever&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=edgeever",
+      "expect": "/dashboard/infrastructure?launch=edgeever"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=autobrr&stage=choose",
+      "expect": "/dashboard/launch?profile=autobrr&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=autobrr",
+      "expect": "/dashboard/infrastructure?launch=autobrr"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=notediscovery&stage=choose",
+      "expect": "/dashboard/launch?profile=notediscovery&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=notediscovery",
+      "expect": "/dashboard/infrastructure?launch=notediscovery"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=anysub&stage=choose",
+      "expect": "/dashboard/launch?profile=anysub&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=anysub",
+      "expect": "/dashboard/infrastructure?launch=anysub"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=aurral&stage=choose",
+      "expect": "/dashboard/launch?profile=aurral&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=aurral",
+      "expect": "/dashboard/infrastructure?launch=aurral"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=yuvomi&stage=choose",
+      "expect": "/dashboard/launch?profile=yuvomi&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=yuvomi",
+      "expect": "/dashboard/infrastructure?launch=yuvomi"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=agency-orchestrator&stage=choose",
+      "expect": "/dashboard/launch?profile=agency-orchestrator&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=agency-orchestrator",
+      "expect": "/dashboard/infrastructure?launch=agency-orchestrator"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=telegram-files&stage=choose",
+      "expect": "/dashboard/launch?profile=telegram-files&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=telegram-files",
+      "expect": "/dashboard/infrastructure?launch=telegram-files"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=unla&stage=choose",
+      "expect": "/dashboard/launch?profile=unla&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=unla",
+      "expect": "/dashboard/infrastructure?launch=unla"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=self-host&stage=choose",
+      "expect": "/dashboard/launch?profile=self-host&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=self-host",
+      "expect": "/dashboard/infrastructure?launch=self-host"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=open-dronelog&stage=choose",
+      "expect": "/dashboard/launch?profile=open-dronelog&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=open-dronelog",
+      "expect": "/dashboard/infrastructure?launch=open-dronelog"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=watcharr&stage=choose",
+      "expect": "/dashboard/launch?profile=watcharr&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=watcharr",
+      "expect": "/dashboard/infrastructure?launch=watcharr"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=yubal&stage=choose",
+      "expect": "/dashboard/launch?profile=yubal&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=yubal",
+      "expect": "/dashboard/infrastructure?launch=yubal"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=tugtainer&stage=choose",
+      "expect": "/dashboard/launch?profile=tugtainer&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=tugtainer",
+      "expect": "/dashboard/infrastructure?launch=tugtainer"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=hometube&stage=choose",
+      "expect": "/dashboard/launch?profile=hometube&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=hometube",
+      "expect": "/dashboard/infrastructure?launch=hometube"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=ollaya&stage=choose",
+      "expect": "/dashboard/launch?profile=ollaya&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=ollaya",
+      "expect": "/dashboard/infrastructure?launch=ollaya"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=muximux&stage=choose",
+      "expect": "/dashboard/launch?profile=muximux&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=muximux",
+      "expect": "/dashboard/infrastructure?launch=muximux"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=transmute&stage=choose",
+      "expect": "/dashboard/launch?profile=transmute&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=transmute",
+      "expect": "/dashboard/infrastructure?launch=transmute"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=piclaw&stage=choose",
+      "expect": "/dashboard/launch?profile=piclaw&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=piclaw",
+      "expect": "/dashboard/infrastructure?launch=piclaw"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=mikrodash&stage=choose",
+      "expect": "/dashboard/launch?profile=mikrodash&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=mikrodash",
+      "expect": "/dashboard/infrastructure?launch=mikrodash"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=maintenant&stage=choose",
+      "expect": "/dashboard/launch?profile=maintenant&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=maintenant",
+      "expect": "/dashboard/infrastructure?launch=maintenant"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=kept&stage=choose",
+      "expect": "/dashboard/launch?profile=kept&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=kept",
+      "expect": "/dashboard/infrastructure?launch=kept"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=core&stage=choose",
+      "expect": "/dashboard/launch?profile=core&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=core",
+      "expect": "/dashboard/infrastructure?launch=core"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=homebutler&stage=choose",
+      "expect": "/dashboard/launch?profile=homebutler&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=homebutler",
+      "expect": "/dashboard/infrastructure?launch=homebutler"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=rackpad&stage=choose",
+      "expect": "/dashboard/launch?profile=rackpad&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=rackpad",
+      "expect": "/dashboard/infrastructure?launch=rackpad"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=nutritrace&stage=choose",
+      "expect": "/dashboard/launch?profile=nutritrace&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=nutritrace",
+      "expect": "/dashboard/infrastructure?launch=nutritrace"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=trackhop&stage=choose",
+      "expect": "/dashboard/launch?profile=trackhop&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=trackhop",
+      "expect": "/dashboard/infrastructure?launch=trackhop"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=tagr&stage=choose",
+      "expect": "/dashboard/launch?profile=tagr&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=tagr",
+      "expect": "/dashboard/infrastructure?launch=tagr"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=featherpanel&stage=choose",
+      "expect": "/dashboard/launch?profile=featherpanel&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=featherpanel",
+      "expect": "/dashboard/infrastructure?launch=featherpanel"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=flowplan&stage=choose",
+      "expect": "/dashboard/launch?profile=flowplan&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=flowplan",
+      "expect": "/dashboard/infrastructure?launch=flowplan"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=openfamily&stage=choose",
+      "expect": "/dashboard/launch?profile=openfamily&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=openfamily",
+      "expect": "/dashboard/infrastructure?launch=openfamily"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=yarrtube&stage=choose",
+      "expect": "/dashboard/launch?profile=yarrtube&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=yarrtube",
+      "expect": "/dashboard/infrastructure?launch=yarrtube"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=clodfarm&stage=choose",
+      "expect": "/dashboard/launch?profile=clodfarm&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=clodfarm",
+      "expect": "/dashboard/infrastructure?launch=clodfarm"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=will-be-done&stage=choose",
+      "expect": "/dashboard/launch?profile=will-be-done&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=will-be-done",
+      "expect": "/dashboard/infrastructure?launch=will-be-done"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=bragibooks&stage=choose",
+      "expect": "/dashboard/launch?profile=bragibooks&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=bragibooks",
+      "expect": "/dashboard/infrastructure?launch=bragibooks"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=pictaria-server&stage=choose",
+      "expect": "/dashboard/launch?profile=pictaria-server&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=pictaria-server",
+      "expect": "/dashboard/infrastructure?launch=pictaria-server"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=bookheaven-server&stage=choose",
+      "expect": "/dashboard/launch?profile=bookheaven-server&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=bookheaven-server",
+      "expect": "/dashboard/infrastructure?launch=bookheaven-server"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=ph-intercept&stage=choose",
+      "expect": "/dashboard/launch?profile=ph-intercept&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=ph-intercept",
+      "expect": "/dashboard/infrastructure?launch=ph-intercept"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=muxarr&stage=choose",
+      "expect": "/dashboard/launch?profile=muxarr&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=muxarr",
+      "expect": "/dashboard/infrastructure?launch=muxarr"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=email-signature-generator&stage=choose",
+      "expect": "/dashboard/launch?profile=email-signature-generator&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=email-signature-generator",
+      "expect": "/dashboard/infrastructure?launch=email-signature-generator"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=songmirror&stage=choose",
+      "expect": "/dashboard/launch?profile=songmirror&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=songmirror",
+      "expect": "/dashboard/infrastructure?launch=songmirror"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=downloadcraft&stage=choose",
+      "expect": "/dashboard/launch?profile=downloadcraft&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=downloadcraft",
+      "expect": "/dashboard/infrastructure?launch=downloadcraft"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=vuio&stage=choose",
+      "expect": "/dashboard/launch?profile=vuio&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=vuio",
+      "expect": "/dashboard/infrastructure?launch=vuio"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=dobase&stage=choose",
+      "expect": "/dashboard/launch?profile=dobase&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=dobase",
+      "expect": "/dashboard/infrastructure?launch=dobase"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=pipewright&stage=choose",
+      "expect": "/dashboard/launch?profile=pipewright&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=pipewright",
+      "expect": "/dashboard/infrastructure?launch=pipewright"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=warpdrop&stage=choose",
+      "expect": "/dashboard/launch?profile=warpdrop&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=warpdrop",
+      "expect": "/dashboard/infrastructure?launch=warpdrop"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=subarr&stage=choose",
+      "expect": "/dashboard/launch?profile=subarr&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=subarr",
+      "expect": "/dashboard/infrastructure?launch=subarr"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/launch?profile=eneru&stage=choose",
+      "expect": "/dashboard/launch?profile=eneru&stage=choose"
+    },
+    {
+      "family": "value-set",
+      "input": "/dashboard/infrastructure?launch=eneru",
+      "expect": "/dashboard/infrastructure?launch=eneru"
     }
   ]
 }

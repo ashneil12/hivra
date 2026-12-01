@@ -1,0 +1,138 @@
+{
+  "slug": "nutritrace",
+  "checkedAt": "2026-12-01T03:09:13.616Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TraceApps/nutritrace is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TraceApps/nutritrace",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/traceapps/nutritrace:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/traceapps/nutritrace:latest",
+        "digest": "sha256:2a7ddec27518660cfb71d5599b75a7bba65c41837f43d10519dfd1fd13b6dcbc",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nutritrace-z8jwuf",
+        "hostPort": 3315,
+        "image": "ghcr.io/traceapps/nutritrace:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nutritrace-z8jwuf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3315:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nutritrace-z8jwuf-data-db-path:/data/db",
+          "-v",
+          "hivra-verify-nutritrace-z8jwuf-data-uploads-path:/data/uploads",
+          "ghcr.io/traceapps/nutritrace:latest"
+        ],
+        "pullStdout": "ae0b2736: Pull complete\n4d062e335286: Verifying Checksum\n4d062e335286: Download complete\n4d062e335286: Pull complete\nc9b203cbc8f7: Pull complete\n77be1f9e9b08: Pull complete\n08716bfc33fe: Pull complete\n5a311e61ab35: Pull complete\nf7d6c5e0b89c: Pull complete\n6383dbad77ea: Pull complete\ncee85f938d9c: Pull complete\nDigest: sha256:2a7ddec27518660cfb71d5599b75a7bba65c41837f43d10519dfd1fd13b6dcbc\nStatus: Downloaded newer image for ghcr.io/traceapps/nutritrace:latest\nghcr.io/traceapps/nutritrace:latest\n",
+        "runStdout": "ba6a566a239dddc97b74e12d59d60f3e6b0b67c57017725abfe47bed25a9d3da",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "104.1MiB / 7.652GiB",
+        "memBytes": 109156762
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nutritrace-z8jwuf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51684,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\r\n<html lang=\"en\">\r\n<head>\r\n  <meta charset=\"UTF-8\" />\r\n  <!--\n    Workbox also precaches the build-time index so an installed app can open\n    offline. That document has no Express-injected config. A controlled page\n    can recover the same mount path from its active worker's URL before the\n    app's module graph reads __NT_CONFIG__; a server-injected value remains\n    authoritativ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BXJurolH.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 104.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 109156762,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
