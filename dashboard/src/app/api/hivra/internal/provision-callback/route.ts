@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     if (loadError) return apiError("Failed to load agent", 500);
     if (!agent) return apiError("Agent not found", 404);
 
-    if (String(agent.active_operation_id ?? "") !== operationId) {
+    if (String(agent.operation_id ?? "") !== operationId) {
       return apiSuccess({ ignored: true, reason: "operation_mismatch" });
     }
 
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       .from("hivra_agents")
       .update({ operation_payload: nextPayload })
       .eq("id", agentId)
-      .eq("active_operation_id", operationId)
+      .eq("operation_id", operationId)
       .select("*")
       .maybeSingle();
 

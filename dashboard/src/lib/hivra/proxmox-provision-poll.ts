@@ -219,7 +219,7 @@ fi`
       const provisionStageProbe =
         convergenceOperationKind === "provision"
           ? `if [ -z "$MARKER" ]; then
-  STAGE_LINE="$(grep -oE 'HIVRA_LAUNCH_STAGE [a-z0-9_]+' ${shellQuote(convergenceLog)} 2>/dev/null | tail -1 || true)"
+  STAGE_LINE="$(grep -oE 'HIVRA_LAUNCH_STAGE ([0-9a-f-]+ )?[a-z0-9_]+'  ${shellQuote(convergenceLog)} 2>/dev/null | tail -1 || true)"
   if [ -n "$STAGE_LINE" ]; then printf '%s\\n' "$STAGE_LINE"; fi
 fi`
           : "";
@@ -270,7 +270,7 @@ fi` : ""}`;
         (candidate) => candidate.trim() === `HIVRA_PROVIDER_OWNERSHIP ${provisionOperationId}`,
       );
       const hostStageMatch = outputLines
-        .map((candidate) => candidate.trim().match(/^HIVRA_LAUNCH_STAGE\s+([a-z0-9_]+)$/))
+        .map((candidate) => candidate.trim().match(/^HIVRA_LAUNCH_STAGE\s+(?:[0-9a-f-]+\s+)?([a-z0-9_]+)$/))
         .find((candidate) => candidate);
       const parsedHostStage = hostStageMatch?.[1]
         ? mapHostLaunchStageToProvisionStage(hostStageMatch[1])

@@ -74,6 +74,15 @@ CLOUD_INIT_SNIPPET_DIR="${HIVRA_CLOUD_INIT_SNIPPET_DIR:-/var/lib/vz/snippets}"
 
 log() { echo "[hivra-prov] $*" >&2; }
 fail() { log "$*"; exit 1; }
+notify_provision_callback() {
+  local stage="$1"
+  [ -n "${HIVRA_CALLBACK_URL:-}" ] && [ -n "${HIVRA_CALLBACK_TOKEN:-}" ]     && [ -n "${HIVRA_CALLBACK_AGENT_ID:-}" ] && [ -n "${OPERATION_ID:-}" ] || return 0
+  [[ "${HIVRA_CALLBACK_URL}" == https://* ]] || return 0
+  (
+    exec 8>&- 9>&- 2>/dev/null || true
+    curl -fsS --max-time 3 -X POST "${HIVRA_CALLBACK_URL}"       -H "Authorization: Bearer ${HIVRA_CALLBACK_TOKEN}"       -H "Content-Type: application/json"       -d "{\"agentId\":\"${HIVRA_CALLBACK_AGENT_ID}\",\"operationId\":\"${OPERATION_ID}\",\"stage\":\"${stage}\"}"       >/dev/null 2>&1 || true
+  ) &
+}
 launch_stage() {
   local elapsed uptime ignored
   IFS=' ' read -r uptime ignored < /proc/uptime || return 0
@@ -83,6 +92,7 @@ launch_stage() {
     local duration=$((10#$elapsed - 10#$LAUNCH_STAGE_CLOCK))
     if [ "${2:-}" != hermes_only ]; then
       printf 'HIVRA_LAUNCH_STAGE %s %s %d\n' "$OPERATION_ID" "$1" "$duration" >&2
+      notify_provision_callback "$1"
     fi
     if [ "$AGENT_KIND" = hermes ]; then
       printf 'HIVRA_HERMES_STAGE %s %d\n' "$1" "$duration" >&2
@@ -138,7 +148,7 @@ fi
 
 if [ -n "$PREPARED_RUNTIME" ]; then
   case "$PROVISION_MODE:$AGENT_KIND:$PREPARED_RUNTIME:${HIVRA_WANT_BROWSER:-0}:$HERMES_IMAGE_SHA256" in
-    install:agent-zero:agent-zero:0:|install:claude:bux-dependencies:0:|install:codex:bux-dependencies:0:) ;;
+    install:agent-zero:agent-zero:0:|install:claude:bux-dependencies:0:|install:codex:bux-dependencies:0:|install:catalog-app:universal-base:0:|install:openbot:universal-base:0:|install:nuphos:universal-base:0:|install:hermes:universal-base:0:|install:claude:universal-base:0:|install:codex:universal-base:0:|install:openclaw:universal-base:0:|install:agent-zero:universal-base:0:|install:aeon:universal-base:0:) ;;
     *) fail "invalid prepared runtime selection" ;;
   esac
 fi
@@ -270,6 +280,7 @@ cleanup() {
       printf '{"vmid":%s,"ip":"%s","agent_kind":"%s","ready":false,"error":"provisioning failed; cleanup verified; inspect the host log"}\n' \
         "$VMID" "$IP" "$AGENT_KIND"
     fi
+    notify_provision_callback "failed"
   fi
 }
 trap cleanup EXIT
@@ -307,6 +318,9 @@ if [ -n "$SECRET_ENV_FILE" ]; then
   HIVRA_HERMES_MODEL="$(read_secret_b64 HIVRA_HERMES_MODEL_B64)"
   HIVRA_ACTIVITY_TELEMETRY="$(read_optional_secret_b64 HIVRA_ACTIVITY_TELEMETRY_B64)"
   HIVRA_CATALOG_APP="$(read_optional_secret_b64 HIVRA_CATALOG_APP_B64)"
+  HIVRA_CALLBACK_URL="$(read_optional_secret_b64 HIVRA_CALLBACK_URL_B64)"
+  HIVRA_CALLBACK_TOKEN="$(read_optional_secret_b64 HIVRA_CALLBACK_TOKEN_B64)"
+  HIVRA_CALLBACK_AGENT_ID="$(read_optional_secret_b64 HIVRA_CALLBACK_AGENT_ID_B64)"
   rm -f -- "$SECRET_ENV_FILE"
   SECRET_ENV_FILE=""
 else
@@ -317,10 +331,13 @@ else
   HIVRA_HERMES_MODEL="${HIVRA_HERMES_MODEL:-}"
   HIVRA_ACTIVITY_TELEMETRY="${HIVRA_ACTIVITY_TELEMETRY:-}"
   HIVRA_CATALOG_APP="${HIVRA_CATALOG_APP:-}"
+  HIVRA_CALLBACK_URL="${HIVRA_CALLBACK_URL:-}"
+  HIVRA_CALLBACK_TOKEN="${HIVRA_CALLBACK_TOKEN:-}"
+  HIVRA_CALLBACK_AGENT_ID="${HIVRA_CALLBACK_AGENT_ID:-}"
 fi
-# The reporter credential and catalog app spec reach the guest only inside the
-# stdin launch document; no child process of this script inherits them.
-export -n HIVRA_ACTIVITY_TELEMETRY HIVRA_CATALOG_APP
+# The reporter credential, catalog app spec, and callback token never leak to
+# child processes of this script.
+export -n HIVRA_ACTIVITY_TELEMETRY HIVRA_CATALOG_APP HIVRA_CALLBACK_URL HIVRA_CALLBACK_TOKEN HIVRA_CALLBACK_AGENT_ID
 HIVRA_COMPUTER_ID="${HIVRA_COMPUTER_ID:-}"
 HIVRA_CONTROL_ORIGIN="${HIVRA_CONTROL_ORIGIN:-}"
 validate_named_tunnel_input() {
@@ -443,6 +460,35 @@ if [ "$STANDBY_ACTION" = stage ]; then
   TAGS="$STANDBY_TAG"
   CREATE_OPTIONS=(--description "$STANDBY_DESCRIPTION" --ipconfig0 "ip=${IP}/24,gw=${GW}" --onboot 0 --balloon 0)
 fi
+# Verified LVM-thin linked-clone fast path: when an operator has registered a
+# root-owned base template VMID for this exact image filename on the same
+# storage, qm clone --full 0 creates the VM disk in ~1-2s instead of ~20-30s
+# raw import-from. Falls back seamlessly to qm create + import-from otherwise.
+CLONED_FROM_TEMPLATE=0
+BASE_TEMPLATE_FILE="/var/lib/hivra/base-templates/$(basename "$IMG").vmid"
+if [ -z "$STANDBY_ACTION" ] && [ "$PROVISION_MODE" = install ]   && [ -f "$BASE_TEMPLATE_FILE" ] && [ ! -L "$BASE_TEMPLATE_FILE" ]   && [ "$(stat -c '%u:%g' -- "$BASE_TEMPLATE_FILE" 2>/dev/null)" = "0:0" ]; then
+  BASE_TEMPLATE_VMID="$(tr -d '[:space:]' < "$BASE_TEMPLATE_FILE" 2>/dev/null || true)"
+  if [[ "$BASE_TEMPLATE_VMID" =~ ^[0-9]+$ ]] && [ "$BASE_TEMPLATE_VMID" -ge 100 ]; then
+    TEMPLATE_CFG="$(qm config "$BASE_TEMPLATE_VMID" 2>/dev/null || true)"
+    if printf '%s\n' "$TEMPLATE_CFG" | grep -Eq '^template:[[:space:]]*1$'       && printf '%s\n' "$TEMPLATE_CFG" | grep -Eq "^scsi0:[[:space:]]*${STORAGE}:"; then
+      launch_stage disk_clone_start
+      if qm clone "$BASE_TEMPLATE_VMID" "$VMID" --name "hivra-cc-${VMID}" --full 0 >/dev/null 2>&1; then
+        CLONED_FROM_TEMPLATE=1
+      fi
+    fi
+  fi
+fi
+if [ "$CLONED_FROM_TEMPLATE" = "1" ]; then
+  CICUSTOM_ARGS=()
+  if [ -n "$CLOUD_INIT_SNIPPET" ]; then
+    CICUSTOM_ARGS=(--cicustom "vendor=${CLOUD_INIT_SNIPPET_STORAGE}:snippets/$(basename "$CLOUD_INIT_SNIPPET")")
+  fi
+  qm set "$VMID" --tags "$TAGS" --memory "$MEM_MB" --cores "$CORES" --cpu host     --cpulimit "$CPU_LIMIT" --net0 "virtio,bridge=${BRIDGE}"     --ipconfig0 "ip=${IP}/24,gw=${GW}" --ide2 "${STORAGE}:cloudinit"     --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS"     --nameserver "$NAMESERVERS" --agent enabled=1 ${CICUSTOM_ARGS[@]+"${CICUSTOM_ARGS[@]}"} >/dev/null
+  CREATED=1
+  write_allocation_receipt
+  qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
+  launch_stage disk_cloned
+else
 qm create "$VMID" --name "hivra-cc-${VMID}" --memory "$MEM_MB" --cores "$CORES" --cpu host \
   --cpulimit "$CPU_LIMIT" \
   --tags "$TAGS" "${CREATE_OPTIONS[@]}" \
@@ -482,16 +528,17 @@ launch_stage disk_import_start
 qm set "$VMID" --scsi0 "${STORAGE}:0,import-from=${IMG},discard=on,ssd=1" >/dev/null
 launch_stage disk_imported
 qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
-qm set "$VMID" --ide2 "${STORAGE}:cloudinit" >/dev/null
+CICUSTOM_ARGS=()
+if [ -n "$CLOUD_INIT_SNIPPET" ]; then
+  CICUSTOM_ARGS=(--cicustom "vendor=${CLOUD_INIT_SNIPPET_STORAGE}:snippets/$(basename "$CLOUD_INIT_SNIPPET")")
+fi
+# Collapse all cloud-init/network options into one qm set call (~8-12s saved
+# over 6 sequential qm invocations); keep --ipconfig0 first for contract checks.
+qm set "$VMID" --ipconfig0 "ip=${IP}/24,gw=${GW}" --ide2 "${STORAGE}:cloudinit"   --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS"   --nameserver "$NAMESERVERS" ${CICUSTOM_ARGS[@]+"${CICUSTOM_ARGS[@]}"} >/dev/null
+fi
 # Disable the first-boot apt/snap upgrade, not daily unattended security
 # updates. Older Proxmox releases don't recognize ciupgrade.
 qm set "$VMID" --ciupgrade 0 >/dev/null 2>&1 || true
-qm set "$VMID" --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS" >/dev/null
-qm set "$VMID" --ipconfig0 "ip=${IP}/24,gw=${GW}" >/dev/null
-if [ -n "$CLOUD_INIT_SNIPPET" ]; then
-  qm set "$VMID" --cicustom "vendor=${CLOUD_INIT_SNIPPET_STORAGE}:snippets/$(basename "$CLOUD_INIT_SNIPPET")" >/dev/null
-fi
-qm set "$VMID" --nameserver "$NAMESERVERS" >/dev/null
 # qm forks a long-lived kvm child; without 8>&- and 9>&- it would inherit the
 # allocation-lock fds and pin the lock open for the whole VM lifetime.
 qm start "$VMID" 8>&- 9>&- >/dev/null
@@ -788,8 +835,19 @@ try:
             raise ValueError()
         document["hermesBaked"] = True
     if values[12]:
-        if values[1] != "0" or (values[0], values[12]) not in (
-            ("agent-zero", "agent-zero"), ("claude", "bux-dependencies"), ("codex", "bux-dependencies")):
+        universal_kinds = (
+            "catalog-app", "openbot", "nuphos", "hermes",
+            "claude", "codex", "openclaw", "agent-zero", "aeon",
+        )
+        valid_prepared = (
+            (values[0], values[12]) in (
+                ("agent-zero", "agent-zero"),
+                ("claude", "bux-dependencies"),
+                ("codex", "bux-dependencies"),
+            )
+            or (values[12] == "universal-base" and values[0] in universal_kinds)
+        )
+        if values[1] != "0" or not valid_prepared:
             raise ValueError()
         document["preparedRuntime"] = values[12]
     if values[9]:
@@ -865,4 +923,5 @@ mv "$SECRET_TMP" "$SECRET_RESULT_FILE"
 log "done: vmid=$VMID ip=$IP kind=$AGENT_KIND chat_url=${TUNNEL:-<none>} ready=$READY token=${APITOKEN:+set}"
 printf '{"vmid":%s,"ip":"%s","cores":%s,"mem_mb":%s,"agent_kind":"%s","chat_url":"%s","ready":%s}\n' \
   "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$TUNNEL" "$READY"
+notify_provision_callback "ready"
 CREATED=0

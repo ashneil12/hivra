@@ -44,6 +44,8 @@ export function mapHostLaunchStageToProvisionStage(rawStage: string): ProvisionS
   const normalized = rawStage.trim().toLowerCase();
   if (isProvisionStage(normalized)) return normalized;
   switch (normalized) {
+    case "validation_start":
+    case "image_verified":
     case "disk_import_start":
       return "vm_creating";
     case "disk_clone_start":
@@ -59,8 +61,10 @@ export function mapHostLaunchStageToProvisionStage(rawStage: string): ProvisionS
     case "base_installed":
       return "installing_base";
     case "app_installed":
+    case "guest_runtime_installed":
       return "installing_app";
     case "tunnel_ready":
+    case "public_tunnel_ready":
       return "starting_tunnel";
     default:
       return null;
@@ -129,6 +133,7 @@ export function verifyProvisionCallbackToken(input: {
 }
 
 export interface ProvisionCallbackConfig {
+  agentId: string;
   url: string;
   token: string;
 }
@@ -148,6 +153,7 @@ export function issueProvisionCallbackConfig(input: {
   });
   if (!token) return null;
   return {
+    agentId: input.agentId,
     url: `${origin}/api/hivra/internal/provision-callback`,
     token,
   };

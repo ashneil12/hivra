@@ -100,7 +100,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       id: "agent-1",
       user_id: "user-1",
       status: "provisioning",
-      active_operation_id: "op-1",
+      operation_id: "op-1",
       operation_payload: { vmid: 123 },
     };
     mockMaybeSingle.mockResolvedValue({ data: row, error: null });
@@ -125,7 +125,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       id: "agent-1",
       user_id: "user-1",
       status: "provisioning",
-      active_operation_id: "op-1",
+      operation_id: "op-1",
       operation_payload: {},
     };
     mockMaybeSingle.mockResolvedValue({ data: row, error: null });
@@ -151,14 +151,14 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     );
   });
 
-  it("ignores stale callbacks whose operationId no longer matches active_operation_id", async () => {
+  it("ignores stale callbacks whose operationId no longer matches operation_id", async () => {
     const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-old" })!;
     mockMaybeSingle.mockResolvedValue({
       data: {
         id: "agent-1",
         user_id: "user-1",
         status: "running",
-        active_operation_id: "op-new",
+        operation_id: "op-new",
         operation_payload: {},
       },
       error: null,
