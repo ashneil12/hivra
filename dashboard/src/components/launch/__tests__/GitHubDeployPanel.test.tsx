@@ -98,4 +98,93 @@ describe("GitHubDeployPanel", () => {
       },
     });
   });
+
+  test("auto-inspects initialRepoUrl, renders non-commercial badge, and keeps license checkbox unchecked", async () => {
+    const openbotResponse: GitHubInspectResponse = {
+      ...MOCK_N8N_RESPONSE,
+      repo: {
+        ...MOCK_N8N_RESPONSE.repo,
+        owner: "nightly-labs",
+        name: "openbot",
+        fullName: "nightly-labs/openbot",
+        htmlUrl: "https://github.com/nightly-labs/openbot",
+        licenseSpdx: "NOASSERTION",
+        licenseName: "PolyForm Noncommercial 1.0.0",
+        nonCommercialOnly: true,
+      },
+      suggestedName: "openbot",
+    };
+
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: openbotResponse }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <GitHubDeployPanel
+        initialRepoUrl="https://github.com/nightly-labs/openbot"
+        onSelectGitHubDeploy={jest.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("nightly-labs/openbot")).toBeInTheDocument();
+    });
+    expect(screen.getByText("PolyForm Noncommercial 1.0.0")).toBeInTheDocument();
+    expect(screen.getByText("Non-commercial license")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /Review and launch/i })).toBeDisabled();
+  });
+
+  test("preserves docker-stack services when editing web env vars and supports pasted snippets", async () => {
+    const stackResponse: GitHubInspectResponse = {
+      ...MOCK_N8N_RESPONSE,
+      detection: {
+        source: "compose",
+        confidence: "high",
+        detectedFile: "docker-compose.yml",
+        warnings: [],
+      },
+      runtime: {
+        kind: "docker-stack",
+        services: [
+          { name: "db", imageRepo: "postgres", imageTag: "16-alpine" },
+          { name: "app", imageRepo: "infisical/infisical", imageTag: "latest", dependsOn: ["db"] },
+        ],
+        web: {
+          service: "app",
+          containerPort: 8080,
+          hostPort: GITHUB_APP_HOST_PORT,
+          healthPath: "/",
+          proxyMode: "standard",
+        },
+      },
+    };
+
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: stackResponse }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const onSelect = jest.fn();
+    render(<GitHubDeployPanel initialRepoUrl="https://github.com/Infisical/infisical" onSelectGitHubDeploy={onSelect} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/docker-stack/)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Environment variables/i), {
+      target: { value: "SITE_URL=${HIVRA_PUBLIC_ORIGIN}" },
+    });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: /Review and launch/i }));
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    const chosenRuntime = onSelect.mock.calls[0][0].githubDeploy.runtime;
+    expect(chosenRuntime.kind).toBe("docker-stack");
+    expect(chosenRuntime.services).toHaveLength(2);
+    expect(chosenRuntime.services[1].env).toEqual({ SITE_URL: "${HIVRA_PUBLIC_ORIGIN}" });
+  });
 });

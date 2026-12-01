@@ -48,6 +48,122 @@ export function classifyGitHubLicense(spdxId: string | null | undefined): GitHub
   return OSI_LICENSE_SET.has(spdxId.trim()) ? "osi-approved" : "source-available-or-custom";
 }
 
+export interface DetectedLicenseText {
+  label: string;
+  spdxLike: string;
+  nonCommercialOnly: boolean;
+}
+
+/** Identify well-known source-available, non-commercial, and dual/enterprise
+ * licenses from raw LICENSE file text when GitHub's API returns NOASSERTION. */
+export function detectLicenseFromText(licenseText: string | null | undefined): DetectedLicenseText | null {
+  if (!licenseText || typeof licenseText !== "string") return null;
+  const sample = licenseText.slice(0, 8192);
+
+  if (/polyform\s+noncommercial\s+license\s+1\.0\.0/i.test(sample) || /polyformproject\.org\/licenses\/noncommercial/i.test(sample)) {
+    return {
+      label: "PolyForm Noncommercial 1.0.0",
+      spdxLike: "PolyForm-Noncommercial-1.0.0",
+      nonCommercialOnly: true,
+    };
+  }
+  if (/polyform\s+small\s+business\s+license\s+1\.0\.0/i.test(sample) || /polyformproject\.org\/licenses\/small-business/i.test(sample)) {
+    return {
+      label: "PolyForm Small Business 1.0.0",
+      spdxLike: "PolyForm-Small-Business-1.0.0",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/sustainable\s+use\s+license/i.test(sample)) {
+    return {
+      label: "Sustainable Use License",
+      spdxLike: "Sustainable-Use-License",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/business\s+source\s+license\s+1\.1/i.test(sample) || /\bBSL-1\.1\b/.test(sample)) {
+    return {
+      label: "Business Source License 1.1",
+      spdxLike: "BSL-1.1",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/functional\s+source\s+license/i.test(sample) || /\bFSL-1\.[01]\b/.test(sample)) {
+    const isMit = /MIT\s+License/i.test(sample);
+    return {
+      label: "Functional Source License 1.1",
+      spdxLike: isMit ? "FSL-1.1-MIT" : "FSL-1.1-Apache-2.0",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/server\s+side\s+public\s+license/i.test(sample) || /\bSSPL-1\.0\b/.test(sample)) {
+    return {
+      label: "Server Side Public License 1.0",
+      spdxLike: "SSPL-1.0",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/elastic\s+license\s+2\.0/i.test(sample)) {
+    return {
+      label: "Elastic License 2.0",
+      spdxLike: "Elastic-2.0",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/commons\s+clause/i.test(sample)) {
+    return {
+      label: "Commons Clause",
+      spdxLike: "Commons-Clause",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/open\s+webui\s+license/i.test(sample)) {
+    return {
+      label: "Open WebUI License",
+      spdxLike: "Open-WebUI-License",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/dify\s+open\s+source\s+license/i.test(sample)) {
+    return {
+      label: "Dify Open Source License",
+      spdxLike: "Dify-Open-Source-License",
+      nonCommercialOnly: false,
+    };
+  }
+  if (/creative\s+commons\s+attribution[- ]noncommercial/i.test(sample) || /\bCC-BY-NC(?:-[A-Z0-9.]+)?\b/i.test(sample)) {
+    return {
+      label: "Creative Commons NonCommercial",
+      spdxLike: "CC-BY-NC",
+      nonCommercialOnly: true,
+    };
+  }
+  if (/enterprise\s+edition|commercial\s+license|\bEE\b\s+directory|\/ee\//i.test(sample)) {
+    if (/affero\s+general\s+public\s+license|\bAGPL/i.test(sample)) {
+      return {
+        label: "AGPL-3.0 / Enterprise Edition",
+        spdxLike: "AGPL-3.0-or-EE",
+        nonCommercialOnly: false,
+      };
+    }
+    if (/\bMIT\s+License\b|\bMIT\s+Expat\b/i.test(sample)) {
+      return {
+        label: "MIT / Enterprise Edition",
+        spdxLike: "MIT-with-Enterprise",
+        nonCommercialOnly: false,
+      };
+    }
+    if (/apache\s+license/i.test(sample)) {
+      return {
+        label: "Apache-2.0 / Enterprise Edition",
+        spdxLike: "Apache-2.0-with-Enterprise",
+        nonCommercialOnly: false,
+      };
+    }
+  }
+  return null;
+}
+
 const GITHUB_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const GITHUB_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
@@ -152,7 +268,12 @@ export const GitHubDeploySpecSchema = z
 
 export type GitHubDeploySpec = z.infer<typeof GitHubDeploySpecSchema>;
 
-export type GitHubDetectionSource = "compose" | "readme-docker-run" | "dockerfile-image" | "manual";
+export type GitHubDetectionSource =
+  | "compose"
+  | "readme-docker-run"
+  | "dockerfile-image"
+  | "pasted-snippet"
+  | "manual";
 
 export interface GitHubManualHints {
   imageRepo?: string;
@@ -177,6 +298,7 @@ export interface GitHubInspectRepoSummary {
   licenseName: string | null;
   licenseUrl: string;
   licenseCategory: GitHubLicenseCategory;
+  nonCommercialOnly?: boolean;
 }
 
 export interface GitHubInspectResponse {
@@ -209,6 +331,7 @@ export function githubDeployLicenseNotice(
   repoFullName: string,
   licenseSpdx: string | null,
   category: GitHubLicenseCategory,
+  options?: { licenseName?: string | null; nonCommercialOnly?: boolean },
 ): { title: string; body: string; checkboxLabel: string } {
   if (category === "osi-approved") {
     const label = licenseSpdx ?? "open-source";
@@ -218,7 +341,22 @@ export function githubDeployLicenseNotice(
       checkboxLabel: `I confirm I am deploying ${repoFullName} onto my own Hivra computer under its ${label} license.`,
     };
   }
-  const label = licenseSpdx && licenseSpdx !== "NOASSERTION" ? licenseSpdx : "source-available or custom";
+  const cleanName = options?.licenseName?.trim();
+  const label =
+    licenseSpdx && licenseSpdx !== "NOASSERTION"
+      ? licenseSpdx
+      : cleanName && cleanName.toLowerCase() !== "other"
+        ? cleanName
+        : "source-available or custom";
+
+  if (options?.nonCommercialOnly) {
+    return {
+      title: `Review upstream license (${label})`,
+      body: `${repoFullName} uses ${label}, which restricts commercial use unless you hold a separate commercial license from the project author. Hivra does not bundle, re-license, or sell this software as a managed service: you are deploying the upstream container directly onto your own rented Hivra computer.`,
+      checkboxLabel: `I have reviewed ${repoFullName}'s ${label} license and confirm my deployment is for personal/non-commercial use or covered by an upstream commercial license.`,
+    };
+  }
+
   return {
     title: `Review upstream license (${label})`,
     body: `${repoFullName} uses a ${label} license outside Hivra's curated OSI open-source catalog. Hivra does not bundle, re-license, or sell this software as a managed service: you are deploying the upstream container directly onto your own rented Hivra computer for your own use.`,
