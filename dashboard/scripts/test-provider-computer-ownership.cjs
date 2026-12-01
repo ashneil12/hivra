@@ -1405,7 +1405,9 @@ async function main() {
     }, { bootId: other, boottimeMs: 0 }).identity;
     const historicalNativeIdentity = { ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
       provisionerVersion: "2026.08.31.3",
-      bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" } };
+      bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" },
+      nativeCleanup: { ...nativeIdentity.nativeCleanup,
+        closureSha256: "ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91" } };
     const nativeIdentityValid = identity => value(
       "select public.hivra_provider_native_identity_valid($1,$2,$3) as result", [identity, agent, op]);
     assert.equal(await nativeIdentityValid(nativeIdentity), true);

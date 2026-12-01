@@ -115,7 +115,7 @@ it("binds every reviewed portable provisioner asset to the immutable current rel
   expect(harnessCveFixRelease.files.map(file => file.path)).toEqual(perfRuntimeRelease.files.map(file => file.path));
   const previous = new Map(perfRuntimeRelease.files.map(file => [file.path, file.sha256]));
   expect(harnessCveFixRelease.files.filter(file => file.sha256 !== previous.get(file.path)).map(file => file.path).sort())
-    .toEqual(["VERSION", "deepseek-harness/package-lock.json", "deepseek-harness/package.json", "hivra-provider-worker.py"]);
+    .toEqual(["VERSION", "deepseek-harness/install-native.py", "deepseek-harness/package-lock.json", "deepseek-harness/package.json", "hivra-provider-worker.py"]);
   for (const file of harnessCveFixRelease.files) {
     const content = readFileSync(path.join(process.cwd(), "provisioner", file.path));
     expect({ path: file.path, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex") })
