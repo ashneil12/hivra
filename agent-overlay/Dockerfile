@@ -4,13 +4,13 @@
 #
 #   docker buildx build --platform linux/amd64 \
 #     --build-arg UPSTREAM_IMAGE=nousresearch/hermes-agent@sha256:<digest> \
-#     --build-arg UPSTREAM_TAG=v0.21.6 --build-arg OVERLAY_VERSION=1 \
+#     --build-arg UPSTREAM_TAG=v0.23.5 --build-arg OVERLAY_VERSION=1 \
 #     --build-arg VCS_REF=<hivra git sha> -t <repo>:<tag> agent-overlay
 #
 # WEB_MODE=build (default) builds the two static web bundles from the upstream source at
 # UPSTREAM_COMMIT plus web/patches (the Hivra browser bridge). WEB_MODE=prebuilt takes them from
 # ./web-prebuilt/{webchat_dist,web_dist_dash} (used for experiments and offline rebuilds).
-# UPSTREAM_COMMIT is the commit UPSTREAM_TAG points to (the default is v0.21.6's). A tag can be
+# UPSTREAM_COMMIT is the commit UPSTREAM_TAG points to (the default is v0.23.5's). A tag can be
 # moved, so the source is fetched by commit. When you change UPSTREAM_TAG, change UPSTREAM_COMMIT too.
 ARG UPSTREAM_IMAGE
 ARG WEB_MODE=build
@@ -18,16 +18,18 @@ ARG NODE_IMAGE=node:26-bookworm@sha256:e6cfc3514df35d1cb534e83f9279a242ad6e57869
 
 # ---- web bundles built from stock upstream source + the Hivra patch series --------------------
 FROM ${NODE_IMAGE} AS web_build
-ARG UPSTREAM_COMMIT=818c13be1dc4fd28987e1e881a9408224afd4535
+ARG UPSTREAM_COMMIT=a428f5344f777ccafe389c79d5b09384abef1437
 WORKDIR /build
 RUN git init -q . && git remote add origin https://github.com/NousResearch/hermes-agent.git \
  && git fetch -q --depth 1 origin "${UPSTREAM_COMMIT}" \
  && git -c advice.detachedHead=false checkout -q FETCH_HEAD
 COPY web/patches/ /patches/
 RUN for p in /patches/*.patch; do git apply "$p"; done
-RUN npm install --no-audit --no-fund
-RUN cd apps/desktop && npx vite build --base=/webchat/ --outDir /out/webchat_dist --emptyOutDir
-RUN cd web && npx vite build --base=/dash/ --outDir /out/web_dist_dash --emptyOutDir \
+RUN PNPM_VER=$(node -p "require('./pm/lock.json').packages.pnpm.version") \
+ && npm install -g --no-audit --no-fund "pnpm@${PNPM_VER}" \
+ && pnpm install --frozen-lockfile
+RUN cd apps/desktop && pnpm exec vite build --base=/webchat/ --outDir /out/webchat_dist --emptyOutDir
+RUN cd web && pnpm exec vite build --base=/dash/ --outDir /out/web_dist_dash --emptyOutDir \
  && node inject-dash-bootstrap.cjs /out/web_dist_dash/index.html
 
 FROM scratch AS web_prebuilt
