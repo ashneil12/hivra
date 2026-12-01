@@ -124,6 +124,18 @@ enum OnDeviceSelfTest {
             questions: [ClarifyQuestionItem(qid: "q1", question: "Tone?", choices: ["Crisp", "Warm"])]
         )
 
+        let sampleComputer = HivraComputerAgent(
+            id: "comp-1",
+            name: "Dev Box",
+            type: "linux-desktop",
+            status: "running",
+            cpu: 4,
+            ram: 8,
+            deploymentMode: "hivra-managed",
+            computerSubstrate: "proxmox-kvm",
+            computerProfile: "ubuntu-desktop"
+        )
+
         let screens: [(String, AnyView)] = [
             ("AuthFlowView", AnyView(AuthFlowView().environment(appState))),
             ("OnboardingWizardView", AnyView(OnboardingWizardView(isModal: true) { _, _ in }.environment(appState))),
@@ -135,6 +147,9 @@ enum OnDeviceSelfTest {
             ("ClarifyCardView", AnyView(ClarifyCardView(prompt: sampleClarify, onSubmit: { _ in }, onCancel: {}).padding())),
             ("ApprovalsInboxView", AnyView(ApprovalsInboxView().environment(appState))),
             ("FleetView", AnyView(FleetView().environment(appState))),
+            ("HivraAgentDetailView", AnyView(NavigationStack { HivraAgentDetailView(agent: sampleComputer) }.environment(appState))),
+            ("HermesInstanceDetailView", AnyView(NavigationStack { HermesInstanceDetailView(instance: sampleInstance) }.environment(appState))),
+            ("PowerLaunchView", AnyView(PowerLaunchView { _ in }.environment(appState))),
             ("SettingsView", AnyView(SettingsView().environment(appState))),
             ("DeleteAccountView", AnyView(DeleteAccountView().environment(appState))),
         ]
@@ -154,12 +169,12 @@ enum OnDeviceSelfTest {
             }
         }
         record(
-            "ui_layout_audit_12_screens",
+            "ui_layout_audit_15_screens",
             layoutFailures.isEmpty,
-            layoutFailures.isEmpty ? "24/24 light+dark renders within 393pt" : layoutFailures.joined(separator: "; ")
+            layoutFailures.isEmpty ? "30/30 light+dark renders within 393pt" : layoutFailures.joined(separator: "; ")
         )
 
-        // 8. If signed in with a running instance, verify chat credentials read-only
+        // 8. If signed in, verify read-only Power-User detail + telemetry endpoints on Canary
         if appState.auth.isSignedIn, let running = appState.instances.first(where: { $0.isRunning }) {
             do {
                 let creds = try await appState.apiClient.fetchMobileChatCredentials(instanceID: running.id)
@@ -173,6 +188,26 @@ enum OnDeviceSelfTest {
                 }
             } catch {
                 record("live_signed_in_chat_credentials", false, error.localizedDescription)
+            }
+
+            await probeEndpoint("live_power_instance_detail", signedIn: true, record: record) {
+                let d = try await appState.apiClient.fetchInstanceDetail(id: running.id)
+                return "name=\(d.name) tier=\(d.resourceTier ?? "none")"
+            }
+            await probeEndpoint("live_power_instance_overview", signedIn: true, record: record) {
+                let o = try await appState.apiClient.fetchInstanceConsoleOverview(id: running.id)
+                return "status=\(o.status) cpu=\(o.cpu)"
+            }
+        }
+
+        if appState.auth.isSignedIn, let firstAgent = appState.hivraAgents.first {
+            await probeEndpoint("live_power_hivra_agent_detail", signedIn: true, record: record) {
+                let d = try await appState.apiClient.fetchHivraAgentDetail(id: firstAgent.id)
+                return "name=\(d.name) caps=\(d.manageCapabilities != nil)"
+            }
+            await probeEndpoint("live_power_hivra_agent_events", signedIn: true, record: record) {
+                let ev = try await appState.apiClient.fetchHivraAgentEvents(id: firstAgent.id)
+                return "events=\(ev.count)"
             }
         }
 

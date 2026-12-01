@@ -4,7 +4,19 @@ import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 export const MAX_CAPACITY_REQUEST_BODY_BYTES = 4_096;
 export const MAX_CONNECTION_REQUEST_BODY_BYTES = 96 * 1_024;
 
+export function isNativeBearerMutationRequest(request: NextRequest): boolean {
+  const authHeader = request.headers.get("authorization")?.trim() ?? "";
+  if (!authHeader.startsWith("Bearer ") || authHeader.slice(7).trim().length === 0) {
+    return false;
+  }
+  const cookie = request.headers.get("cookie")?.trim();
+  const origin = request.headers.get("origin")?.trim();
+  const fetchSite = request.headers.get("sec-fetch-site")?.trim();
+  return !cookie && !origin && !fetchSite;
+}
+
 export function isSameOriginMutationRequest(request: NextRequest): boolean {
+  if (isNativeBearerMutationRequest(request)) return true;
   const origin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site");
   if (!origin || fetchSite !== "same-origin") return false;

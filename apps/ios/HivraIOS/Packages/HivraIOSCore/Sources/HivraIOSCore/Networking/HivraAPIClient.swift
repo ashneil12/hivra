@@ -249,10 +249,196 @@ public actor HivraAPIClient {
         return result.agents
     }
 
-    public func deleteInstance(instanceID: String) async throws {
-        guard let encodedID = instanceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encodedID.isEmpty else {
-            throw HivraAPIError.badRequest("Invalid specialist id.")
+    public func fetchHivraAgentDetail(id: String) async throws -> HivraComputerAgent {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        let result: HivraAgentDetailResponse = try await requestEnvelope(
+            method: "GET",
+            path: "/api/hivra/agents/\(encodedID)",
+            timeout: 45
+        )
+        return result.agent
+    }
+
+    public func launchHivraAgent(_ payload: HivraAgentLaunchRequest) async throws -> HivraComputerAgent {
+        let result: HivraAgentDetailResponse = try await requestEnvelope(
+            method: "POST",
+            path: "/api/hivra/agents",
+            body: payload,
+            timeout: 180
+        )
+        return result.agent
+    }
+
+    public func performHivraAgentAction(
+        id: String,
+        action: String,
+        name: String? = nil,
+        cpu: Double? = nil,
+        ram: Int? = nil,
+        snapshotId: String? = nil
+    ) async throws {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        struct Payload: Encodable {
+            let action: String
+            let name: String?
+            let cpu: Double?
+            let ram: Int?
+            let snapshotId: String?
         }
+        let request = try await buildRequest(
+            method: "POST",
+            path: "/api/hivra/agents/\(encodedID)/action",
+            body: Payload(action: action, name: name, cpu: cpu, ram: ram, snapshotId: snapshotId),
+            timeout: 180
+        )
+        let (data, httpResponse) = try await perform(request)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
+        }
+    }
+
+    public func deleteHivraAgent(id: String) async throws {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        let request = try await buildRequest(
+            method: "DELETE",
+            path: "/api/hivra/agents/\(encodedID)",
+            timeout: 120
+        )
+        let (data, httpResponse) = try await perform(request)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
+        }
+    }
+
+    public func fetchHivraAgentUsage(id: String, cached: Bool = false) async throws -> HivraComputerUsage {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        let query = cached ? [URLQueryItem(name: "cached", value: "1")] : []
+        return try await requestEnvelope(
+            method: "GET",
+            path: "/api/hivra/agents/\(encodedID)/usage",
+            queryItems: query,
+            timeout: 30
+        )
+    }
+
+    public func fetchHivraAgentEvents(id: String) async throws -> [HivraComputerEvent] {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        let result: HivraComputerEventsResponse = try await requestEnvelope(
+            method: "GET",
+            path: "/api/hivra/agents/\(encodedID)/events"
+        )
+        return result.events
+    }
+
+    public func fetchHivraAgentSnapshots(id: String) async throws -> HivraSnapshotsResponse {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        return try await requestEnvelope(
+            method: "GET",
+            path: "/api/hivra/agents/\(encodedID)/snapshots"
+        )
+    }
+
+    public func fetchHivraAgentTools(id: String) async throws -> HivraToolsCatalogResponse {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        return try await requestEnvelope(
+            method: "GET",
+            path: "/api/hivra/agents/\(encodedID)/tools"
+        )
+    }
+
+    public func installHivraAgentTool(id: String, toolID: String, env: [String: String] = [:]) async throws {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        struct ToolItem: Encodable {
+            let id: String
+            let env: [String: String]
+        }
+        struct Payload: Encodable {
+            let tools: [ToolItem]
+        }
+        let request = try await buildRequest(
+            method: "POST",
+            path: "/api/hivra/agents/\(encodedID)/tools",
+            body: Payload(tools: [ToolItem(id: toolID, env: env)]),
+            timeout: 90
+        )
+        let (data, httpResponse) = try await perform(request)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
+        }
+    }
+
+    public func execGvisorCommand(id: String, argv: [String]) async throws -> HivraGvisorExecResult {
+        let encodedID = try encodedPathSegment(id, label: "computer")
+        struct Payload: Encodable {
+            let argv: [String]
+        }
+        let result: HivraGvisorExecEnvelope = try await requestEnvelope(
+            method: "POST",
+            path: "/api/hivra/agents/\(encodedID)/gvisor/exec",
+            body: Payload(argv: argv),
+            timeout: 60
+        )
+        return result.result
+    }
+
+    public func fetchInstanceDetail(id: String) async throws -> HermesInstanceDetail {
+        let encodedID = try encodedPathSegment(id, label: "specialist")
+        return try await requestEnvelope(
+            method: "GET",
+            path: "/api/instances/\(encodedID)",
+            timeout: 45
+        )
+    }
+
+    public func fetchInstanceConsoleOverview(id: String) async throws -> HermesConsoleOverview {
+        let encodedID = try encodedPathSegment(id, label: "specialist")
+        return try await requestEnvelope(
+            method: "GET",
+            path: "/api/instances/\(encodedID)/console/overview",
+            timeout: 30
+        )
+    }
+
+    public func fetchInstanceConsoleLogs(id: String) async throws -> HermesConsoleLogs {
+        let encodedID = try encodedPathSegment(id, label: "specialist")
+        return try await requestEnvelope(
+            method: "GET",
+            path: "/api/instances/\(encodedID)/console/logs",
+            timeout: 30
+        )
+    }
+
+    public func renameInstance(id: String, name: String) async throws -> String {
+        let encodedID = try encodedPathSegment(id, label: "specialist")
+        struct Payload: Encodable {
+            let name: String
+        }
+        struct Ack: Decodable {
+            let name: String
+        }
+        let ack: Ack = try await requestEnvelope(
+            method: "PATCH",
+            path: "/api/instances/\(encodedID)/rename",
+            body: Payload(name: name)
+        )
+        return ack.name
+    }
+
+    public func syncInstanceResourceTier(id: String) async throws {
+        let encodedID = try encodedPathSegment(id, label: "specialist")
+        let request = try await buildRequest(
+            method: "POST",
+            path: "/api/instances/\(encodedID)/resize",
+            timeout: 120
+        )
+        let (data, httpResponse) = try await perform(request)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
+        }
+    }
+
+    public func deleteInstance(instanceID: String) async throws {
+        let encodedID = try encodedPathSegment(instanceID, label: "specialist")
         struct Payload: Encodable {
             let confirmation: String
         }
@@ -266,6 +452,16 @@ public actor HivraAPIClient {
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
             throw mapErrorResponse(httpResponse: httpResponse, data: data)
         }
+    }
+
+    private func encodedPathSegment(_ raw: String, label: String) throws -> String {
+        guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              !encoded.isEmpty,
+              !raw.contains(".."),
+              !raw.contains("/") else {
+            throw HivraAPIError.badRequest("Invalid \(label) id.")
+        }
+        return encoded
     }
 
     // MARK: - Core Request Pipeline
