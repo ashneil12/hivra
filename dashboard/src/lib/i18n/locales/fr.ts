@@ -44,7 +44,7 @@ export const FR_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
       "bestFit": "Meilleur choix",
       "planGuidance": {
         "free": "Un compte gratuit convient si vous avez votre propre ordinateur ou serveur à connecter. Il n'inclut aucun ordinateur géré par Hivra ; choisissez un plan quand vous voulez que Hivra en fasse tourner un.",
-        "operator": "Hivra Cloud est idéal pour les développeurs solos et l'usage quotidien, avec de la place pour trois agents en même temps.",
+        "operator": "Hivra Cloud est idéal pour les développeurs solos et l'usage quotidien, avec de la place pour huit agents en même temps.",
         "fleet": "La taille supérieure, 4 vCPU et 8 Go de RAM, est idéale pour les workflows multi-agents, la navigation intensive et les équipes qui veulent plus de marge de compute immédiatement."
       },
       "createAccountTitle": "Créez votre compte.",

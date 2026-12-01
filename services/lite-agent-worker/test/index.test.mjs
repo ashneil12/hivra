@@ -60,8 +60,8 @@ async function worker(t, { script, bindings = {} } = {}) {
     outboundService: async (request) => {
       const url = new URL(request.url);
       const raw = await request.text();
-      const body = JSON.parse(raw);
-      calls.push({ host: url.host, auth: request.headers.get('authorization'), body });
+      const body = raw ? JSON.parse(raw) : null;
+      calls.push({ host: url.host, path: url.pathname, method: request.method, auth: request.headers.get('authorization'), body });
       if (url.hostname === 'canary.hermesos.cloud') {
         const owner = request.headers.get('x-hivra-account');
         const timestamp = request.headers.get('x-hivra-timestamp');
@@ -70,7 +70,7 @@ async function worker(t, { script, bindings = {} } = {}) {
         assert.equal(owner, 'user_alice');
         assert.equal(request.headers.get('x-hivra-signature'), expected);
       }
-      const result = script ? script(url.host, body, calls) : reply('Hello!');
+      const result = script ? script(url.host, body, calls, url.pathname) : reply('Hello!');
       return new Response(JSON.stringify(result.body), { status: result.status ?? 200, headers: { 'content-type': 'application/json', ...result.headers } });
     },
     log: new Log(LogLevel.NONE),
@@ -329,4 +329,205 @@ test('explicit own-key QA returns bounded provider evidence without fallback or 
   assert.deepEqual((await call('user_alice', 'POST', endpoint, { content: 'failed prompt' })).body, { error: 'own_key_failed' });
   assert.deepEqual(calls.map(({ host }) => host), Array(3).fill('byok.example.test'));
   assert.equal((await call('user_alice', 'GET', '/v1/me')).body.allowance.used, 0);
+});
+
+test('shared memory-worker round-trip (wake, remember, recall) and Builder maxAgents override', async (t) => {
+  const memSecret = 'm'.repeat(40);
+  const remembered = [];
+  let modelRound = 0;
+  const { call, calls } = await worker(t, {
+    bindings: {
+      MEMORY_WORKER_URL: 'https://memory.example.test',
+      MEMORY_WORKER_SECRET: memSecret,
+    },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'memory.example.test') {
+        if (pathname === '/admin/keys') return { body: { key: 'hm_test_key' } };
+        if (pathname === '/v1/wake') return { body: { lines: ['1. Owner prefers dark mode'] } };
+        if (pathname === '/v1/remember') {
+          remembered.push(body.text);
+          return { body: { id: 2, saved: true } };
+        }
+        if (pathname === '/v1/recall') {
+          return { body: { matches: [{ id: 1, text: 'Owner prefers dark mode' }] } };
+        }
+      }
+      modelRound++;
+      if (modelRound === 1) {
+        assert.match(body.messages[0].content, /Owner prefers dark mode/);
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: 'c1', type: 'function', function: { name: 'remember', arguments: JSON.stringify({ note: 'Owner builds Hivra' }) } },
+                  { id: 'c2', type: 'function', function: { name: 'recall', arguments: JSON.stringify({ query: 'dark mode' }) } },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Saved to shared memory.');
+    },
+  });
+
+  // Builder maxAgents override allows creating multiple agents
+  const a1 = await call('user_alice', 'POST', '/v1/agents', { name: 'One', maxAgents: 5 });
+  assert.equal(a1.status, 201);
+  assert.equal(a1.body.agent.sharedMemoryConnected, true);
+  const a2 = await call('user_alice', 'POST', '/v1/agents', { name: 'Two', maxAgents: 5 });
+  assert.equal(a2.status, 201);
+
+  const session = await call('user_alice', 'POST', `/v1/agents/${a1.body.agent.id}/sessions`, {});
+  const res = await call('user_alice', 'POST', `/v1/agents/${a1.body.agent.id}/sessions/${session.body.session.id}/messages`, {
+    content: 'Remember I build Hivra',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.reply.content, 'Saved to shared memory.');
+  assert.deepEqual(remembered, ['Owner builds Hivra']);
+  assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/admin/keys'));
+  assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/v1/wake'));
+  assert.ok(calls.some((c) => c.host === 'memory.example.test' && c.path === '/v1/recall'));
+});
+
+test('non-blocking dispatch_task, approval/cancel flow, and multi-bubble replies', async (t) => {
+  let round = 0;
+  const { call } = await worker(t, {
+    script: (_host, body) => {
+      round++;
+      const sys = body.messages?.[0]?.content ?? '';
+      if (sys.includes('focused background worker delegated')) {
+        return reply('Finished deep research summary.');
+      }
+      if (round === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 't1',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Publish release note',
+                        instructions: 'Draft and post the changelog',
+                        requiresApproval: true,
+                        approvalSummary: 'Confirm publishing the release note?',
+                      }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Got it!<<<BUBBLE>>>Queued that for your approval.<<<BUBBLE>>>Keep chatting meanwhile.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Publish the release note',
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.reply.bubbles, [
+    'Got it!',
+    'Queued that for your approval.',
+    'Keep chatting meanwhile.',
+  ]);
+
+  const tasks = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(tasks.status, 200);
+  assert.equal(tasks.body.tasks.length, 1);
+  assert.equal(tasks.body.tasks[0].status, 'awaiting_approval');
+  const taskId = tasks.body.tasks[0].id;
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${taskId}/approve`, { approved: true });
+  assert.equal(approved.status, 200);
+
+  // Give waitUntil background task a brief moment to complete
+  await new Promise((r) => setTimeout(r, 80));
+  const after = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(after.body.tasks[0].status, 'completed');
+  assert.match(after.body.tasks[0].result, /Finished deep research summary/);
+});
+
+test('Telegram webhook enforces secret token and delivers multi-bubble HTML replies', async (t) => {
+  const { mf, call, calls } = await worker(t, {
+    script: (host) => {
+      if (host === 'api.telegram.org') return { body: { ok: true } };
+      return reply('Hey **there**!<<<BUBBLE>>>Check `code` too.');
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const patch = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    telegram: { botToken: '123:abc', webhookSecret: 's'.repeat(24) },
+  });
+  assert.equal(patch.status, 200);
+  assert.equal(patch.body.agent.channels.telegramConnected, true);
+
+  // Bad secret rejected without calling Telegram or model
+  const bad = await mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'wrong' },
+    body: JSON.stringify({ message: { chat: { id: 99 }, text: 'hi' } }),
+  });
+  assert.equal(bad.status, 401);
+  assert.equal(calls.length, 0);
+
+  // Valid secret sends typing + 2 sequential HTML messages
+  const ok = await mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 's'.repeat(24) },
+    body: JSON.stringify({ message: { chat: { id: 99 }, text: 'hi' } }),
+  });
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.bubblesSent, 2);
+  const tgMessages = calls.filter((c) => c.host === 'api.telegram.org' && c.path.endsWith('/sendMessage'));
+  assert.equal(tgMessages.length, 2);
+  assert.equal(tgMessages[0].body.text, 'Hey <b>there</b>!');
+  assert.equal(tgMessages[1].body.text, 'Check <code>code</code> too.');
+});
+
+test('Community Fleet isolates group members and enforces memberDailyLimit', async (t) => {
+  const { mf, call, calls } = await worker(t, {
+    script: (host) => {
+      if (host === 'api.telegram.org') return { body: { ok: true } };
+      return reply('Fleet answer');
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { baseUrl: 'https://byok.example.test/v1', model: 'deepseek-4.1-flash', apiKey: 'k' },
+    telegram: { botToken: '123:abc', webhookSecret: 'f'.repeat(24) },
+    fleet: { enabled: true, memberDailyLimit: 1, allowedGroupIds: ['-1001'] },
+  });
+
+  const sendGroup = (fromId, text) =>
+    mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'f'.repeat(24) },
+      body: JSON.stringify({ message: { chat: { id: -1001, type: 'supergroup' }, from: { id: fromId }, text } }),
+    });
+
+  // Member 1's first message succeeds; second hits daily limit; Member 2 still gets their own 1 message
+  assert.equal((await sendGroup(501, 'hello from m1')).status, 200);
+  assert.equal((await sendGroup(501, 'second from m1')).status, 200);
+  assert.equal((await sendGroup(502, 'hello from m2')).status, 200);
+
+  const modelCalls = calls.filter((c) => c.host === 'byok.example.test');
+  assert.equal(modelCalls.length, 2);
+  const tgTexts = calls
+    .filter((c) => c.host === 'api.telegram.org' && c.path.endsWith('/sendMessage'))
+    .map((c) => c.body.text);
+  assert.ok(tgTexts.some((t) => /Daily group message limit \(1\) reached/.test(t)));
 });

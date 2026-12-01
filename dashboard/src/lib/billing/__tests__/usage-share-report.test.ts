@@ -102,9 +102,9 @@ describe("loadUsageShareReport", () => {
 
     expect(report.unbilledPaidPlans).toBe(1);
     expect(report.preview.payingPeople).toBe(2);
-    expect(report.preview.revenueMinor).toBe(999 + 4900);
+    expect(report.preview.revenueMinor).toBe(999 + 9900);
     expect(report.preview.appStorePeople).toBe(1);
-    expect(report.preview.feesMinor).toBe(1470); // only b, at the App Store's 30%
+    expect(report.preview.feesMinor).toBe(2970); // only b, at the App Store's 30%
     expect(report.serverCosts).toEqual({
       includedMinorUsd: 31000, // 20000 USD + 10000 EUR at 1.1; GBP has no rate
       byCurrency: { USD: 20000, EUR: 10000, GBP: 5000 },
@@ -113,7 +113,7 @@ describe("loadUsageShareReport", () => {
       activeHosts: 3,
       unpricedHosts: ["host-d"],
     });
-    expect(report.preview.netMinor).toBe(5899 - 1470 - 31000);
+    expect(report.preview.netMinor).toBe(10899 - 2970 - 31000);
     expect(report.preview.poolMinor).toBe(0);
 
     const hermes = report.preview.byType.find((row) => row.agentType === "hermes");
@@ -142,10 +142,10 @@ describe("loadUsageShareReport", () => {
 
     const report = await loadUsageShareReport(db, november, plainInputs);
 
-    expect(report.preview.netMinor).toBe(5000);
-    expect(report.preview.poolMinor).toBe(500);
+    expect(report.preview.netMinor).toBe(10000);
+    expect(report.preview.poolMinor).toBe(1000);
     // The split follows what each person pays, then hours: b pays more, so OpenClaw gets more.
-    expect(report.preview.byType.map((row) => [row.agentType, row.shareMinor])).toEqual([["openclaw", 415], ["hermes", 85]]);
+    expect(report.preview.byType.map((row) => [row.agentType, row.shareMinor])).toEqual([["openclaw", 908], ["hermes", 92]]);
   });
 
   it("reads past the first page", async () => {

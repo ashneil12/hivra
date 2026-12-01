@@ -46,7 +46,7 @@ export const EN_MARKETING_COPY = {
         free:
           "A free account is best if you have your own computer or server to connect. It includes no computer run by Hivra; choose a plan when you want Hivra to run one.",
         operator:
-          "Hivra Cloud is best for solo builders and daily drivers, with room for three agents running at once.",
+          "Hivra Cloud is best for solo builders and daily drivers, with room for eight agents running at once.",
         fleet:
           "The larger size, 4 vCPU and 8 GB of RAM, is best for multi-agent workflows, heavier browsing and teams that want more compute headroom immediately.",
       },

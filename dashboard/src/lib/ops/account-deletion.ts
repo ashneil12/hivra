@@ -301,6 +301,16 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     source: "userId",
     reason: "token tier qualification history",
   },
+  // Starter ($5) and Builder ($25) cloud-holder qualifications. Note:
+  // `cloud_starter_allowance_claims` is intentionally omitted so deleting and
+  // re-creating an account cannot reset the one-claim-ever wallet ledger.
+  {
+    table: "cloud_holder_qualifications",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Starter/Builder cloud-holder tier qualification history",
+    optionalIfMissing: true,
+  },
   {
     table: "token_holding_snapshots",
     filterColumn: "user_id",

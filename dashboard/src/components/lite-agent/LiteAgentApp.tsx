@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Brain, Cloud, Cpu, Loader2, Plus, Settings2, Trash2, X } from "lucide-react";
+import { ArrowUp, Brain, Check, Cloud, Cpu, Loader2, Plus, Settings2, Trash2, X } from "lucide-react";
+
+import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
+import { AGENT_PACKS } from "@/lib/lite-agents/packs";
 
 /**
  * The free Lite cloud agent: create it, chat with it, tune it. Everything goes
@@ -29,14 +32,26 @@ interface Agent {
   persona: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
+  sharedMemoryConnected?: boolean;
+  channels?: { telegramConnected: boolean; whatsappConnected: boolean };
   notes: Array<{ id: number; text: string }>;
   sessions: Array<{ id: string; title: string; updatedAt: string }>;
+}
+
+interface BackgroundTask {
+  id: string;
+  sessionId: string;
+  title: string;
+  status: "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
+  approvalSummary: string | null;
+  result: string | null;
 }
 
 interface Message {
   id: number | string;
   role: "user" | "assistant";
   content: string;
+  bubbles?: string[];
 }
 
 const API = "/api/lite-agents";
@@ -155,6 +170,25 @@ function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
       <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6 }}>
         Give it a name and it&apos;s ready. It remembers what you tell it and is there whenever you open Hivra.
       </p>
+      <div style={{ display: "grid", gap: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>1-click Agent Packs</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {AGENT_PACKS.map((pack) => (
+            <button
+              key={pack.id}
+              type="button"
+              style={{ ...BUTTON, minHeight: 32, padding: "0 10px", fontSize: 12 }}
+              onClick={() => {
+                setName(pack.defaultName);
+                setPersona(pack.persona);
+              }}
+              title={pack.tagline}
+            >
+              {pack.name} {pack.requiredTier === "builder" ? "· $25" : ""}
+            </button>
+          ))}
+        </div>
+      </div>
       <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
         Name
         <input style={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Pip" autoFocus />
@@ -449,25 +483,43 @@ function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
               Say hello to {agent.name}. Try “Remember that I work best in the mornings” or “Help me plan this week.”
             </div>
           )}
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              style={{
-                justifySelf: m.role === "user" ? "end" : "start",
-                maxWidth: "min(80%, 640px)",
-                padding: "10px 14px",
-                borderRadius: 16,
-                fontSize: 14,
-                lineHeight: 1.55,
-                whiteSpace: "pre-wrap",
-                overflowWrap: "anywhere",
-                background: m.role === "user" ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
-                border: m.role === "user" ? "none" : "1px solid var(--etched-border)",
-              }}
-            >
-              {m.content}
-            </div>
-          ))}
+          {messages.map((m) => {
+            const bubbles =
+              m.role === "assistant"
+                ? m.bubbles && m.bubbles.length > 0
+                  ? m.bubbles
+                  : splitIntoBubbles(m.content)
+                : [m.content];
+            return (
+              <div
+                key={m.id}
+                style={{
+                  justifySelf: m.role === "user" ? "end" : "start",
+                  display: "grid",
+                  gap: 6,
+                  maxWidth: "min(80%, 640px)",
+                }}
+              >
+                {bubbles.map((bubble, idx) => (
+                  <div
+                    key={`${m.id}-${idx}`}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 16,
+                      fontSize: 14,
+                      lineHeight: 1.55,
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      background: m.role === "user" ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
+                      border: m.role === "user" ? "none" : "1px solid var(--etched-border)",
+                    }}
+                  >
+                    {bubble}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
           {sending && (
             <div style={{ justifySelf: "start", display: "inline-flex", gap: 8, alignItems: "center", color: "var(--text-secondary)", fontSize: 13 }}>
               <Loader2 size={14} className="animate-spin" /> {agent.name} is thinking
@@ -523,8 +575,22 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [me, setMe] = useState<Me | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
+  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+
+  const selectAgent = useCallback(async (agentId: string) => {
+    const { agent: full } = await api<{ agent: Agent }>("GET", `/agents/${agentId}`);
+    setAgent(full);
+    setCreating(false);
+    try {
+      const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
+      setTasks(list);
+    } catch {
+      setTasks([]);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -534,15 +600,26 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setAllowance(data.allowance);
       const first = data.agents[0];
       if (first) {
-        const { agent: full } = await api<{ agent: Agent }>("GET", `/agents/${first.id}`);
-        setAgent(full);
+        await selectAgent(first.id);
       } else {
         setAgent(null);
+        setTasks([]);
       }
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, []);
+  }, [selectAgent]);
+
+  const actOnTask = useCallback(async (taskId: string, action: "approve" | "deny" | "cancel") => {
+    if (!agent) return;
+    if (action === "cancel") {
+      await api("POST", `/agents/${agent.id}/tasks/${taskId}/cancel`, {});
+    } else {
+      await api("POST", `/agents/${agent.id}/tasks/${taskId}/approve`, { approved: action === "approve" });
+    }
+    const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agent.id}/tasks`);
+    setTasks(list);
+  }, [agent]);
 
   useEffect(() => {
     // Defer the first load so no state is set inside the effect body itself.
@@ -569,7 +646,19 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     );
   }
 
-  if (!agent) return <CreateAgent onCreated={(created) => { setAgent(created); void load(); }} />;
+  if (!agent || creating) {
+    return (
+      <CreateAgent
+        onCreated={(created) => {
+          setAgent(created);
+          setCreating(false);
+          void load();
+        }}
+      />
+    );
+  }
+
+  const activeTasks = tasks.filter((t) => t.status === "queued" || t.status === "running" || t.status === "awaiting_approval");
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -577,11 +666,36 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       <header style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "grid", gap: 4 }}>
           <h1 className="serif" style={{ fontSize: "1.6rem", fontWeight: 600, margin: 0 }}>{agent.name}</h1>
-          <span style={{ fontSize: 13, color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Cloud size={14} /> Free cloud agent
+          <span style={{ fontSize: 13, color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <Cloud size={14} /> Personal cloud agent
+            </span>
+            {agent.sharedMemoryConnected && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <Brain size={14} /> Shared memory
+              </span>
+            )}
+            {agent.channels?.telegramConnected && <span>Telegram connected</span>}
           </span>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {me.agents.length > 1 && (
+            <select
+              aria-label="Switch personal agent"
+              style={{ ...BUTTON, paddingRight: 28 }}
+              value={agent.id}
+              onChange={(e) => void selectAgent(e.target.value)}
+            >
+              {me.agents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          )}
+          {me.agents.length < me.limits.maxAgents && (
+            <button type="button" style={BUTTON} onClick={() => setCreating(true)}>
+              <Plus size={14} /> New agent
+            </button>
+          )}
           <Link href="/dashboard/launch" style={{ ...BUTTON, textDecoration: "none" }}>
             <Cpu size={14} /> Give it a computer
           </Link>
@@ -590,6 +704,36 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           </button>
         </div>
       </header>
+      {activeTasks.length > 0 && (
+        <div style={{ ...PANEL, padding: "0.75rem 1rem", display: "grid", gap: 8 }}>
+          {activeTasks.map((t) => (
+            <div key={t.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", fontSize: 13 }}>
+              <div>
+                <strong>{t.title}</strong>{" "}
+                <span style={{ color: "var(--text-secondary)" }}>
+                  ({t.status === "awaiting_approval" ? t.approvalSummary || "Awaiting your approval" : t.status})
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {t.status === "awaiting_approval" ? (
+                  <>
+                    <button type="button" style={{ ...PRIMARY, minHeight: 30, padding: "0 10px", fontSize: 12 }} onClick={() => void actOnTask(t.id, "approve")}>
+                      <Check size={12} /> Approve
+                    </button>
+                    <button type="button" style={{ ...BUTTON, minHeight: 30, padding: "0 10px", fontSize: 12 }} onClick={() => void actOnTask(t.id, "deny")}>
+                      Deny
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" style={{ ...BUTTON, minHeight: 30, padding: "0 10px", fontSize: 12 }} onClick={() => void actOnTask(t.id, "cancel")}>
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {!explicitInference && !me.modelsConfigured && !agent.usesOwnKey && (
         <p style={{ ...PANEL, margin: 0, padding: "0.75rem 1rem", fontSize: 13, color: "var(--text-secondary)" }}>
           Free messages aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.

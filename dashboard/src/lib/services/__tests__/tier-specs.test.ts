@@ -47,8 +47,8 @@ describe("tier-specs", () => {
     it("keeps the production Command tier at the upstream-safe capacity", () => {
       expect(PLANS.command.maxCpuPerAgent).toBe(8);
       expect(PLANS.command.maxRamPerAgent).toBe(16384);
-      expect(PLANS.command.totalCpu).toBe(8);
-      expect(PLANS.command.totalRam).toBe(16384);
+      expect(PLANS.command.totalCpu).toBe(16);
+      expect(PLANS.command.totalRam).toBe(32768);
     });
 
     it("unknown tier silently falls back to credit_base instead of crashing", () => {

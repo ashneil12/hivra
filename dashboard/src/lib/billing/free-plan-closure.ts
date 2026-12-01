@@ -28,12 +28,18 @@ export function isFreePlanClosed(env: Record<string, string | undefined> = proce
 export interface FreePlanClosureDeps {
   resolveSubscription?: (userId: string) => Promise<{ plan: string; source: string; status: string } | null>;
   resolveAccountCreatedAt?: (userId: string) => Promise<Date | null>;
+  hasCloudHolderAccess?: (userId: string) => Promise<boolean>;
   env?: Record<string, string | undefined>;
 }
 
 async function defaultResolveSubscription(userId: string) {
   const { resolveEffectiveSubscription } = await import("@/lib/billing/instance-entitlement");
   return resolveEffectiveSubscription(userId, { throwOnQueryError: true });
+}
+
+async function defaultHasCloudHolderAccess(userId: string): Promise<boolean> {
+  const { hasActiveCloudHolderAccess } = await import("@/lib/billing/cloud-holder-eligibility");
+  return hasActiveCloudHolderAccess(userId);
 }
 
 async function defaultResolveAccountCreatedAt(userId: string): Promise<Date | null> {
@@ -45,8 +51,9 @@ async function defaultResolveAccountCreatedAt(userId: string): Promise<Date | nu
 
 /**
  * True when this account was created after the Free plan closed and holds no
- * paid plan or trial. Any doubt (a failed read) is false: the Free account
- * costs Hivra no computer, so never lock someone out on doubt.
+ * paid plan, trial, or active Starter/Builder cloud-holder wallet tier. Any
+ * doubt (a failed read) is false: the Free account costs Hivra no computer, so
+ * never lock someone out on doubt.
  */
 export async function accountNeedsPlanForFree(userId: string, deps: FreePlanClosureDeps = {}): Promise<boolean> {
   const closedAt = freePlanClosedAt(deps.env);
@@ -54,6 +61,7 @@ export async function accountNeedsPlanForFree(userId: string, deps: FreePlanClos
   try {
     const sub = await (deps.resolveSubscription ?? defaultResolveSubscription)(userId);
     if (sub && !(sub.source === "free" && sub.plan === "free")) return false;
+    if (await (deps.hasCloudHolderAccess ?? defaultHasCloudHolderAccess)(userId)) return false;
     const createdAt = await (deps.resolveAccountCreatedAt ?? defaultResolveAccountCreatedAt)(userId);
     if (!createdAt) return false;
     return createdAt.getTime() >= closedAt.getTime();

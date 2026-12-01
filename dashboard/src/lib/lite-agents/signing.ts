@@ -58,6 +58,8 @@ const ALLOWED: Array<[method: string, pattern: RegExp]> = [
   ["GET", new RegExp(`^/v1/agents/${ID}/sessions/${ID}$`)],
   ["DELETE", new RegExp(`^/v1/agents/${ID}/sessions/${ID}$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/sessions/${ID}/(?:(?:managed|own-key)-)?messages$`)],
+  ["GET", new RegExp(`^/v1/agents/${ID}/tasks$`)],
+  ["POST", new RegExp(`^/v1/agents/${ID}/tasks/${ID}/(?:approve|cancel)$`)],
 ];
 
 export function isAllowedLiteRoute(method: string, path: string): boolean {
