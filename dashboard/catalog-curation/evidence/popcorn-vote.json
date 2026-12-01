@@ -1,0 +1,142 @@
+{
+  "slug": "popcorn-vote",
+  "checkedAt": "2026-12-01T07:11:29.359Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Stadicus/popcorn-vote is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Stadicus/popcorn-vote",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stadicus/popcorn-vote:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stadicus/popcorn-vote:latest",
+        "digest": "sha256:eb9e21d87780a45900bebaff5ea887d6d585bcb91e52aff96b79be3bb7d2b7c6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-popcorn-vote-he9adu",
+        "hostPort": 3674,
+        "image": "ghcr.io/stadicus/popcorn-vote:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-popcorn-vote-he9adu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3674:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-popcorn-vote-he9adu-popcorn-vote-data:/data",
+          "ghcr.io/stadicus/popcorn-vote:latest"
+        ],
+        "pullStdout": "ete\nabeb36db80a4: Verifying Checksum\nabeb36db80a4: Download complete\nabeb36db80a4: Pull complete\nc3fe7431d85d: Pull complete\n100a46977238: Verifying Checksum\n100a46977238: Download complete\n100a46977238: Pull complete\n2cf6a73d6864: Verifying Checksum\n2cf6a73d6864: Download complete\n2cf6a73d6864: Pull complete\nDigest: sha256:eb9e21d87780a45900bebaff5ea887d6d585bcb91e52aff96b79be3bb7d2b7c6\nStatus: Downloaded newer image for ghcr.io/stadicus/popcorn-vote:latest\nghcr.io/stadicus/popcorn-vote:latest\n",
+        "runStdout": "a3e17bb33f5386c07d3c7e406a35cca9ef13219cdc81b6366d3095f6746c2934",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "31.46MiB / 7.652GiB",
+        "memBytes": 32988201
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-popcorn-vote-he9adu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53123,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n\t\t<!-- Family installations and the public demo are application surfaces, not search-result pages. -->\n\t\t<meta name=\"robots\" content=\"noindex, nofollow\" />\n\t\t<meta name=\"theme-color\" content=\"#101418\" media=\"(prefers-color-scheme: dark)\" /",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/tokentext.C9svGpFO.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 31.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 32988201,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

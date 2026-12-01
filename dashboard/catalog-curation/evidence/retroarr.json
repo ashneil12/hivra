@@ -1,0 +1,136 @@
+{
+  "slug": "retroarr",
+  "checkedAt": "2026-12-01T04:40:54.287Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "RiDDiX/RetroArr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "RiDDiX/RetroArr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/riddix/retroarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/riddix/retroarr:latest",
+        "digest": "sha256:c70d024f2e5e116d558083eb471710dd400993abe9796bdcfafa3b1713b798fe",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-retroarr-xzjuj3",
+        "hostPort": 3421,
+        "image": "ghcr.io/riddix/retroarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-retroarr-xzjuj3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3421:2727",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-retroarr-xzjuj3-data:/data",
+          "ghcr.io/riddix/retroarr:latest"
+        ],
+        "pullStdout": "plete\n4f4fb700ef54: Pull complete\nc2ce0a4135a2: Pull complete\n907eef62f74e: Pull complete\n54bdbcade2a1: Pull complete\n5b9c0dbaaec3: Pull complete\ndbf8ff23f54b: Pull complete\n412341799101: Pull complete\n57f1f9045a0c: Pull complete\n6692b9b7b35f: Verifying Checksum\n6692b9b7b35f: Download complete\n6692b9b7b35f: Pull complete\nDigest: sha256:c70d024f2e5e116d558083eb471710dd400993abe9796bdcfafa3b1713b798fe\nStatus: Downloaded newer image for ghcr.io/riddix/retroarr:latest\nghcr.io/riddix/retroarr:latest\n",
+        "runStdout": "c3b3f797732072e5bcf0299edc226935fef594126cc071ce455ef48a1655f507",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "79.93MiB / 7.652GiB",
+        "memBytes": 83812680
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-retroarr-xzjuj3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56061,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=0,viewport-fit=cover\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"RetroArr - A PVR for Video Games\"/><title>RetroArr</title><title>RetroArr</title><link rel=\"icon\" href=\"/app_logo.png?23cb0e1a2c8cb7f4a2f0\"><sc",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/bundle.2bba08ba.js?23cb0e1a2c8cb7f4a2f0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=0,viewport-fit=cover\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"RetroArr - A PVR for Video Games\"/><title>R"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 79.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 83812680,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

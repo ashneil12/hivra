@@ -1,0 +1,148 @@
+{
+  "slug": "wishlist",
+  "checkedAt": "2026-12-01T04:45:51.045Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "cmintey/wishlist is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "cmintey/wishlist",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/cmintey/wishlist:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/cmintey/wishlist:latest",
+        "digest": "sha256:a3c0482c5d55155a3aa96c4cbb63d2aa379f02ae3bbeb76909ffed2b15980f36",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-wishlist-qaim3a",
+        "hostPort": 3416,
+        "image": "ghcr.io/cmintey/wishlist:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wishlist-qaim3a",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3416:3280",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wishlist-qaim3a-data:/data",
+          "ghcr.io/cmintey/wishlist:latest"
+        ],
+        "pullStdout": "load complete\n9a10073a08e0: Verifying Checksum\n9a10073a08e0: Download complete\nda1886f6daef: Verifying Checksum\nda1886f6daef: Download complete\na3ef3d5c81e1: Verifying Checksum\na3ef3d5c81e1: Download complete\nda1886f6daef: Pull complete\na3ef3d5c81e1: Pull complete\n10424567f632: Pull complete\n9a10073a08e0: Pull complete\nDigest: sha256:a3c0482c5d55155a3aa96c4cbb63d2aa379f02ae3bbeb76909ffed2b15980f36\nStatus: Downloaded newer image for ghcr.io/cmintey/wishlist:latest\nghcr.io/cmintey/wishlist:latest\n",
+        "runStdout": "25d381c091f317ac9a8d248cf2b105071e3975c8c3e20947ea56b9a57cf7ef3f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "110.7MiB / 7.652GiB",
+        "memBytes": 116077363
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wishlist-qaim3a",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 302 /login?redirectTo=%2F -> 200 /setup-wizard",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62596,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login?redirectTo=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/login?redirectTo=%2F",
+            "status": 302,
+            "location": "/setup-wizard"
+          },
+          {
+            "hop": 3,
+            "path": "/setup-wizard",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup-wizard",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\" data-theme=\"wishlist\">\n    <head>\n        <meta charset=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width\" />\n        <script src=\"https://code.iconify.design/iconify-icon/2.2.0/iconify-icon.min.js\"></script>\n        <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"./apple-touch-icon.png?v=2\" />\n        <link rel=\"icon\" type=\"image/png",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.CyXgzqfY.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 415,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\" data-theme=\"wishlist\">\n    <head>\n        <meta charset=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width\" />\n        <script src=\"https://code.iconify.design/iconify-icon/2.2.0/iconify-icon.min.js\"></script>\n        <link rel=\"apple-touch"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 110.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 116077363,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

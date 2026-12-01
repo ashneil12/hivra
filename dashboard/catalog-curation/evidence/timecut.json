@@ -1,0 +1,136 @@
+{
+  "slug": "timecut",
+  "checkedAt": "2026-12-01T05:22:14.221Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "foodpm/timecut is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "foodpm/timecut",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/foodpm/timecut:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/foodpm/timecut:latest",
+        "digest": "sha256:45042f5ed9af001c454452ed986b24bc77e86c1cab8d2650dccb823d243a5fbb",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-timecut-gq9004",
+        "hostPort": 3458,
+        "image": "ghcr.io/foodpm/timecut:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-timecut-gq9004",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3458:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-timecut-gq9004-storage:/data",
+          "ghcr.io/foodpm/timecut:latest"
+        ],
+        "pullStdout": "80c: Download complete\n55ea5f7d1db1: Verifying Checksum\n55ea5f7d1db1: Download complete\n38979b2d1def: Download complete\n55ea5f7d1db1: Pull complete\ncd7e5c844b6d: Pull complete\n6cb002b3780c: Pull complete\n72cbf3fefff8: Verifying Checksum\n72cbf3fefff8: Download complete\n72cbf3fefff8: Pull complete\n38979b2d1def: Pull complete\nDigest: sha256:45042f5ed9af001c454452ed986b24bc77e86c1cab8d2650dccb823d243a5fbb\nStatus: Downloaded newer image for ghcr.io/foodpm/timecut:latest\nghcr.io/foodpm/timecut:latest\n",
+        "runStdout": "b4e1eb1c52a86febf2be62136dc48dc292736c2578928b30e235ca1fbc7b173c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "61.67MiB / 7.652GiB",
+        "memBytes": 64665682
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-timecut-gq9004",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61678,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": " <!DOCTYPE html>\n <html lang=\"zh-CN\">\n <head>\n <meta charset=\"UTF-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n <title>TimeCut - 监控录像管理</title>\n <link rel=\"icon\" href=\"logo.png\">\n <script src=\"https://cdn.tailwindcss.com\"></script>\n <script>\n tailwind.config = {\n   darkMode: 'class',\n   theme: {\n     extend: {\n       colors: {\n         timecut: { 900: '#0f172a', 800:",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 61.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 64665682,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

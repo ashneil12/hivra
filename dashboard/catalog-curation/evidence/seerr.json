@@ -1,0 +1,140 @@
+{
+  "slug": "seerr",
+  "checkedAt": "2026-12-01T04:05:13.006Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "seerr-team/seerr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "seerr-team/seerr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "seerr/seerr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "seerr/seerr:latest",
+        "digest": "sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-seerr-xx4e81",
+        "hostPort": 3296,
+        "image": "seerr/seerr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-seerr-xx4e81",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3296:5055",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-seerr-xx4e81-data:/data",
+          "seerr/seerr:latest"
+        ],
+        "pullStdout": "um\n8e25f9dea040: Download complete\n8a3057f5d8b6: Pull complete\n17ab592111f8: Verifying Checksum\n17ab592111f8: Download complete\n27f55441abec: Verifying Checksum\n27f55441abec: Download complete\n27f55441abec: Pull complete\n17ab592111f8: Pull complete\n8e25f9dea040: Pull complete\nb813f4568da2: Download complete\nb813f4568da2: Pull complete\nDigest: sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2\nStatus: Downloaded newer image for seerr/seerr:latest\ndocker.io/seerr/seerr:latest\n",
+        "runStdout": "8c103417cb0e393e5fcd61108ef57998c1022cabe2c31cd11d96404933b727cb",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "257.4MiB / 7.652GiB",
+        "memBytes": 269903462
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-seerr-xx4e81",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57819,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html><html><head><meta charSet=\"utf-8\" data-next-head=\"\"/><meta name=\"viewport\" content=\"initial-scale=1, viewport-fit=cover, width=device-width\" data-next-head=\"\"/><link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/apple-touch-icon.png\"/><link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32x32.png\"/><link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/favicon-16x16.png\"/>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/0nf_0ug501z75.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 257.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 269903462,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

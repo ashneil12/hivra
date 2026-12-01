@@ -1,0 +1,136 @@
+{
+  "slug": "onyka",
+  "checkedAt": "2026-12-01T06:06:02.035Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "karl-cta/onyka is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "karl-cta/onyka",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/karl-cta/onyka:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/karl-cta/onyka:latest",
+        "digest": "sha256:c9e93829de8d0af787629d09c003e1d433bbdc179e16b51764d392318040dc11",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-onyka-vbwu6f",
+        "hostPort": 3521,
+        "image": "ghcr.io/karl-cta/onyka:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-onyka-vbwu6f",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3521:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-onyka-vbwu6f-onyka-data:/app/data",
+          "ghcr.io/karl-cta/onyka:latest"
+        ],
+        "pullStdout": "erifying Checksum\n365368aca814: Download complete\nd493ef758e4c: Verifying Checksum\nd493ef758e4c: Download complete\n2fe582c67d54: Verifying Checksum\n3c369e3e0e5e: Verifying Checksum\n3c369e3e0e5e: Download complete\n3c369e3e0e5e: Pull complete\n365368aca814: Pull complete\nd493ef758e4c: Pull complete\n2fe582c67d54: Pull complete\nDigest: sha256:c9e93829de8d0af787629d09c003e1d433bbdc179e16b51764d392318040dc11\nStatus: Downloaded newer image for ghcr.io/karl-cta/onyka:latest\nghcr.io/karl-cta/onyka:latest\n",
+        "runStdout": "1d51bbc2e9b5d081529f9ad112267cea5f662e72f4e08d43da436b880449c57c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "91.6MiB / 7.652GiB",
+        "memBytes": 96049562
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-onyka-vbwu6f",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54194,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"description\" content=\"Onyka - Your thoughts, your server, your rules. Modern self-hosted note-taking.\" />\n    <meta name=\"theme-color\" content=\"#0a0a0f\" />\n\n    <!-- Favicon -->\n    <l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BN22r_yQ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 91.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 96049562,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

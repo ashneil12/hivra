@@ -1,0 +1,138 @@
+{
+  "slug": "comics-now",
+  "checkedAt": "2026-12-01T08:12:02.952Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ComicsNow/comics-now is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ComicsNow/comics-now",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/comicsnow/comics-now:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/comicsnow/comics-now:latest",
+        "digest": "sha256:f2c180b15898eac82e7712601c0ab7a7869c63903b902d7ce8604d01dedd3af2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-comics-now-trr2s3",
+        "hostPort": 3634,
+        "image": "ghcr.io/comicsnow/comics-now:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-comics-now-trr2s3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3634:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-comics-now-trr2s3-data:/app/data",
+          "-v",
+          "hivra-verify-comics-now-trr2s3-comics:/comics",
+          "ghcr.io/comicsnow/comics-now:latest"
+        ],
+        "pullStdout": "g Checksum\nf3d4ea6c6ca9: Download complete\nabb32780ff9d: Verifying Checksum\nabb32780ff9d: Download complete\n7e01471c3d92: Verifying Checksum\n7e01471c3d92: Download complete\n7e01471c3d92: Pull complete\ndc80466689e5: Pull complete\n4aa5b3411766: Pull complete\nf3d4ea6c6ca9: Pull complete\nabb32780ff9d: Pull complete\nDigest: sha256:f2c180b15898eac82e7712601c0ab7a7869c63903b902d7ce8604d01dedd3af2\nStatus: Downloaded newer image for ghcr.io/comicsnow/comics-now:latest\nghcr.io/comicsnow/comics-now:latest\n",
+        "runStdout": "9a1ff2e2591aa28c13e900bc1c014b8b50fd17f53d347ac9b779316dfa4f1372",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "134.7MiB / 7.652GiB",
+        "memBytes": 141243187
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-comics-now-trr2s3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63342,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\">\n  <title>Comics Now!</title>\n  <script>window.APP_CONFIG = {\"baseUrl\":\"/\",\"libraries\":[{\"id\":\"lib_0\",\"name\":\"comics\",\"hierarchyMode\":\"metadata\"}],\"authEnabled\":false,\"cloudflareTeamDomain\":null,\"hideSupportForAdmin\":false}</script>\n  <link re",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/jszip.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 134.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 141243187,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

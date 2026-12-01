@@ -1,0 +1,181 @@
+{
+  "slug": "omniroute",
+  "checkedAt": "2026-12-01T03:54:21.758Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "cheaper-inference/OmniRoute is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "cheaper-inference/OmniRoute",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "redis",
+            "ref": "docker.io/library/redis:8.6.5-alpine",
+            "digest": "sha256:cd218f4b106a332c5c992e38a9480bfb9d7e9f8f7b0ec9a0023bfa36d9a408f9",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm/v6",
+              "unknown/unknown",
+              "linux/arm/v7",
+              "unknown/unknown",
+              "linux/arm64/v8",
+              "unknown/unknown",
+              "linux/386",
+              "unknown/unknown",
+              "linux/ppc64le",
+              "unknown/unknown",
+              "linux/riscv64",
+              "unknown/unknown",
+              "linux/s390x",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "omniroute",
+            "ref": "cheaperinference/omniroute:latest",
+            "digest": "sha256:2c4c755a54f8ce5341bc1856580b71f47a0f16a9afab4a55f84d540810631f68",
+            "platforms": [
+              "linux/arm64",
+              "unknown/unknown",
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 2.1s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-omniroute-wca00h",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-omniroute-zclFWK/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-omniroute-zclFWK/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-omniroute-zclFWK/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "422d41586672",
+            "memUsage": "464.3MiB / 7.652GiB",
+            "memBytes": 486853837
+          },
+          {
+            "id": "8bde985bb83b",
+            "memUsage": "11.01MiB / 7.652GiB",
+            "memBytes": 11544822
+          }
+        ],
+        "memBytes": 498398659
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-omniroute-wca00h-omniroute-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-omniroute-wca00h-redis-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 307 /dashboard -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59776,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/dashboard"
+          },
+          {
+            "hop": 2,
+            "path": "/dashboard",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 3,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\" class=\"ci-theme\" data-ci-appearance=\"editions\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/css/88d2d625a67f594d.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-cad2cb1bea1e62",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-8ba1628e8a25094c.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\" class=\"ci-theme\" data-ci-appearance=\"editions\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/css/88d2d625a67f594d.css\" data-precedence=\"next\"/><"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 475.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 498398659,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

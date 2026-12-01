@@ -1,0 +1,148 @@
+{
+  "slug": "mate",
+  "checkedAt": "2026-12-01T05:18:12.122Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "antiv/mate is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "antiv/mate",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/antiv/mate:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/antiv/mate:latest",
+        "digest": "sha256:9ffdb9f144fa9f7223072564e0eb8dc6e32c32aae461b01867c64ec028b7d2f3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.1s",
+      "evidence": {
+        "container": "hivra-verify-mate-axejtr",
+        "hostPort": 3440,
+        "image": "ghcr.io/antiv/mate:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mate-axejtr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3440:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mate-axejtr-data:/data",
+          "ghcr.io/antiv/mate:latest"
+        ],
+        "pullStdout": "941b58e1c: Pull complete\n4f4fb700ef54: Pull complete\n8d9920fa5338: Pull complete\n9d6c7ded80bc: Pull complete\n0ac80a676180: Pull complete\n430b5c49d403: Pull complete\nc389065c8682: Pull complete\n503e2e0376ec: Pull complete\ne3f40a050b1a: Pull complete\n9fc3cc2c11f8: Pull complete\nee0c4a046f5c: Pull complete\ndfef6d2e616c: Pull complete\nDigest: sha256:9ffdb9f144fa9f7223072564e0eb8dc6e32c32aae461b01867c64ec028b7d2f3\nStatus: Downloaded newer image for ghcr.io/antiv/mate:latest\nghcr.io/antiv/mate:latest\n",
+        "runStdout": "2dbc34462618c01f2f714d103b61c0b8d6a3f5f4ad0755a7a82897b2a2598204",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.1,
+          "attempts": 6
+        },
+        "memUsage": "526MiB / 7.652GiB",
+        "memBytes": 551550976
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mate-axejtr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 307 /dashboard/workroom -> 200 /login?redirect=%2Fdashboard%2Fworkroom",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55608,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/dashboard/workroom"
+          },
+          {
+            "hop": 2,
+            "path": "/dashboard/workroom",
+            "status": 307,
+            "location": "/login?redirect=%2Fdashboard%2Fworkroom"
+          },
+          {
+            "hop": 3,
+            "path": "/login?redirect=%2Fdashboard%2Fworkroom",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?redirect=%2Fdashboard%2Fworkroom",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"theme-color\" content=\"#3b82f6\">\n    <title>Login - MATE Dashboard</title>\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/static/favicon.ico\">\n    <link rel=\"manifest\" href=\"/static/manifest.json\">\n    <link rel=\"stylesheet\" href=\"https://cdn",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/css/redesign.css?v=3",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"detail\":\"Missing authentication credentials\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 526.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 551550976,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

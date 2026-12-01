@@ -1,0 +1,136 @@
+{
+  "slug": "edgeever",
+  "checkedAt": "2026-12-01T02:53:26.127Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tianma-if/edgeever is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "tianma-if/edgeever",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tianma-if/edgeever:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tianma-if/edgeever:latest",
+        "digest": "sha256:c194055a3ad7400027c109583b84730a5bfe90446f8bf3c337573a3f596b0f68",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-edgeever-3ity1f",
+        "hostPort": 3375,
+        "image": "ghcr.io/tianma-if/edgeever:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-edgeever-3ity1f",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3375:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-edgeever-3ity1f-edgeever-data:/data",
+          "ghcr.io/tianma-if/edgeever:latest"
+        ],
+        "pullStdout": "complete\na52ec72d2efb: Pull complete\n34d6965208b9: Pull complete\na5477bc236cb: Pull complete\n717d4c3b19c6: Pull complete\nbf4fe53f8458: Pull complete\nc41c774041d8: Pull complete\n7bd4d4969cf8: Pull complete\nba5cbe3ef23e: Pull complete\n34a4265637ef: Pull complete\neff194711f0e: Pull complete\nca0bc015465d: Pull complete\nDigest: sha256:c194055a3ad7400027c109583b84730a5bfe90446f8bf3c337573a3f596b0f68\nStatus: Downloaded newer image for ghcr.io/tianma-if/edgeever:latest\nghcr.io/tianma-if/edgeever:latest\n",
+        "runStdout": "28ad026d4d892b1e38eca4daa6814d98eea3b53d8562935d9629839b714f1cea",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "73.74MiB / 7.652GiB",
+        "memBytes": 77321994
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-edgeever-3ity1f",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51770,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content\"\n    />\n    <meta name=\"theme-color\" content=\"#f8f9fa\" />\n    <meta name=\"mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <me",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/app-Bpnc_EJj.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content\"\n    />\n    <meta name=\"theme-color\" content=\"#f8f9fa\" />\n    <meta name=\"mobile-web-"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 73.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 77321994,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

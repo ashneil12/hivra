@@ -1,0 +1,136 @@
+{
+  "slug": "fail2ban-dashboard",
+  "checkedAt": "2026-12-01T08:43:55.229Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "webishdev/fail2ban-dashboard is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "webishdev/fail2ban-dashboard",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/webishdev/fail2ban-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/webishdev/fail2ban-dashboard:latest",
+        "digest": "sha256:aeeea111b32c54720ac9531ee7028a5f1184af577ea77fb3f1acbebd30253458",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-fail2ban-dashboard-f9ok5u",
+        "hostPort": 3809,
+        "image": "ghcr.io/webishdev/fail2ban-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fail2ban-dashboard-f9ok5u",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3809:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fail2ban-dashboard-f9ok5u-f2b-dashboard-data:/f2b-dashboard-data",
+          "ghcr.io/webishdev/fail2ban-dashboard:latest"
+        ],
+        "pullStdout": "dfae01f6: Pull complete\ndcaa5a89b0cc: Download complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Download complete\n4db96f2c7ae9: Pull complete\na88fa935eaa3: Download complete\nb7e34d292c21: Verifying Checksum\nb7e34d292c21: Download complete\nb7e34d292c21: Pull complete\na88fa935eaa3: Pull complete\nDigest: sha256:aeeea111b32c54720ac9531ee7028a5f1184af577ea77fb3f1acbebd30253458\nStatus: Downloaded newer image for ghcr.io/webishdev/fail2ban-dashboard:latest\nghcr.io/webishdev/fail2ban-dashboard:latest\n",
+        "runStdout": "e63174232f40c1e4cb1c3b263ef4d7472c2b48ffff89ae3dbab85b7df3980058",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "68.01MiB / 7.652GiB",
+        "memBytes": 71313654
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fail2ban-dashboard-f9ok5u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54281,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"emerald\">\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    \n    <meta http-equiv=\"refresh\" content=\"60\">\n    \n    <link rel=\"icon\" href=\"/images/favicon.ico\" sizes=\"48x48\" >\n    <link href=\"/css/daisyui@5.css\" rel=\"stylesheet\" type=\"text/css\" />\n    <link href=\"/css/themes.css\" rel=\"styleshe",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/browser@4.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 68.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 71313654,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

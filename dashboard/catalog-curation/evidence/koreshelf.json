@@ -1,0 +1,136 @@
+{
+  "slug": "koreshelf",
+  "checkedAt": "2026-12-01T05:39:24.607Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "GabrieleTrovato01/KoreShelf is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "GabrieleTrovato01/KoreShelf",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gabrieletrovato01/koreshelf:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gabrieletrovato01/koreshelf:latest",
+        "digest": "sha256:d0970f3780ae1e62c7f7c4963576f70e19f4d323afb9036f9c30353d51842489",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-koreshelf-fmfdzx",
+        "hostPort": 3488,
+        "image": "ghcr.io/gabrieletrovato01/koreshelf:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-koreshelf-fmfdzx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3488:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-koreshelf-fmfdzx-koreshelf-data:/data",
+          "ghcr.io/gabrieletrovato01/koreshelf:latest"
+        ],
+        "pullStdout": "e484: Download complete\n2d66c782e484: Pull complete\n817c43c15589: Verifying Checksum\na0ebbc6ec898: Verifying Checksum\na0ebbc6ec898: Download complete\n817c43c15589: Pull complete\na0ebbc6ec898: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nDigest: sha256:d0970f3780ae1e62c7f7c4963576f70e19f4d323afb9036f9c30353d51842489\nStatus: Downloaded newer image for ghcr.io/gabrieletrovato01/koreshelf:latest\nghcr.io/gabrieletrovato01/koreshelf:latest\n",
+        "runStdout": "839506d333f5358aa30172a1a407571afc26944e885b85bc601b6f45efff5808",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "1.98MiB / 7.652GiB",
+        "memBytes": 2076180
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-koreshelf-fmfdzx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52234,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"it\">\n  <head><script>window.__KORESHELF_SERVER__ = true;</script>\n    <meta charset=\"UTF-8\" />\n    <!-- App: scala sempre 1:1 (niente zoom automatici dopo una rotazione); zone di sistema gestite con env() -->\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\" />\n    <title>KoreS",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Cag-CFiS.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"it\">\n  <head><script>window.__KORESHELF_SERVER__ = true;</script>\n    <meta charset=\"UTF-8\" />\n    <!-- App: scala sempre 1:1 (niente zoom automatici dopo una rotazione); zone di sistema gestite con env() -->\n    <meta name=\"viewport\" content=\"width=device-width, initial-"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 2.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 2076180,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

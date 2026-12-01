@@ -1,0 +1,135 @@
+{
+  "slug": "docat",
+  "checkedAt": "2026-12-01T04:13:07.719Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "docat-org/docat is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "docat-org/docat",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/docat-org/docat:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/docat-org/docat:latest",
+        "digest": "sha256:d7c499737fdcfe9f5e1f9b79336c14f36f0321d858bfec205d42aca91a1c4bc3",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-docat-0nsdan",
+        "hostPort": 3344,
+        "image": "ghcr.io/docat-org/docat:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-docat-0nsdan",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3344:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-docat-0nsdan-docat-run:/var/docat/",
+          "ghcr.io/docat-org/docat:latest"
+        ],
+        "pullStdout": "plete\nd4a378e57055: Pull complete\n6bd54ebeb5af: Pull complete\n3d2c3ff37d4c: Pull complete\n6c855474f39b: Verifying Checksum\n6c855474f39b: Download complete\nd3b0d1bac9c8: Pull complete\nde33aa17aa89: Pull complete\n4f4fb700ef54: Pull complete\n33b2ec35536d: Pull complete\n0a8d09413072: Pull complete\n6c855474f39b: Pull complete\nDigest: sha256:d7c499737fdcfe9f5e1f9b79336c14f36f0321d858bfec205d42aca91a1c4bc3\nStatus: Downloaded newer image for ghcr.io/docat-org/docat:latest\nghcr.io/docat-org/docat:latest\n",
+        "runStdout": "a6c7facb50c7cfe4890c1c5f0c7c88b82b9e5685c0d31ec129801583d73b4c90",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "91.82MiB / 7.652GiB",
+        "memBytes": 96280248
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-docat-0nsdan",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51973,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">\n    <link rel=\"icon\" href=\"favicon.ico\">\n    <script type=\"module\" crossorigin src=\"/assets/index-BmH91sRv.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-Bs-JyvES.css\">\n  </",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BmH91sRv.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 91.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 96280248,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

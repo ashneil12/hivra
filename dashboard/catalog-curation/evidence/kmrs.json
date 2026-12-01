@@ -1,0 +1,136 @@
+{
+  "slug": "kmrs",
+  "checkedAt": "2026-12-01T06:33:00.460Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kmworks/kmrs is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "kmworks/kmrs",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kmworks/kmrs:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kmworks/kmrs:latest",
+        "digest": "sha256:e6374715d3a2d8bfa3edbfc58abcf6e96545a4f4b3c0b0b79e4faadd2afc9990",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-kmrs-4w4pfd",
+        "hostPort": 3560,
+        "image": "ghcr.io/kmworks/kmrs:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kmrs-4w4pfd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3560:25600",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kmrs-4w4pfd-data:/data",
+          "ghcr.io/kmworks/kmrs:latest"
+        ],
+        "pullStdout": "omplete\nfc4f764446bb: Verifying Checksum\nfc4f764446bb: Download complete\n2efe74632cbb: Download complete\n48fb00926fe4: Pull complete\n68b6af92c168: Pull complete\n6d014f6f6004: Pull complete\n412cc89cb318: Pull complete\n4b5ac6f2c58d: Pull complete\n85826d2547a8: Pull complete\nfc4f764446bb: Pull complete\n2efe74632cbb: Pull complete\nDigest: sha256:e6374715d3a2d8bfa3edbfc58abcf6e96545a4f4b3c0b0b79e4faadd2afc9990\nStatus: Downloaded newer image for ghcr.io/kmworks/kmrs:latest\nghcr.io/kmworks/kmrs:latest\n",
+        "runStdout": "826a7dcbb2b5e26f8cbeb633ad586fefb181b43fe7868451c85bcd7a5f6c7fad",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "31.01MiB / 7.652GiB",
+        "memBytes": 32516342
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kmrs-4w4pfd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51930,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#0b0b0d\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n  ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DxTDZpe9.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#0b0b0d\" />\n    <link rel=\"icon\" type=\"image"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 31.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 32516342,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

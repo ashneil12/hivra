@@ -1,0 +1,140 @@
+{
+  "slug": "dockge",
+  "checkedAt": "2026-12-01T03:58:08.909Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "louislam/dockge is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "louislam/dockge",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "louislam/dockge:1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "louislam/dockge:1",
+        "digest": "sha256:335c6368b880ecc203236ed89e6e5232e0d6578e8ef5920e4a502390451502bf",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-dockge-gdtsi0",
+        "hostPort": 3269,
+        "image": "louislam/dockge:1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dockge-gdtsi0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3269:5001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dockge-gdtsi0-data:/app/data",
+          "-v",
+          "hivra-verify-dockge-gdtsi0-stacks:/opt/stacks",
+          "louislam/dockge:1"
+        ],
+        "pullStdout": "9f: Download complete\nf51205ec4ac4: Pull complete\nd7b57be0135b: Pull complete\n813d7d6819ab: Pull complete\nba3ab513c0eb: Verifying Checksum\nba3ab513c0eb: Download complete\na6a29bd26a89: Pull complete\n7dec24f91d8e: Pull complete\n2198fd75a975: Pull complete\nba3ab513c0eb: Pull complete\nde698ba33720: Pull complete\nd94c9fcc289f: Pull complete\nDigest: sha256:335c6368b880ecc203236ed89e6e5232e0d6578e8ef5920e4a502390451502bf\nStatus: Downloaded newer image for louislam/dockge:1\ndocker.io/louislam/dockge:1\n",
+        "runStdout": "f3710e53a2df929a99609f0b22057574252f249ede51e1b4c9333b855cd7e700",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "189.4MiB / 7.652GiB",
+        "memBytes": 198600294
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dockge-gdtsi0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65274,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/apple-touch-icon.png\">\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\" />\n    <link rel=\"manifest\" href=\"/manifest.json\" />\n    <meta name=\"theme-color\" id=\"theme-colo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C05rZzxa.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 189.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 198600294,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

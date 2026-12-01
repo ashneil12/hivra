@@ -1,0 +1,137 @@
+{
+  "slug": "petio",
+  "checkedAt": "2026-12-01T04:21:04.379Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "petio-team/petio is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "petio-team/petio",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/petio-team/petio:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/petio-team/petio:latest",
+        "digest": "sha256:5073f5a8726d600d443efd2d24b37e7c4045e3565e338e78c7ffd46a2d524e69",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.1s",
+      "evidence": {
+        "container": "hivra-verify-petio-1ld7km",
+        "hostPort": 3367,
+        "image": "ghcr.io/petio-team/petio:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-petio-1ld7km",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3367:7777",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-petio-1ld7km-config:/app/api/config",
+          "-v",
+          "hivra-verify-petio-1ld7km-logs:/app/logs",
+          "ghcr.io/petio-team/petio:latest"
+        ],
+        "pullStdout": "load complete\n72cfd02ff4d0: Verifying Checksum\n72cfd02ff4d0: Download complete\n72cfd02ff4d0: Pull complete\n178238dc7242: Pull complete\n8b887e017bc2: Verifying Checksum\n8b887e017bc2: Download complete\n8b887e017bc2: Pull complete\n6ab899ef6dcc: Verifying Checksum\n6ab899ef6dcc: Download complete\n6ab899ef6dcc: Pull complete\nDigest: sha256:5073f5a8726d600d443efd2d24b37e7c4045e3565e338e78c7ffd46a2d524e69\nStatus: Downloaded newer image for ghcr.io/petio-team/petio:latest\nghcr.io/petio-team/petio:latest\n",
+        "runStdout": "075bd175d482b8aa0b2316691ea45658ee0148b47a593373664892efa09ed3f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.1,
+          "attempts": 5
+        },
+        "memUsage": "91.88MiB / 7.652GiB",
+        "memBytes": 96343163
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-petio-1ld7km",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62588,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/><meta content=\"Petio - Request, Review, Discover\" name=\"description\"/><link rel=\"apple-touch-icon\" sizes=\"57x57\" href=\"./favicon/apple-icon-57x57.png\"/><link rel=\"apple-touc",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/3.7597f732.chunk.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 91.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 96343163,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

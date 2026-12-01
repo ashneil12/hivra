@@ -1,0 +1,135 @@
+{
+  "slug": "cal-diy",
+  "checkedAt": "2026-12-01T03:54:38.815Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "calcom/cal.diy is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "calcom/cal.diy",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "mailhog/mailhog:latest linux/amd64 only",
+      "evidence": {
+        "ref": "mailhog/mailhog:latest",
+        "digest": "sha256:8d76a3d4ffa32a3661311944007a415332c4bb855657f4f6c57996405c009bea",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-cal-diy-gexvsa",
+        "hostPort": 3253,
+        "image": "mailhog/mailhog:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cal-diy-gexvsa",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3253:8025",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cal-diy-gexvsa-data:/data",
+          "mailhog/mailhog:latest"
+        ],
+        "pullStdout": "3a: Verifying Checksum\n03954754c53a: Download complete\n60493946972a: Download complete\n368ee3bc1dbb: Verifying Checksum\n368ee3bc1dbb: Download complete\nf17c8f1adafb: Verifying Checksum\nf17c8f1adafb: Download complete\nf17c8f1adafb: Pull complete\n03954754c53a: Pull complete\n60493946972a: Pull complete\n368ee3bc1dbb: Pull complete\nDigest: sha256:8d76a3d4ffa32a3661311944007a415332c4bb855657f4f6c57996405c009bea\nStatus: Downloaded newer image for mailhog/mailhog:latest\ndocker.io/mailhog/mailhog:latest\n",
+        "runStdout": "b8d97e66db845752a3801aed334a9a349262e312a7fb9cb1b75d08d2effd05ac",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.53MiB / 7.652GiB",
+        "memBytes": 13138657
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cal-diy-gexvsa",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60310,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html ng-app=\"mailhogApp\">\n  <head>\n    <title>MailHog</title>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"referrer\" content=\"no-referrer\">\n\n    <link rel=\"icon\" type=\"image/png\" href=\"images/hog.png\">\n\n    <link rel=\"stylesheet\" href=\"css/jquery-ui-1.10",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/jquery-1.11.0.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13138657,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

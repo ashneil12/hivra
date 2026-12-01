@@ -1,0 +1,142 @@
+{
+  "slug": "clipforge",
+  "checkedAt": "2026-12-01T08:22:59.062Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xixihhhh/clipforge is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "xixihhhh/clipforge",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xixihhhh/clipforge:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/xixihhhh/clipforge:latest",
+        "digest": "sha256:49089b701da20908e9f7d542389771263db8dc739a4322c8253fa947a187d9df",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-clipforge-b3zo2w",
+        "hostPort": 3721,
+        "image": "ghcr.io/xixihhhh/clipforge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-clipforge-b3zo2w",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3721:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-clipforge-b3zo2w-clipforge-data:/data",
+          "ghcr.io/xixihhhh/clipforge:latest"
+        ],
+        "pullStdout": " Download complete\nc0ebfb8110e4: Verifying Checksum\nc0ebfb8110e4: Download complete\n20bf39d6d094: Verifying Checksum\n20bf39d6d094: Download complete\n20bf39d6d094: Pull complete\nc0ebfb8110e4: Pull complete\n120e8f71a237: Pull complete\nd69b7ab659fb: Pull complete\nb43a0e7763c1: Pull complete\n05ccada9e3eb: Pull complete\nDigest: sha256:49089b701da20908e9f7d542389771263db8dc739a4322c8253fa947a187d9df\nStatus: Downloaded newer image for ghcr.io/xixihhhh/clipforge:latest\nghcr.io/xixihhhh/clipforge:latest\n",
+        "runStdout": "c0fd0b1eff0ffcf38f6108a5fa7d9b47ed0c2a2db7272ac1c03a439cabb980c8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "86.9MiB / 7.652GiB",
+        "memBytes": 91121254
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-clipforge-b3zo2w",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /start",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60520,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/start"
+          },
+          {
+            "hop": 2,
+            "path": "/start",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/start",
+        "bodyHead": "<!DOCTYPE html><html lang=\"zh-CN\" class=\"dark geistsans_d5a4f12f-module__mlHQhG__variable geistmono_157ca88a-module__tFNuXq__variable h-full antialiased\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/GeistMono_Variable.p.1216mhqx6y_is.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"prelo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/11u9~g5dyxriv.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"zh-CN\" class=\"dark geistsans_d5a4f12f-module__mlHQhG__variable geistmono_157ca88a-module__tFNuXq__variable h-full antialiased\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"image\" href=\"/icon.svg\"/"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 86.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 91121254,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

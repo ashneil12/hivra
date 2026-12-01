@@ -1,0 +1,138 @@
+{
+  "slug": "timetagger",
+  "checkedAt": "2026-12-01T04:43:12.223Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "almarklein/timetagger is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "almarklein/timetagger",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/almarklein/timetagger:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/almarklein/timetagger:latest",
+        "digest": "sha256:04797c616a25760ee94b352273535a516881ca820e507aee9abf7a63e5768502",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-timetagger-stvyn8",
+        "hostPort": 3426,
+        "image": "ghcr.io/almarklein/timetagger:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-timetagger-stvyn8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3426:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-timetagger-stvyn8-timetagger:/root/_timetagger",
+          "ghcr.io/almarklein/timetagger:latest"
+        ],
+        "pullStdout": "erifying Checksum\n642d9f5a50d3: Download complete\n5c08158fc19d: Verifying Checksum\n5c08158fc19d: Download complete\n33bdc9671af8: Pull complete\nc7cb822aaafe: Pull complete\n0673526b02f5: Pull complete\n518abaec573a: Pull complete\n4f4fb700ef54: Pull complete\n642d9f5a50d3: Pull complete\n5c08158fc19d: Pull complete\nDigest: sha256:04797c616a25760ee94b352273535a516881ca820e507aee9abf7a63e5768502\nStatus: Downloaded newer image for ghcr.io/almarklein/timetagger:latest\nghcr.io/almarklein/timetagger:latest\n",
+        "runStdout": "50c721b6ddcfbfedd9861373b1511973f48bdcddad20c83c4deaad772e10307e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "72.54MiB / 7.652GiB",
+        "memBytes": 76063703
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-timetagger-stvyn8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /timetagger/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58882,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/timetagger/"
+          },
+          {
+            "hop": 2,
+            "path": "/timetagger/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/timetagger/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>TimeTagger - Tag your time, get the insight</title>\n  <meta name=\"description\" content=\"An open source time tracker that feels lightweight and has powerful reporting.\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"theme-color\" content=\"#F4F4F4\">\n  <link rel=\"icon\" sizes=\"192x192\" href=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "only serving at /timetagger/"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 72.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 76063703,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

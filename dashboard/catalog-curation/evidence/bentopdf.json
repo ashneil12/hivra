@@ -1,0 +1,136 @@
+{
+  "slug": "bentopdf",
+  "checkedAt": "2026-12-01T02:44:08.058Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alam00000/bentopdf is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "alam00000/bentopdf",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alam00000/bentopdf-simple:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alam00000/bentopdf-simple:latest",
+        "digest": "sha256:f96da8c4a347880b891d66aa2ebfa6b63f76277dafcfcdfa40c8e6b92c59ef44",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bentopdf-qxio8d",
+        "hostPort": 3332,
+        "image": "ghcr.io/alam00000/bentopdf-simple:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bentopdf-qxio8d",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3332:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bentopdf-qxio8d-data:/data",
+          "ghcr.io/alam00000/bentopdf-simple:latest"
+        ],
+        "pullStdout": " Checksum\nfcc5ef0b8064: Download complete\nc4113c5d7b26: Verifying Checksum\nc4113c5d7b26: Download complete\nc4113c5d7b26: Pull complete\n900c08c79750: Pull complete\na72529ed6859: Pull complete\n73455e07ccf2: Pull complete\n276ce3e2d374: Pull complete\nfd0665831fdf: Pull complete\nfcc5ef0b8064: Pull complete\nDigest: sha256:f96da8c4a347880b891d66aa2ebfa6b63f76277dafcfcdfa40c8e6b92c59ef44\nStatus: Downloaded newer image for ghcr.io/alam00000/bentopdf-simple:latest\nghcr.io/alam00000/bentopdf-simple:latest\n",
+        "runStdout": "687ce6fcd220ed4cf03f9e3c78e71e80f910f5801706e373aa66f8b198b95f9e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "3.234MiB / 7.652GiB",
+        "memBytes": 3391095
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bentopdf-qxio8d",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53065,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head>\n    <script src=\"/assets/language-redirect-8af3eeb2e0.js\" data-language-redirect=\"\" data-base=\"/\" data-languages=\"ar,be,da,ru,de,es,fr,id,it,nl,pt,pl,sv,tr,vi,zh,zh-TW,ko,ja,uk,sk,ca,fa\" data-default-language=\"en\"></script>\n\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\n    <!-- Primary Meta Tags -->\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/language-redirect-8af3eeb2e0.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head>\n    <script src=\"/assets/language-redirect-8af3eeb2e0.js\" data-language-redirect=\"\" data-base=\"/\" data-languages=\"ar,be,da,ru,de,es,fr,id,it,nl,pt,pl,sv,tr,vi,zh,zh-TW,ko,ja,uk,sk,ca,fa\" data-default-language=\"en\"></script>\n\n    <meta charset=\"UTF-8\">\n    <meta "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3391095,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

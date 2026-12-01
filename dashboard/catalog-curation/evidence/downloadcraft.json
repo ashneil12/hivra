@@ -1,0 +1,134 @@
+{
+  "slug": "downloadcraft",
+  "checkedAt": "2026-12-01T03:17:06.605Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "hungry-detective/downloadcraft is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "hungry-detective/downloadcraft",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/hungry-detective/downloadcraft:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/hungry-detective/downloadcraft:latest",
+        "digest": "sha256:588f6196c8b0f8f135691034635fc7b2ae7fb933aa1c7d1328b0e78ace926c45",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-downloadcraft-hoh6y7",
+        "hostPort": 3360,
+        "image": "ghcr.io/hungry-detective/downloadcraft:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-downloadcraft-hoh6y7",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3360:8765",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-downloadcraft-hoh6y7-data:/data",
+          "-v",
+          "hivra-verify-downloadcraft-hoh6y7-downloads:/downloads",
+          "ghcr.io/hungry-detective/downloadcraft:latest"
+        ],
+        "pullStdout": "3aab: Waiting\nb1dd3d113aab: Verifying Checksum\nb1dd3d113aab: Download complete\nb1dd3d113aab: Pull complete\nb85f197e18e5: Verifying Checksum\nb85f197e18e5: Download complete\n544eb5d63d93: Verifying Checksum\n544eb5d63d93: Download complete\n544eb5d63d93: Pull complete\nb85f197e18e5: Pull complete\nDigest: sha256:588f6196c8b0f8f135691034635fc7b2ae7fb933aa1c7d1328b0e78ace926c45\nStatus: Downloaded newer image for ghcr.io/hungry-detective/downloadcraft:latest\nghcr.io/hungry-detective/downloadcraft:latest\n",
+        "runStdout": "1a52db6263b8c0968c6e19b391560c96e446501ad65f688544ce18968570ca39",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "6.621MiB / 7.652GiB",
+        "memBytes": 6942622
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-downloadcraft-hoh6y7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49696,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"theme-color\" content=\"#2563EB\">\n<title>Download Craft Remote</title>\n<style>\n  :root {\n    --bg: #F7F7F7; --card: #FFFFFF; --line: #EBEBEB; --text: #222222; --dim: #6A6A6A;\n    --accent: #2563EB; --accent2: #3B82F6; --ok: #0A7A30; --war",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 6.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 6942622,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "bitbalance",
+  "checkedAt": "2026-12-01T04:21:59.767Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "egzola/bitbalance is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "egzola/bitbalance",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/egzola/bitbalance:1.0.25 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/egzola/bitbalance:1.0.25",
+        "digest": "sha256:04af8aa1152ccefb88c715760d0cc3642cd6bab50153d6df96fb002516f03c59",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bitbalance-ooyj7e",
+        "hostPort": 3387,
+        "image": "ghcr.io/egzola/bitbalance:1.0.25",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bitbalance-ooyj7e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3387:3710",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bitbalance-ooyj7e-data:/data",
+          "ghcr.io/egzola/bitbalance:1.0.25"
+        ],
+        "pullStdout": "ll complete\n808312acc5fa: Pull complete\nf5b866c12a88: Verifying Checksum\nf5b866c12a88: Download complete\n13f07e45911a: Verifying Checksum\n13f07e45911a: Download complete\nc723b0ed9d1f: Verifying Checksum\nc723b0ed9d1f: Download complete\n13f07e45911a: Pull complete\nf5b866c12a88: Pull complete\nc723b0ed9d1f: Pull complete\nDigest: sha256:04af8aa1152ccefb88c715760d0cc3642cd6bab50153d6df96fb002516f03c59\nStatus: Downloaded newer image for ghcr.io/egzola/bitbalance:1.0.25\nghcr.io/egzola/bitbalance:1.0.25\n",
+        "runStdout": "6b3a9772929ab8a39d5e689b626597ef4e55a9d4cbe6df14e7a59d91eb37f0f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "23.8MiB / 7.652GiB",
+        "memBytes": 24956109
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bitbalance-ooyj7e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64074,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\n  <meta name=\"description\" content=\"Monitor XPUB wallet balances using your own Bitcoin node\">\n  <meta name=\"application-name\" content=\"bitBalance\">\n  <meta name=\"author\" content=\"egzola\">\n\n  <title>bitBalance</title>\n\n  <link rel=\"icon\" type=\"image/png\" href=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/scripts.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 23.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 24956109,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

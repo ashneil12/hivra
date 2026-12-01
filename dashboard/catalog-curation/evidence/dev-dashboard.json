@@ -1,0 +1,134 @@
+{
+  "slug": "dev-dashboard",
+  "checkedAt": "2026-12-01T07:56:06.651Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "diagridio/dev-dashboard is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "diagridio/dev-dashboard",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/diagridio/dev-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/diagridio/dev-dashboard:latest",
+        "digest": "sha256:8643bc1e5a8a4015308c86590712596cee088c88b165017a47a0bd62e0805b87",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-dev-dashboard-4xnc9b",
+        "hostPort": 3555,
+        "image": "ghcr.io/diagridio/dev-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dev-dashboard-4xnc9b",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3555:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dev-dashboard-4xnc9b-data:/data",
+          "ghcr.io/diagridio/dev-dashboard:latest"
+        ],
+        "pullStdout": "cksum\ndd64bf2dd177: Download complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\nc3c9c2f21e6c: Download complete\nc3c9c2f21e6c: Pull complete\n5689407c3340: Download complete\n5689407c3340: Pull complete\n80fee5150814: Verifying Checksum\n80fee5150814: Download complete\n80fee5150814: Pull complete\nDigest: sha256:8643bc1e5a8a4015308c86590712596cee088c88b165017a47a0bd62e0805b87\nStatus: Downloaded newer image for ghcr.io/diagridio/dev-dashboard:latest\nghcr.io/diagridio/dev-dashboard:latest\n",
+        "runStdout": "141a2b86643889e0e8a61b3dc73b22cc440073d6b23a2e2e784a5aa5ed172128",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "17.01MiB / 7.652GiB",
+        "memBytes": 17836278
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dev-dashboard-4xnc9b",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60233,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>Dev Dashboard</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CqRlo00-.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-CNzeCUrB.css\">\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CqRlo00-.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>Dev Dashboard</title>\n    <script type=\"module\" crossorigin src=\"/assets/ind"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17836278,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

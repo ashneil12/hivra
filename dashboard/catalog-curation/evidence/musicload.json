@@ -1,0 +1,138 @@
+{
+  "slug": "musicload",
+  "checkedAt": "2026-12-01T05:52:17.783Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kingdaniel4747/musicload is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kingdaniel4747/musicload",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kingdaniel4747/musicload:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kingdaniel4747/musicload:latest",
+        "digest": "sha256:b5dc95ad50fdd2b7394de2401b8974ea6666b9b8fe38e57f6f347ec014a5a920",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-musicload-xywxps",
+        "hostPort": 3509,
+        "image": "ghcr.io/kingdaniel4747/musicload:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-musicload-xywxps",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3509:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-musicload-xywxps-folder:/downloads",
+          "-v",
+          "hivra-verify-musicload-xywxps-musicload:/data",
+          "ghcr.io/kingdaniel4747/musicload:latest"
+        ],
+        "pullStdout": "um\nd85982395407: Download complete\n1f0c2a161d13: Verifying Checksum\n1f0c2a161d13: Download complete\n1dcac5e190c6: Verifying Checksum\n1dcac5e190c6: Download complete\n1dcac5e190c6: Pull complete\n4c70fde8f4c7: Pull complete\n4f4fb700ef54: Pull complete\n1f0c2a161d13: Pull complete\nd85982395407: Pull complete\nDigest: sha256:b5dc95ad50fdd2b7394de2401b8974ea6666b9b8fe38e57f6f347ec014a5a920\nStatus: Downloaded newer image for ghcr.io/kingdaniel4747/musicload:latest\nghcr.io/kingdaniel4747/musicload:latest\n",
+        "runStdout": "693d593ae7f5964de82accb1b54918fa1a3c204a05b1ea88878a248d5e836ab2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "77.43MiB / 7.652GiB",
+        "memBytes": 81191240
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-musicload-xywxps",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52617,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n    <title>Musicload</title>\n    <link rel=\"icon\" type=\"image/png\" href=\"/static/favicon.png?v=0.25.1-ui-20261117-8\" />\n    <link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png?v=0.25.1-ui-20261117-8\" />\n    <link rel=\"man",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app-core.js?v=0.25.1-ui-20261117-8",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 77.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 81191240,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

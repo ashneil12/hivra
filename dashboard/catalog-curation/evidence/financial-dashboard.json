@@ -1,0 +1,145 @@
+{
+  "slug": "financial-dashboard",
+  "checkedAt": "2026-12-01T05:34:34.425Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "giorobert88/financial-dashboard is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "giorobert88/financial-dashboard",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/giorobert88/financial-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/giorobert88/financial-dashboard:latest",
+        "digest": "sha256:a97dbdbfe59a7427e2a843f1d4b28f4f1ba0bc120b873e542ec3548f6fd744dd",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-financial-dashboard-4w6z8l",
+        "hostPort": 3464,
+        "image": "ghcr.io/giorobert88/financial-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-financial-dashboard-4w6z8l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3464:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-financial-dashboard-4w6z8l-dashboard-data:/app/data",
+          "ghcr.io/giorobert88/financial-dashboard:latest"
+        ],
+        "pullStdout": "wnload complete\n54936f943368: Verifying Checksum\n54936f943368: Download complete\nbe2ad34d02fa: Verifying Checksum\n42c8259f41bd: Verifying Checksum\n42c8259f41bd: Download complete\n54936f943368: Pull complete\n3abfc37cfc4e: Pull complete\nbe2ad34d02fa: Pull complete\n42c8259f41bd: Pull complete\nDigest: sha256:a97dbdbfe59a7427e2a843f1d4b28f4f1ba0bc120b873e542ec3548f6fd744dd\nStatus: Downloaded newer image for ghcr.io/giorobert88/financial-dashboard:latest\nghcr.io/giorobert88/financial-dashboard:latest\n",
+        "runStdout": "1a64630c202939eccf13f18feb8430bc068106a1a63c4d44db1bc7910bf6d612",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "58.25MiB / 7.652GiB",
+        "memBytes": 61079552
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-financial-dashboard-4w6z8l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60736,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark font-sans __variable_8eaea4\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/css/8f57eb4ec3e559d0.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-1a410e98426c5f03.js\"/><script ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-93bf506b236d6248.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark font-sans __variable_8eaea4\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/css/8f57eb4ec3e559d0.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-1a410e98426c5f03.js\"/><script "
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark font-sans __variable_8eaea4\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/css/8f57eb4ec3e559d0.css\" data-precedence=\"next\"/><link rel=\"preloa"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 58.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 61079552,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

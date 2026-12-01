@@ -1,0 +1,136 @@
+{
+  "slug": "programmarr",
+  "checkedAt": "2026-12-01T06:35:20.773Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jamesmattson/programmarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "jamesmattson/programmarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jamesmattson/programmarr:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/jamesmattson/programmarr:latest",
+        "digest": "sha256:dc079c5cd76b16770a8686e21ce9f1950dbc9575cd74c6353eea031643de5349",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-programmarr-fffejl",
+        "hostPort": 3568,
+        "image": "ghcr.io/jamesmattson/programmarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-programmarr-fffejl",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3568:7979",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-programmarr-fffejl-data:/data",
+          "ghcr.io/jamesmattson/programmarr:latest"
+        ],
+        "pullStdout": "mplete\nddf8a387730d: Verifying Checksum\nddf8a387730d: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nddf8a387730d: Pull complete\ncfdd8fdc4b27: Pull complete\nce4a1649c369: Pull complete\n6c468f03d251: Pull complete\n86789a36257a: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:dc079c5cd76b16770a8686e21ce9f1950dbc9575cd74c6353eea031643de5349\nStatus: Downloaded newer image for ghcr.io/jamesmattson/programmarr:latest\nghcr.io/jamesmattson/programmarr:latest\n",
+        "runStdout": "7c170093d9c96aa70c3ff483e14f9cbc246a771ee20432e0d8fab99ae95aab87",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "58.25MiB / 7.652GiB",
+        "memBytes": 61079552
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-programmarr-fffejl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54872,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Programmarr</title>\n    <script>\n      (function () {\n        var stored = localStorage.getItem('programmarr-color-scheme');\n        var scheme = stored === 'dark' || stored ==",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Dg_kM5Lu.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 58.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 61079552,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

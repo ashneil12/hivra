@@ -1,0 +1,136 @@
+{
+  "slug": "canutin",
+  "checkedAt": "2026-12-01T06:25:41.833Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fmaclen/canutin is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "fmaclen/canutin",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fmaclen/canutin:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fmaclen/canutin:latest",
+        "digest": "sha256:9a2f3b4141b3589e1e0b588c1a401a2a4787217f87b0d79398b9ff5c6518fcfa",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-canutin-poyfoh",
+        "hostPort": 3526,
+        "image": "ghcr.io/fmaclen/canutin:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-canutin-poyfoh",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3526:42069",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-canutin-poyfoh-data:/data",
+          "ghcr.io/fmaclen/canutin:latest"
+        ],
+        "pullStdout": "wnload complete\ne34d513c98c0: Pull complete\n630804fedc40: Verifying Checksum\n630804fedc40: Download complete\n630804fedc40: Pull complete\nc127781f0cff: Verifying Checksum\nc127781f0cff: Download complete\nc127781f0cff: Pull complete\n79016e1f298e: Verifying Checksum\n79016e1f298e: Download complete\n79016e1f298e: Pull complete\nDigest: sha256:9a2f3b4141b3589e1e0b588c1a401a2a4787217f87b0d79398b9ff5c6518fcfa\nStatus: Downloaded newer image for ghcr.io/fmaclen/canutin:latest\nghcr.io/fmaclen/canutin:latest\n",
+        "runStdout": "bf98b290f159c63214e385b6d298d29326c2f97d97bf3cf46f5df73e03e452b5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "21.36MiB / 7.652GiB",
+        "memBytes": 22397583
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-canutin-poyfoh",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59578,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"%paraglide.lang%\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta\n\t\t\tname=\"viewport\"\n\t\t\tcontent=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"\n\t\t/>\n\t\t<!-- Safari 26 ignores `theme-color` and samples the background of a fixed or sticky element\n\t\t     near the viewport edge instead - the full-width strip in page.svelte is what tin",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/guest-backdrop.BqDu9BLg.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"%paraglide.lang%\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta\n\t\t\tname=\"viewport\"\n\t\t\tcontent=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"\n\t\t/>\n\t\t<!-- Safari 26 ignores `theme-color` and samples the background of a fixed or st"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 21.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 22397583,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

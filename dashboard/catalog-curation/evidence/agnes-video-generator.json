@@ -1,0 +1,138 @@
+{
+  "slug": "agnes-video-generator",
+  "checkedAt": "2026-12-01T08:30:43.363Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lcy362/agnes-video-generator is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lcy362/agnes-video-generator",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lcy362/free-short-video:8.2.2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lcy362/free-short-video:8.2.2",
+        "digest": "sha256:38c5d35471625b4d414247b18a6cbc6e4f6668d0238d712db245d43e52fefbc2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-agnes-video-generator-4baxvm",
+        "hostPort": 3748,
+        "image": "ghcr.io/lcy362/free-short-video:8.2.2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-agnes-video-generator-4baxvm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3748:8765",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-agnes-video-generator-4baxvm-working:/app/.working_dir",
+          "-v",
+          "hivra-verify-agnes-video-generator-4baxvm-config:/app/.agnes_config",
+          "ghcr.io/lcy362/free-short-video:8.2.2"
+        ],
+        "pullStdout": "l complete\n599048bbbefa: Pull complete\n70904ddea624: Pull complete\nff19b94d1724: Pull complete\n034a7e6825c8: Pull complete\na206dc4d2aeb: Verifying Checksum\na206dc4d2aeb: Download complete\na206dc4d2aeb: Pull complete\n12a4079b5a4c: Verifying Checksum\n12a4079b5a4c: Download complete\n12a4079b5a4c: Pull complete\nDigest: sha256:38c5d35471625b4d414247b18a6cbc6e4f6668d0238d712db245d43e52fefbc2\nStatus: Downloaded newer image for ghcr.io/lcy362/free-short-video:8.2.2\nghcr.io/lcy362/free-short-video:8.2.2\n",
+        "runStdout": "93520c3ca7dbc7cc92442bbd17d38aa73ea9f635a463c434363fc3ce6dbe5bd8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "70.5MiB / 7.652GiB",
+        "memBytes": 73924608
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-agnes-video-generator-4baxvm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53902,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Agnes Video Generator</title>\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/static/favicon.ico\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"1024x1024\" href=\"/static/icon.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/static/icon.pn",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/assets/index-D4n4QszG.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 70.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 73924608,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

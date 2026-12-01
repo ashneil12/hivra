@@ -1,0 +1,140 @@
+{
+  "slug": "tellybox",
+  "checkedAt": "2026-12-01T07:59:56.044Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sandermvanvliet/Tellybox is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sandermvanvliet/Tellybox",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sandermvanvliet/tellybox:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sandermvanvliet/tellybox:latest",
+        "digest": "sha256:b17922061f396cf5f2ce9fd3bff8931c07c27ccb06b4428fff620081f794aa5d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-tellybox-m8q1p7",
+        "hostPort": 3583,
+        "image": "ghcr.io/sandermvanvliet/tellybox:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tellybox-m8q1p7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3583:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tellybox-m8q1p7-data:/data",
+          "-v",
+          "hivra-verify-tellybox-m8q1p7-media:/media",
+          "-v",
+          "hivra-verify-tellybox-m8q1p7-backups:/backups",
+          "ghcr.io/sandermvanvliet/tellybox:latest"
+        ],
+        "pullStdout": "mplete\n385c24d0f1b7: Pull complete\n113c7378ef59: Pull complete\n84753ff371bc: Verifying Checksum\n84753ff371bc: Download complete\n84753ff371bc: Pull complete\nba117ec4e1b2: Pull complete\n598e5b4d7955: Verifying Checksum\n598e5b4d7955: Download complete\n598e5b4d7955: Pull complete\nd4c5252f3ab4: Pull complete\nDigest: sha256:b17922061f396cf5f2ce9fd3bff8931c07c27ccb06b4428fff620081f794aa5d\nStatus: Downloaded newer image for ghcr.io/sandermvanvliet/tellybox:latest\nghcr.io/sandermvanvliet/tellybox:latest\n",
+        "runStdout": "9746ea240b4892fd74065cc954d1db019a31705fc5d648b2c84e2f6acb91fbef",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "200.8MiB / 7.652GiB",
+        "memBytes": 210554061
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tellybox-m8q1p7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65169,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"theme-color\" content=\"#8FD3FF\">\n  <meta name=\"mobile-web-app-capable\" content=\"yes\">\n  <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n  <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\">\n  <meta name=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 200.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 210554061,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

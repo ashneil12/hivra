@@ -1,0 +1,136 @@
+{
+  "slug": "n-dashboard",
+  "checkedAt": "2026-12-01T07:27:53.839Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "devapro/n-dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "devapro/n-dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/devapro/n-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/devapro/n-dashboard:latest",
+        "digest": "sha256:8a7fcf63fc769829ac07812a9d9a33c5506030b53e72b892a9ace91d09a3d8b7",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-n-dashboard-l5ft0z",
+        "hostPort": 3746,
+        "image": "ghcr.io/devapro/n-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-n-dashboard-l5ft0z",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3746:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-n-dashboard-l5ft0z-n-dashboard-data:/app/data",
+          "ghcr.io/devapro/n-dashboard:latest"
+        ],
+        "pullStdout": "ae9e320447: Pull complete\n1b34925c66f1: Pull complete\n652d334bd68d: Pull complete\n3131e4a835c8: Pull complete\nbeb1dd1b7678: Verifying Checksum\nbeb1dd1b7678: Download complete\nbeb1dd1b7678: Pull complete\nf72a2f653a73: Pull complete\n733d74e97cd1: Pull complete\ne05bae696f4f: Pull complete\n131430b703dc: Pull complete\nDigest: sha256:8a7fcf63fc769829ac07812a9d9a33c5506030b53e72b892a9ace91d09a3d8b7\nStatus: Downloaded newer image for ghcr.io/devapro/n-dashboard:latest\nghcr.io/devapro/n-dashboard:latest\n",
+        "runStdout": "8c4bd0dd633ac8ffd654b45692e299a0add31826de67d946d24d3e10256eb4fe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "144.2MiB / 7.652GiB",
+        "memBytes": 151204659
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-n-dashboard-l5ft0z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60888,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>n-dashboard</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-IFJj45dr.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-B54vLQi6.css\">\n  </head>\n  <body>\n    <div id=\"root\"></div>\n  </body>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-IFJj45dr.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 144.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 151204659,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

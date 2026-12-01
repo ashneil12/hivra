@@ -1,0 +1,134 @@
+{
+  "slug": "freedrive",
+  "checkedAt": "2026-12-01T07:03:19.837Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "abdullaabdullazade/freedrive is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "abdullaabdullazade/freedrive",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/abdullaabdullazade/freedrive:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/abdullaabdullazade/freedrive:latest",
+        "digest": "sha256:77327b6fc8462406203dcc59176943339debacf06ca0d568ec32a1efd11c9332",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-freedrive-4eyjoc",
+        "hostPort": 3628,
+        "image": "ghcr.io/abdullaabdullazade/freedrive:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-freedrive-4eyjoc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3628:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-freedrive-4eyjoc-data:/app/data",
+          "ghcr.io/abdullaabdullazade/freedrive:latest"
+        ],
+        "pullStdout": "f52163f: Download complete\n16fc4f52163f: Pull complete\ne00ff091165a: Pull complete\n74839e9e9f2e: Pull complete\n2888f2d7bf80: Verifying Checksum\n2888f2d7bf80: Download complete\n807339ad98f0: Verifying Checksum\n807339ad98f0: Download complete\n807339ad98f0: Pull complete\n2888f2d7bf80: Pull complete\nDigest: sha256:77327b6fc8462406203dcc59176943339debacf06ca0d568ec32a1efd11c9332\nStatus: Downloaded newer image for ghcr.io/abdullaabdullazade/freedrive:latest\nghcr.io/abdullaabdullazade/freedrive:latest\n",
+        "runStdout": "a47ec627006b5ffca742ece028500789c17ba2dfbaa4f5f03f12d9bd60ed7501",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "8.129MiB / 7.652GiB",
+        "memBytes": 8523874
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-freedrive-4eyjoc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58942,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>FreeDrive</title>\n    <meta name=\"description\" content=\"Self-hosted cloud storage. Your files, your server.\" data-i18n-content=\"Self-hosted cloud storage. Your files, your server.\">\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8523874,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

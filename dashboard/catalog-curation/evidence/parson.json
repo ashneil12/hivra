@@ -1,0 +1,138 @@
+{
+  "slug": "parson",
+  "checkedAt": "2026-12-01T05:10:43.215Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ParsonLabs/parson is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ParsonLabs/parson",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/parsonlabs/parson:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/parsonlabs/parson:latest",
+        "digest": "sha256:c48fe91034e4456f0de89ea29de80f65e30a7a46d3bea409deba25e35d64440d",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-parson-ohbr2n",
+        "hostPort": 3443,
+        "image": "ghcr.io/parsonlabs/parson:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-parson-ohbr2n",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3443:1993",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-parson-ohbr2n-config:/Parson",
+          "-v",
+          "hivra-verify-parson-ohbr2n-music:/music",
+          "ghcr.io/parsonlabs/parson:latest"
+        ],
+        "pullStdout": "ll complete\nbbbd8de72be8: Verifying Checksum\nbbbd8de72be8: Download complete\ncae9cf267a4e: Verifying Checksum\ncae9cf267a4e: Download complete\n2ce4d9b42eaa: Verifying Checksum\n2ce4d9b42eaa: Download complete\n2ce4d9b42eaa: Pull complete\n5e7dd4e9093f: Pull complete\nbbbd8de72be8: Pull complete\ncae9cf267a4e: Pull complete\nDigest: sha256:c48fe91034e4456f0de89ea29de80f65e30a7a46d3bea409deba25e35d64440d\nStatus: Downloaded newer image for ghcr.io/parsonlabs/parson:latest\nghcr.io/parsonlabs/parson:latest\n",
+        "runStdout": "c8822cd1672dab841dbdb98ea4da7da48e286fa805d2d28bc69d49aba2b9963f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "22.32MiB / 7.652GiB",
+        "memBytes": 23404216
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-parson-ohbr2n",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62821,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/e4af272ccee01ff0-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/css/d672e5f9b5026638.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/87c73c54-94dfd33dd614faf8.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23404216,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

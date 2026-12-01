@@ -1,0 +1,138 @@
+{
+  "slug": "subtrackr",
+  "checkedAt": "2026-12-01T08:47:03.255Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bscott/subtrackr is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "bscott/subtrackr",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bscott/subtrackr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bscott/subtrackr:latest",
+        "digest": "sha256:dc1092d8f9f229cd7980063e3a989402d18f86cb546e45b5b0606e1d32ed153c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-subtrackr-cmlaxq",
+        "hostPort": 3815,
+        "image": "ghcr.io/bscott/subtrackr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-subtrackr-cmlaxq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3815:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-subtrackr-cmlaxq-data:/app/data",
+          "ghcr.io/bscott/subtrackr:latest"
+        ],
+        "pullStdout": "Pull complete\nb1815d6029a7: Verifying Checksum\nb1815d6029a7: Download complete\n909bedd6b34d: Verifying Checksum\n909bedd6b34d: Download complete\n5bc662cea9be: Pull complete\nb1815d6029a7: Pull complete\n909bedd6b34d: Pull complete\ncd331d19f43b: Verifying Checksum\ncd331d19f43b: Download complete\ncd331d19f43b: Pull complete\nDigest: sha256:dc1092d8f9f229cd7980063e3a989402d18f86cb546e45b5b0606e1d32ed153c\nStatus: Downloaded newer image for ghcr.io/bscott/subtrackr:latest\nghcr.io/bscott/subtrackr:latest\n",
+        "runStdout": "7e7bfe891102428f9847e6f66322bf90016e6d8f08afbbce49022679d6e67c61",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.141MiB / 7.652GiB",
+        "memBytes": 9585033
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-subtrackr-cmlaxq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57661,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script src=\"/static/js/theme-init.js\"></script>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"theme-color\" content=\"#37889b\">\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">\n    <link rel=\"apple-touch-icon\" href=\"/static/images/apple-touch-icon.png\">\n    <link rel=\"man",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 9585033,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
