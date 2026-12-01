@@ -1,0 +1,588 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { log } from "@/lib/logger";
+
+import type {
+  BrainBackend,
+  BrainBriefResult,
+  BrainEnrollment,
+  BrainEnrollmentStatus,
+  BrainMigrationState,
+  BrainNoncePurpose,
+  BrainPage,
+  BrainPageRevision,
+  BrainPageStatus,
+  BrainPutMode,
+  BrainSearchHit,
+  OrgBrainConfig,
+} from "./brain-types";
+import { AgentNetworkError } from "./store";
+
+// Service-role access to the shared-memory Tier A tables. Every write goes
+// through a SECURITY DEFINER database function so revision immutability, page
+// limits, nonces, and audit logging are enforced in one place: the database.
+
+const SOURCE = "agent-network-brain";
+
+interface RpcError {
+  code?: string;
+  message?: string;
+}
+
+function statusFor(code: string | undefined): number {
+  switch (code) {
+    case "HN403":
+      return 403;
+    case "HN404":
+      return 404;
+    case "HN405":
+      return 405;
+    case "HN409":
+    case "23505":
+      return 409;
+    case "HN422":
+    case "23514":
+    case "23502":
+    case "23503":
+      return 422;
+    default:
+      return 500;
+  }
+}
+
+function fail(operation: string, error: RpcError): never {
+  const status = statusFor(error.code);
+  log.warn(`${operation} failed`, { source: SOURCE, failureType: error.code, dbMessage: error.message });
+  throw new AgentNetworkError(
+    status >= 500
+      ? `${operation} failed`
+      : (error.message ?? `${operation} was refused`).replace(/^(?:hivra_net|hivra_brain):\s*/, ""),
+    status,
+    error.code
+  );
+}
+
+async function rpc<T>(db: SupabaseClient, name: string, args: Record<string, unknown>, operation: string): Promise<T> {
+  const { data, error } = await db.rpc(name, args);
+  if (error) fail(operation, error as RpcError);
+  return data as T;
+}
+
+interface OrgBrainConfigRow {
+  org_id: string;
+  backend: BrainBackend;
+  migration_state: BrainMigrationState;
+  shared_memory_opted_in_at: string | null;
+  shared_memory_consent_version: string | null;
+  shared_memory_opted_out_at: string | null;
+  auto_join_personal_default: boolean;
+  gbrain_endpoint: string | null;
+  gbrain_instance_id: string | null;
+  gbrain_pool_profile: Record<string, unknown> | null;
+  max_pages: number | string;
+  updated_at: string;
+}
+
+interface BrainPageRow {
+  id: string;
+  org_id: string;
+  source: string;
+  slug: string;
+  title: string;
+  page_type: string;
+  tags: string[] | null;
+  body_md: string;
+  pinned: boolean;
+  status: BrainPageStatus;
+  revision: number | string;
+  created_by_principal_id: string | null;
+  created_by_user_id: string | null;
+  updated_by_principal_id: string | null;
+  updated_by_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface BrainPageRevisionRow {
+  id: string;
+  org_id: string;
+  page_id: string;
+  revision: number | string;
+  source: string;
+  slug: string;
+  title: string;
+  page_type: string;
+  tags: string[] | null;
+  body_md: string;
+  pinned: boolean;
+  status: BrainPageStatus;
+  change_reason: string | null;
+  actor_principal_id: string | null;
+  actor_user_id: string | null;
+  created_at: string;
+}
+
+interface BrainSearchHitRow {
+  id: string;
+  source: string;
+  slug: string;
+  title: string;
+  page_type: string;
+  tags: string[] | null;
+  body_md: string;
+  pinned: boolean;
+  revision: number | string;
+  updated_by_principal_id: string | null;
+  updated_by_user_id: string | null;
+  updated_at: string;
+  rank: number | string;
+}
+
+interface BrainEnrollmentRow {
+  agent_identity_id: string;
+  org_id: string;
+  user_id: string;
+  principal_id: string | null;
+  opted_out: boolean;
+  status: BrainEnrollmentStatus;
+  link_seeded_at: string | null;
+  updated_at: string;
+}
+
+export function mapOrgBrainConfigRow(row: OrgBrainConfigRow): OrgBrainConfig {
+  return {
+    orgId: row.org_id,
+    backend: row.backend,
+    migrationState: row.migration_state,
+    sharedMemoryOptedInAt: row.shared_memory_opted_in_at ?? null,
+    sharedMemoryConsentVersion: row.shared_memory_consent_version ?? null,
+    sharedMemoryOptedOutAt: row.shared_memory_opted_out_at ?? null,
+    autoJoinPersonalDefault: Boolean(row.auto_join_personal_default),
+    gbrainEndpoint: row.gbrain_endpoint ?? null,
+    gbrainInstanceId: row.gbrain_instance_id ?? null,
+    gbrainPoolProfile: row.gbrain_pool_profile ?? {},
+    maxPages: Number(row.max_pages),
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapBrainPageRow(row: BrainPageRow): BrainPage {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    source: row.source,
+    slug: row.slug,
+    title: row.title,
+    pageType: row.page_type,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    bodyMd: row.body_md,
+    pinned: Boolean(row.pinned),
+    status: row.status,
+    revision: Number(row.revision),
+    createdByPrincipalId: row.created_by_principal_id ?? null,
+    createdByUserId: row.created_by_user_id ?? null,
+    updatedByPrincipalId: row.updated_by_principal_id ?? null,
+    updatedByUserId: row.updated_by_user_id ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapBrainPageRevisionRow(row: BrainPageRevisionRow): BrainPageRevision {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    pageId: row.page_id,
+    revision: Number(row.revision),
+    source: row.source,
+    slug: row.slug,
+    title: row.title,
+    pageType: row.page_type,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    bodyMd: row.body_md,
+    pinned: Boolean(row.pinned),
+    status: row.status,
+    changeReason: row.change_reason ?? null,
+    actorPrincipalId: row.actor_principal_id ?? null,
+    actorUserId: row.actor_user_id ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapBrainSearchHitRow(row: BrainSearchHitRow): BrainSearchHit {
+  return {
+    id: row.id,
+    source: row.source,
+    slug: row.slug,
+    title: row.title,
+    pageType: row.page_type,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    bodyMd: row.body_md,
+    pinned: Boolean(row.pinned),
+    revision: Number(row.revision),
+    updatedByPrincipalId: row.updated_by_principal_id ?? null,
+    updatedByUserId: row.updated_by_user_id ?? null,
+    updatedAt: row.updated_at,
+    rank: Number(row.rank),
+  };
+}
+
+export function mapBrainEnrollmentRow(row: BrainEnrollmentRow): BrainEnrollment {
+  return {
+    agentIdentityId: row.agent_identity_id,
+    orgId: row.org_id,
+    userId: row.user_id,
+    principalId: row.principal_id ?? null,
+    optedOut: Boolean(row.opted_out),
+    status: row.status,
+    linkSeededAt: row.link_seeded_at ?? null,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getOrgBrainConfig(db: SupabaseClient, orgId: string): Promise<OrgBrainConfig | null> {
+  const { data, error } = await db
+    .from("hivra_org_brain_config")
+    .select(
+      "org_id, backend, migration_state, shared_memory_opted_in_at, shared_memory_consent_version, shared_memory_opted_out_at, auto_join_personal_default, gbrain_endpoint, gbrain_instance_id, gbrain_pool_profile, max_pages, updated_at"
+    )
+    .eq("org_id", orgId)
+    .maybeSingle();
+
+  if (error) fail("get org brain config", error as RpcError);
+  if (!data) return null;
+  return mapOrgBrainConfigRow(data as OrgBrainConfigRow);
+}
+
+export async function putBrainPage(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    source: string;
+    slug: string;
+    title: string;
+    bodyMd: string;
+    pageType?: string;
+    tags?: string[];
+    pinned?: boolean;
+    mode?: BrainPutMode;
+    changeReason?: string | null;
+    actorPrincipalId?: string | null;
+    actorUserId?: string | null;
+  }
+): Promise<BrainPage> {
+  const row = await rpc<BrainPageRow>(
+    db,
+    "hivra_brain_put_page",
+    {
+      p_org_id: input.orgId,
+      p_source: input.source,
+      p_slug: input.slug,
+      p_title: input.title,
+      p_body_md: input.bodyMd,
+      p_page_type: input.pageType ?? "note",
+      p_tags: input.tags ?? [],
+      p_pinned: input.pinned ?? false,
+      p_mode: input.mode ?? "replace",
+      p_change_reason: input.changeReason ?? null,
+      p_actor_principal_id: input.actorPrincipalId ?? null,
+      p_actor_user_id: input.actorUserId ?? null,
+    },
+    "put brain page"
+  );
+  return mapBrainPageRow(row);
+}
+
+export async function getBrainPage(
+  db: SupabaseClient,
+  input: { orgId: string; source: string; slug: string }
+): Promise<BrainPage | null> {
+  const row = await rpc<BrainPageRow | null>(
+    db,
+    "hivra_brain_get_page",
+    {
+      p_org_id: input.orgId,
+      p_source: input.source,
+      p_slug: input.slug,
+    },
+    "get brain page"
+  );
+  if (!row || !row.id) return null;
+  return mapBrainPageRow(row);
+}
+
+export async function getBrainPageById(
+  db: SupabaseClient,
+  input: { orgId: string; pageId: string }
+): Promise<BrainPage | null> {
+  const { data, error } = await db
+    .from("hivra_brain_pages")
+    .select(
+      "id, org_id, source, slug, title, page_type, tags, body_md, pinned, status, revision, created_by_principal_id, created_by_user_id, updated_by_principal_id, updated_by_user_id, created_at, updated_at"
+    )
+    .eq("org_id", input.orgId)
+    .eq("id", input.pageId)
+    .maybeSingle();
+
+  if (error) fail("get brain page by id", error as RpcError);
+  if (!data) return null;
+  return mapBrainPageRow(data as BrainPageRow);
+}
+
+export async function getBrainPageRevisions(
+  db: SupabaseClient,
+  input: { orgId: string; pageId: string; limit?: number }
+): Promise<BrainPageRevision[]> {
+  const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
+  const { data, error } = await db
+    .from("hivra_brain_page_revisions")
+    .select(
+      "id, org_id, page_id, revision, source, slug, title, page_type, tags, body_md, pinned, status, change_reason, actor_principal_id, actor_user_id, created_at"
+    )
+    .eq("org_id", input.orgId)
+    .eq("page_id", input.pageId)
+    .order("revision", { ascending: false })
+    .limit(limit);
+
+  if (error) fail("get brain page revisions", error as RpcError);
+  return ((data ?? []) as BrainPageRevisionRow[]).map(mapBrainPageRevisionRow);
+}
+
+export async function searchBrainPages(
+  db: SupabaseClient,
+  input: { orgId: string; sources: string[]; query: string; limit?: number }
+): Promise<BrainSearchHit[]> {
+  const rows = await rpc<BrainSearchHitRow[] | null>(
+    db,
+    "hivra_brain_search_pages",
+    {
+      p_org_id: input.orgId,
+      p_sources: input.sources,
+      p_query: input.query,
+      p_limit: input.limit ?? 10,
+    },
+    "search brain pages"
+  );
+  return (rows ?? []).map(mapBrainSearchHitRow);
+}
+
+export async function getBrainBrief(
+  db: SupabaseClient,
+  input: { orgId: string; sources: string[]; recentLimit?: number }
+): Promise<BrainBriefResult> {
+  const data = await rpc<{ pinned?: BrainPageRow[]; recent?: BrainPageRow[] } | null>(
+    db,
+    "hivra_brain_brief",
+    {
+      p_org_id: input.orgId,
+      p_sources: input.sources,
+      p_recent_limit: input.recentLimit ?? 15,
+    },
+    "get brain brief"
+  );
+  return {
+    pinned: Array.isArray(data?.pinned) ? data.pinned.map(mapBrainPageRow) : [],
+    recent: Array.isArray(data?.recent) ? data.recent.map(mapBrainPageRow) : [],
+  };
+}
+
+export async function listBrainPages(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    sources: string[];
+    tag?: string | null;
+    pinnedOnly?: boolean;
+    includeArchived?: boolean;
+    limit?: number;
+  }
+): Promise<BrainPage[]> {
+  const rows = await rpc<BrainPageRow[] | null>(
+    db,
+    "hivra_brain_list_pages",
+    {
+      p_org_id: input.orgId,
+      p_sources: input.sources,
+      p_tag: input.tag ?? null,
+      p_pinned_only: input.pinnedOnly ?? false,
+      p_include_archived: input.includeArchived ?? false,
+      p_limit: input.limit ?? 50,
+    },
+    "list brain pages"
+  );
+  return (rows ?? []).map(mapBrainPageRow);
+}
+
+export async function forgetBrainPage(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    source: string;
+    slug: string;
+    reason?: string | null;
+    actorPrincipalId?: string | null;
+    actorUserId?: string | null;
+  }
+): Promise<BrainPage> {
+  const row = await rpc<BrainPageRow>(
+    db,
+    "hivra_brain_forget_page",
+    {
+      p_org_id: input.orgId,
+      p_source: input.source,
+      p_slug: input.slug,
+      p_reason: input.reason ?? null,
+      p_actor_principal_id: input.actorPrincipalId ?? null,
+      p_actor_user_id: input.actorUserId ?? null,
+    },
+    "forget brain page"
+  );
+  return mapBrainPageRow(row);
+}
+
+export async function restoreBrainPageRevision(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    pageId: string;
+    targetRevision: number;
+    actorUserId: string;
+  }
+): Promise<BrainPage> {
+  const row = await rpc<BrainPageRow>(
+    db,
+    "hivra_brain_restore_revision",
+    {
+      p_org_id: input.orgId,
+      p_page_id: input.pageId,
+      p_target_revision: input.targetRevision,
+      p_actor_user_id: input.actorUserId,
+    },
+    "restore brain page revision"
+  );
+  return mapBrainPageRow(row);
+}
+
+export async function eraseAllBrainPages(
+  db: SupabaseClient,
+  input: { orgId: string; actorUserId: string }
+): Promise<number> {
+  const count = await rpc<number | string>(
+    db,
+    "hivra_brain_erase_all_pages",
+    {
+      p_org_id: input.orgId,
+      p_actor_user_id: input.actorUserId,
+    },
+    "erase all brain pages"
+  );
+  return Number(count);
+}
+
+export async function setOrgBrainBackend(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    backend: BrainBackend;
+    migrationState: BrainMigrationState;
+    gbrainEndpoint?: string | null;
+    gbrainInstanceId?: string | null;
+    gbrainPoolProfile?: Record<string, unknown> | null;
+    actorUserId?: string | null;
+  }
+): Promise<OrgBrainConfig> {
+  const row = await rpc<OrgBrainConfigRow>(
+    db,
+    "hivra_brain_set_backend",
+    {
+      p_org_id: input.orgId,
+      p_backend: input.backend,
+      p_migration_state: input.migrationState,
+      p_gbrain_endpoint: input.gbrainEndpoint ?? null,
+      p_gbrain_instance_id: input.gbrainInstanceId ?? null,
+      p_gbrain_pool_profile: input.gbrainPoolProfile ?? null,
+      p_actor_user_id: input.actorUserId ?? null,
+    },
+    "set org brain backend"
+  );
+  return mapOrgBrainConfigRow(row);
+}
+
+export async function issueBrainNonce(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    principalId: string;
+    purpose: BrainNoncePurpose;
+    ttlSeconds?: number;
+  }
+): Promise<{ nonce: string; expiresAt: string }> {
+  const rows = await rpc<Array<{ nonce: string; expires_at: string }> | { nonce: string; expires_at: string } | null>(
+    db,
+    "hivra_brain_issue_nonce",
+    {
+      p_org_id: input.orgId,
+      p_principal_id: input.principalId,
+      p_purpose: input.purpose,
+      p_ttl_seconds: input.ttlSeconds ?? 300,
+    },
+    "issue brain nonce"
+  );
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.nonce || !row?.expires_at) {
+    throw new AgentNetworkError("issue brain nonce failed", 500);
+  }
+  return { nonce: row.nonce, expiresAt: row.expires_at };
+}
+
+export async function consumeBrainNonce(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    principalId: string;
+    purpose: BrainNoncePurpose;
+    nonce: string;
+  }
+): Promise<boolean> {
+  const ok = await rpc<boolean>(
+    db,
+    "hivra_brain_consume_nonce",
+    {
+      p_org_id: input.orgId,
+      p_principal_id: input.principalId,
+      p_purpose: input.purpose,
+      p_nonce: input.nonce,
+    },
+    "consume brain nonce"
+  );
+  return Boolean(ok);
+}
+
+export async function recordBrainEnrollment(
+  db: SupabaseClient,
+  input: {
+    agentIdentityId: string;
+    orgId: string;
+    userId: string;
+    principalId?: string | null;
+    optedOut?: boolean;
+    status?: BrainEnrollmentStatus;
+    linkSeeded?: boolean;
+  }
+): Promise<BrainEnrollment> {
+  const row = await rpc<BrainEnrollmentRow>(
+    db,
+    "hivra_brain_record_enrollment",
+    {
+      p_agent_identity_id: input.agentIdentityId,
+      p_org_id: input.orgId,
+      p_user_id: input.userId,
+      p_principal_id: input.principalId ?? null,
+      p_opted_out: input.optedOut ?? false,
+      p_status: input.status ?? "pending",
+      p_link_seeded: input.linkSeeded ?? false,
+    },
+    "record brain enrollment"
+  );
+  return mapBrainEnrollmentRow(row);
+}
