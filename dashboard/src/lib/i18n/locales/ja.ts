@@ -44,7 +44,7 @@ export const JA_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
       "bestFit": "おすすめ",
       "planGuidance": {
         "free": "接続できる自分のコンピューターやサーバーがあるなら、無料アカウントが最適です。Hivra が運用するコンピューターは含まれません。Hivra に運用してほしいときは、プランを選んでください。",
-        "operator": "Hivra Cloud は個人ビルダーや日常使いに最適で、3 つのエージェントを同時に動かせる余裕があります。",
+        "operator": "Hivra Cloud は個人ビルダーや日常使いに最適で、8 つのエージェントを同時に動かせる余裕があります。",
         "fleet": "より大きなサイズ（4 vCPU と 8 GB の RAM）は、マルチエージェントのワークフロー、ヘビーなブラウジング、すぐに多くのコンピュートが必要なチームに最適です。"
       },
       "createAccountTitle": "アカウントを作成してください。",

@@ -28,9 +28,9 @@ describe('Subscription Plans', () => {
       expect(PLANS.fleet.totalCpu).toBeGreaterThan(PLANS.operator.totalCpu);
       expect(PLANS.command.totalCpu).toBeGreaterThan(PLANS.fleet.totalCpu);
       expect(PLANS.free.maxAgents).toBe(1);
-      expect(PLANS.operator.maxAgents).toBe(3);
-      expect(PLANS.fleet.maxAgents).toBe(5);
-      expect(PLANS.command.maxAgents).toBe(8);
+      expect(PLANS.operator.maxAgents).toBe(8);
+      expect(PLANS.fleet.maxAgents).toBe(16);
+      expect(PLANS.command.maxAgents).toBe(40);
     });
 
     it('total resources can accommodate maxAgents at per-agent caps', () => {
@@ -79,7 +79,7 @@ describe('Subscription Plans', () => {
       }
     });
 
-    it('names active-agent counts in sellable plan descriptions', () => {
+    it('names pooled-agent counts in sellable plan descriptions', () => {
       for (const key of ACTIVE_PLAN_KEYS) {
         const plan = PLANS[key];
         if (key === "free") {
@@ -88,7 +88,7 @@ describe('Subscription Plans', () => {
           continue;
         }
         expect(plan.description).toMatch(new RegExp(`\\b${plan.maxAgents}\\b`));
-        expect(plan.description).toMatch(/active agent/i);
+        expect(plan.description).toMatch(/pooled agent/i);
       }
     });
   });
@@ -134,11 +134,11 @@ describe('Subscription Plans', () => {
   });
 
   describe('pricing structure', () => {
-    it('has expected prices (Pro/Power dropped to launch rates 2026-04-30; Command unchanged)', () => {
+    it('has expected prices (Pro/Power launch rates; Command $99/mo)', () => {
       expect(PLANS.free.price).toBe(0);
       expect(PLANS.operator.price).toBe(999);
       expect(PLANS.fleet.price).toBe(1999);
-      expect(PLANS.command.price).toBe(4900);
+      expect(PLANS.command.price).toBe(9900);
     });
 
     it('free: one agent, 0.5 CPU, 1GB', () => {
@@ -150,26 +150,29 @@ describe('Subscription Plans', () => {
       expect(PLANS.free.totalRam).toBe(1024);
     });
 
-    it('operator: 3 agents, 2 CPU, 4GB', () => {
-      expect(PLANS.operator.maxAgents).toBe(3);
+    it('operator: 8 pooled agents, 2 CPU, 4GB, 40GB SSD', () => {
+      expect(PLANS.operator.maxAgents).toBe(8);
       expect(PLANS.operator.totalCpu).toBe(2);
       expect(PLANS.operator.totalRam).toBe(4096);
+      expect(PLANS.operator.totalStorageGb).toBe(40);
     });
 
-    it('fleet: 5 agents, 4 CPU, 8GB', () => {
-      expect(PLANS.fleet.maxAgents).toBe(5);
+    it('fleet: 16 pooled agents, 4 CPU, 8GB, 100GB SSD', () => {
+      expect(PLANS.fleet.maxAgents).toBe(16);
       expect(PLANS.fleet.maxCpuPerAgent).toBe(4);
       expect(PLANS.fleet.maxRamPerAgent).toBe(8192);
       expect(PLANS.fleet.totalCpu).toBe(4);
       expect(PLANS.fleet.totalRam).toBe(8192);
+      expect(PLANS.fleet.totalStorageGb).toBe(100);
     });
 
-    it('command: 8 agents, 8 CPU, 16GB', () => {
-      expect(PLANS.command.maxAgents).toBe(8);
+    it('command: 40 pooled agents, 16 CPU, 32GB, 320GB SSD (8 vCPU / 16GB per VM cap)', () => {
+      expect(PLANS.command.maxAgents).toBe(40);
       expect(PLANS.command.maxCpuPerAgent).toBe(8);
       expect(PLANS.command.maxRamPerAgent).toBe(16384);
-      expect(PLANS.command.totalCpu).toBe(8);
-      expect(PLANS.command.totalRam).toBe(16384);
+      expect(PLANS.command.totalCpu).toBe(16);
+      expect(PLANS.command.totalRam).toBe(32768);
+      expect(PLANS.command.totalStorageGb).toBe(320);
     });
   });
 

@@ -46,7 +46,7 @@ export const ZH_CN_MARKETING_COPY: BaseMarketingCopy = {
         free:
           "如果你有自己的电脑或服务器可以连接，免费账户最合适。它不包含由 Hivra 运行的计算机；想让 Hivra 来运行时，请选择一个套餐。",
         operator:
-          "Hivra Cloud 最适合独立开发者和日常使用，有余量同时运行三个 Agent。",
+          "Hivra Cloud 最适合独立开发者和日常使用，有余量同时运行八个 Agent。",
         fleet:
           "较大的规格（4 vCPU 和 8 GB 内存）最适合多 Agent 工作流、更重的浏览任务，以及希望立刻获得更多算力余量的团队。",
       },

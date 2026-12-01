@@ -53,7 +53,7 @@ const FEATURE_CONTENT: Record<PaywallFeature, {
   agents: {
     icon: <Layers size={18} />,
     title: "Run a fleet of agents",
-    body: "The free account includes one agent on your own computer. A paid plan runs three at once, each with its own memory, tools, and job. Real work happening in parallel while you sleep.",
+    body: `The free account includes one agent on your own computer. A paid plan runs up to ${PLANS.operator.maxAgents} pooled agents at once, each with its own memory, tools, and job. Real work happening in parallel while you sleep.`,
     example: "e.g. one agent triaging your inbox, one tracking competitors, one shipping code, all at the same time.",
   },
   generic: {

@@ -134,6 +134,7 @@ describe("GET /api/token-geo: existingAccess for a blocked user", () => {
   // is elsewhere) plus the two reads behind hasExistingTokenHolderAccess.
   function database(options: {
     tierRows?: unknown[] | "error";
+    cloudHolderRows?: unknown[] | "error";
     wallets?: unknown[];
   }) {
     mockFrom.mockImplementation((table: string) => {
@@ -150,6 +151,18 @@ describe("GET /api/token-geo: existingAccess for a blocked user", () => {
                 options.tierRows === "error"
                   ? { data: null, error: { message: "boom" } }
                   : { data: options.tierRows ?? [], error: null },
+            }),
+          }),
+        };
+      }
+      if (table === "cloud_holder_qualifications") {
+        return {
+          select: () => ({
+            eq: () => ({
+              limit: async () =>
+                options.cloudHolderRows === "error"
+                  ? { data: null, error: { message: "boom" } }
+                  : { data: options.cloudHolderRows ?? [], error: null },
             }),
           }),
         };
@@ -176,6 +189,11 @@ describe("GET /api/token-geo: existingAccess for a blocked user", () => {
       notice: "Token features aren't available to people in the United Kingdom.",
       existingAccess: true,
     });
+  });
+
+  it("says a blocked user with an existing cloud_holder_qualifications row holds access", async () => {
+    database({ cloudHolderRows: [{ id: "cloud_row_1" }] });
+    await expect((await GET(request("GB"))).json()).resolves.toMatchObject({ blocked: true, existingAccess: true });
   });
 
   it("says a blocked user with only a self-verified wallet holds access", async () => {
