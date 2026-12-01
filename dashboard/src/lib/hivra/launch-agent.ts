@@ -269,7 +269,7 @@ function submittedLaunchRequestIntent(
 // orchestrator in the background (it does VM create + provisioner + tunnel,
 // ~10 min), and print a marker so this call returns in seconds.
 type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies"; digest: string };
-const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero"];
+const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server"];
 const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
 function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: string | undefined, agentKind: string) {

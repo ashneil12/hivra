@@ -511,7 +511,7 @@ guest_boot_uptime() {
 
 guest_probe_pause() {
   local pause=$(($2 - $1)) interval=$4
-  [ "$(($1 - $3))" -ge "$5" ] || interval=2
+  [ "$(($1 - $3))" -ge "$5" ] || interval=1
   [ "$pause" -le "$interval" ] || pause=$interval
   sleep "$pause"
 }
@@ -554,7 +554,7 @@ print("ssh-ed25519 " + fields[1])
 ' 2>/dev/null || true)"
       [ -z "$host_key" ] || break
     fi
-    guest_probe_pause "$now" "$deadline" "$started" 5 60
+    guest_probe_pause "$now" "$deadline" "$started" 3 45
   done
   [ -n "$host_key" ] || fail "guest SSH host identity could not be attested through QEMU Guest Agent"
   set_guest_ssh_identity "$host_key"
@@ -608,7 +608,7 @@ wait_for_guest_cloud_init() {
       *) log_guest_cloud_init_failure
          fail "guest cloud-init check failed (exit ${exit_code}); inspect cloud-init status and logs before retrying" ;;
     esac
-    guest_probe_pause "$now" "$deadline" "$started" 8 30
+    guest_probe_pause "$now" "$deadline" "$started" 3 30
   done
   fail "guest boot timed out (${last_state}); runtime installation was not started"
 }
@@ -695,9 +695,16 @@ if [ "$AGENT_KIND" = "deepseek-harness" ] || [ -n "$PREPARED_RUNTIME" ]; then
   tar -C "$PROV_DIR" -cf - . | "${GSSH[@]}" "ubuntu@${IP}" \
     'sudo -n /bin/sh -c '\''set -eu; umask 077; /bin/tar --no-same-owner --no-same-permissions -xf - -C /opt/hivra/provider-bundle'\'''
 else
-  timeout --kill-after=15s 600s "${GSCP[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
-    -r "$PROV_DIR" "ubuntu@${IP}:${GUEST_PROVISIONER}" >/dev/null \
-    || fail "copying the provisioner into the guest failed or timed out"
+  if command -v tar >/dev/null 2>&1; then
+    tar -C "$PROV_DIR" -czf - . | timeout --kill-after=15s 600s "${GSSH[@]}" \
+      -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "ubuntu@${IP}" \
+      "rm -rf '${GUEST_PROVISIONER}' && mkdir -p '${GUEST_PROVISIONER}' && tar -xzf - -C '${GUEST_PROVISIONER}'" \
+      || fail "copying the provisioner into the guest failed or timed out"
+  else
+    timeout --kill-after=15s 600s "${GSCP[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+      -r "$PROV_DIR" "ubuntu@${IP}:${GUEST_PROVISIONER}" >/dev/null \
+      || fail "copying the provisioner into the guest failed or timed out"
+  fi
 fi
 launch_stage guest_bundle_transferred
 if [ "$STANDBY_ACTION" = continue ]; then
@@ -813,9 +820,9 @@ TUNNEL=""
 if [ -n "${HIVRA_TUNNEL_TOKEN:-}" ] && [ -n "${HIVRA_TUNNEL_URL:-}" ]; then
   log "checking CloudFlare NAMED tunnel -> ${HIVRA_TUNNEL_URL}"
   NAMED_READY=0
-  for _ in $(seq 1 60); do
+  for named_try in $(seq 1 150); do
     if curl -fsS -m 8 "${HIVRA_TUNNEL_URL%/}/healthz" >/dev/null 2>&1; then NAMED_READY=1; break; fi
-    sleep 5
+    if [ "$named_try" -le 20 ]; then sleep 1; else sleep 2; fi
   done
   if [ "$NAMED_READY" = "1" ]; then
     TUNNEL="${HIVRA_TUNNEL_URL}"
@@ -834,12 +841,12 @@ tmux kill-session -t cf 2>/dev/null || true
 # http2 is mandatory: default QUIC/UDP does not survive the isolated NAT.
 tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /tmp/cf.log"
 TUN
-  for _ in $(seq 1 60); do
+  for quick_try in $(seq 1 120); do
     TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
     REG="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -cE "Registered tunnel connection" /tmp/cf.log 2>/dev/null || echo 0' 2>/dev/null || echo 0)"
     if [ -n "$TUNNEL" ] && [ "$REG" -ge 1 ] && curl -fsS -m 8 "${TUNNEL%/}/healthz" >/dev/null 2>&1; then break; fi
     TUNNEL=""
-    sleep 4
+    if [ "$quick_try" -le 20 ]; then sleep 1; else sleep 2; fi
   done
 fi
 

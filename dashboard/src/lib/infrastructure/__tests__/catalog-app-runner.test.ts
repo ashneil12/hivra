@@ -365,4 +365,66 @@ describe("hivra-install-agent.py launch document v5", () => {
     ].join("\n");
     expect(runPython(["-c", code], JSON.stringify(badDoc)).status).not.toBe(0);
   });
+
+  it("installs docker + docker-compose-v2 in a single apt pass and pulls stack images concurrently", () => {
+    const code = [
+      "import importlib.util, json, threading, time",
+      `spec = importlib.util.spec_from_file_location('catalog_app', ${JSON.stringify(CATALOG_APP_SCRIPT)})`,
+      "mod = importlib.util.module_from_spec(spec)",
+      "spec.loader.exec_module(mod)",
+      // 1. Single-pass docker + compose apt install
+      "apt_calls = []",
+      "mod.shutil.which = lambda name: None",
+      "mod._apt_install = lambda pkgs: apt_calls.append(list(pkgs))",
+      "mod.subprocess.run = lambda *a, **kw: None",
+      "mod._ensure_docker(need_compose=True)",
+      "assert apt_calls == [['docker.io', 'docker-compose-v2']], f'unexpected apt_calls: {apt_calls}'",
+      // 2. Concurrent multi-service pull in install_docker_stack
+      "in_flight = 0",
+      "max_in_flight = 0",
+      "lock = threading.Lock()",
+      "def fake_pull(repo, tag, expected=None):",
+      "    global in_flight, max_in_flight",
+      "    with lock:",
+      "        in_flight += 1",
+      "        max_in_flight = max(max_in_flight, in_flight)",
+      "    time.sleep(0.05)",
+      "    with lock:",
+      "        in_flight -= 1",
+      "    return f'{repo}@sha256:' + ('a' * 64)",
+      "mod._pull_and_resolve_digest = fake_pull",
+      "mod._ensure_docker = lambda need_compose=False: None",
+      "mod._record_app_version = lambda *a, **kw: None",
+      "import tempfile, pathlib",
+      "tmp = pathlib.Path(tempfile.mkdtemp())",
+      "mod.APP_ROOT = tmp / 'app'",
+      "mod.COMPOSE_PATH = tmp / 'compose.yaml'",
+      "mod.METADATA_PATH = tmp / 'meta.json'",
+      "mod.SECRETS_PATH = tmp / 'secrets'",
+      "orig_write = mod._write_atomic",
+      "def safe_write(p, b, m, uid=None, gid=None):",
+      "    if str(p).startswith('/etc/systemd'): p = tmp / p.name",
+      "    return orig_write(p, b, m, uid=uid, gid=gid)",
+      "mod._write_atomic = safe_write",
+      "stack_spec = {",
+      "    'appId': 'fast-stack', 'name': 'Fast Stack',",
+      "    'runtime': {",
+      "        'kind': 'docker-stack',",
+      "        'services': [",
+      "            {'name': 'web', 'imageRepo': 'nginx', 'imageTag': 'alpine'},",
+      "            {'name': 'db', 'imageRepo': 'postgres', 'imageTag': '16-alpine'},",
+      "            {'name': 'cache', 'imageRepo': 'redis', 'imageTag': '7-alpine'},",
+      "        ],",
+      "        'web': {'service': 'web', 'containerPort': 80, 'hostPort': 41001, 'healthPath': '/', 'proxyMode': 'root'},",
+      "    },",
+      "}",
+      "res = mod.install_docker_stack(stack_spec, 'https://box-test.example')",
+      "print(json.dumps({'maxInFlight': max_in_flight, 'count': len(res['images'])}))",
+    ].join("\n");
+    const res = runPython(["-c", code], "");
+    expect(res.status).toBe(0);
+    const parsed = JSON.parse(res.stdout);
+    expect(parsed.count).toBe(3);
+    expect(parsed.maxInFlight).toBeGreaterThanOrEqual(2);
+  });
 });
