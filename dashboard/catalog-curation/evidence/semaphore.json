@@ -1,0 +1,134 @@
+{
+  "slug": "semaphore",
+  "checkedAt": "2026-12-01T04:04:46.826Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "semaphoreui/semaphore is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "semaphoreui/semaphore",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "semaphoreui/semaphore:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "semaphoreui/semaphore:latest",
+        "digest": "sha256:c547d31cba238bee4a9f2b5eec9d0f42b2d5ecb399377a2e63008500d74fbf3a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-semaphore-1kwabg",
+        "hostPort": 3256,
+        "image": "semaphoreui/semaphore:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-semaphore-1kwabg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3256:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-semaphore-1kwabg-data:/data",
+          "semaphoreui/semaphore:latest"
+        ],
+        "pullStdout": " complete\n9034704c3453: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n50d2902b146f: Verifying Checksum\n50d2902b146f: Download complete\n50d2902b146f: Pull complete\n4f4fb700ef54: Pull complete\n17d30844c633: Verifying Checksum\n17d30844c633: Download complete\n17d30844c633: Pull complete\nDigest: sha256:c547d31cba238bee4a9f2b5eec9d0f42b2d5ecb399377a2e63008500d74fbf3a\nStatus: Downloaded newer image for semaphoreui/semaphore:latest\ndocker.io/semaphoreui/semaphore:latest\n",
+        "runStdout": "38f77a7b342b7249aa419b293e2db551ab0863ab701403899912943844072a77",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.54MiB / 7.652GiB",
+        "memBytes": 13149143
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-semaphore-1kwabg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57265,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\">\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">\n    <link rel=\"icon\" href=\"favicon.png\">\n    <title>Dashboard - Semaphore UI</title>\n  <script defer src=\"js/chunk-vendors.836d786c.js\"></script><script defer src=\"js/app.e4dabb1f",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/chunk-vendors.836d786c.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\">\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">\n    <link rel=\"icon\" href=\"favicon.png\">\n    <title>Dashboard - Semaphore UI</t"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13149143,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

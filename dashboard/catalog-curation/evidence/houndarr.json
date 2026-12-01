@@ -1,0 +1,145 @@
+{
+  "slug": "houndarr",
+  "checkedAt": "2026-12-01T04:33:49.168Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "av1155/houndarr is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "av1155/houndarr",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/av1155/houndarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/av1155/houndarr:latest",
+        "digest": "sha256:7cc39608c658dc140a11d0e154ba446e4da52550dc7d323db5af746ba4617003",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-houndarr-znpgj2",
+        "hostPort": 3403,
+        "image": "ghcr.io/av1155/houndarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-houndarr-znpgj2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3403:8877",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-houndarr-znpgj2-data:/data",
+          "ghcr.io/av1155/houndarr:latest"
+        ],
+        "pullStdout": "g Checksum\n96c527142727: Download complete\ndd7a646481a6: Pull complete\n60c87eb913de: Pull complete\ne19864a12763: Pull complete\n0160a26384d9: Pull complete\n4f4fb700ef54: Pull complete\n0c0895ff60f7: Pull complete\n70fee7f6d78d: Pull complete\n96c527142727: Pull complete\n8b1a2a25bcf3: Pull complete\n27e141b94594: Pull complete\nDigest: sha256:7cc39608c658dc140a11d0e154ba446e4da52550dc7d323db5af746ba4617003\nStatus: Downloaded newer image for ghcr.io/av1155/houndarr:latest\nghcr.io/av1155/houndarr:latest\n",
+        "runStdout": "cb11a0031eb49b473e56630211f1cad1655cd8d9460e270ddf3d5d82fce4f158",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "55.32MiB / 7.652GiB",
+        "memBytes": 58007224
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-houndarr-znpgj2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup; form POST -> 422",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63235,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <meta name=\"description\" content=\"A focused, self-hosted companion for Radarr, Sonarr, Lidarr, Readarr, and Whisparr.\" />\n  <meta name=\"application-name\" content=\"Houndarr\" />\n  <meta name=\"apple-mobile-web-app-title\" content=\"Houndarr\" />\n  <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/htmx.min.js?v=1.13.4",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 422,
+          "location": null,
+          "bodyHead": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"username\"],\"msg\":\"Field required\",\"input\":null},{\"type\":\"missing\",\"loc\":[\"body\",\"password\"],\"msg\":\"Field required\",\"input\":null},{\"type\":\"missing\",\"loc\":[\"body\",\"password_confirm\"],\"msg\":\"Field required\",\"input\":null}]}"
+        },
+        "loginProbe": {
+          "status": 422,
+          "bodyHead": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"username\"],\"msg\":\"Field required\",\"input\":null},{\"type\":\"missing\",\"loc\":[\"body\",\"password\"],\"msg\":\"Field required\",\"input\":null}]}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 55.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 58007224,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

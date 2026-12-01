@@ -1,0 +1,138 @@
+{
+  "slug": "dnsserver",
+  "checkedAt": "2026-12-01T04:06:02.907Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TechnitiumSoftware/DnsServer is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TechnitiumSoftware/DnsServer",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "docker.io/technitium/dns-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "docker.io/technitium/dns-server:latest",
+        "digest": "sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-dnsserver-ry7mkq",
+        "hostPort": 3263,
+        "image": "docker.io/technitium/dns-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dnsserver-ry7mkq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3263:5380",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dnsserver-ry7mkq-logs:/var/log/technitium/dns",
+          "docker.io/technitium/dns-server:latest"
+        ],
+        "pullStdout": " complete\nb18431ca4520: Pull complete\n02cd5f73e55a: Verifying Checksum\n02cd5f73e55a: Download complete\n19f498e68f91: Verifying Checksum\n19f498e68f91: Download complete\n02cd5f73e55a: Pull complete\n19f498e68f91: Pull complete\nadf1c18b551d: Verifying Checksum\nadf1c18b551d: Download complete\nadf1c18b551d: Pull complete\nDigest: sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245\nStatus: Downloaded newer image for technitium/dns-server:latest\ndocker.io/technitium/dns-server:latest\n",
+        "runStdout": "f25adb4345338a748ad8e8fe9f7b35645db8c85189c4b7f76e092fbc9a7bb6a9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.37MiB / 7.652GiB",
+        "memBytes": 29748101
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dnsserver-ry7mkq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58835,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "﻿<!DOCTYPE html>\r\n\r\n<!--\r\nTechnitium DNS Server\r\nCopyright (C) 2026  Shreyas Zare (shreyas@technitium.com)\r\n\r\nThis program is free software: you can redistribute it and/or modify\r\nit under the terms of the GNU General Public License as published by\r\nthe Free Software Foundation, either version 3 of the License, or\r\n(at your option) any later version.\r\n\r\nThis program is distributed in the hope that",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/jquery.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29748101,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

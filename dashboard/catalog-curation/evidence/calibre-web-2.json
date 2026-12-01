@@ -1,0 +1,153 @@
+{
+  "slug": "calibre-web-2",
+  "checkedAt": "2026-12-01T04:24:14.672Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-calibre-web is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-calibre-web",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/calibre-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/calibre-web:latest",
+        "digest": "sha256:4045c08f77e78e6c7f65ce5326186818af39ee54c9f339f71882920f20a92387",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 32.3s",
+      "evidence": {
+        "container": "hivra-verify-calibre-web-2-rip7pk",
+        "hostPort": 3371,
+        "image": "lscr.io/linuxserver/calibre-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-calibre-web-2-rip7pk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3371:8083",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-calibre-web-2-rip7pk-data:/config",
+          "-v",
+          "hivra-verify-calibre-web-2-rip7pk-library:/books",
+          "lscr.io/linuxserver/calibre-web:latest"
+        ],
+        "pullStdout": "de1: Download complete\n4a3de1638b0c: Download complete\n4a3de1638b0c: Pull complete\n75a757b1941d: Pull complete\na74dc5775442: Pull complete\n6bc864fa6e29: Pull complete\n5f5fe0c9bfa6: Pull complete\n97672dd4ac58: Pull complete\ne307ddd19de1: Pull complete\n016f4dc66058: Pull complete\n32d96a33b5ec: Pull complete\nDigest: sha256:4045c08f77e78e6c7f65ce5326186818af39ee54c9f339f71882920f20a92387\nStatus: Downloaded newer image for lscr.io/linuxserver/calibre-web:latest\nlscr.io/linuxserver/calibre-web:latest\n",
+        "runStdout": "b13a82d1e53f84cc5e1cb683e724f0afc96e0dd326ffa15e6121f5229a3dcf6e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 32.3,
+          "attempts": 17
+        },
+        "memUsage": "353.6MiB / 7.652GiB",
+        "memBytes": 370776474
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-calibre-web-2-rip7pk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /admin/dbconfig -> 200 /login?next=%2Fadmin%2Fdbconfig; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50622,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/admin/dbconfig"
+          },
+          {
+            "hop": 2,
+            "path": "/admin/dbconfig",
+            "status": 302,
+            "location": "/login?next=%2Fadmin%2Fdbconfig"
+          },
+          {
+            "hop": 3,
+            "path": "/login?next=%2Fadmin%2Fdbconfig",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?next=%2Fadmin%2Fdbconfig",
+        "bodyHead": "\n\n<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <title>Calibre-Web | Login</title>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge,chrome=1\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    \n    <!-- Bootstrap -->\n    <link rel=\"apple-touch-icon\" sizes=\"140x140\" href=\"/static/fa",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/libs/jquery.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login?next=%2Fadmin%2Fdbconfig",
+          "status": 400,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html class=\"http-error\">\n  <head>\n    <title>Calibre-Web | HTTP Error (Error 400)</title>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge,chrome=1\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n        \n\n    <!-- Bootstrap -->\n    <link rel=\"apple-touch-icon\" siz"
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "<!DOCTYPE html>\n<html class=\"http-error\">\n  <head>\n    <title>Calibre-Web | HTTP Error (Error 400)</title>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge,chrome=1\">\n    <meta name=\"mobile-w"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 353.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 370776474,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

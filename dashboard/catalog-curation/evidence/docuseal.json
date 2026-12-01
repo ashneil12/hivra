@@ -1,0 +1,145 @@
+{
+  "slug": "docuseal",
+  "checkedAt": "2026-12-01T04:00:19.950Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "docusealco/docuseal is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "docusealco/docuseal",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "docuseal/docuseal:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "docuseal/docuseal:latest",
+        "digest": "sha256:a04d43bf6367d92f4e056c5fa289d315170f48cf48e1066979e0b12d4085188d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-docuseal-qv9xcq",
+        "hostPort": 3258,
+        "image": "docuseal/docuseal:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-docuseal-qv9xcq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3258:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-docuseal-qv9xcq-data:/data",
+          "docuseal/docuseal:latest"
+        ],
+        "pullStdout": "b: Pull complete\n511a24c6a4ed: Pull complete\nc515d5d09963: Pull complete\ncd07c685eaf3: Pull complete\n7f3e382b85f3: Pull complete\nf740749b5078: Pull complete\n67d7e3756c6e: Pull complete\ncea8b716751d: Pull complete\n6b5a23087ce5: Pull complete\nc31faa145bed: Pull complete\n1c5cadbb8906: Pull complete\ned41d48e0d78: Pull complete\nDigest: sha256:a04d43bf6367d92f4e056c5fa289d315170f48cf48e1066979e0b12d4085188d\nStatus: Downloaded newer image for docuseal/docuseal:latest\ndocker.io/docuseal/docuseal:latest\n",
+        "runStdout": "e456b5096e7092349d9afc1ffebe3fbe6a4b5cdb5f340fcce352f5d8815a3287",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "170.7MiB / 7.652GiB",
+        "memBytes": 178991923
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-docuseal-qv9xcq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup; form POST -> 422",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51385,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "https://box-verify.example.test/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html data-theme=\"docuseal\" lang=\"en\">\n  <head>\n    <title>\n  DocuSeal | Open Source Document Signing\n</title>\n  <meta name=\"robots\" content=\"noindex\">\n<meta name=\"description\" content=\"Open source, self-hosted tool to streamline document filling and signing. Create custom PDF forms to complete and sign with an easy to use online tool.\">\n<meta property=\"og:title\" content=\"DocuSeal ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/packs/js/691-16c0a75669f0a61a5f45.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 422,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n  <head>\n    <title>The change you wanted was rejected (422)</title>\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n    <style>\n    .error-page {\n      background-color: #FAF7F4;\n      color: #2E2F30;\n      text-align: center;\n      font-family: arial, sans-serif;\n      margin: 0;\n    }\n\n    .error-page h1 {\n      font-weight: 700;\n      font-size: 1"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n  <head>\n    <title>The page you were looking for doesn't exist (404)</title>\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n    <style>\n    .error-page {\n      background-color: #FAF7F4;\n      color: #2E2F30;\n      text-align: center;\n      font-famil"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 170.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 178991923,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,130 @@
+{
+  "slug": "imgproxy",
+  "checkedAt": "2026-12-01T04:34:16.971Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "imgproxy/imgproxy is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "imgproxy/imgproxy",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/imgproxy/imgproxy:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/imgproxy/imgproxy:latest",
+        "digest": "sha256:bb92abeee384405772c5b07b0b74284630501b4a94b30c6d3d553987f7eb7c6c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-imgproxy-o7ex8w",
+        "hostPort": 3412,
+        "image": "ghcr.io/imgproxy/imgproxy:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-imgproxy-o7ex8w",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3412:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-imgproxy-o7ex8w-data:/data",
+          "ghcr.io/imgproxy/imgproxy:latest"
+        ],
+        "pullStdout": "e\n0b939dfc58d3: Verifying Checksum\n0b939dfc58d3: Download complete\n0b939dfc58d3: Pull complete\n086d04ea77a9: Pull complete\nfc7fe6c50e19: Pull complete\n4e56a9081c51: Pull complete\n439dd105196d: Pull complete\na72492f82357: Pull complete\n9f736e59a322: Pull complete\n73581db91fe4: Pull complete\n3b225db146b3: Pull complete\nDigest: sha256:bb92abeee384405772c5b07b0b74284630501b4a94b30c6d3d553987f7eb7c6c\nStatus: Downloaded newer image for ghcr.io/imgproxy/imgproxy:latest\nghcr.io/imgproxy/imgproxy:latest\n",
+        "runStdout": "d4c0fb6fb19e0ca22a05c0aa588ffcb13c23b4ff45e1d2a7f3210221691a7993",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "19.56MiB / 7.652GiB",
+        "memBytes": 20510147
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-imgproxy-o7ex8w",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63847,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html>\n\t<head><title>Hey, I'm imgproxy!</title></head>\n\t<body style=\"background: #0d0f15\">\n\t\t<style>\n\t\t\t* {\n\t\t\t\tcolor: #fff;\n\t\t\t\tfont-family: Helvetica, Arial, sans-serif;\n\t\t\t}\n\t\t\ta {\n\t\t\t\tcolor: #53D1FF;\n\t\t\t\ttext-decoration: none;\n\t\t\t}\n\t\t\tp {\n\t\t\t\tfont-size:24px;\n\t\t\t\ttext-align: center;\n\t\t\t}\n\t\t</style>\n\t\t<a href=\"https://imgproxy.net/\" target=\"_blank\" style=\"display: block; width: 2",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": " "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 19.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 20510147,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

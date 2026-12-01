@@ -1,0 +1,140 @@
+{
+  "slug": "gitea-mirror",
+  "checkedAt": "2026-12-01T04:25:57.560Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "RayLabsHQ/gitea-mirror is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "RayLabsHQ/gitea-mirror",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/raylabshq/gitea-mirror:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/raylabshq/gitea-mirror:latest",
+        "digest": "sha256:e716302d7bbefcca8b4ab5d5f6b3dd617231a037549dd89689296bd50cf89858",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-gitea-mirror-200asn",
+        "hostPort": 3398,
+        "image": "ghcr.io/raylabshq/gitea-mirror:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gitea-mirror-200asn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3398:4321",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gitea-mirror-200asn-gitea-mirror-data:/app/data",
+          "ghcr.io/raylabshq/gitea-mirror:latest"
+        ],
+        "pullStdout": "685e: Pull complete\nebac8ae1a85e: Pull complete\n72e8256b78df: Verifying Checksum\n72e8256b78df: Download complete\n72e8256b78df: Pull complete\nc9a0f98b0be6: Pull complete\nc94a9714a70d: Pull complete\nc4f27d75d3ed: Pull complete\n5c568a065d0c: Pull complete\naf8d5bb37184: Pull complete\n17827fc8d300: Pull complete\nDigest: sha256:e716302d7bbefcca8b4ab5d5f6b3dd617231a037549dd89689296bd50cf89858\nStatus: Downloaded newer image for ghcr.io/raylabshq/gitea-mirror:latest\nghcr.io/raylabshq/gitea-mirror:latest\n",
+        "runStdout": "81e8490f01e3d29c53fbdae951f9fd8c0d8fc2b32e70699b788266188a2f2f47",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "122.2MiB / 7.652GiB",
+        "memBytes": 128135987
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gitea-mirror-200asn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /signup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52870,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/signup"
+          },
+          {
+            "hop": 2,
+            "path": "/signup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/signup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\"><meta name=\"generator\" content=\"Astro v7.4.7\"><title>Setup Admin Account - Gitea Mirror</title><script>(function(){const BASE_PATH_WINDOW_KEY = \"__GITEA_MIRROR_BASE_PATH__\";\nconst runtimeBasePath = \"/\";\n\n  window[BASE_PATH_WINDOW_KE",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_astro/button.C4jUWyEO.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 122.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 128135987,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

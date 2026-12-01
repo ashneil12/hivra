@@ -1,0 +1,136 @@
+{
+  "slug": "deepsea-dashboard",
+  "checkedAt": "2026-12-01T04:24:32.939Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Djobleezy/DeepSea-Dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Djobleezy/DeepSea-Dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/djobleezy/deepsea-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/djobleezy/deepsea-dashboard:latest",
+        "digest": "sha256:3ead5d58c96e6fa8f58bb987247ab504e7bfa2c519136278c00ec40d797f5210",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-deepsea-dashboard-k3o973",
+        "hostPort": 3396,
+        "image": "ghcr.io/djobleezy/deepsea-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-deepsea-dashboard-k3o973",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3396:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-deepsea-dashboard-k3o973-data:/data",
+          "ghcr.io/djobleezy/deepsea-dashboard:latest"
+        ],
+        "pullStdout": "cksum\n64b7851c6d05: Download complete\n8c5843eac7a9: Pull complete\nc926556df152: Pull complete\nd0c3b8969da9: Verifying Checksum\nd0c3b8969da9: Download complete\nd0c3b8969da9: Pull complete\n1a2778fe8d61: Pull complete\n5269c09e0955: Pull complete\n841f6410ec59: Pull complete\n64b7851c6d05: Pull complete\nDigest: sha256:3ead5d58c96e6fa8f58bb987247ab504e7bfa2c519136278c00ec40d797f5210\nStatus: Downloaded newer image for ghcr.io/djobleezy/deepsea-dashboard:latest\nghcr.io/djobleezy/deepsea-dashboard:latest\n",
+        "runStdout": "edec92f302e851c312b18d8a9f4f399e1c8afe4c28e1c6490303698ab659d386",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "49.77MiB / 7.652GiB",
+        "memBytes": 52187628
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-deepsea-dashboard-k3o973",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50959,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"deepsea\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32x32.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>DeepSea Da",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-WX-XCeL9.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 49.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 52187628,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

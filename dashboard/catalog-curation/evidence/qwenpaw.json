@@ -1,0 +1,140 @@
+{
+  "slug": "qwenpaw",
+  "checkedAt": "2026-12-01T03:56:48.920Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "agentscope-ai/QwenPaw is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "agentscope-ai/QwenPaw",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "agentscope/qwenpaw:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "agentscope/qwenpaw:latest",
+        "digest": "sha256:033d30887bbb5563ee8ed20a43073ddd7ee93290e7b7211c5d55f3badf9e0df2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10s",
+      "evidence": {
+        "container": "hivra-verify-qwenpaw-8essmf",
+        "hostPort": 3259,
+        "image": "agentscope/qwenpaw:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-qwenpaw-8essmf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3259:8088",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-qwenpaw-8essmf-qwenpaw-data:/app/working",
+          "-v",
+          "hivra-verify-qwenpaw-8essmf-qwenpaw-secrets:/app/working.secret",
+          "-v",
+          "hivra-verify-qwenpaw-8essmf-qwenpaw-backups:/app/working.backups",
+          "agentscope/qwenpaw:latest"
+        ],
+        "pullStdout": " Pull complete\n2f800264c0f8: Pull complete\n5f56e4854d0c: Pull complete\nf85f7203d0cf: Pull complete\nc243aa8f8db4: Pull complete\n1f04aa337568: Pull complete\ne1d2af81109b: Pull complete\n5499b21dad08: Pull complete\n4f4fb700ef54: Pull complete\n6e884aa87919: Pull complete\ne35840ade332: Pull complete\ncc739119d95a: Pull complete\nDigest: sha256:033d30887bbb5563ee8ed20a43073ddd7ee93290e7b7211c5d55f3badf9e0df2\nStatus: Downloaded newer image for agentscope/qwenpaw:latest\ndocker.io/agentscope/qwenpaw:latest\n",
+        "runStdout": "59d78296a442cf2156a713e00a4b34cb6097b5ecf4cb55fc1b10f69efcb34e7d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10,
+          "attempts": 6
+        },
+        "memUsage": "574.1MiB / 7.652GiB",
+        "memBytes": 601987482
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-qwenpaw-8essmf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63268,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/online.svg\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\"\n    />\n    <title>QwenPaw Console</title>\n    <style>\n      .qwenpaw-boot {\n        align-items: center;\n        background: #f7f7f5;\n        color: #1f1f1f;\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CBEGaFBC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 574.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 601987482,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

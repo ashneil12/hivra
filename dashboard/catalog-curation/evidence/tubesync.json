@@ -1,0 +1,138 @@
+{
+  "slug": "tubesync",
+  "checkedAt": "2026-12-01T04:44:40.364Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "meeb/tubesync is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "meeb/tubesync",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/meeb/tubesync:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/meeb/tubesync:latest",
+        "digest": "sha256:cd8a771a111848b7ca6ae71a32f3ddddbcc30056961f996a3f7d3db47324e263",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.6s",
+      "evidence": {
+        "container": "hivra-verify-tubesync-4jh8wa",
+        "hostPort": 3429,
+        "image": "ghcr.io/meeb/tubesync:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tubesync-4jh8wa",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3429:4848",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tubesync-4jh8wa-tubesync-config:/config",
+          "-v",
+          "hivra-verify-tubesync-4jh8wa-tubesync-downloads:/downloads",
+          "ghcr.io/meeb/tubesync:latest"
+        ],
+        "pullStdout": "b6d: Pull complete\nda0affd56d4e: Pull complete\n9ee17ada1259: Pull complete\na6e39c2b2075: Pull complete\n466d41e3a0ae: Pull complete\naef9a868fa2a: Pull complete\n96d0f3129759: Pull complete\n5ea9b5836cbb: Pull complete\n512990cb521f: Pull complete\n6a2379b632e0: Pull complete\n4f4fb700ef54: Pull complete\n9854f9cd01d5: Pull complete\nDigest: sha256:cd8a771a111848b7ca6ae71a32f3ddddbcc30056961f996a3f7d3db47324e263\nStatus: Downloaded newer image for ghcr.io/meeb/tubesync:latest\nghcr.io/meeb/tubesync:latest\n",
+        "runStdout": "2a33485a9632755b56d6951d82ba13d54ed1c22f86d304d4575d2761f36dce5f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.6,
+          "attempts": 2
+        },
+        "memUsage": "1.594GiB / 7.652GiB",
+        "memBytes": 1711544467
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tubesync-4jh8wa",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60681,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"utf-8\" />\n    <style>\n      html{\n        visibility: hidden;\n        opacity: 0;\n      }\n    </style>\n    <link type=\"text/css\" rel=\"stylesheet\" href=\"/static/styles/tubesync.css\" media=\"screen,projection\"/>\n    <link rel=\"icon\" href=\"/static/images/favicon.ico\" sizes=\"21x21\" type=\"image/x-icon\">\n    <meta name=\"viewport\" content=\"width=device-wi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/styles/tubesync.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\n  <head>\n    <title>404 - Page Not Found</title>\n  </head>\n  <body>\n    <h1>404 - Page Not Found</h1>\n    <p>The resource you have requested does not exist.</p>\n  </body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1632.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1711544467,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

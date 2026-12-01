@@ -1,0 +1,141 @@
+{
+  "slug": "mstream",
+  "checkedAt": "2026-12-01T04:37:37.292Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "IrosTheBeggar/mStream is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "IrosTheBeggar/mStream",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/mstream:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/mstream:latest",
+        "digest": "sha256:f860885250fb8121803838007275b79dff0d9539034bcebd000b90d3c4124472",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mstream-sbhgo7",
+        "hostPort": 3411,
+        "image": "lscr.io/linuxserver/mstream:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mstream-sbhgo7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3411:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mstream-sbhgo7-config:/config",
+          "-v",
+          "hivra-verify-mstream-sbhgo7-music:/music",
+          "lscr.io/linuxserver/mstream:latest"
+        ],
+        "pullStdout": "y exists\n28432009d5d8: Already exists\n89910489a59d: Already exists\n29ffd1d5f73f: Pulling fs layer\n4683602c5ad7: Pulling fs layer\n4683602c5ad7: Verifying Checksum\n4683602c5ad7: Download complete\n29ffd1d5f73f: Verifying Checksum\n29ffd1d5f73f: Download complete\n29ffd1d5f73f: Pull complete\n4683602c5ad7: Pull complete\nDigest: sha256:f860885250fb8121803838007275b79dff0d9539034bcebd000b90d3c4124472\nStatus: Downloaded newer image for lscr.io/linuxserver/mstream:latest\nlscr.io/linuxserver/mstream:latest\n",
+        "runStdout": "3a04f182a0a9e9beaf191cb541a13603a2989faeb5dcfdfde3a689fab092fbcf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "86.81MiB / 7.652GiB",
+        "memBytes": 91026883
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mstream-sbhgo7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 404",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51939,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\n<head>\n  <meta charset=\"utf-8\">\n  <title>mStream Music</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/>\n\n  <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"assets/fav/apple-touch-icon.png\">\n  <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"assets/fav/favicon-32x32.png\">\n  <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/js/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/",
+          "status": 404,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /</pre>\n</body>\n</html>\n"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 86.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 91026883,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

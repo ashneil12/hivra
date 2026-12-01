@@ -1,0 +1,142 @@
+{
+  "slug": "picpeak",
+  "checkedAt": "2026-12-01T04:48:33.980Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "PicPeak/picpeak is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "PicPeak/picpeak",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/picpeak/picpeak/aio:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/picpeak/picpeak/aio:stable",
+        "digest": "sha256:9ab03144e070512866f81414a3a8d65ad6acd3667114cfc71f11385675b0b6ab",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.1s",
+      "evidence": {
+        "container": "hivra-verify-picpeak-votl77",
+        "hostPort": 3437,
+        "image": "ghcr.io/picpeak/picpeak/aio:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-picpeak-votl77",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3437:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-picpeak-votl77-picpeak:/data",
+          "ghcr.io/picpeak/picpeak/aio:stable"
+        ],
+        "pullStdout": "um\n9c19768a274f: Download complete\n9c19768a274f: Pull complete\nacbbb0ff897f: Pull complete\n7a278eb38237: Pull complete\n336c476aab59: Pull complete\nf2da69cebc37: Pull complete\n1dc3aab9323a: Pull complete\n4f4fb700ef54: Pull complete\n20abc7f0fe23: Pull complete\na08be521b52b: Pull complete\n4395d998a18e: Pull complete\nDigest: sha256:9ab03144e070512866f81414a3a8d65ad6acd3667114cfc71f11385675b0b6ab\nStatus: Downloaded newer image for ghcr.io/picpeak/picpeak/aio:stable\nghcr.io/picpeak/picpeak/aio:stable\n",
+        "runStdout": "0427e71a0229cef972eb952c8027bd175056990693832b9496ed70b306935298",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.1,
+          "attempts": 5
+        },
+        "memUsage": "260.5MiB / 7.652GiB",
+        "memBytes": 273154048
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-picpeak-votl77",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /admin/login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49630,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/admin/login"
+          },
+          {
+            "hop": 2,
+            "path": "/admin/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/admin/login",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- Point the favicon at the backend's dynamic /favicon.ico route so the\n         admin-configured branding favicon is used from the very first paint,\n         in every browser. CRITICAL: a hardcoded href here (e.g. the bundled\n         /favicon-32x32.png) makes the browser use THAT and never request\n         /favicon.ico ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/bootstrap.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 260.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 273154048,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
