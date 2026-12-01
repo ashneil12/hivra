@@ -9,6 +9,7 @@
 
 import type { AgentLlmInput, CreateAgentInput } from "@/lib/hivra/agent-api";
 import type { AgentDeploymentDestination } from "@/lib/hivra/agent-placement";
+import type { GitHubDeploySpec } from "@/lib/hivra/github-deploy";
 import { getCatalogAppManifest, type UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests";
 import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
 import { buildWelcomeAgentSettings } from "@/lib/welcome-deploy";
@@ -57,7 +58,7 @@ export function nativeCliAgentRequest(input: {
  * the `llm` block they are given (credits or the owner's Venice key); Hermes
  * set up inside itself sends none. */
 export function dashboardAgentRequest(input: {
-  type: "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "hermes" | UniversalCatalogAppId;
+  type: "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "hermes" | "github-app" | UniversalCatalogAppId;
   name: string;
   cpu: number;
   ram: number;
@@ -67,6 +68,8 @@ export function dashboardAgentRequest(input: {
   deployment: AgentDeploymentDestination;
   /** DeepSeek Harness and Hermes: their model access, when they have one. */
   llm?: AgentLlmInput;
+  /** Confirmed BYO GitHub container spec when type === "github-app". */
+  githubDeploySpec?: GitHubDeploySpec;
 }): CreateAgentInput {
   const catalogManifest = getCatalogAppManifest(input.type);
   const autoVenice = input.type === "openclaw"
@@ -78,17 +81,18 @@ export function dashboardAgentRequest(input: {
     : autoVenice && input.credits
       ? { provider: "venice", mode: "managed", walletType: input.credits.walletType }
       : undefined;
-  const allowsManagedVenice = catalogManifest ? catalogManifest.managedVenice : input.type !== "nuphos";
+  const allowsManagedVenice = catalogManifest ? catalogManifest.managedVenice : (input.type !== "nuphos" && input.type !== "github-app");
   return {
     type: input.type,
     name: input.name.trim(),
     cpu: input.cpu,
     ram: input.ram,
     browser: input.browser,
-    // Nuphos and non-AI catalog apps never use Hivra models.
+    // Nuphos, GitHub BYO apps and non-AI catalog apps never use Hivra models.
     managedVenice: allowsManagedVenice && Boolean(input.credits),
     ...(llm ? { llm } : {}),
     deployment: input.deployment,
+    ...(input.githubDeploySpec ? { githubDeploySpec: input.githubDeploySpec } : {}),
   };
 }
 

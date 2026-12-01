@@ -12,6 +12,7 @@ import { chooseRemediation, remediationFingerprint, remediationRow, REMEDIATION_
 import {
   CERTIFICATION_LEDGER_SCHEMA,
   chooseCertificationTarget,
+  loadCatalog,
   readProvisionerVersion,
   summarizeCatalog,
 } from "../catalog-certification/certification-plan.mjs";
@@ -574,4 +575,12 @@ test("catalog dump --all emits complete parseable JSON for the whole registry", 
 test("provisioner version parser reads the exact checkout contract", () => {
   const dashboardDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
   assert.match(readProvisionerVersion(dashboardDir), /^2026\./);
+});
+
+test("loadCatalog accepts a relative dashboard directory path", () => {
+  const dashboardDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
+  const relativeDir = path.relative(process.cwd(), dashboardDir) || ".";
+  const catalog = loadCatalog(relativeDir);
+  assert.ok(catalog.length >= 80);
+  assert.ok(catalog.some((entry) => entry.id === "it-tools"));
 });

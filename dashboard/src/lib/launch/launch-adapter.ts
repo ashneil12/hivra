@@ -13,6 +13,7 @@ import { launchManagedSession, ManagedSessionApiError } from "@/lib/hivra/manage
 import { DIGITALOCEAN_HARNESS_LABELS } from "@/lib/hivra/managed-session-contracts";
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
 import { isCatalogAppId } from "@/lib/hivra/catalog-manifests";
+import { GitHubDeploySpecSchema } from "@/lib/hivra/github-deploy";
 import { buildInfrastructureSetupHref } from "@/lib/hivra/launch-navigation";
 import { getAgent as getCatalogAgent } from "@/lib/hivra/agent-catalog";
 import { getFingerprintRequestId } from "@/lib/abuse/client-fingerprint";
@@ -722,6 +723,38 @@ export async function submitLaunchDraft(
           }
         : null,
     }), draft), draft, options);
+  }
+  if (profileId === "github-app") {
+    const githubDraft = draft.githubDeploy;
+    const parsedSpec = GitHubDeploySpecSchema.safeParse(
+      githubDraft
+        ? {
+            sourceUrl: githubDraft.sourceUrl,
+            repoFullName: githubDraft.repoFullName,
+            licenseSpdx: githubDraft.licenseSpdx,
+            licenseCategory: githubDraft.licenseCategory,
+            licenseAccepted: githubDraft.licenseAccepted,
+            runtime: githubDraft.runtime,
+          }
+        : null,
+    );
+    if (!parsedSpec.success) {
+      throw new HivraLaunchCorrectableError(
+        "Confirm the upstream repository settings and license before launching.",
+        400,
+        "github_deploy_incomplete",
+      );
+    }
+    return submitObserved(dashboardAgentRequest({
+      type: "github-app",
+      name: draft.name.trim(),
+      cpu: draft.resources.cpu,
+      ram: draft.resources.ram,
+      browser: false,
+      credits: null,
+      deployment,
+      githubDeploySpec: parsedSpec.data,
+    }), draft, options);
   }
   // OpenClaw, Agent Zero, OpenBot, Nuphos and Aeon, as their setup form launched them.
   const access = accessOf(draft);

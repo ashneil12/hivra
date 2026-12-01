@@ -1,0 +1,100 @@
+/**
+ * @jest-environment node
+ */
+
+jest.mock("@clerk/nextjs/server", () => ({
+  auth: jest.fn(),
+}));
+
+import { NextRequest } from "next/server";
+import { auth } from "@clerk/nextjs/server";
+import { inspectPublicGitHubRepo, POST } from "../route";
+
+const mockAuth = auth as unknown as jest.Mock;
+
+function makeRequest(body: unknown, opts: { contentType?: string; origin?: string } = {}) {
+  const origin = opts.origin ?? "http://localhost:3000";
+  const headers = new Headers({
+    "content-type": opts.contentType ?? "application/json",
+    origin,
+    host: "localhost:3000",
+    "sec-fetch-site": origin === "http://localhost:3000" ? "same-origin" : "cross-site",
+  });
+  return new NextRequest("http://localhost:3000/api/hivra/github-deploy/inspect", {
+    method: "POST",
+    headers,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+describe("POST /api/hivra/github-deploy/inspect", () => {
+  const prevFlag = process.env.NEXT_PUBLIC_HIVRA_GITHUB_DEPLOY;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    process.env.NEXT_PUBLIC_HIVRA_GITHUB_DEPLOY = "1";
+    mockAuth.mockResolvedValue({ userId: "user_test_123" });
+  });
+
+  afterAll(() => {
+    if (prevFlag === undefined) delete process.env.NEXT_PUBLIC_HIVRA_GITHUB_DEPLOY;
+    else process.env.NEXT_PUBLIC_HIVRA_GITHUB_DEPLOY = prevFlag;
+  });
+
+  test("returns 401 when unauthenticated", async () => {
+    mockAuth.mockResolvedValue({ userId: null });
+    const res = await POST(makeRequest({ url: "https://github.com/n8n-io/n8n" }));
+    expect(res.status).toBe(401);
+  });
+
+  test("returns 403 on cross-origin request", async () => {
+    const res = await POST(makeRequest({ url: "https://github.com/n8n-io/n8n" }, { origin: "https://evil.example" }));
+    expect(res.status).toBe(403);
+  });
+
+  test("returns 415 on non-JSON content type", async () => {
+    const res = await POST(makeRequest("url=https://github.com/n8n-io/n8n", { contentType: "text/plain" }));
+    expect(res.status).toBe(415);
+  });
+
+  test("returns 400 on invalid GitHub URL", async () => {
+    const res = await POST(makeRequest({ url: "https://evil.example/not-github/repo" }));
+    expect(res.status).toBe(400);
+  });
+
+  test("inspectPublicGitHubRepo returns detected runtime and no-store metadata", async () => {
+    const fakeFetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://api.github.com/repos/n8n-io/n8n") {
+        return new Response(
+          JSON.stringify({
+            name: "n8n",
+            owner: { login: "n8n-io" },
+            description: "Workflow automation",
+            stargazers_count: 200000,
+            default_branch: "master",
+            archived: false,
+            private: false,
+            license: { spdx_id: "NOASSERTION", name: "Other" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "https://raw.githubusercontent.com/n8n-io/n8n/master/README.md") {
+        return new Response(
+          "docker run -it --rm --name n8n -p 5678:5678 -v n8n_data:/home/node/.n8n docker.n8n.io/n8nio/n8n\n",
+          { status: 200 },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const result = await inspectPublicGitHubRepo("https://github.com/n8n-io/n8n", {
+      fetchImpl: fakeFetch,
+      githubToken: null,
+    });
+    expect(result.repo.fullName).toBe("n8n-io/n8n");
+    expect(result.repo.licenseCategory).toBe("source-available-or-custom");
+    expect(result.runtime?.kind).toBe("docker-web");
+  });
+});

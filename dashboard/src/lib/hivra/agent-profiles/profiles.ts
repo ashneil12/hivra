@@ -18,6 +18,7 @@ import {
   UNIVERSAL_CATALOG_APP_PORTS,
   UNIVERSAL_CATALOG_MANIFESTS,
 } from "@/lib/hivra/catalog-manifests";
+import { GITHUB_APP_HOST_PORT } from "@/lib/hivra/github-deploy";
 
 const HERMES_GATEWAY: ProcessMatch = { cmdAll: ["hermes", " gateway"] };
 const OPENCLAW_GATEWAY: ProcessMatch = { cmdAll: ["openclaw", " gateway"] };
@@ -51,7 +52,7 @@ export const COMPUTER_PROFILE: AgentWakeProfile = {
       owner: { cgroup: "bux-tg\\.service" } },
   ],
   wake: {},
-  appPorts: [5555, 18789, 50080, 9119, 9120, 3101, ...UNIVERSAL_CATALOG_APP_PORTS],
+  appPorts: [5555, 18789, 50080, 9119, 9120, 3101, GITHUB_APP_HOST_PORT, ...UNIVERSAL_CATALOG_APP_PORTS],
 };
 
 /** The .env keys Hermes reads per platform: [key regex prefix, platform]. */
@@ -236,8 +237,19 @@ const LINUX_TERMINAL: AgentWakeProfile = {
   type: "linux-terminal", busy: [], agentProcesses: [], activity: [], schedules: [], channels: [], wake: {}, appPorts: [],
 };
 
+const GITHUB_APP: AgentWakeProfile = {
+  type: "github-app",
+  busy: [],
+  agentProcesses: [IN_CONTAINER],
+  activity: [],
+  schedules: [],
+  channels: [],
+  wake: {},
+  appPorts: [GITHUB_APP_HOST_PORT],
+};
+
 /** Every profile, keyed by hivra_agents.type. Order matters only for the no-profile union (the probe's old reading order). */
 export const AGENT_WAKE_PROFILES: readonly AgentWakeProfile[] = [
-  HERMES, OPENCLAW, AGENT_ZERO, CLAUDE_CODE, CODEX, AEON, OPENBOT, NUPHOS, DEEPSEEK_HARNESS, LINUX_DESKTOP, LINUX_TERMINAL,
+  HERMES, OPENCLAW, AGENT_ZERO, CLAUDE_CODE, CODEX, AEON, OPENBOT, NUPHOS, DEEPSEEK_HARNESS, LINUX_DESKTOP, LINUX_TERMINAL, GITHUB_APP,
   ...UNIVERSAL_CATALOG_MANIFESTS.map(catalogAppToWakeProfile),
 ];
