@@ -136,6 +136,13 @@ describe("no-fork migration script", () => {
     expect(preflight).toContain("no idle marker yet; try again later");
     expect(preflight).toContain("the agent is active right now; it moves after $IDLE_MIN idle minutes");
   });
+
+  it("verifies tar backup with PIPESTATUS and gzip -t and preserves docker-compose.override.yml", () => {
+    expect(script).toContain("PIPESTATUS[@]");
+    expect(script).toContain('gzip -t "$SNAP/state.tgz.tmp"');
+    expect(script).toContain("cp -a docker-compose.yml docker-compose.override.yml");
+    expect(script).toContain("for f in docker-compose.override.yml .env");
+  });
 });
 
 // ---- the embedded python tools, run for real -------------------------------------------------------
@@ -259,6 +266,41 @@ c.close()`,
     expect(compare().status).toBe(1);
   });
 
+  it("allows auth.json token refreshes and config.yaml.bak rotation while catching lost auth providers", () => {
+    const state = join(dir, "state");
+    const authPath = join(state, "auth.json");
+    writeFileSync(
+      authPath,
+      JSON.stringify({ version: 1, providers: { openai: { access_token: "tok-1" }, anthropic: { access_token: "tok-a" } } }),
+    );
+    writeFileSync(join(state, "config.yaml.bak.20261010T100107Z"), "old backup\n");
+    manifest("before.json");
+
+    // Token refresh + backup rotation should pass.
+    writeFileSync(
+      authPath,
+      JSON.stringify({ version: 1, providers: { openai: { access_token: "tok-2" }, anthropic: { access_token: "tok-b" } } }),
+    );
+    rmSync(join(state, "config.yaml.bak.20261010T100107Z"));
+    manifest("after.json");
+    expect(compare().status).toBe(0);
+
+    // Losing an auth provider must still fail verification.
+    writeFileSync(
+      authPath,
+      JSON.stringify({ version: 1, providers: { openai: { access_token: "tok-2" } } }),
+    );
+    manifest("after.json");
+    const dropped = compare();
+    expect(dropped.status).toBe(1);
+    expect(dropped.stdout).toContain("auth provider gone: providers.anthropic");
+
+    // Deleting auth.json completely must also fail verification.
+    rmSync(authPath);
+    manifest("after.json");
+    expect(compare().status).toBe(1);
+  });
+
   it("fails when a chat, a user skill, a memory or a workspace file is lost or changed", () => {
     manifest("before.json");
     const state = join(dir, "state");
@@ -324,6 +366,21 @@ describe("compose edit", () => {
     const out = readFileSync(file, "utf8");
     expect(out.match(/image: hivra-local\/hermes:stable/g)).toHaveLength(2);
     expect(out).toContain("willfarrell/autoheal:latest");
+  });
+
+  it("also rewrites matching vanilla-hermes-agent image lines in docker-compose.override.yml", () => {
+    const file = join(dir, "docker-compose.yml");
+    const override = join(dir, "docker-compose.override.yml");
+    writeFileSync(file, compose("ghcr.io/ashneil12/vanilla-hermes-agent:stable", "ghcr.io/ashneil12/vanilla-hermes-agent:stable"));
+    writeFileSync(
+      override,
+      "services:\n  official-dashboard:\n    image: ghcr.io/ashneil12/vanilla-hermes-agent:stable\n  sidecar:\n    image: node:22-alpine\n",
+    );
+    const r = py(join(dir, "edit.py"), NOFORK_COMPOSE_PY, [file, NOFORK_UPSTREAM_ALIAS]);
+    expect(r.status).toBe(0);
+    const ovOut = readFileSync(override, "utf8");
+    expect(ovOut).toContain(`image: ${NOFORK_UPSTREAM_ALIAS}`);
+    expect(ovOut).toContain("image: node:22-alpine");
   });
 
   it("refuses an unexpected shape without writing", () => {
