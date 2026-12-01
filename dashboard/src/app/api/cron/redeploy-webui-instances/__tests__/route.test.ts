@@ -1177,5 +1177,37 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
       expect(launchCmd).toContain("hermes-nofork-migrate-inst-retry-1");
       expect(launchCmd).not.toContain("HERMES_MIGRATE_FORCE");
     });
+
+    it("supports POST mode=cleanup to reclaim unused Docker/journal disk space with zero restarts", async () => {
+      const row = {
+        id: "inst-clean-1",
+        user_id: "user_a",
+        name: "Clean Box",
+        status: "running",
+        lifecycle_state: "active",
+        backend: "gateway",
+        release_channel: "stable",
+        config: {},
+        gateway_url: "https://clean.example",
+      };
+      mockedSupabaseAdmin.from.mockReturnValue(selectQuery([row]));
+      (sshExec as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: "before_mb=6100 after_mb=14200 freed_mb=8100\n",
+        stderr: "",
+      });
+
+      const res = await POST(request({ instanceIds: ["inst-clean-1"], mode: "cleanup" }));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.data.launched).toBe(1);
+      expect(body.data.failed).toBe(0);
+      expect(body.data.results[0].detail).toBe("before_mb=6100 after_mb=14200 freed_mb=8100");
+      expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+      const cmd = (sshExec as jest.Mock).mock.calls[0][1] as string;
+      expect(cmd).toContain('docker image prune -af --filter "until=24h"');
+      expect(cmd).toContain("fstrim -a");
+    });
   });
 });
