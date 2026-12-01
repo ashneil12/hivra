@@ -2,7 +2,12 @@ import "server-only";
 
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
-import { runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
+import { resolveProxmoxLifecycleTarget } from "@/lib/services/proxmox-infrastructure";
+import {
+  getProxmoxHostRoutingConfigFromInfrastructure,
+  resolveProxmoxHostEnv,
+  runProxmoxHostScript,
+} from "@/lib/services/proxmox-instance-service";
 import { resolveSleepTarget, type AgentRow } from "./agent-wake";
 import {
   buildIdleRamReclaimHostScript,
@@ -16,15 +21,15 @@ import {
 /**
  * Cron-driven idle RAM reclaim sweep for running, awake Proxmox KVMs (ASH-83).
  *
- * Designed to run alongside / after the idle-agent sleep sweep without ever
- * disrupting sleep transitions, writing hivra_agents.status, or requiring DB
- * schema migrations:
+ * Covers both `public.hivra_agents` and awake, running legacy
+ * `public.hermes_instances` without disrupting sleep transitions, writing
+ * status columns, or requiring DB schema migrations:
  *  - Default OFF behind `HIVRA_IDLE_RAM_RECLAIM_ENABLED`.
  *  - Evaluates awake, running, idle (>= 15 min) managed Proxmox KVMs not
- *    transitioning to Nap/Hibernate in the current tick.
- *  - Caps host reclaim calls per sweep (default 3, bounded 1..10).
+ *    transitioning to Nap/Hibernate or resizing in the current tick.
+ *  - Shares one cap on host reclaim calls per sweep (default 3, bounded 1..10).
  *  - Tracks per-VM reclaim cooldown in-process via a bounded Map with TTL.
- *  - Isolates per-VM errors so a reclaim failure never fails the sleep cron.
+ *  - Isolates query and per-VM errors so a reclaim failure never fails the sleep cron.
  */
 
 const LOG_SOURCE = "idle-ram-reclaim-sweep";
@@ -47,6 +52,37 @@ export type IdleRamReclaimResolveTarget = (
   source: string,
 ) => ReturnType<typeof resolveSleepTarget>;
 
+export type ClassicInstanceRow = Record<string, unknown> & {
+  id?: unknown;
+  status?: unknown;
+  lifecycle_state?: unknown;
+  proxmox_node?: unknown;
+  proxmox_vmid?: unknown;
+  host_id?: unknown;
+  config?: unknown;
+  ipv4_address?: unknown;
+  gateway_url?: unknown;
+  resize_operation_id?: unknown;
+  last_agent_activity_at?: unknown;
+  last_activity_at?: unknown;
+  updated_at?: unknown;
+};
+
+export interface IdleRamReclaimResolvedTarget {
+  host: string;
+  vmid: number;
+  bindingTag: string | null;
+  env: EnvLike;
+}
+
+export type IdleRamReclaimResolveClassicTarget = (
+  row: ClassicInstanceRow,
+  env: EnvLike,
+) =>
+  | Promise<{ ok: true; target: IdleRamReclaimResolvedTarget } | { ok: false; reason?: string }>
+  | { ok: true; target: IdleRamReclaimResolvedTarget }
+  | { ok: false; reason?: string };
+
 export interface IdleRamReclaimSweepSummary {
   enabled: boolean;
   attempted: number;
@@ -63,9 +99,10 @@ export interface IdleRamReclaimSweepOptions {
   maxReclaimsPerSweep?: number;
   scriptTimeoutMs?: number;
   budgetMs?: number;
-  /** Agent IDs already transitioning to Nap/Hibernate in the current tick. */
+  /** Agent/instance IDs already transitioning to Nap/Hibernate in the current tick. */
   excludeAgentIds?: ReadonlySet<string>;
   resolveTarget?: IdleRamReclaimResolveTarget;
+  resolveClassicTarget?: IdleRamReclaimResolveClassicTarget;
   runHostScript?: typeof runProxmoxHostScript;
 }
 
@@ -256,6 +293,187 @@ async function loadActivitySignals(
   return { activityByAgent, latestEventByAgent, unreadableAgentIds };
 }
 
+const MIN_CLASSIC_VMID = 100;
+const MAX_CLASSIC_VMID = 999_999_999;
+
+function normalizeHostSlug(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+export function resolveClassicReclaimTarget(
+  row: ClassicInstanceRow,
+  env: EnvLike = process.env,
+): { ok: true; target: IdleRamReclaimResolvedTarget } | { ok: false; reason: string } {
+  const rawNode = stringOrNull(row.proxmox_node)?.trim() ?? "";
+  const rawVmid = vmidOrNull(row.proxmox_vmid);
+  const vmid =
+    typeof rawVmid === "number"
+      ? rawVmid
+      : typeof rawVmid === "string" && /^[0-9]{3,9}$/.test(rawVmid.trim())
+        ? Number.parseInt(rawVmid.trim(), 10)
+        : null;
+
+  if (!rawNode) {
+    return { ok: false, reason: "proxmox_node_missing" };
+  }
+  if (
+    vmid === null ||
+    !Number.isSafeInteger(vmid) ||
+    vmid < MIN_CLASSIC_VMID ||
+    vmid > MAX_CLASSIC_VMID
+  ) {
+    return { ok: false, reason: "invalid_vmid" };
+  }
+
+  const infra = resolveProxmoxLifecycleTarget({
+    config: row.config,
+    proxmox_node: rawNode,
+    proxmox_vmid: vmid,
+    ipv4_address: stringOrNull(row.ipv4_address),
+    gateway_url: stringOrNull(row.gateway_url),
+    host_id: stringOrNull(row.host_id),
+  });
+
+  if (infra && infra.vmid !== vmid) {
+    return { ok: false, reason: "vmid_mismatch" };
+  }
+  const infraHost = infra?.hostSlug ?? infra?.node ?? null;
+  if (infraHost && normalizeHostSlug(infraHost) !== normalizeHostSlug(rawNode)) {
+    return { ok: false, reason: "host_mismatch" };
+  }
+
+  const routing = getProxmoxHostRoutingConfigFromInfrastructure(infra ?? { node: rawNode }, {
+    host_id: stringOrNull(row.host_id),
+  });
+  if (!routing) {
+    return { ok: false, reason: "host_routing_missing" };
+  }
+
+  try {
+    const hostEnv = resolveProxmoxHostEnv(routing, env);
+    return {
+      ok: true,
+      target: {
+        host: rawNode,
+        vmid,
+        bindingTag: null,
+        env: hostEnv,
+      },
+    };
+  } catch {
+    return { ok: false, reason: "host_env_missing" };
+  }
+}
+
+async function executeReclaimAttempt(params: {
+  instanceId: string;
+  sourceKind: "hivra_agent" | "hermes_instance";
+  proxmoxHost: string;
+  resolve: () =>
+    | Promise<{ ok: true; target: Pick<IdleRamReclaimResolvedTarget, "vmid" | "bindingTag" | "env"> } | { ok: false }>
+    | { ok: true; target: Pick<IdleRamReclaimResolvedTarget, "vmid" | "bindingTag" | "env"> }
+    | { ok: false };
+  runHostScript: typeof runProxmoxHostScript;
+  scriptTimeoutMs: number;
+  now: () => number;
+  reclaimCooldownMs: number;
+  summary: IdleRamReclaimSweepSummary;
+}): Promise<void> {
+  const {
+    instanceId,
+    sourceKind,
+    proxmoxHost,
+    resolve,
+    runHostScript,
+    scriptTimeoutMs,
+    now,
+    reclaimCooldownMs,
+    summary,
+  } = params;
+
+  summary.attempted += 1;
+  try {
+    const resolved = await resolve();
+    if (!resolved.ok) {
+      summary.failed += 1;
+      log.warn("idle RAM reclaim target resolution failed", {
+        source: LOG_SOURCE,
+        failureType: "idle_ram_reclaim_target_failed",
+        sourceKind,
+        instanceId,
+      });
+      return;
+    }
+
+    const target = resolved.target;
+    const script = buildIdleRamReclaimHostScript({
+      vmid: target.vmid,
+      bindingTag: target.bindingTag,
+    });
+    const run = await runHostScript(script, target.env, { timeoutMs: scriptTimeoutMs });
+    const receipt = parseIdleRamReclaimReceipt(run?.stdout ?? "", target.vmid);
+
+    if (!receipt) {
+      summary.failed += 1;
+      log.warn("idle RAM reclaim host script returned no valid receipt", {
+        source: LOG_SOURCE,
+        failureType: "idle_ram_reclaim_no_receipt",
+        sourceKind,
+        instanceId,
+        vmid: target.vmid,
+        runOk: run?.ok ?? false,
+      });
+      return;
+    }
+
+    if (!receipt.ok) {
+      if (receipt.skippedReason) {
+        summary.skipped += 1;
+        log.info("idle RAM reclaim skipped by host safety guard", {
+          source: LOG_SOURCE,
+          sourceKind,
+          instanceId,
+          vmid: target.vmid,
+          skippedReason: receipt.skippedReason,
+        });
+      } else {
+        summary.failed += 1;
+      }
+      return;
+    }
+
+    summary.reclaimed += 1;
+    if (receipt.beforePssKib !== null) {
+      summary.beforePssKibTotal += receipt.beforePssKib;
+    }
+    const cooldownKey = `${proxmoxHost}:${target.vmid}`;
+    recordReclaimCooldown(cooldownKey, now(), reclaimCooldownMs);
+
+    log.info("idle RAM reclaim completed for idle KVM", {
+      source: LOG_SOURCE,
+      sourceKind,
+      instanceId,
+      vmid: target.vmid,
+      beforePssKib: receipt.beforePssKib,
+      orderBefore: receipt.orderBefore,
+      orderAfter: receipt.orderAfter,
+      cacheDropped: receipt.cacheDropped,
+    });
+  } catch (error) {
+    summary.failed += 1;
+    log.error(
+      "idle RAM reclaim threw for candidate VM",
+      error instanceof Error ? error : new Error(String(error)),
+      {
+        source: LOG_SOURCE,
+        failureType: "idle_ram_reclaim_vm_threw",
+        sourceKind,
+        instanceId,
+      },
+    );
+  }
+}
+
 export async function runIdleRamReclaimSweep(
   options: IdleRamReclaimSweepOptions = {},
 ): Promise<IdleRamReclaimSweepSummary> {
@@ -291,12 +509,13 @@ export async function runIdleRamReclaimSweep(
       ? Math.floor(options.scriptTimeoutMs)
       : DEFAULT_RECLAIM_SCRIPT_TIMEOUT_MS;
   const resolveTarget = options.resolveTarget ?? resolveSleepTarget;
+  const resolveClassicTarget = options.resolveClassicTarget ?? resolveClassicReclaimTarget;
   const runHostScript = options.runHostScript ?? runProxmoxHostScript;
   const excludeAgentIds = options.excludeAgentIds;
 
   pruneReclaimCooldowns(startedAt, config.reclaimCooldownMs);
 
-  let rows: AgentRow[];
+  let rows: AgentRow[] = [];
   try {
     const { data, error } = await db
       .from("hivra_agents")
@@ -319,9 +538,9 @@ export async function runIdleRamReclaimSweep(
         failureType: "idle_ram_reclaim_candidates_query_failed",
       });
       summary.failed += 1;
-      return summary;
+    } else {
+      rows = (data ?? []) as AgentRow[];
     }
-    rows = (data ?? []) as AgentRow[];
   } catch (error) {
     log.error(
       "idle RAM reclaim candidate query threw",
@@ -329,158 +548,197 @@ export async function runIdleRamReclaimSweep(
       { source: LOG_SOURCE, failureType: "idle_ram_reclaim_candidates_query_threw" },
     );
     summary.failed += 1;
-    return summary;
   }
 
-  if (rows.length === 0) {
-    return summary;
-  }
-
-  const agentIds = rows
-    .map((row) => (typeof row.id === "string" ? row.id : ""))
-    .filter((id) => id.length > 0);
-  const windowStartIso = new Date(startedAt - config.idleThresholdMs).toISOString();
-  const { activityByAgent, latestEventByAgent, unreadableAgentIds } = await loadActivitySignals(
-    db,
-    agentIds,
-    windowStartIso,
-  );
-
-  for (const row of rows) {
-    if (summary.attempted >= maxReclaimsPerSweep) break;
-    if (now() >= deadline) break;
-
-    const agentId = typeof row.id === "string" ? row.id : "";
-    if (!agentId) {
-      summary.skipped += 1;
-      continue;
-    }
-    if (excludeAgentIds?.has(agentId) || unreadableAgentIds.has(agentId)) {
-      summary.skipped += 1;
-      continue;
-    }
-
-    // Belt-and-suspenders check: skip any row that is not an awake, managed Proxmox KVM without an op in flight.
-    if (
-      (row.operation_id !== null && row.operation_id !== undefined && row.operation_id !== "") ||
-      (row.deployment_mode !== undefined && row.deployment_mode !== "hivra-managed") ||
-      (row.computer_substrate !== undefined && row.computer_substrate !== "proxmox-kvm")
-    ) {
-      summary.skipped += 1;
-      continue;
-    }
-
-    const proxmoxHost = stringOrNull(row.proxmox_host);
-    const vmid = vmidOrNull(row.vmid);
-    const vmKey = buildVmCooldownKey(proxmoxHost, vmid);
-    const lastReclaimedAt = vmKey ? (reclaimCooldowns.get(vmKey) ?? null) : null;
-
-    const activity = activityByAgent.get(agentId);
-    const latestEventMs = latestEventByAgent.get(agentId) ?? null;
-    const lastActivityAt = maxTimestampMs([
-      activity?.last_used_at,
-      latestEventMs,
-      row.sleep_tier_changed_at,
-      row.bootstrapped_at,
-    ]);
-    const activeTurn = typeof activity?.active_runs === "number" && activity.active_runs > 0;
-    const provisioning = !row.bootstrapped_at;
-
-    const eligibility = evaluateIdleRamReclaimEligibility(
-      {
-        status: stringOrNull(row.status),
-        operation_kind: stringOrNull(row.operation_kind),
-        sleep_state: stringOrNull(row.sleep_state),
-        proxmox_host: proxmoxHost,
-        vmid,
-        lastActivityAt,
-        lastReclaimedAt,
-        activeTurn,
-        provisioning,
-      },
-      { nowMs: now(), env, config },
+  if (rows.length > 0) {
+    const agentIds = rows
+      .map((row) => (typeof row.id === "string" ? row.id : ""))
+      .filter((id) => id.length > 0);
+    const windowStartIso = new Date(startedAt - config.idleThresholdMs).toISOString();
+    const { activityByAgent, latestEventByAgent, unreadableAgentIds } = await loadActivitySignals(
+      db,
+      agentIds,
+      windowStartIso,
     );
 
-    if (!eligibility.eligible || eligibility.vmid === null || !eligibility.proxmoxHost) {
-      summary.skipped += 1;
-      continue;
+    for (const row of rows) {
+      if (summary.attempted >= maxReclaimsPerSweep) break;
+      if (now() >= deadline) break;
+
+      const agentId = typeof row.id === "string" ? row.id : "";
+      if (!agentId) {
+        summary.skipped += 1;
+        continue;
+      }
+      if (excludeAgentIds?.has(agentId) || unreadableAgentIds.has(agentId)) {
+        summary.skipped += 1;
+        continue;
+      }
+
+      // Belt-and-suspenders check: skip any row that is not an awake, managed Proxmox KVM without an op in flight.
+      if (
+        (row.operation_id !== null && row.operation_id !== undefined && row.operation_id !== "") ||
+        (row.deployment_mode !== undefined && row.deployment_mode !== "hivra-managed") ||
+        (row.computer_substrate !== undefined && row.computer_substrate !== "proxmox-kvm")
+      ) {
+        summary.skipped += 1;
+        continue;
+      }
+
+      const proxmoxHost = stringOrNull(row.proxmox_host);
+      const vmid = vmidOrNull(row.vmid);
+      const vmKey = buildVmCooldownKey(proxmoxHost, vmid);
+      const lastReclaimedAt = vmKey ? (reclaimCooldowns.get(vmKey) ?? null) : null;
+
+      const activity = activityByAgent.get(agentId);
+      const latestEventMs = latestEventByAgent.get(agentId) ?? null;
+      const lastActivityAt = maxTimestampMs([
+        activity?.last_used_at,
+        latestEventMs,
+        row.sleep_tier_changed_at,
+        row.bootstrapped_at,
+      ]);
+      const activeTurn = typeof activity?.active_runs === "number" && activity.active_runs > 0;
+      const provisioning = !row.bootstrapped_at;
+
+      const eligibility = evaluateIdleRamReclaimEligibility(
+        {
+          status: stringOrNull(row.status),
+          operation_kind: stringOrNull(row.operation_kind),
+          sleep_state: stringOrNull(row.sleep_state),
+          proxmox_host: proxmoxHost,
+          vmid,
+          lastActivityAt,
+          lastReclaimedAt,
+          activeTurn,
+          provisioning,
+        },
+        { nowMs: now(), env, config },
+      );
+
+      if (!eligibility.eligible || eligibility.vmid === null || !eligibility.proxmoxHost) {
+        summary.skipped += 1;
+        continue;
+      }
+
+      await executeReclaimAttempt({
+        instanceId: agentId,
+        sourceKind: "hivra_agent",
+        proxmoxHost: eligibility.proxmoxHost,
+        resolve: () => resolveTarget(row, LOG_SOURCE),
+        runHostScript,
+        scriptTimeoutMs,
+        now,
+        reclaimCooldownMs: config.reclaimCooldownMs,
+        summary,
+      });
+    }
+  }
+
+  // Also cover awake, running legacy `public.hermes_instances` when per-tick
+  // reclaim cap and sweep budget still have room.
+  if (summary.attempted < maxReclaimsPerSweep && now() < deadline) {
+    let classicRows: ClassicInstanceRow[] = [];
+    try {
+      const { data, error } = await db
+        .from("hermes_instances")
+        .select(
+          "id, status, lifecycle_state, proxmox_node, proxmox_vmid, host_id, config, ipv4_address, gateway_url, resize_operation_id, last_agent_activity_at, last_activity_at, updated_at",
+        )
+        .eq("status", "running")
+        .eq("lifecycle_state", "active")
+        .not("proxmox_node", "is", null)
+        .not("proxmox_vmid", "is", null)
+        .is("resize_operation_id", null)
+        .order("last_activity_at", { ascending: true, nullsFirst: false })
+        .limit(RECLAIM_CANDIDATE_SCAN_LIMIT);
+      if (error) {
+        log.warn("idle RAM reclaim failed to query classic hermes instances", {
+          source: LOG_SOURCE,
+          failureType: "idle_ram_reclaim_classic_candidates_query_failed",
+        });
+        summary.failed += 1;
+      } else {
+        classicRows = (data ?? []) as ClassicInstanceRow[];
+      }
+    } catch (error) {
+      log.error(
+        "idle RAM reclaim classic instance query threw",
+        error instanceof Error ? error : new Error(String(error)),
+        { source: LOG_SOURCE, failureType: "idle_ram_reclaim_classic_candidates_query_threw" },
+      );
+      summary.failed += 1;
     }
 
-    summary.attempted += 1;
-    try {
-      const resolved = await resolveTarget(row, LOG_SOURCE);
-      if (!resolved.ok) {
-        summary.failed += 1;
-        log.warn("idle RAM reclaim target resolution failed", {
-          source: LOG_SOURCE,
-          failureType: "idle_ram_reclaim_target_failed",
-          instanceId: agentId,
-        });
+    for (const row of classicRows) {
+      if (summary.attempted >= maxReclaimsPerSweep) break;
+      if (now() >= deadline) break;
+
+      const instanceId = typeof row.id === "string" ? row.id : "";
+      if (!instanceId) {
+        summary.skipped += 1;
+        continue;
+      }
+      if (excludeAgentIds?.has(instanceId)) {
+        summary.skipped += 1;
         continue;
       }
 
-      const target = resolved.target;
-      const script = buildIdleRamReclaimHostScript({
-        vmid: target.vmid,
-        bindingTag: target.bindingTag,
-      });
-      const run = await runHostScript(script, target.env, { timeoutMs: scriptTimeoutMs });
-      const receipt = parseIdleRamReclaimReceipt(run?.stdout ?? "", target.vmid);
-
-      if (!receipt) {
-        summary.failed += 1;
-        log.warn("idle RAM reclaim host script returned no valid receipt", {
-          source: LOG_SOURCE,
-          failureType: "idle_ram_reclaim_no_receipt",
-          instanceId: agentId,
-          vmid: target.vmid,
-          runOk: run?.ok ?? false,
-        });
+      // Belt-and-suspenders check: skip any row not running/active or with an in-flight resize.
+      if (
+        row.status !== "running" ||
+        row.lifecycle_state !== "active" ||
+        (row.resize_operation_id !== null &&
+          row.resize_operation_id !== undefined &&
+          row.resize_operation_id !== "")
+      ) {
+        summary.skipped += 1;
         continue;
       }
 
-      if (!receipt.ok) {
-        if (receipt.skippedReason) {
-          summary.skipped += 1;
-          log.info("idle RAM reclaim skipped by host safety guard", {
-            source: LOG_SOURCE,
-            instanceId: agentId,
-            vmid: target.vmid,
-            skippedReason: receipt.skippedReason,
-          });
-        } else {
-          summary.failed += 1;
-        }
-        continue;
-      }
+      const proxmoxHost = stringOrNull(row.proxmox_node);
+      const vmid = vmidOrNull(row.proxmox_vmid);
+      const vmKey = buildVmCooldownKey(proxmoxHost, vmid);
+      const lastReclaimedAt = vmKey ? (reclaimCooldowns.get(vmKey) ?? null) : null;
 
-      summary.reclaimed += 1;
-      if (receipt.beforePssKib !== null) {
-        summary.beforePssKibTotal += receipt.beforePssKib;
-      }
-      const cooldownKey = `${eligibility.proxmoxHost}:${target.vmid}`;
-      recordReclaimCooldown(cooldownKey, now(), config.reclaimCooldownMs);
+      const lastActivityAt = maxTimestampMs([
+        row.last_agent_activity_at,
+        row.last_activity_at,
+        row.updated_at,
+      ]);
 
-      log.info("idle RAM reclaim completed for idle KVM", {
-        source: LOG_SOURCE,
-        instanceId: agentId,
-        vmid: target.vmid,
-        beforePssKib: receipt.beforePssKib,
-        orderBefore: receipt.orderBefore,
-        orderAfter: receipt.orderAfter,
-        cacheDropped: receipt.cacheDropped,
-      });
-    } catch (error) {
-      summary.failed += 1;
-      log.error(
-        "idle RAM reclaim threw for candidate VM",
-        error instanceof Error ? error : new Error(String(error)),
+      const eligibility = evaluateIdleRamReclaimEligibility(
         {
-          source: LOG_SOURCE,
-          failureType: "idle_ram_reclaim_vm_threw",
-          instanceId: agentId,
+          status: stringOrNull(row.status),
+          operation_kind: stringOrNull(row.resize_operation_id),
+          sleep_state:
+            row.lifecycle_state === "active" ? "awake" : stringOrNull(row.lifecycle_state),
+          proxmox_host: proxmoxHost,
+          vmid,
+          lastActivityAt,
+          lastReclaimedAt,
+          activeTurn: false,
+          provisioning: false,
         },
+        { nowMs: now(), env, config },
       );
+
+      if (!eligibility.eligible || eligibility.vmid === null || !eligibility.proxmoxHost) {
+        summary.skipped += 1;
+        continue;
+      }
+
+      await executeReclaimAttempt({
+        instanceId,
+        sourceKind: "hermes_instance",
+        proxmoxHost: eligibility.proxmoxHost,
+        resolve: () => resolveClassicTarget(row, env),
+        runHostScript,
+        scriptTimeoutMs,
+        now,
+        reclaimCooldownMs: config.reclaimCooldownMs,
+        summary,
+      });
     }
   }
 
