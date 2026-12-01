@@ -7,11 +7,8 @@ import {
   CLOUD_STARTER_DEFAULT_MODEL,
   type CloudHolderTierKey,
 } from "@/lib/billing/cloud-holder-tiers";
-import type {
-  CloudHolderQualificationRow,
-  CloudStarterAllowanceClaimRow,
-} from "@/lib/billing/cloud-holder-eligibility";
-import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import type { CloudStarterAllowanceClaimRow } from "@/lib/billing/cloud-holder-eligibility";
+import { resolveHolderPerks } from "@/lib/billing/holder-perks";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export interface LiteStarterAllowanceView {
@@ -28,6 +25,9 @@ export interface LiteAgentEntitlement {
   tier: "paid" | CloudHolderTierKey | null;
   maxAgents: number;
   maxConcurrentTasks: number;
+  dailyCronQuota: number;
+  veniceBoostActive: boolean;
+  managedVeniceAvailableMicroUsd: number;
   homeRelay: boolean;
   communityFleets: boolean;
   agentPacks: boolean;
@@ -58,41 +58,17 @@ function defaultAllowanceView(claim: CloudStarterAllowanceClaimRow | null): Lite
 }
 
 /**
- * Resolves a user's Personal Agent entitlement across paid/trial plans and
- * Starter ($5) / Builder ($25) cloud-holder qualifications.
+ * Resolves a user's Personal Agent entitlement across paid/trial plans,
+ * Starter ($5) / Builder ($25) cloud-holder qualifications, Venice boost,
+ * and Managed Venice credit balances.
  */
 export async function resolveLiteAgentEntitlement(
   userId: string,
 ): Promise<LiteAgentEntitlement> {
-  let paid = false;
-  try {
-    const sub = await resolveEffectiveSubscription(userId);
-    if (sub && !(sub.source === "free" && sub.plan === "free")) {
-      paid = true;
-    }
-  } catch {
-    // Fall through to cloud-holder check.
-  }
+  const perks = await resolveHolderPerks(userId);
 
-  let cloudTier: CloudHolderTierKey | null = null;
   let claim: CloudStarterAllowanceClaimRow | null = null;
-
   if (supabaseAdmin) {
-    try {
-      const { data: rows } = await supabaseAdmin
-        .from("cloud_holder_qualifications")
-        .select("tier, status")
-        .eq("user_id", userId)
-        .in("status", ["active", "breach_grace"]);
-      const tiers = new Set(
-        ((rows ?? []) as Array<Pick<CloudHolderQualificationRow, "tier" | "status">>).map((r) => r.tier),
-      );
-      if (tiers.has("builder")) cloudTier = "builder";
-      else if (tiers.has("starter")) cloudTier = "starter";
-    } catch {
-      // Missing migration or DB read error: fail closed on cloud tier.
-    }
-
     try {
       const { data: claimRow } = await supabaseAdmin
         .from("cloud_starter_allowance_claims")
@@ -107,12 +83,15 @@ export async function resolveLiteAgentEntitlement(
 
   const starterAllowance = defaultAllowanceView(claim);
 
-  if (paid) {
+  if (perks.paidPlan) {
     return {
       allowed: true,
       tier: "paid",
       maxAgents: CLOUD_HOLDER_TIER_TERMS.builder.maxPersonalAgents,
-      maxConcurrentTasks: 5,
+      maxConcurrentTasks: perks.maxConcurrentTasks,
+      dailyCronQuota: perks.dailyCronQuota,
+      veniceBoostActive: perks.veniceBoostActive,
+      managedVeniceAvailableMicroUsd: perks.managedVeniceAvailableMicroUsd,
       homeRelay: true,
       communityFleets: true,
       agentPacks: true,
@@ -120,13 +99,16 @@ export async function resolveLiteAgentEntitlement(
     };
   }
 
-  if (cloudTier) {
-    const terms = CLOUD_HOLDER_TIER_TERMS[cloudTier];
+  if (perks.cloudTier) {
+    const terms = CLOUD_HOLDER_TIER_TERMS[perks.cloudTier];
     return {
       allowed: true,
-      tier: cloudTier,
+      tier: perks.cloudTier,
       maxAgents: terms.maxPersonalAgents,
-      maxConcurrentTasks: cloudTier === "builder" ? 5 : 2,
+      maxConcurrentTasks: perks.maxConcurrentTasks,
+      dailyCronQuota: perks.dailyCronQuota,
+      veniceBoostActive: perks.veniceBoostActive,
+      managedVeniceAvailableMicroUsd: perks.managedVeniceAvailableMicroUsd,
       homeRelay: terms.homeRelay,
       communityFleets: terms.communityFleets,
       agentPacks: terms.agentPacks,
@@ -139,6 +121,9 @@ export async function resolveLiteAgentEntitlement(
     tier: null,
     maxAgents: 1,
     maxConcurrentTasks: 2,
+    dailyCronQuota: 0,
+    veniceBoostActive: perks.veniceBoostActive,
+    managedVeniceAvailableMicroUsd: perks.managedVeniceAvailableMicroUsd,
     homeRelay: false,
     communityFleets: false,
     agentPacks: false,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 
 import {
@@ -15,17 +15,62 @@ interface PoolControlPanelProps {
   planKey: PlanKey;
   agents: PoolAgentAllocation[];
   initialMode?: PoolControlMode;
+  persistPreference?: boolean;
 }
 
 /**
- * Basic vs. Advanced Pool Controls:
- * - Basic (default): hides complexity behind a 1-line summary with automatic 2x pool packing.
- * - Advanced: exposes live oversubscription tuning (1.0x–3.0x bounded to the user's own pool),
- *   strict SSD storage usage, gVisor vs. KVM footprint comparison, and per-agent runtime breakdown.
+ * Pool controls in plain English:
+ * - Basic (default): one clean line showing running agents and storage.
+ * - Advanced: shows live CPU, memory, fixed storage, shared headroom slider
+ *   (1.0x dedicated up to 3.0x within your own plan), and each agent's usage.
  */
-export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: PoolControlPanelProps) {
+export function PoolControlPanel({
+  planKey,
+  agents,
+  initialMode = "basic",
+  persistPreference = false,
+}: PoolControlPanelProps) {
   const [mode, setMode] = useState<PoolControlMode>(initialMode);
   const [oversub, setOversub] = useState<number>(2.0);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!persistPreference) return;
+    let cancelled = false;
+    fetch("/api/pools/telemetry", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { preference?: { mode?: PoolControlMode; oversubscriptionRatio?: number } } | null) => {
+        if (cancelled || !data?.preference) return;
+        if (data.preference.mode === "basic" || data.preference.mode === "advanced") {
+          setMode(data.preference.mode);
+        }
+        if (typeof data.preference.oversubscriptionRatio === "number" && data.preference.oversubscriptionRatio >= 1) {
+          setOversub(data.preference.oversubscriptionRatio);
+        }
+      })
+      .catch(() => {
+        // Keep local defaults if preference read fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [persistPreference]);
+
+  const save = (nextMode: PoolControlMode, nextRatio: number) => {
+    if (!persistPreference) return;
+    setSaveNote("Saving...");
+    fetch("/api/pools/telemetry", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: nextMode, oversubscriptionRatio: nextRatio }),
+    })
+      .then((res) => {
+        setSaveNote(res.ok ? "Saved" : "Could not save right now");
+      })
+      .catch(() => {
+        setSaveNote("Could not save right now");
+      });
+  };
 
   const telemetry = useMemo(
     () =>
@@ -40,6 +85,7 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
 
   return (
     <section
+      aria-label="Pool controls"
       style={{
         border: "1px solid var(--etched-border)",
         background: "var(--hg-fill-1)",
@@ -54,62 +100,67 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
           <strong style={{ color: "var(--text-primary)" }}>
             {telemetry.agentCount} of {telemetry.maxAgents} agents
           </strong>{" "}
-          · {telemetry.storageUsedGb} / {telemetry.storagePoolGb} GB SSD ·{" "}
-          {mode === "basic"
-            ? `Auto-packed pool (${telemetry.appliedOversubscriptionRatio}×)`
-            : `Oversubscription cap ${telemetry.appliedOversubscriptionRatio}× (live ${telemetry.currentOversubscriptionRatio}×)`}
+          · {telemetry.storageUsedGb} of {telemetry.storagePoolGb} GB storage
+          {mode === "advanced" ? ` · ${telemetry.appliedOversubscriptionRatio}× shared headroom` : ""}
         </div>
-        <button
-          type="button"
-          onClick={() => setMode((m) => (m === "basic" ? "advanced" : "basic"))}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "6px 12px",
-            borderRadius: 999,
-            border: "1px solid var(--etched-border)",
-            background: "transparent",
-            color: "var(--text-primary)",
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
-        >
-          <SlidersHorizontal size={13} />
-          {mode === "basic" ? "Advanced pool controls" : "Back to basic view"}
-        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+          {saveNote && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{saveNote}</span>}
+          <button
+            type="button"
+            onClick={() => {
+              const nextMode: PoolControlMode = mode === "basic" ? "advanced" : "basic";
+              setMode(nextMode);
+              save(nextMode, oversub);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 12px",
+              borderRadius: 999,
+              border: "1px solid var(--etched-border)",
+              background: "transparent",
+              color: "var(--text-primary)",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            <SlidersHorizontal size={13} />
+            {mode === "basic" ? "Pool controls" : "Simple view"}
+          </button>
+        </div>
       </div>
 
       {mode === "advanced" && (
         <div style={{ display: "grid", gap: 14, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, fontSize: 13 }}>
             <div>
-              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Active CPU pool</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Active CPU</div>
               <strong>
                 {telemetry.activeCpuUsed} / {telemetry.effectiveCpuCap} vCPU
               </strong>{" "}
-              <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>(base {telemetry.baseCpu})</span>
+              <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>({telemetry.baseCpu} base)</span>
             </div>
             <div>
-              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Active RAM pool</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Active memory</div>
               <strong>
                 {(telemetry.activeRamMbUsed / 1024).toFixed(1)} / {(telemetry.effectiveRamMbCap / 1024).toFixed(1)} GB
               </strong>{" "}
               <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                (base {telemetry.baseRamMb / 1024} GB)
+                ({telemetry.baseRamMb / 1024} GB base)
               </span>
             </div>
             <div>
-              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>SSD Storage (hard cap)</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Storage (fixed)</div>
               <strong>
                 {telemetry.storageUsedGb} / {telemetry.storagePoolGb} GB
               </strong>
             </div>
             <div>
-              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Active vs. sleeping</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 12 }}>Status</div>
               <strong>
-                {telemetry.activeAgentCount} active · {telemetry.sleepingAgentCount} sleeping
+                {telemetry.activeAgentCount} active · {telemetry.sleepingAgentCount} asleep
               </strong>
             </div>
           </div>
@@ -117,9 +168,9 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
           {telemetry.maxOversubscriptionRatio > 1.0 && (
             <label style={{ display: "grid", gap: 6, fontSize: 13 }}>
               <span>
-                Pool oversubscription: <strong>{telemetry.appliedOversubscriptionRatio}×</strong>{" "}
+                Shared headroom: <strong>{telemetry.appliedOversubscriptionRatio}×</strong>{" "}
                 <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                  (1.0× dedicated → {telemetry.maxOversubscriptionRatio}× max within your own pool)
+                  (1.0× dedicated, up to {telemetry.maxOversubscriptionRatio}× shared across your plan. Storage stays fixed.)
                 </span>
               </span>
               <input
@@ -128,7 +179,11 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
                 max={telemetry.maxOversubscriptionRatio}
                 step={0.5}
                 value={telemetry.appliedOversubscriptionRatio}
-                onChange={(e) => setOversub(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextRatio = Number(e.target.value);
+                  setOversub(nextRatio);
+                  save(mode, nextRatio);
+                }}
               />
             </label>
           )}
@@ -138,7 +193,7 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
               const p = ISOLATION_PROFILES[key];
               return (
                 <div key={key} style={{ border: "1px solid var(--etched-border)", borderRadius: 10, padding: "8px 10px" }}>
-                  <strong>{p.label}</strong> · from {p.minCpu} vCPU / {p.minRamMb} MB / {p.defaultDiskGb} GB
+                  <strong>{p.label}</strong> · from {p.minCpu} vCPU, {p.minRamMb} MB RAM, {p.defaultDiskGb} GB disk
                   <div style={{ color: "var(--text-secondary)", marginTop: 2 }}>{p.densityHint}</div>
                 </div>
               );
@@ -152,7 +207,7 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
                   <tr style={{ textAlign: "left", color: "var(--text-muted)", borderBottom: "1px solid var(--etched-border)" }}>
                     <th style={{ padding: "6px 8px 6px 0" }}>Agent</th>
                     <th style={{ padding: "6px 8px" }}>State</th>
-                    <th style={{ padding: "6px 8px" }}>Isolation</th>
+                    <th style={{ padding: "6px 8px" }}>Runtime</th>
                     <th style={{ padding: "6px 8px" }}>CPU / RAM</th>
                     <th style={{ padding: "6px 8px" }}>Disk</th>
                     <th style={{ padding: "6px 0 6px 8px" }}>Active time</th>
@@ -161,18 +216,14 @@ export function PoolControlPanel({ planKey, agents, initialMode = "basic" }: Poo
                 <tbody>
                   {telemetry.agents.map((a) => (
                     <tr key={a.id} style={{ borderBottom: "1px solid var(--etched-border)" }}>
-                      <td style={{ padding: "6px 8px 6px 0", fontWeight: 600 }}>{a.name}</td>
+                      <td style={{ padding: "6px 8px 6px 0", fontWeight: 500 }}>{a.name}</td>
                       <td style={{ padding: "6px 8px" }}>{a.status}</td>
-                      <td style={{ padding: "6px 8px" }}>{ISOLATION_PROFILES[a.isolation].label}</td>
+                      <td style={{ padding: "6px 8px" }}>{a.isolation === "gvisor" ? "gVisor sandbox" : "Full VM"}</td>
                       <td style={{ padding: "6px 8px" }}>
-                        {a.cpu} vCPU · {(a.ramMb / 1024).toFixed(1)} GB
+                        {a.cpu} vCPU / {(a.ramMb / 1024).toFixed(1)} GB
                       </td>
-                      <td style={{ padding: "6px 8px" }}>
-                        {a.diskGb} GB ({a.storageSharePercent}%)
-                      </td>
-                      <td style={{ padding: "6px 0 6px 8px" }}>
-                        {a.activeRuntimeMinutes}m ({a.runtimeSharePercent}%)
-                      </td>
+                      <td style={{ padding: "6px 8px" }}>{a.diskGb} GB</td>
+                      <td style={{ padding: "6px 0 6px 8px" }}>{a.activeRuntimeMinutes}m</td>
                     </tr>
                   ))}
                 </tbody>

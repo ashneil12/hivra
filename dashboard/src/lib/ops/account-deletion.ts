@@ -312,6 +312,13 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     optionalIfMissing: true,
   },
   {
+    table: "user_pool_preferences",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Basic/Advanced pool control mode and oversubscription ratio",
+    optionalIfMissing: true,
+  },
+  {
     table: "token_holding_snapshots",
     filterColumn: "user_id",
     source: "userId",
