@@ -4,6 +4,7 @@
 // launchHivraAgentForUser directly for a known owner.
 
 import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { issueProvisionCallbackConfig, type ProvisionCallbackConfig } from "@/lib/hivra/provision-callback";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { supabaseAdmin } from "@/lib/supabase";
@@ -338,6 +339,8 @@ export function phase1Script(params: {
   activityTelemetry?: ActivityCollectorCredential | null;
   /** Validated manifest runtime spec for agentKind === "catalog-app". */
   catalogAppSpec?: CatalogAppLaunchSpec | null;
+  /** Optional signed host->dashboard progress & ready push callback. */
+  provisionCallback?: ProvisionCallbackConfig | null;
 }): string {
   const runtime = params.portableRuntime ?? null;
   const runtimePaths = runtime ?? params.managedRuntimePaths;
@@ -413,9 +416,14 @@ fi`
     ...(preparedImage?.kind === "agent-zero" || preparedImage?.kind === "bux-dependencies"
       ? [`HIVRA_PREPARED_RUNTIME=${shellQuote(preparedImage.kind)}`] : []),
   ].join(" ") + " ";
-  const batchQemuAdmission = !runtime
-    && ["2026.11.27.3", "2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].includes(params.canaryProvisionerVersion ?? "")
-    && ["hermes", "claude", "codex", "openclaw", "deepseek-harness", "agent-zero"].includes(params.agentKind);
+  const canaryVer = params.canaryProvisionerVersion ?? "";
+  const isModernCanaryBundle = HERMES_STANDBY_PROVISIONER_VERSIONS.includes(canaryVer);
+  const batchQemuAdmission = !runtime && (
+    (["2026.11.27.3", "2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].includes(canaryVer)
+      && ["hermes", "claude", "codex", "openclaw", "deepseek-harness", "agent-zero"].includes(params.agentKind))
+    || (isModernCanaryBundle
+      && ["catalog-app", "openbot", "nuphos", "aeon", "linux-desktop", "linux-server"].includes(params.agentKind))
+  );
   const hostCapacityAdmission = canaryMemoryOvercommitShell(params.memoryOvercommit)
     + (batchQemuAdmission ? "HIVRA_CAPACITY_BATCH_QEMU=1 " : "") + buildHostCapacityAdmissionCommand({
     provisionerDirectory: runtimePaths.provisionerDirectory,
@@ -436,6 +444,11 @@ if [ "$STORAGE_AVAILABLE_KB" -lt "$STORAGE_REQUIRED_KB" ]; then
   exit 1
 fi`
     : "";
+  // Sealed Canary bundles natively read HIVRA_SECRET_ENV_FILE, stamp ownership
+  // tags + write /run/hivra-provision/$VMID.allocated right after qm create,
+  // and release FD 8 after qm start. Using the native kickoff avoids waiting
+  // ~45s in the legacy QM_WRAPPER lock-guardian during POST /api/hivra/agents.
+  const nativeAtomicKickoff = Boolean(runtime) || isModernCanaryBundle;
   const kickoff = standby
     ? `(
   exec 8>&-
@@ -445,7 +458,7 @@ fi`
 PROVISION_PID=$!
 printf '%s\\n' "$PROVISION_PID" > "$PIDFILE"
 disown`
-    : runtime
+    : nativeAtomicKickoff
     ? `nohup env HIVRA_PID_FILE="$PIDFILE" HIVRA_SECRET_ENV_FILE="$SECRET_ENV_FILE" HIVRA_OPERATION_ID=${shellQuote(params.operationId)} HIVRA_BINDING_TAG=${shellQuote(params.infrastructureBindingTag)} HIVRA_ALLOCATION_LOCK_FD=8 ${hostEnvironment}HIVRA_WANT_BROWSER=${shellQuote(wantBrowserEnvValue)} HIVRA_SUBNET_PREFIX=${shellQuote(params.subnetPrefix)} HIVRA_GW=${shellQuote(params.gateway)} bash ${shellQuote(provisionerDirectory)}/hivra-provision-on-host.sh "$VMID" "$OCTET" "${params.cpu}" "${params.memMb}" "${params.agentKind}" "${params.cpuLimit}" >> "$LOG" 2>&1 < /dev/null &
 PROVISION_PID=$!
 printf '%s\\n' "$PROVISION_PID" > "$PIDFILE"
@@ -722,6 +735,8 @@ write_secret_b64() { printf '%s' "$1" | base64 -w 0; printf '\n'; }
   printf 'HIVRA_HERMES_MODEL_B64='; write_secret_b64 ${shellQuote(params.model ?? "")}
   ${activityTelemetryHandoff}
   ${params.catalogAppSpec ? `printf 'HIVRA_CATALOG_APP_B64='; write_secret_b64 ${shellQuote(JSON.stringify(params.catalogAppSpec))}` : ""}
+  ${params.provisionCallback ? `printf 'HIVRA_CALLBACK_URL_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.url)}
+  printf 'HIVRA_CALLBACK_TOKEN_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.token)}` : ""}
 } > "$SECRET_ENV_FILE"
 if [ "$HIVRA_ACTIVITY_STAGE" = 1 ]; then echo ${ACTIVITY_CREDENTIAL_STAGED}; fi
 ${kickoff}
@@ -2547,8 +2562,15 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         controlOriginConfigured: activityControlOrigin() !== null,
       });
     }
+    const provisionCallback = !isLocalAuthMode()
+      ? issueProvisionCallbackConfig({
+          agentId: String(agent.id),
+          operationId: provisionOperationId,
+        })
+      : null;
     checkpointLaunchTiming("allocationStartedMs");
     const result = await runProxmoxHostScript(phase1Script({
+      provisionCallback,
       cpu: provisionCores,
       cpuLimit: maximumCpu,
       memMb: ramEnvelope.ceilingMb,
