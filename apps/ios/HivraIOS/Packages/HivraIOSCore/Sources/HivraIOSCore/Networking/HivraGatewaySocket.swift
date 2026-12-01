@@ -254,13 +254,9 @@ public enum AnySendable: Sendable, Equatable {
         switch value {
         case let v as String:
             self = .string(v)
-        case let v as Bool:
-            self = .bool(v)
-        case let v as Int:
-            self = .int(v)
-        case let v as Double:
-            self = .double(v)
         case let v as NSNumber:
+            // Must check NSNumber before Swift Bool/Int because JSONSerialization
+            // bridges NSNumber(0)/NSNumber(1) to Bool in `as Bool` casts.
             if CFGetTypeID(v) == CFBooleanGetTypeID() {
                 self = .bool(v.boolValue)
             } else if floor(v.doubleValue) == v.doubleValue {
@@ -268,6 +264,12 @@ public enum AnySendable: Sendable, Equatable {
             } else {
                 self = .double(v.doubleValue)
             }
+        case let v as Bool:
+            self = .bool(v)
+        case let v as Int:
+            self = .int(v)
+        case let v as Double:
+            self = .double(v)
         case let v as [Any]:
             self = .array(v.map(AnySendable.init(any:)))
         case let v as [String: Any]:
@@ -329,17 +331,22 @@ public actor HivraGatewaySocket {
     }
 
     public func connect(credentials: ChatCredentials) -> AsyncStream<GatewayEvent> {
+        guard let url = credentials.webSocketURL else {
+            return AsyncStream { continuation in
+                continuation.yield(.error("Invalid specialist connection URL."))
+                continuation.finish()
+            }
+        }
+        return connect(url: url)
+    }
+
+    public func connect(url: URL) -> AsyncStream<GatewayEvent> {
         disconnect()
         isClosed = false
         seenDeltaKeys.removeAll()
 
         return AsyncStream { continuation in
             self.continuation = continuation
-            guard let url = credentials.webSocketURL else {
-                continuation.yield(.error("Invalid specialist connection URL."))
-                continuation.finish()
-                return
-            }
 
             let task = session.webSocketTask(with: url)
             self.webSocketTask = task

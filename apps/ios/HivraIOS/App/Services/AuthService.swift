@@ -15,6 +15,8 @@ final class AuthService {
     private(set) var isSignedIn = false
     private(set) var userEmail: String?
     private(set) var userDisplayName: String?
+    private(set) var isAppleEnabled = false
+    private(set) var isGoogleEnabled = true
     private(set) var isBusy = false
     private(set) var errorMessage: String?
 
@@ -26,8 +28,11 @@ final class AuthService {
 
     func configure(environment: HivraEnvironment) async {
         Clerk.configure(publishableKey: environment.clerkPublishableKey)
-        // Allow Clerk's initial session restoration to settle.
-        try? await Task.sleep(for: .milliseconds(150))
+        // Wait briefly for Clerk's environment and initial session restoration.
+        for _ in 0 ..< 10 {
+            if Clerk.shared.isLoaded { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         syncFromClerk()
         isLoaded = true
     }
@@ -42,6 +47,11 @@ final class AuthService {
             .filter { !$0.isEmpty }
             .joined(separator: " ")
         userDisplayName = full.isEmpty ? userEmail : full
+
+        if let social = Clerk.shared.environment?.userSettings.social, !social.isEmpty {
+            isAppleEnabled = social.values.contains { $0.strategy == "oauth_apple" && $0.enabled }
+            isGoogleEnabled = social.values.contains { $0.strategy == "oauth_google" && $0.enabled }
+        }
     }
 
     func getBearerToken() async throws -> String? {

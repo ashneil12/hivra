@@ -178,4 +178,28 @@ final class HivraAPIClientTests: XCTestCase {
             XCTFail("Unexpected error type: \(error)")
         }
     }
+
+    func testClerk404SignedOutHeaderMapsToUnauthorized() async {
+        let client = makeClient { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 404,
+                httpVersion: nil,
+                headerFields: [
+                    "Content-Type": "text/html; charset=utf-8",
+                    "x-clerk-auth-status": "signed-out",
+                ]
+            )!
+            return (response, Data("<!DOCTYPE html><html>404</html>".utf8))
+        }
+
+        do {
+            _ = try await client.fetchInstancesSummary()
+            XCTFail("Expected unauthorized error")
+        } catch let error as HivraAPIError {
+            XCTAssertEqual(error, .unauthorized)
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
 }

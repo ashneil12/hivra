@@ -216,7 +216,7 @@ public actor HivraAPIClient {
         case 401:
             throw HivraAPIError.unauthorized
         default:
-            throw mapErrorResponse(statusCode: httpResponse.statusCode, data: data)
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
         }
     }
 
@@ -237,7 +237,7 @@ public actor HivraAPIClient {
         )
         let (data, httpResponse) = try await perform(request)
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
-            throw mapErrorResponse(statusCode: httpResponse.statusCode, data: data)
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
         }
     }
 
@@ -286,7 +286,7 @@ public actor HivraAPIClient {
     private func decodeEnvelope<T: Decodable>(from request: URLRequest) async throws -> T {
         let (data, httpResponse) = try await perform(request)
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
-            throw mapErrorResponse(statusCode: httpResponse.statusCode, data: data)
+            throw mapErrorResponse(httpResponse: httpResponse, data: data)
         }
         do {
             let envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
@@ -377,7 +377,14 @@ public actor HivraAPIClient {
         }
     }
 
-    private func mapErrorResponse(statusCode: Int, data: Data) -> HivraAPIError {
+    private func mapErrorResponse(httpResponse: HTTPURLResponse, data: Data) -> HivraAPIError {
+        let statusCode = httpResponse.statusCode
+        // Clerk's `auth.protect()` middleware answers protected API routes (e.g. /api/instances)
+        // with HTTP 404 HTML + `x-clerk-auth-status: signed-out` when the session is absent/expired.
+        if let clerkStatus = httpResponse.value(forHTTPHeaderField: "x-clerk-auth-status")?.lowercased(),
+           clerkStatus == "signed-out" {
+            return .unauthorized
+        }
         let parsed = try? decoder.decode(APIErrorBody.self, from: data)
         let message = parsed?.error ?? parsed?.message ?? "Request failed (HTTP \(statusCode))."
         switch statusCode {

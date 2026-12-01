@@ -77,39 +77,30 @@ struct AuthFlowView: View {
 
     private var primaryAuthButtons: some View {
         VStack(spacing: 12) {
-            Button {
-                Task {
-                    let ok = await appState.auth.signInWithApple()
-                    if ok { await appState.onSignedIn() }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if appState.auth.isBusy {
-                        ProgressView().tint(HivraTheme.background(for: scheme))
-                    } else {
-                        Image(systemName: "apple.logo")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text("Continue with Apple")
+            if appState.auth.isAppleEnabled {
+                Button {
+                    Task {
+                        let ok = await appState.auth.signInWithApple()
+                        if ok { await appState.onSignedIn() }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if appState.auth.isBusy {
+                            ProgressView().tint(HivraTheme.background(for: scheme))
+                        } else {
+                            Image(systemName: "apple.logo")
+                                .font(.system(size: 18, weight: .semibold))
+                            Text("Continue with Apple")
+                        }
                     }
                 }
+                .buttonStyle(HivraPrimaryButtonStyle())
+                .disabled(appState.auth.isBusy)
             }
-            .buttonStyle(HivraPrimaryButtonStyle())
-            .disabled(appState.auth.isBusy)
 
-            Button {
-                Task {
-                    let ok = await appState.auth.signInWithGoogle()
-                    if ok { await appState.onSignedIn() }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("Continue with Google")
-                }
+            if appState.auth.isGoogleEnabled {
+                googleSignInButton(isPrimary: !appState.auth.isAppleEnabled)
             }
-            .buttonStyle(HivraSecondaryButtonStyle())
-            .disabled(appState.auth.isBusy)
 
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -120,6 +111,33 @@ struct AuthFlowView: View {
             }
             .buttonStyle(HivraSecondaryButtonStyle())
             .disabled(appState.auth.isBusy)
+        }
+    }
+
+    @ViewBuilder
+    private func googleSignInButton(isPrimary: Bool) -> some View {
+        let button = Button {
+            Task {
+                let ok = await appState.auth.signInWithGoogle()
+                if ok { await appState.onSignedIn() }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if appState.auth.isBusy && isPrimary {
+                    ProgressView().tint(HivraTheme.background(for: scheme))
+                } else {
+                    Image(systemName: "globe")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Continue with Google")
+                }
+            }
+        }
+        .disabled(appState.auth.isBusy)
+
+        if isPrimary {
+            button.buttonStyle(HivraPrimaryButtonStyle())
+        } else {
+            button.buttonStyle(HivraSecondaryButtonStyle())
         }
     }
 

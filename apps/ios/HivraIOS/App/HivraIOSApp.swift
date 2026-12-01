@@ -46,6 +46,9 @@ struct HivraIOSApp: App {
                 .task {
                     appDelegate.appState = appState
                     await appState.bootstrap()
+                    #if DEBUG
+                    await OnDeviceSelfTest.runIfRequested(appState: appState)
+                    #endif
                 }
         }
     }
