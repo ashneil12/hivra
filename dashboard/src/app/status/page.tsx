@@ -8,7 +8,7 @@ import { LocaleProvider } from "@/components/i18n/LocaleProvider";
 import { absoluteTitle, buildWebsiteMetadata } from "@/lib/metadata";
 import { OG_IMAGE } from "@/lib/og-meta";
 import { SITE_URL } from "@/lib/seo-urls";
-import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n-core";
 
 import StatusBoard from "@/components/status/StatusBoard";
 import { loadPublicStatus } from "@/lib/status/load-status";
