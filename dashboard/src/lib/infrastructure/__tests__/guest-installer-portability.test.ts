@@ -39,11 +39,12 @@ it.each(["aarch64","arm64","unknown"])("rejects %s before installing amd64 artif
   const result=run({FIXTURE_ARCH:architecture},true);expect(result.status).not.toBe(0);expect(result.stdout).not.toContain("PACKAGE");
 });
 it("retains the default Proxmox guest-agent requirement",()=>{
-  const result=run({},true);expect(result.status).toBe(0);expect(result.stdout).toContain("install -y qemu-guest-agent");
+  const result=run({},true);expect(result.status).toBe(0);
+  expect(result.stdout).toContain("PACKAGE -o DPkg::Lock::Timeout=300 -o Acquire::Languages=none install -y --no-install-recommends curl ca-certificates git wget gnupg tmux sudo xz-utils qemu-guest-agent");
   expect(result.stdout).toContain("SERVICE enable --now qemu-guest-agent");
 });
 it("does not require Proxmox guest hardware for an explicitly selected provider VM",()=>{
   const result=run({HIVRA_COMPUTER_SUBSTRATE:"provider-vm"},true);expect(result.status).toBe(0);
-  expect(result.stdout).toContain("PACKAGE -o DPkg::Lock::Timeout=300 install -y curl ca-certificates git wget gnupg tmux");
+  expect(result.stdout).toContain("PACKAGE -o DPkg::Lock::Timeout=300 -o Acquire::Languages=none install -y --no-install-recommends curl ca-certificates git wget gnupg tmux sudo xz-utils");
   expect(result.stdout).not.toContain("qemu-guest-agent");expect(result.stdout).not.toContain("SERVICE");
 });
