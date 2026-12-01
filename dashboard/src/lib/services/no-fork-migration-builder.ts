@@ -509,8 +509,35 @@ WORK_DIR="$(docker volume inspect "$WORK_VOL" -f '{{.Mountpoint}}' 2>/dev/null)"
 [ -d "$STATE_DIR" ] && [ -d "$WORK_DIR" ] || refuse "cannot find the agent's data volumes"
 if [ "\${HERMES_MIGRATE_FORCE:-0}" != 1 ]; then
   /usr/local/bin/hermes-idle-sampler-"$INST" >/dev/null 2>&1 || true
-  [ -f "$MARK" ] || refuse "no idle marker yet; try again later"
-  idle_min=$(( ( $(date +%s) - $(stat -c %Y "$MARK") ) / 60 ))
+  if [ -f "$MARK" ]; then
+    idle_min=$(( ( $(date +%s) - $(stat -c %Y "$MARK") ) / 60 ))
+  else
+    idle_min="$(python3 - "$STATE_DIR" <<'PYI'
+import json, os, sys, time
+state_dir = sys.argv[1]
+try:
+    gw_path = os.path.join(state_dir, "gateway_state.json")
+    if os.path.isfile(gw_path):
+        data = json.load(open(gw_path, errors="replace"))
+        if isinstance(data, dict) and (data.get("active_agents") or data.get("active_turns")):
+            print(-1)
+            sys.exit(0)
+    mtimes = []
+    for name in ("state.db", "state.db-wal"):
+        p = os.path.join(state_dir, name)
+        if os.path.isfile(p):
+            mtimes.append(os.path.getmtime(p))
+    if not mtimes:
+        print(-2)
+        sys.exit(0)
+    print(max(0, int((time.time() - max(mtimes)) // 60)))
+except Exception:
+    print(-2)
+PYI
+)"
+    [ -n "$idle_min" ] && [ "$idle_min" -ge -1 ] 2>/dev/null || refuse "no idle marker yet; try again later"
+    [ "$idle_min" -ge 0 ] || refuse "the agent is active right now; it moves after $IDLE_MIN idle minutes"
+  fi
   [ "$idle_min" -ge "$IDLE_MIN" ] || refuse "the agent was active $idle_min minutes ago; it moves after $IDLE_MIN idle minutes"
 fi
 # Reclaim safe, unreferenced disk space before checking headroom (never touches running containers or user volumes).

@@ -16,6 +16,10 @@ import { loadBoxRelease } from "@/lib/hermes-releases/box";
 import { loadReleases } from "@/lib/hermes-releases/store";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { NOFORK_OVERLAY_REPO, NOFORK_UPSTREAM_ALIAS } from "@/lib/services/no-fork-migration-builder";
+import {
+  resolveProxmoxHostEnv,
+  runProxmoxHostScript,
+} from "@/lib/services/proxmox-instance-service";
 
 // The DB CHECK vocabulary for hermes_instances.lifecycle_state
 // (supabase/migrations/20260516123000_cold_storage_lifecycle.sql). Filtering on
@@ -42,6 +46,11 @@ jest.mock("@/lib/hermes-releases/store", () => ({
 
 jest.mock("@/lib/hetzner/ssh", () => ({
   sshExec: jest.fn(),
+}));
+
+jest.mock("@/lib/services/proxmox-instance-service", () => ({
+  resolveProxmoxHostEnv: jest.fn((_routing: unknown, env: Record<string, string | undefined>) => env),
+  runProxmoxHostScript: jest.fn(),
 }));
 
 jest.mock("@/lib/services/instance-orchestrator", () => ({
@@ -135,6 +144,8 @@ describe("POST /api/cron/redeploy-webui-instances", () => {
     (loadBoxRelease as jest.Mock).mockResolvedValue(null);
     (loadReleases as jest.Mock).mockReset().mockResolvedValue([]);
     (sshExec as jest.Mock).mockReset();
+    (resolveProxmoxHostEnv as jest.Mock).mockReset().mockImplementation((_routing, env) => env);
+    (runProxmoxHostScript as jest.Mock).mockReset();
   });
 
   afterEach(() => {
@@ -467,6 +478,8 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
     (loadBoxRelease as jest.Mock).mockReset().mockResolvedValue(null);
     (loadReleases as jest.Mock).mockReset().mockResolvedValue([]);
     (sshExec as jest.Mock).mockReset();
+    (resolveProxmoxHostEnv as jest.Mock).mockReset().mockImplementation((_routing, env) => env);
+    (runProxmoxHostScript as jest.Mock).mockReset();
   });
 
   afterEach(() => {
@@ -1208,6 +1221,91 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
       const cmd = (sshExec as jest.Mock).mock.calls[0][1] as string;
       expect(cmd).toContain('docker image prune -af --filter "until=24h"');
       expect(cmd).toContain("fstrim -a");
+    });
+
+    it("supports POST mode=grow_disk to resize scsi0 online on Proxmox and expand the guest rootfs", async () => {
+      const row = {
+        id: "11111111-1111-4111-8111-111111111111",
+        user_id: "user_a",
+        name: "Tight Box",
+        status: "running",
+        lifecycle_state: "active",
+        backend: "gateway",
+        release_channel: "stable",
+        proxmox_vmid: 908,
+        config: {
+          infrastructure: {
+            provider: "proxmox",
+            vmid: 908,
+            hostSlug: "fixturenodea",
+          },
+        },
+        gateway_url: "https://tight.example",
+      };
+      mockedSupabaseAdmin.from.mockReturnValue(selectQuery([row]));
+      (runProxmoxHostScript as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: "host_disk_gb=30->50\n",
+        stderr: "",
+      });
+      (sshExec as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: "guest_size_mb=49152 free_mb=5120->25600\n",
+        stderr: "",
+      });
+
+      const res = await POST(
+        request({ instanceIds: [row.id], mode: "grow_disk", targetDiskGb: 50 }),
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.data.launched).toBe(1);
+      expect(body.data.failed).toBe(0);
+      expect(body.data.results[0].detail).toBe("host_disk_gb=30->50 guest_size_mb=49152 free_mb=5120->25600");
+      expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+      const hostScript = (runProxmoxHostScript as jest.Mock).mock.calls[0][0] as string;
+      expect(hostScript).toContain("VMID=908");
+      expect(hostScript).toContain("TARGET_GB=50");
+      expect(hostScript).toContain('ID8="11111111"');
+      expect(hostScript).toContain('qm resize "$VMID" scsi0 "${TARGET_GB}G"');
+      expect(hostScript).toContain('discard=on,aio=threads');
+      const guestCmd = (sshExec as jest.Mock).mock.calls[0][1] as string;
+      expect(guestCmd).toContain("growpart");
+      expect(guestCmd).toContain("resize2fs");
+      expect(guestCmd).toContain("fstrim -a");
+    });
+
+    it("supports POST mode=diagnose to inspect guest migration state read-only", async () => {
+      const row = {
+        id: "inst-diag-1",
+        user_id: "user_a",
+        name: "Diag Box",
+        status: "running",
+        lifecycle_state: "active",
+        backend: "gateway",
+        release_channel: "stable",
+        config: {},
+        gateway_url: "https://diag.example",
+      };
+      mockedSupabaseAdmin.from.mockReturnValue(selectQuery([row]));
+      (sshExec as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: "===DF===\n/dev/sda1 30000 20000 9000\n===COMPOSE_CONFIG===\nok\n",
+        stderr: "",
+      });
+
+      const res = await POST(request({ instanceIds: ["inst-diag-1"], mode: "diagnose" }));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.data.launched).toBe(1);
+      expect(body.data.failed).toBe(0);
+      expect(body.data.results[0].detail).toContain("===DF===");
+      expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+      const cmd = (sshExec as jest.Mock).mock.calls[0][1] as string;
+      expect(cmd).toContain("docker compose config --quiet");
+      expect(cmd).not.toContain(".env");
     });
   });
 });

@@ -50,6 +50,10 @@ import {
   getProxmoxHostRoutingConfigFromInfrastructure,
   getProxmoxInfrastructure,
 } from "@/lib/services/proxmox-infrastructure";
+import {
+  resolveProxmoxHostEnv,
+  runProxmoxHostScript,
+} from "@/lib/services/proxmox-instance-service";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isWebfreeBackend, WEBFREE_BACKENDS } from "@/lib/types/instance";
 
@@ -338,15 +342,170 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
 }
 
 const NOFORK_REFUSAL_COOLDOWN_MS = 30 * 60 * 1000;
-type NoForkSweepMode = "launch" | "status" | "retry" | "cleanup";
+type NoForkSweepMode = "launch" | "status" | "retry" | "cleanup" | "grow_disk" | "diagnose";
 
 function parseNoForkSweepMode(body: unknown): NoForkSweepMode | null {
   if (!body || typeof body !== "object" || !("mode" in body) || body.mode === undefined) {
     return "launch";
   }
   const mode = (body as { mode?: unknown }).mode;
-  if (mode === "launch" || mode === "status" || mode === "retry" || mode === "cleanup") return mode;
+  if (
+    mode === "launch" ||
+    mode === "status" ||
+    mode === "retry" ||
+    mode === "cleanup" ||
+    mode === "grow_disk" ||
+    mode === "diagnose"
+  ) {
+    return mode;
+  }
   return null;
+}
+
+function parseTargetDiskGb(body: unknown): number | null {
+  if (!body || typeof body !== "object" || !("targetDiskGb" in body) || body.targetDiskGb === undefined) {
+    return 50;
+  }
+  const raw = (body as { targetDiskGb?: unknown }).targetDiskGb;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 30 || raw > 100) {
+    return null;
+  }
+  return raw;
+}
+
+async function runProxmoxOnlineDiskGrow(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+  targetDiskGb: number,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const vmid = instance.proxmox_vmid ?? proxmoxInfrastructure?.vmid ?? null;
+  if (!vmid || !Number.isInteger(vmid) || vmid <= 0) {
+    return { id: instance.id, name, success: false, error: "Instance has no Proxmox VMID" };
+  }
+
+  const routing = getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+    host_id: instance.host_id ?? null,
+  });
+  const hostEnv = resolveProxmoxHostEnv(routing, process.env);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ?? routing;
+  const id8 = instance.id.slice(0, 8).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!id8) {
+    return { id: instance.id, name, success: false, error: "Invalid instance id for VM identity guard" };
+  }
+
+  const hostScript = [
+    "set -euo pipefail",
+    `VMID=${vmid}`,
+    `TARGET_GB=${targetDiskGb}`,
+    `ID8="${id8}"`,
+    'VM_NAME="$(qm config "$VMID" 2>/dev/null | sed -n \'s/^name:[[:space:]]*//p\' | head -n1)"',
+    'case "$VM_NAME" in *"$ID8"*) ;; *) echo "vm_identity_mismatch:$VMID:$VM_NAME" >&2; exit 64 ;; esac',
+    'SCSI0_LINE="$(qm config "$VMID" 2>/dev/null | grep -E \'^scsi0:\' | head -n1 || true)"',
+    '[ -n "$SCSI0_LINE" ] || { echo "scsi0_missing:$VMID" >&2; exit 1; }',
+    'CUR_GB="$(printf \'%s\\n\' "$SCSI0_LINE" | sed -n \'s/^scsi0: .*size=\\([0-9][0-9]*\\)G.*/\\1/p\')"',
+    'CUR_M="$(printf \'%s\\n\' "$SCSI0_LINE" | sed -n \'s/^scsi0: .*size=\\([0-9][0-9]*\\)M.*/\\1/p\')"',
+    'if [ -z "$CUR_GB" ] && [ -n "$CUR_M" ]; then CUR_GB=$(( (CUR_M + 1023) / 1024 )); fi',
+    'SCSI0_VOL="$(printf \'%s\\n\' "$SCSI0_LINE" | sed -n \'s/^scsi0:[[:space:]]*\\([^,]*\\).*/\\1/p\')"',
+    'if [ -n "$CUR_GB" ] && [ "$CUR_GB" -lt "$TARGET_GB" ]; then qm resize "$VMID" scsi0 "${TARGET_GB}G" >/dev/null; fi',
+    'case "$SCSI0_LINE" in *discard=on*) ;; *) if [ -n "$SCSI0_VOL" ]; then qm set "$VMID" --scsi0 "${SCSI0_VOL},discard=on,aio=threads" >/dev/null 2>&1 || true; fi ;; esac',
+    'NEW_GB="$(qm config "$VMID" 2>/dev/null | sed -n \'s/^scsi0: .*size=\\([0-9][0-9]*\\)G.*/\\1/p\' | head -n1)"',
+    'echo "host_disk_gb=${CUR_GB:-0}->${NEW_GB:-0}"',
+  ].join("\n");
+
+  const hostRes = await runProxmoxHostScript(hostScript, hostEnv, 60_000);
+  if (!hostRes.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(hostRes.stderr?.trim() || hostRes.error || "Host disk resize failed"),
+    };
+  }
+  const hostSummary = hostRes.stdout.trim().split("\n").pop() || "host_disk_ok";
+
+  const guestCmd = [
+    'BEFORE_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$4}")',
+    'ROOT_DEV=$(findmnt -no SOURCE / 2>/dev/null || true)',
+    'DISK_NAME=$(lsblk -no PKNAME "$ROOT_DEV" 2>/dev/null | head -n1 || true)',
+    'PART_NUM=$(lsblk -no PARTN "$ROOT_DEV" 2>/dev/null | head -n1 || true)',
+    'if [ -z "$PART_NUM" ] && [ -n "$ROOT_DEV" ]; then PART_NUM=$(printf "%s" "$ROOT_DEV" | sed -n "s/.*[^0-9]\\([0-9][0-9]*\\)$/\\1/p"); fi',
+    'if [ -n "$DISK_NAME" ] && [ -n "$PART_NUM" ]; then echo 1 > "/sys/block/$DISK_NAME/device/rescan" 2>/dev/null || true; if command -v growpart >/dev/null 2>&1; then growpart "/dev/$DISK_NAME" "$PART_NUM" >/dev/null 2>&1 || true; elif command -v parted >/dev/null 2>&1; then parted -s -f "/dev/$DISK_NAME" resizepart "$PART_NUM" 100% >/dev/null 2>&1 || true; partprobe "/dev/$DISK_NAME" >/dev/null 2>&1 || true; fi; resize2fs "$ROOT_DEV" >/dev/null 2>&1 || true; fi',
+    'fstrim -a >/dev/null 2>&1 || true',
+    'SIZE_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$2}")',
+    'AFTER_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$4}")',
+    'echo "guest_size_mb=${SIZE_MB:-0} free_mb=${BEFORE_MB:-0}->${AFTER_MB:-0}"',
+  ].join("; ");
+
+  const guestRes = await sshExec(ipv4, guestCmd, { timeoutMs: 60_000, proxmoxHostConfig });
+  if (!guestRes.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(guestRes.stderr?.trim() || "Guest online disk expand failed"),
+      detail: hostSummary,
+    };
+  }
+  const guestSummary = guestRes.stdout.trim().split("\n").pop() || "guest_disk_ok";
+  return { id: instance.id, name, success: true, detail: `${hostSummary} ${guestSummary}` };
+}
+
+async function runGuestMigrationDiagnose(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const safeId = instance.id.replace(/[^A-Za-z0-9_-]/g, "");
+  const cmd = [
+    `DIR="/opt/hermes/instances/${safeId}"`,
+    'echo "===DF==="',
+    'df -Pm / /var/lib/docker 2>/dev/null || true',
+    'echo "===PS==="',
+    'docker ps --format "{{.Names}} {{.Image}} {{.Status}}" 2>/dev/null || true',
+    'echo "===COMPOSE_CONFIG==="',
+    '(cd "$DIR" && docker compose config --quiet 2>&1) || true',
+    'echo "===COMPOSE_STRUCT==="',
+    'grep -nE "^[[:space:]]*(image|container_name|services):|^  [a-zA-Z0-9_-]+:" "$DIR/docker-compose.yml" 2>/dev/null || true',
+    'echo "===STATUS==="',
+    `cat "/var/lib/hermes-nofork-migrate-${safeId}/status.json" 2>/dev/null || true`,
+    'echo ""',
+    'echo "===LOG_TAIL==="',
+    'tail -n 20 /var/log/hermes-nofork-migrate.log 2>/dev/null || true',
+  ].join("; ");
+
+  const res = await sshExec(ipv4, cmd, { timeoutMs: 30_000, proxmoxHostConfig });
+  if (!res.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(res.stderr?.trim() || "Guest migration diagnose failed"),
+    };
+  }
+  return {
+    id: instance.id,
+    name,
+    success: true,
+    detail: redactSensitiveCommandOutput(res.stdout.trim(), 4000) || "empty diagnose output",
+  };
 }
 
 async function runGuestDiskCleanup(
@@ -517,6 +676,7 @@ async function redeployOne(
   initiator: LiveUpdateInitiator,
   overlayReleases: readonly HermesRelease[] = [],
   noForkMode: NoForkSweepMode = "launch",
+  targetDiskGb = 50,
 ): Promise<RedeployResult> {
   const name = instance.name ?? null;
 
@@ -606,6 +766,12 @@ async function redeployOne(
 
   if (noForkMode === "cleanup") {
     return runGuestDiskCleanup(instance, ipv4);
+  }
+  if (noForkMode === "grow_disk") {
+    return runProxmoxOnlineDiskGrow(instance, ipv4, targetDiskGb);
+  }
+  if (noForkMode === "diagnose") {
+    return runGuestMigrationDiagnose(instance, ipv4);
   }
 
   const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases, noForkMode);
@@ -698,7 +864,11 @@ export async function POST(req: NextRequest) {
   }
   const noForkMode = parseNoForkSweepMode(body);
   if (!noForkMode) {
-    return apiError("mode must be launch, status, retry, or cleanup", 400);
+    return apiError("mode must be launch, status, retry, cleanup, grow_disk, or diagnose", 400);
+  }
+  const targetDiskGb = parseTargetDiskGb(body);
+  if (targetDiskGb === null) {
+    return apiError("targetDiskGb must be an integer between 30 and 100", 400);
   }
 
   const { data, error } = await supabaseAdmin
@@ -734,7 +904,14 @@ export async function POST(req: NextRequest) {
           return skippedResult(id, null, "Instance not found");
         }
         // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
-        return redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE, overlayReleases, noForkMode);
+        return redeployOne(
+          row,
+          getGlobalSettings,
+          OPERATOR_LIVE_UPDATE,
+          overlayReleases,
+          noForkMode,
+          targetDiskGb,
+        );
       }),
     );
     settled.forEach((outcome, index) => {
