@@ -25,7 +25,8 @@ RUN git init -q . && git remote add origin https://github.com/NousResearch/herme
  && git -c advice.detachedHead=false checkout -q FETCH_HEAD
 COPY web/patches/ /patches/
 RUN for p in /patches/*.patch; do git apply "$p"; done
-RUN npm install -g --no-audit --no-fund pnpm@12 \
+RUN PNPM_VER=$(node -p "require('./pm/lock.json').packages.pnpm.version") \
+ && npm install -g --no-audit --no-fund "pnpm@${PNPM_VER}" \
  && pnpm install --frozen-lockfile
 RUN cd apps/desktop && pnpm exec vite build --base=/webchat/ --outDir /out/webchat_dist --emptyOutDir
 RUN cd web && pnpm exec vite build --base=/dash/ --outDir /out/web_dist_dash --emptyOutDir \
