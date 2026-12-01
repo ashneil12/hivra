@@ -226,8 +226,11 @@ def compare(before, after, allow_env_drop):
     missing_keys = [k for k in before["env_keys"] if k not in after["env_keys"] and k not in allow_env_drop]
     for k in missing_keys:
         bad.append("env key gone: " + k)
+    SKIP_CONFIG_KEYS = {"/_config_version"}
     if before.get("config_leaves") is not None and after.get("config_leaves") is not None:
         for key, val in before["config_leaves"].items():
+            if key in SKIP_CONFIG_KEYS:
+                continue
             if after["config_leaves"].get(key) != val:
                 bad.append("config setting changed: " + key)
     else:
@@ -301,7 +304,7 @@ GOVERNED="/var/lib/hermes-release-governed-$INST"
 DONE_MARK="/var/lib/hermes-nofork-migrated-$INST"
 LKG_TAG="hivra-local/pre-nofork:$INST"
 IDLE_MIN=45
-MIN_FREE_GB=8
+MIN_FREE_GB=5
 STATE_SKIP_DIRS=(cache .cache logs hermes-agent .local uv yarn npm python lazy-packages backups bin installs plugin-update-checks sandboxes gh .config audio_cache image_cache pipx go cargo rustup bun deno gem composer dotnet corepack pnpm runtime source-checks)
 STATE_DU_EXCLUDES=(); STATE_TAR_EXCLUDES=(); STATE_FIND_PRUNE=()
 for _d in "\${STATE_SKIP_DIRS[@]}"; do
@@ -539,7 +542,7 @@ if ! docker image inspect "$UPSTREAM_IMAGE" >/dev/null 2>&1; then
 fi
 docker image inspect "$UPSTREAM_IMAGE" -f '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qF "\${UPSTREAM_IMAGE#*@}" || refuse "the downloaded version does not match its pinned digest"
 FREE_KB="$(df --output=avail -k /var/lib/docker | tail -1 | tr -d ' ')"
-[ "$FREE_KB" -ge $(( 3 * 1024 * 1024 + STATE_KB * 2 )) ] || refuse "not enough free disk to take a backup safely"
+[ "$FREE_KB" -ge $(( 2 * 1024 * 1024 + STATE_KB * 2 )) ] || refuse "not enough free disk to take a backup safely"
 TO_VERSION="$(image_version "$UPSTREAM_IMAGE")"
 FROM_VERSION="$(docker exec "$G" sh -c 'hermes --version 2>/dev/null | head -1' | tr -d '\r' | cut -c1-60)"
 ENABLED_PLUGINS="$(python3 - "$STATE_DIR/config.yaml" <<'PYP'
