@@ -13,6 +13,7 @@ import {
   STEPS,
   STICKY,
   homepageFaq,
+  publicLaunchHref,
 } from "../content";
 import { findBannedClaims } from "@/lib/tools/copy-rules";
 import {
@@ -58,9 +59,9 @@ describe("homepage copy", () => {
 
   it("leads with the agent's own computer", () => {
     expect(`${HERO.titleLead} ${HERO.titleWord} ${HERO.titleTail}`).toBe("Give your AI agent a computer of its own.");
-    expect(HERO.proof).toEqual(["Your agent's own computer", "Bring your own AI key", "Run on Hivra Cloud or your own infrastructure"]);
+    expect(HERO.proof).toEqual(["Isolated cloud computer per agent", "Bring your own AI key or login", "Hivra Cloud or your own server"]);
     expect(HERO.secondaryHref).toBe("#how");
-    expect(`${SEPARATE.title} ${SEPARATE.titleTail}`).toBe("Your agent needs computer access. It doesn't need your computer.");
+    expect(`${SEPARATE.title} ${SEPARATE.titleTail}`).toBe("Your agent needs a real machine. It doesn't need yours.");
   });
 
   // Implementation note 11: agents keep their own interfaces.
@@ -69,11 +70,20 @@ describe("homepage copy", () => {
   });
 
   // Implementation note 1.
-  it("puts Hermes first with the Recommended badge, and no other card carries one", () => {
+  it("puts Hermes first with the Recommended badge, and links every agent to Launch and its canonical guide page", () => {
     expect(HOME_AGENTS.map(agent => agent.id)).toEqual(["hermes", "claude-code", "codex", "openclaw", "agent-zero"]);
     expect(HOME_AGENTS.filter(agent => agent.badge).map(agent => [agent.id, agent.badge])).toEqual([["hermes", "Recommended"]]);
     expect(VISIBLE_COPY.filter(text => /Start here/.test(text))).toEqual([]);
-    for (const agent of HOME_AGENTS) expect(agent.href).toBe(buildLaunchHref({ start: true, profile: agent.id }));
+    for (const agent of HOME_AGENTS) {
+      expect(agent.href).toBe(buildLaunchHref({ start: true, profile: agent.id }));
+      expect(agent.detailsHref).toBe(`/agents/${agent.id}`);
+    }
+  });
+
+  it("routes signed-out visitors through /sign-up with redirect_url and signed-in visitors straight to Launch", () => {
+    const target = "/dashboard/launch?kind=agent&start=1&profile=codex";
+    expect(publicLaunchHref(target, false)).toBe(`/sign-up?redirect_url=${encodeURIComponent(target)}`);
+    expect(publicLaunchHref(target, true)).toBe(target);
   });
 
   // Implementation note 2: a promised login always carries the provider's terms.

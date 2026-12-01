@@ -6,6 +6,12 @@ import SignInPage from "../page";
 
 const mockSignIn = jest.fn();
 
+jest.mock("next/headers", () => ({
+  headers: async () => ({
+    get: (name: string) => (name === "host" ? "hivra.cloud" : null),
+  }),
+}));
+
 jest.mock("@clerk/nextjs", () => ({
   SignIn: (props: Record<string, unknown>) => {
     mockSignIn(props);
@@ -140,6 +146,31 @@ describe("SignInPage", () => {
     render(await SignInPage({ searchParams: Promise.resolve({ redirect_url: redirectUrl }) }));
 
     expect(mockSignIn.mock.calls[0][0]).toMatchObject({ fallbackRedirectUrl: "/dashboard" });
+    expect(mockSignIn.mock.calls[0][0]).not.toHaveProperty("forceRedirectUrl");
+  });
+
+  it("preserves a same-origin Clerk redirect_url into signUpUrl so new visitors keep their chosen agent", async () => {
+    const returnPath = "/dashboard/launch?kind=agent&start=1&profile=codex";
+    render(await SignInPage({
+      searchParams: Promise.resolve({ redirect_url: `https://hivra.cloud${returnPath}` }),
+    }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      forceRedirectUrl: returnPath,
+      fallbackRedirectUrl: returnPath,
+      signUpUrl: `/sign-up?redirect_url=${encodeURIComponent(returnPath)}`,
+    });
+  });
+
+  it("rejects cross-origin absolute redirect_url values", async () => {
+    render(await SignInPage({
+      searchParams: Promise.resolve({ redirect_url: "https://attacker.example/dashboard/launch" }),
+    }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      fallbackRedirectUrl: "/dashboard",
+      signUpUrl: "/sign-up",
+    });
     expect(mockSignIn.mock.calls[0][0]).not.toHaveProperty("forceRedirectUrl");
   });
 
