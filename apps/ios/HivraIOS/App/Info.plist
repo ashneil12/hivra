@@ -30,6 +30,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>hivra</string>
+				<string>cloud.hivra.app</string>
 			</array>
 		</dict>
 	</array>

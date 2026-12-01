@@ -66,6 +66,24 @@ final class AuthService {
         }
     }
 
+    func signInWithGoogle() async -> Bool {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            _ = try await Clerk.shared.auth.signInWithOAuth(provider: .google)
+            syncFromClerk()
+            HivraHaptics.success()
+            return isSignedIn
+        } catch let webErr as ASWebAuthenticationSessionError where webErr.code == .canceledLogin {
+            return false
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func startEmailCode(email: String) async -> Bool {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.contains("@"), trimmed.contains(".") else {

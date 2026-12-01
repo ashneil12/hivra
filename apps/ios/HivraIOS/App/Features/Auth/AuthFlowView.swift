@@ -97,6 +97,21 @@ struct AuthFlowView: View {
             .disabled(appState.auth.isBusy)
 
             Button {
+                Task {
+                    let ok = await appState.auth.signInWithGoogle()
+                    if ok { await appState.onSignedIn() }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Continue with Google")
+                }
+            }
+            .buttonStyle(HivraSecondaryButtonStyle())
+            .disabled(appState.auth.isBusy)
+
+            Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     showEmailForm = true
                 }
