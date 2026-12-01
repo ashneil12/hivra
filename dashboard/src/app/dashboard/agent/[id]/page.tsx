@@ -1708,6 +1708,7 @@ function AuthenticatedAgentPage() {
           agentId={agent.id}
           agentName={agent.name}
           agentType={agent.type}
+          lazy
         />
       ) : null}
       <HivraManage

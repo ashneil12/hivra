@@ -770,7 +770,7 @@ export function SharedMemorySettingsPanel() {
         <section className={styles.section} aria-labelledby="shared-memory-opt-in-heading">
           <div className={styles.sectionHeader}>
             <div className={styles.sectionTitleGroup}>
-              <span className={styles.eyebrow}>Shared Memory · Canary</span>
+              <span className={styles.eyebrow}>Shared Memory</span>
               <h2 id="shared-memory-opt-in-heading" className={styles.heading}>
                 Shared Memory across your agents
               </h2>
@@ -859,7 +859,7 @@ export function SharedMemorySettingsPanel() {
       <section className={styles.section} aria-labelledby="shared-memory-status-heading">
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitleGroup}>
-            <span className={styles.eyebrow}>Shared Memory · Canary</span>
+            <span className={styles.eyebrow}>Shared Memory</span>
             <h2 id="shared-memory-status-heading" className={styles.heading}>
               {backendDisplayLabel(state.config?.backend)}
             </h2>

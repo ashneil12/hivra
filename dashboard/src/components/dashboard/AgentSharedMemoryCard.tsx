@@ -13,15 +13,19 @@ export interface AgentSharedMemoryCardProps {
   agentId: string;
   agentName?: string;
   agentType?: string;
+  /** When true, wait until the user expands Shared Memory before fetching account state. */
+  lazy?: boolean;
 }
 
 export function AgentSharedMemoryCard({
   agentId,
   agentName,
   agentType,
+  lazy = false,
 }: AgentSharedMemoryCardProps) {
+  const [expanded, setExpanded] = useState(!lazy);
   const [state, setState] = useState<SharedMemoryStateView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!lazy);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -58,8 +62,35 @@ export function AgentSharedMemoryCard({
   }, []);
 
   useEffect(() => {
+    if (!expanded) return;
     void loadState();
-  }, [loadState]);
+  }, [expanded, loadState]);
+
+  if (!expanded) {
+    return (
+      <section
+        className={`${styles.section} ${styles.compactCard}`}
+        data-testid="agent-shared-memory-card"
+        aria-labelledby="agent-shared-memory-heading"
+      >
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Shared Memory</span>
+            <h3 id="agent-shared-memory-heading" className={styles.heading}>
+              Cross-agent memory &amp; self-port prompt
+            </h3>
+          </div>
+          <button
+            type="button"
+            className={`${styles.secondaryButton} ${styles.smallButton}`}
+            onClick={() => setExpanded(true)}
+          >
+            Manage Shared Memory
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   if (loading || !state || !state.enabled) {
     return null;
