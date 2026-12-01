@@ -207,7 +207,7 @@ export function PoolControlPanel({
                   <tr style={{ textAlign: "left", color: "var(--text-muted)", borderBottom: "1px solid var(--etched-border)" }}>
                     <th style={{ padding: "6px 8px 6px 0" }}>Agent</th>
                     <th style={{ padding: "6px 8px" }}>State</th>
-                    <th style={{ padding: "6px 8px" }}>Runtime</th>
+                    <th style={{ padding: "6px 8px" }}>Isolation</th>
                     <th style={{ padding: "6px 8px" }}>CPU / RAM</th>
                     <th style={{ padding: "6px 8px" }}>Disk</th>
                     <th style={{ padding: "6px 0 6px 8px" }}>Active time</th>
