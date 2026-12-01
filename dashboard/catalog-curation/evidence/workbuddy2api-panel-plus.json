@@ -1,0 +1,146 @@
+{
+  "slug": "workbuddy2api-panel-plus",
+  "checkedAt": "2026-12-01T08:43:30.341Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "JACKY199503/workbuddy2api-panel-plus is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "JACKY199503/workbuddy2api-panel-plus",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jacky199503/workbuddy2api-panel-plus:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/jacky199503/workbuddy2api-panel-plus:latest",
+        "digest": "sha256:71287c0de0398727e5784f6d0ed35d60ebe3cea48f647ea2c615da752bdfbeb4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-workbuddy2api-panel-plus-bwncbp",
+        "hostPort": 3806,
+        "image": "ghcr.io/jacky199503/workbuddy2api-panel-plus:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-workbuddy2api-panel-plus-bwncbp",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3806:7863",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-workbuddy2api-panel-plus-bwncbp-auths:/app/auths",
+          "-v",
+          "hivra-verify-workbuddy2api-panel-plus-bwncbp-data:/app/data",
+          "-v",
+          "hivra-verify-workbuddy2api-panel-plus-bwncbp-config:/app/config",
+          "ghcr.io/jacky199503/workbuddy2api-panel-plus:latest"
+        ],
+        "pullStdout": "e\n08c67ee52599: Verifying Checksum\n08c67ee52599: Download complete\n08c67ee52599: Pull complete\n490ae71f21cb: Verifying Checksum\n490ae71f21cb: Download complete\n490ae71f21cb: Pull complete\n170e1b91ee26: Verifying Checksum\n170e1b91ee26: Download complete\n170e1b91ee26: Pull complete\nDigest: sha256:71287c0de0398727e5784f6d0ed35d60ebe3cea48f647ea2c615da752bdfbeb4\nStatus: Downloaded newer image for ghcr.io/jacky199503/workbuddy2api-panel-plus:latest\nghcr.io/jacky199503/workbuddy2api-panel-plus:latest\n",
+        "runStdout": "af7bf4b906dd9d8851048b76c7f9d1f8906d531a7eb98ec809c89902f12bf58d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "15.03MiB / 7.652GiB",
+        "memBytes": 15760097
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-workbuddy2api-panel-plus-bwncbp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /panel/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53612,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/panel/"
+          },
+          {
+            "hop": 2,
+            "path": "/panel/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/panel/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\" data-theme=\"dark\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>WorkBuddy2API · 控制台</title>\n<style>\n/* ── 设计令牌：明暗两套独立色板 ─────────────────────────────────────────\n   冷石墨基调（仪表盘语言，非营销页）：底色分层 + 单一靛蓝强调（仅交互），\n   语义色只给状态。等宽数字承载所有观测值，tabular-nums 对齐。 */\n:root {\n  --bg: #0c0e14; --surface: #14171f; --surface-2: ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/panel/app.js?v=20260922b",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15760097,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

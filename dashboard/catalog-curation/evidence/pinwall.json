@@ -1,0 +1,134 @@
+{
+  "slug": "pinwall",
+  "checkedAt": "2026-12-01T07:58:43.479Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dungnguyenv/pinwall is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "dungnguyenv/pinwall",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dungnguyenv/pinwall:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/dungnguyenv/pinwall:latest",
+        "digest": "sha256:f43ee654deff58ea98561219264f25b6fe657699b6924c1a52dfd778d3970a69",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-pinwall-rle81g",
+        "hostPort": 3579,
+        "image": "ghcr.io/dungnguyenv/pinwall:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pinwall-rle81g",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3579:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pinwall-rle81g-pinwall:/data",
+          "ghcr.io/dungnguyenv/pinwall:latest"
+        ],
+        "pullStdout": "8: Verifying Checksum\nc55ed24f3d38: Download complete\nadc4741a975a: Verifying Checksum\nadc4741a975a: Download complete\nc55ed24f3d38: Pull complete\nd986258b0f32: Pull complete\n3b9db0f2083f: Pull complete\n4dff3c829cca: Pull complete\ne9c54d1b2e4e: Pull complete\nadc4741a975a: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:f43ee654deff58ea98561219264f25b6fe657699b6924c1a52dfd778d3970a69\nStatus: Downloaded newer image for ghcr.io/dungnguyenv/pinwall:latest\nghcr.io/dungnguyenv/pinwall:latest\n",
+        "runStdout": "3b3f81b779d01f70626b917a585cf385ac9d987ee0fb367761a83b5e9b010c42",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "91.09MiB / 7.652GiB",
+        "memBytes": 95514788
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pinwall-rle81g",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63569,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <meta name=\"theme-color\" content=\"#ffffff\" media=\"(prefers-color-scheme: light)\" />\n    <meta name=\"theme-color\" content=\"#1a1a1c\" media=\"(prefers-color-scheme: dark)\" />\n    <link rel=\"icon\" hr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DygfcGZK.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><meta name=\"color-scheme\" content=\"light dark\"/><meta name=\"robots\" content=\"noindex\"/><title>Page not found · Pinwall</title><link rel=\"stylesheet\" href=\"/_pinwall/pages."
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 91.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 95514788,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

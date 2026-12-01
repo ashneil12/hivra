@@ -1,0 +1,136 @@
+{
+  "slug": "overlook",
+  "checkedAt": "2026-12-01T08:47:17.293Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bnlqn/overlook is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "bnlqn/overlook",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bnlqn/overlook:0.8 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bnlqn/overlook:0.8",
+        "digest": "sha256:687f921a0b37264f8af921fbcbb6b02fcf3a6eca302df71e38705589fd11d41d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-overlook-ltieub",
+        "hostPort": 3817,
+        "image": "ghcr.io/bnlqn/overlook:0.8",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-overlook-ltieub",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3817:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-overlook-ltieub-data:/data",
+          "ghcr.io/bnlqn/overlook:0.8"
+        ],
+        "pullStdout": "28b0: Pulling fs layer\n472eedc2ea83: Pulling fs layer\nf7cf18ff5cfd: Pulling fs layer\nf7cf18ff5cfd: Verifying Checksum\nf7cf18ff5cfd: Download complete\naa1046cb28b0: Download complete\naa1046cb28b0: Pull complete\n472eedc2ea83: Verifying Checksum\n472eedc2ea83: Download complete\n472eedc2ea83: Pull complete\nf7cf18ff5cfd: Pull complete\nDigest: sha256:687f921a0b37264f8af921fbcbb6b02fcf3a6eca302df71e38705589fd11d41d\nStatus: Downloaded newer image for ghcr.io/bnlqn/overlook:0.8\nghcr.io/bnlqn/overlook:0.8\n",
+        "runStdout": "80ffc06800a8c2cdb039047b98983a08e1ce03607f263fa70456896d391e6988",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.086MiB / 7.652GiB",
+        "memBytes": 3235906
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-overlook-ltieub",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57922,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<!--\n  The setup page (CONTEXT.md), served in place of the page while Overlook\n  has no config (ADR 0014): the setup code from the log (ADR 0018), then\n  the sources to read, each tried once, and the two files to save. Drawn by\n  js/setup.js, its words from i18n/.\n-->\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3235906,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
