@@ -19,8 +19,10 @@ import HostingCostCalculatorTool from "@/components/tools/HostingCostCalculatorT
 import KeepMacAwakeTool from "@/components/tools/KeepMacAwakeTool";
 import LimitResetCalculatorTool from "@/components/tools/LimitResetCalculatorTool";
 import Markup from "@/components/tools/Markup";
+import PermissionsCheckTool from "@/components/tools/PermissionsCheckTool";
 import PlanCalculatorTool from "@/components/tools/PlanCalculatorTool";
 import TmuxCheatSheetTool from "@/components/tools/TmuxCheatSheetTool";
+import CodexPlanCalculatorTool from "@/components/tools/CodexPlanCalculatorTool";
 import { buildAbsoluteTitleMetadata } from "@/lib/metadata";
 import { SITE_URL } from "@/lib/seo-urls";
 import { TOOL_PAGE_LAST_MODIFIED } from "@/lib/seo-lastmod";
@@ -46,6 +48,8 @@ const TOOL_COMPONENTS: Record<ToolComponentKey, ComponentType> = {
   "limit-reset-calculator": LimitResetCalculatorTool,
   "keep-mac-awake": KeepMacAwakeTool,
   "tmux-cheat-sheet": TmuxCheatSheetTool,
+  "codex-pricing-calculator": CodexPlanCalculatorTool,
+  "claude-code-permissions-check": PermissionsCheckTool,
   "agent-picker": AgentPickerTool,
   "agent-running-cost": AgentRunningCostTool,
   "agent-model-finder": AgentModelFinderTool,
@@ -179,6 +183,7 @@ export default async function ToolPage({ params }: ToolPageParams) {
         </div>
 
         <ToolsCta
+          slug={entry.slug}
           title={
             <>
               When you need a computer that <strong>stays on</strong>

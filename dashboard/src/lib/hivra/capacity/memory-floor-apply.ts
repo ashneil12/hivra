@@ -17,6 +17,7 @@ import { resolveSleepTarget } from "@/lib/hivra/agent-wake";
 import { hostCapacityHostFilter } from "@/lib/hivra/capacity/classify";
 import { memoryFloorFor } from "@/lib/hivra/capacity/memory-floor";
 import { summarizeMemoryUse, type StoredMemoryUse } from "@/lib/hivra/capacity/memory-use";
+import { resolveKvmDensityMasterState } from "@/lib/hivra/capacity/density-rollout";
 
 type EnvLike = Record<string, string | undefined>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the admin client is untyped here, as in the other sweeps
@@ -38,7 +39,11 @@ export type MemoryFloorsMode = "off" | "dry" | "on" | "restore";
 
 export function memoryFloorsMode(env: EnvLike = process.env): MemoryFloorsMode {
   const value = env.HIVRA_AGENT_MEMORY_FLOORS?.trim().toLowerCase();
-  return value === "dry" || value === "on" || value === "restore" ? value : "off";
+  if (value) return value === "dry" || value === "on" || value === "restore" ? value : "off";
+  const master = resolveKvmDensityMasterState(env);
+  if (master === "on") return "on";
+  if (master === "canary-default") return "dry";
+  return "off";
 }
 
 export type MemoryFloorScriptInput = { vmid: number; bindingTag: string; floorMb: number; expectMemoryMb: number };

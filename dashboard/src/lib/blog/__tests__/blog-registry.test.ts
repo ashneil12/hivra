@@ -15,7 +15,9 @@ const PORTED_TOOL_SLUGS = [
   "agent-survival-check",
   "ai-agent-hosting-cost-calculator",
   "claude-code-limit-reset-calculator",
+  "claude-code-permissions-check",
   "claude-code-plan-calculator",
+  "codex-pricing-calculator",
   "keep-mac-awake",
   "tmux-cheat-sheet",
 ];

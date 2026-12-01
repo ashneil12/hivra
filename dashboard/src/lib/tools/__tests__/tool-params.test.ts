@@ -9,14 +9,33 @@ import {
   type KeepAwakeInput,
 } from "../keep-awake";
 import { TMUX_BUILDER_DEFAULTS, buildTmuxCommands } from "../tmux-sheet";
+import { PLAN_DEFAULTS } from "../claude-plan-calc";
+import { CODEX_PLAN_DEFAULTS } from "../codex-plan-calc";
+import { PERMISSIONS_DEFAULTS } from "../permissions-check";
 import {
+  HOSTING_COST_DEFAULTS,
   KEEP_AWAKE_PARAM_KEYS,
+  LIMIT_RESET_DEFAULTS,
+  SURVIVAL_DEFAULTS,
   TMUX_PARAM_KEYS,
+  buildResetIcs,
   mergeSearch,
+  parseCodexPlanParams,
+  parseHostingCostParams,
   parseKeepAwakeParams,
+  parseLimitResetParams,
+  parsePermissionsParams,
+  parsePlanCalcParams,
+  parseSurvivalParams,
   parseTmuxParams,
   pickOne,
+  serializeCodexPlanParams,
+  serializeHostingCostParams,
   serializeKeepAwakeParams,
+  serializeLimitResetParams,
+  serializePermissionsParams,
+  serializePlanCalcParams,
+  serializeSurvivalParams,
   serializeTmuxParams,
 } from "../tool-params";
 
@@ -144,5 +163,63 @@ describe("mergeSearch", () => {
 
   it("does not let one tool's keys overlap another's", () => {
     for (const key of TMUX_PARAM_KEYS) expect(KEEP_AWAKE_PARAM_KEYS as readonly string[]).not.toContain(key);
+  });
+});
+
+describe("new and upgraded tool URL parameters", () => {
+  it("round-trips codex pricing params and omits defaults", () => {
+    expect(serializeCodexPlanParams(CODEX_PLAN_DEFAULTS)).toBe("");
+    const custom = { ...CODEX_PLAN_DEFAULTS, surface: "ci-scripted" as const, speed: "ultrafast" as const };
+    expect(parseCodexPlanParams(serializeCodexPlanParams(custom))).toEqual(custom);
+    expect(parseCodexPlanParams("surface=bogus&speed=warp")).toEqual(CODEX_PLAN_DEFAULTS);
+  });
+
+  it("round-trips permissions check params including empty creds", () => {
+    expect(serializePermissionsParams(PERMISSIONS_DEFAULTS)).toBe("");
+    const custom = {
+      agent: "codex" as const,
+      mode: "limited" as const,
+      host: "separate-vm" as const,
+      repoTrust: "own-only" as const,
+      creds: [],
+    };
+    const qs = serializePermissionsParams(custom);
+    expect(qs).toContain("creds=none");
+    expect(parsePermissionsParams(qs)).toEqual(custom);
+  });
+
+  it("round-trips plan calculator params and clamps ranges", () => {
+    expect(serializePlanCalcParams(PLAN_DEFAULTS)).toBe("");
+    const custom = { ...PLAN_DEFAULTS, daysPerWeek: 6, hoursPerDay: 5, opusPct: 50, heavyUse: true, proHit: "2" as const };
+    expect(parsePlanCalcParams(serializePlanCalcParams(custom))).toEqual(custom);
+    expect(parsePlanCalcParams("days=99&hours=-2&opus=123").daysPerWeek).toBe(7);
+    expect(parsePlanCalcParams("days=99&hours=-2&opus=123").hoursPerDay).toBe(1);
+    expect(parsePlanCalcParams("days=99&hours=-2&opus=123").opusPct).toBe(100);
+  });
+
+  it("round-trips survival check params", () => {
+    expect(serializeSurvivalParams(SURVIVAL_DEFAULTS)).toBe("");
+    const custom = { ...SURVIVAL_DEFAULTS, runsOn: "vps" as const, multiplexer: "tmux" as const, autoRestart: "systemd" as const };
+    expect(parseSurvivalParams(serializeSurvivalParams(custom))).toEqual(custom);
+  });
+
+  it("round-trips hosting cost params and clamps numbers", () => {
+    expect(serializeHostingCostParams(HOSTING_COST_DEFAULTS)).toBe("");
+    const custom = { ...HOSTING_COST_DEFAULTS, vpsKey: "do4gb" as const, hourlyRate: 75, backups: true, timeIsFree: true };
+    expect(parseHostingCostParams(serializeHostingCostParams(custom))).toEqual(custom);
+    expect(parseHostingCostParams("rate=-50&setup=999").hourlyRate).toBe(0);
+    expect(parseHostingCostParams("rate=-50&setup=999").setupHours).toBe(100);
+  });
+
+  it("round-trips limit reset params and builds valid .ics reminder", () => {
+    expect(serializeLimitResetParams(LIMIT_RESET_DEFAULTS)).toBe("");
+    const custom = { firstPrompt: "10:20", weeklyDay: "1", weeklyTime: "08:00" };
+    expect(parseLimitResetParams(serializeLimitResetParams(custom))).toEqual(custom);
+    expect(parseLimitResetParams("start=99:99").firstPrompt).toBe("09:00");
+
+    const ics = buildResetIcs(14 * 60, new Date(2026, 11, 1, 9, 0, 0));
+    expect(ics).toContain("BEGIN:VCALENDAR");
+    expect(ics).toContain("DTSTART:20261201T140000");
+    expect(ics).toContain("END:VCALENDAR");
   });
 });

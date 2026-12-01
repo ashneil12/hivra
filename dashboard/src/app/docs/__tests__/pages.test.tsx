@@ -63,4 +63,15 @@ describe("/docs", () => {
     expect(urls).toContain("https://hivra.cloud/docs");
     for (const slug of Object.keys(DOCS)) expect(urls).toContain(`https://hivra.cloud/docs/${slug}`);
   });
+
+  it("documents both connected and managed Hivra Cloud routes for Linux Sandbox and conditional preview availability for OpenBot", () => {
+    const sandboxText = DOCS["linux-sandbox"].blocks.flatMap((b) => b.paragraphs).join("\n");
+    expect(sandboxText).toContain("Hivra Cloud");
+    expect(sandboxText).toContain("one-command Ubuntu connect gives you Linux Sandbox and nothing more");
+    expect(sandboxText).not.toContain("Managed Linux Sandbox is not a public Hivra Cloud offering.");
+
+    const openbotText = DOCS["openbot"].blocks.flatMap((b) => b.paragraphs).join("\n");
+    expect(openbotText).toContain("NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1");
+    expect(openbotText).not.toContain("so you cannot pick it on the Launch screen today");
+  });
 });

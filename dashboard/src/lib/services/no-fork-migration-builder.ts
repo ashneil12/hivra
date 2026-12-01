@@ -163,11 +163,11 @@ def bundled_managed(state, user_modified):
     return sorted(names - set(user_modified))
 
 def build(state, workspace, user_modified):
-    out = {"files": {}, "dbs": {}, "workspace": {}, "env_keys": [], "config_lines": [], "config_leaves": None,
-           "bundled_managed": bundled_managed(state, user_modified)}
+    out = {"files": {}, "dbs": {}, "workspace": {}, "env_keys": [], "auth_keys": [], "config_lines": [],
+           "config_leaves": None, "bundled_managed": bundled_managed(state, user_modified)}
     for rel, p in sorted(walk(state, SKIP_DIRS).items()):
         base = os.path.basename(rel)
-        if base in SKIP_FILES or base.endswith(SKIP_SUFFIX):
+        if base in SKIP_FILES or base.endswith(SKIP_SUFFIX) or base.startswith("config.yaml.bak."):
             continue
         if base.endswith(DB_SUFFIX):
             out["dbs"][rel] = db_summary(p)
@@ -177,6 +177,20 @@ def build(state, workspace, user_modified):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     out["env_keys"].append(line.split("=", 1)[0])
+            continue
+        if rel == "auth.json":
+            try:
+                auth_data = json.load(open(p, errors="replace"))
+                if isinstance(auth_data, dict):
+                    keys = sorted(str(k) for k in auth_data.keys())
+                    providers = auth_data.get("providers")
+                    if isinstance(providers, dict):
+                        keys += sorted("providers." + str(k) for k in providers.keys())
+                    out["auth_keys"] = keys or ["__present__"]
+                else:
+                    out["auth_keys"] = ["__present__"]
+            except Exception:
+                out["auth_keys"] = ["__present__"]
             continue
         if rel == "config.yaml":
             text = open(p, errors="replace").read()
@@ -226,6 +240,10 @@ def compare(before, after, allow_env_drop):
     missing_keys = [k for k in before["env_keys"] if k not in after["env_keys"] and k not in allow_env_drop]
     for k in missing_keys:
         bad.append("env key gone: " + k)
+    after_auth = set(after.get("auth_keys", []))
+    for k in before.get("auth_keys", []):
+        if k not in after_auth:
+            bad.append("auth provider gone: " + k)
     SKIP_CONFIG_KEYS = {"/_config_version"}
     if before.get("config_leaves") is not None and after.get("config_leaves") is not None:
         for key, val in before["config_leaves"].items():
@@ -272,6 +290,19 @@ text = pattern.sub(lambda m: m.group(1) + new_image, text)
 import os
 open(path + ".tmp", "w").write(text)
 os.replace(path + ".tmp", path)
+override_path = os.path.join(os.path.dirname(path), "docker-compose.override.yml")
+if os.path.isfile(override_path):
+    ov_text = open(override_path).read()
+    ov_found = pattern.findall(ov_text)
+    if ov_found:
+        base_repos = {re.sub(r"[@:].*$", "", f[1]) for f in found}
+        ov_repos = {re.sub(r"[@:].*$", "", f[1]) for f in ov_found}
+        if ov_repos != base_repos:
+            print("compose override: agent image lines name unexpected repository: %s" % sorted(ov_repos), file=sys.stderr)
+            sys.exit(4)
+        ov_text = pattern.sub(lambda m: m.group(1) + new_image, ov_text)
+        open(override_path + ".tmp", "w").write(ov_text)
+        os.replace(override_path + ".tmp", override_path)
 print(sorted(repos)[0])
 `;
 
@@ -432,7 +463,7 @@ rollback() {
       && log "kept the current data at $SNAP/state-at-revert.tgz" || log "warning: could not keep the current data"
   fi
   cp -a "$SNAP/docker-compose.yml" "$DIR/docker-compose.yml"
-  for f in .env hermes.env config.yaml Caddyfile; do [ -f "$SNAP/$f" ] && cp -a "$SNAP/$f" "$DIR/$f"; done
+  for f in docker-compose.override.yml .env hermes.env config.yaml Caddyfile; do [ -f "$SNAP/$f" ] && cp -a "$SNAP/$f" "$DIR/$f"; done
   # The new version may have upgraded the databases in place. Restore the saved state.
   if [ -f "$SNAP/state.tgz" ]; then
     find "$STATE_DIR" -mindepth 1 -maxdepth 1 "\${STATE_FIND_PRUNE[@]}" -exec rm -rf {} + 2>/dev/null
@@ -626,19 +657,24 @@ except Exception:
     print(-1)
 PYS2
 )"
-cp -a docker-compose.yml .env hermes.env config.yaml Caddyfile "$SNAP/" 2>/dev/null
+cp -a docker-compose.yml docker-compose.override.yml .env hermes.env config.yaml Caddyfile "$SNAP/" 2>/dev/null
 [ -d webchat ] && tar -C "$DIR" -czf "$SNAP/webchat.tgz" webchat 2>/dev/null
 [ -d dash ] && tar -C "$DIR" -czf "$SNAP/dash.tgz" dash 2>/dev/null
 mkdir -p "$SNAP/units"
 cp -a "/usr/local/bin/hermes-roll-$INST" "/usr/local/bin/hermes-refresh-$INST" "/usr/local/bin/hermes-idle-sampler-$INST" "$SNAP/units/" 2>/dev/null
 cp -a /etc/systemd/system/hermes-roll-"$INST"* /etc/systemd/system/hermes-refresh-"$INST"* "$SNAP/units/" 2>/dev/null
 [ -e "$GOVERNED" ] && echo governed > "$SNAP/was-governed"
-if ! tar -C "$STATE_DIR" "\${STATE_TAR_EXCLUDES[@]}" -cf - . | gzip -1 > "$SNAP/state.tgz.tmp"; then
+tar -C "$STATE_DIR" "\${STATE_TAR_EXCLUDES[@]}" --warning=no-file-changed --warning=no-file-removed -cf - . 2>> "$LOG" | gzip -1 > "$SNAP/state.tgz.tmp"
+TAR_PIPES=("\${PIPESTATUS[@]}")
+TAR_RC="\${TAR_PIPES[0]:-1}"
+GZIP_RC="\${TAR_PIPES[1]:-1}"
+if { [ "$TAR_RC" -ne 0 ] && [ "$TAR_RC" -ne 1 ]; } || [ "$GZIP_RC" -ne 0 ] || ! gzip -t "$SNAP/state.tgz.tmp" 2>> "$LOG"; then
+  log "state backup failed: tar_rc=$TAR_RC gzip_rc=$GZIP_RC"
   rm -f "$SNAP/state.tgz.tmp"
   STOPPED=0; docker compose up -d official-dashboard gateway >> "$LOG" 2>&1
   [ "$PAUSED_BY_US" = 1 ] && rm -f "$PAUSE"
   for u in roll refresh; do systemctl start "hermes-$u-$INST.timer" 2>/dev/null || true; done
-  refuse "the backup could not be written"
+  refuse "the backup could not be written (tar_rc=$TAR_RC gzip_rc=$GZIP_RC)"
 fi
 mv "$SNAP/state.tgz.tmp" "$SNAP/state.tgz"
 printf '%s\n' "$RUNNING_ID" > "$SNAP/old-image-id"; printf '%s\n' "$OLD_ALIAS" > "$SNAP/old-alias"
@@ -722,7 +758,7 @@ NEW_ID="$(docker image inspect "$ALIAS" -f '{{.Id}}')"
 D_CHECK="$(docker compose ps -q official-dashboard 2>/dev/null | head -1)"
 [ -n "$D_CHECK" ] || { docker inspect "$D" >/dev/null 2>&1 && D_CHECK="$D"; }
 if [ -n "$D_CHECK" ]; then
-  [ "$(docker inspect "$D_CHECK" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || rollback "the dashboard container is not running the new image"
+  [ "$(docker inspect "$D_CHECK" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || { log "dashboard image mismatch: $(docker inspect "$D_CHECK" -f '{{.Config.Image}} {{.Image}}' 2>/dev/null) expected=$NEW_ID"; rollback "the dashboard container is not running the new image"; }
 fi
 code=0
 for _ in 1 2 3 4 5 6; do code="$(gw_api_code /api/sessions)"; [ "$code" = 200 ] && break; sleep 5; done

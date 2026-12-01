@@ -27,6 +27,7 @@
 
 import { shellQuote } from "./proxmox-target";
 import { buildVmidBoundGuestExecPrelude } from "./vmid-bound-guest-exec";
+import { isKvmDensityBundleActive } from "./capacity/density-rollout";
 
 export const IDLE_RAM_RECLAIM_RESULT_PREFIX = "HIVRA_IDLE_RAM_RECLAIM_RESULT ";
 export const IDLE_RAM_RECLAIM_ROLLBACK_PREFIX = "HIVRA_IDLE_RAM_RECLAIM_ROLLBACK ";
@@ -161,12 +162,13 @@ export interface IdleRamReclaimRollbackReceipt {
 // ---------------------------------------------------------------------------
 
 /**
- * Default OFF (`false`) unless `HIVRA_IDLE_RAM_RECLAIM_ENABLED` is explicitly
- * set to `"1"` or `"true"` (case-insensitive).
+ * Default OFF (`false`) on prod unless `HIVRA_IDLE_RAM_RECLAIM_ENABLED`,
+ * `HIVRA_KVM_DENSITY_ENABLED`, or Canonical Git Canary enables it.
  */
 export function isIdleRamReclaimEnabled(env: EnvLike = process.env): boolean {
   const raw = env.HIVRA_IDLE_RAM_RECLAIM_ENABLED?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
+  if (raw) return raw === "1" || raw === "true";
+  return isKvmDensityBundleActive(env);
 }
 
 function parseBoundedEnvMs(

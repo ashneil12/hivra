@@ -30,6 +30,8 @@ const COMPONENT_FILES: Record<ToolComponentKey, string> = {
   "limit-reset-calculator": "LimitResetCalculatorTool.tsx",
   "keep-mac-awake": "KeepMacAwakeTool.tsx",
   "tmux-cheat-sheet": "TmuxCheatSheetTool.tsx",
+  "codex-pricing-calculator": "CodexPlanCalculatorTool.tsx",
+  "claude-code-permissions-check": "PermissionsCheckTool.tsx",
   "agent-picker": "AgentPickerTool.tsx",
   "agent-running-cost": "AgentRunningCostTool.tsx",
   "agent-model-finder": "AgentModelFinderTool.tsx",
@@ -50,6 +52,8 @@ const PLAN_HUB_POST = "/blog/claude-max-vs-pro-for-claude-code";
 // Resume guide linked from the tmux cheat sheet. Written 2026-10-05 from OpenAI
 // and Anthropic docs plus Hivra chat spawn code; no stale price claims.
 const CODEX_RESUME_POST = "/blog/codex-resume-session";
+const CODEX_PRICING_POST = "/blog/codex-pricing-by-chatgpt-plan";
+const SKIP_PERMISSIONS_POST = "/blog/claude-code-dangerously-skip-permissions";
 const ALLOWED_RELATED = new Set([
   "/pricing",
   "/agents/claude-code",
@@ -60,6 +64,8 @@ const ALLOWED_RELATED = new Set([
   "/compare/vs-self-hosted",
   PLAN_HUB_POST,
   CODEX_RESUME_POST,
+  CODEX_PRICING_POST,
+  SKIP_PERMISSIONS_POST,
   ...TOOL_ENTRIES.map((entry) => toolPath(entry.slug)),
 ]);
 
@@ -76,7 +82,7 @@ function collectStrings(value: unknown, out: string[] = []): string[] {
 }
 
 describe("tools catalog", () => {
-  it("has six entries with unique slugs", () => {
+  it("has eight base entries with unique slugs", () => {
     expect(TOOL_ENTRIES.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
       "claude-code-plan-calculator",
       "agent-survival-check",
@@ -84,6 +90,8 @@ describe("tools catalog", () => {
       "claude-code-limit-reset-calculator",
       "keep-mac-awake",
       "tmux-cheat-sheet",
+      "codex-pricing-calculator",
+      "claude-code-permissions-check",
     ]);
   });
 
@@ -250,8 +258,17 @@ describe("tools catalog", () => {
   describe("method section and worked examples", () => {
     const WITH_METHOD = TOOL_ENTRIES.filter((entry) => entry.method);
 
-    it("is carried by the plan calculator, the keep-awake builder and the tmux cheat sheet", () => {
-      expect(WITH_METHOD.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual(["claude-code-plan-calculator", "keep-mac-awake", "tmux-cheat-sheet"]);
+    it("is carried by all eight base tools", () => {
+      expect(WITH_METHOD.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
+        "claude-code-plan-calculator",
+        "agent-survival-check",
+        "ai-agent-hosting-cost-calculator",
+        "claude-code-limit-reset-calculator",
+        "keep-mac-awake",
+        "tmux-cheat-sheet",
+        "codex-pricing-calculator",
+        "claude-code-permissions-check",
+      ]);
     });
 
     it.each(WITH_METHOD)("$slug: method has a heading, an ISO verified date and linked https sources", (entry) => {

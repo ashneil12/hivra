@@ -107,6 +107,7 @@ export const COMPARISON_LABELS: Record<string, string> = {
   "vs-railway": "Hivra vs Railway",
   "vs-render": "Hivra vs Render",
   "openclaw-to-hermes": "OpenClaw to Hermes",
+  "best-openclaw-hosting": "Best OpenClaw hosting",
   "ai-agent-hosting-alternatives": "AI agent hosting alternatives",
   "vs-claude-code-on-the-web": "Hivra vs Claude Code on the web",
   "vs-openai-codex-cloud": "Hivra vs OpenAI Codex cloud",
@@ -129,6 +130,9 @@ export const BLOG_LABELS: Record<string, string> = {
   "ai-agent-hosting-guide": "AI agent hosting guide",
   "managed-vs-self-hosted-ai-agents": "Managed vs self-hosted AI agents",
   "what-is-hermes-agent": "What is Hermes Agent?",
+  "how-to-self-host-openclaw": "How to self-host OpenClaw",
+  "is-openclaw-free-what-it-costs-to-run": "Is OpenClaw free? What it costs to run",
+  "openclaw-broken-after-update": "OpenClaw broken after an update",
 };
 
 /** Labels for the /agents pages that the comparison pages link to. */
