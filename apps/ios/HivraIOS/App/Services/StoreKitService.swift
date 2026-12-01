@@ -40,6 +40,9 @@ final class StoreKitService {
         do {
             let loaded = try await Product.products(for: HivraConstants.allSubscriptionProductIDs)
             self.products = loaded.sorted { $0.price < $1.price }
+            if loaded.isEmpty {
+                self.lastError = "App Store plans are not available right now. Tap Retry to try again."
+            }
         } catch {
             self.lastError = "Could not load App Store plans right now."
         }

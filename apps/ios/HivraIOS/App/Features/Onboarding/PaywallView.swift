@@ -101,6 +101,13 @@ struct PaywallView: View {
                     .buttonStyle(HivraAccentButtonStyle())
                     .disabled(activeProduct == nil || appState.storeKit.isPurchasing)
 
+                    if !appState.storeKit.isLoadingProducts && appState.storeKit.products.isEmpty {
+                        Button("Retry Loading Plans") {
+                            Task { await appState.storeKit.loadProducts() }
+                        }
+                        .buttonStyle(HivraSecondaryButtonStyle())
+                    }
+
                     Button("Restore Purchases") {
                         Task {
                             let ok = await appState.storeKit.restorePurchases(apiClient: appState.apiClient)
@@ -162,11 +169,15 @@ struct PaywallView: View {
                         .foregroundStyle(HivraTheme.foreground(for: scheme))
                     Spacer()
                     if let product {
-                        Text(product.displayPrice)
+                        Text("\(product.displayPrice)/\(billingCadence == .monthly ? "mo" : "yr")")
                             .font(.system(size: 18, weight: .semibold, design: .monospaced))
                             .foregroundStyle(HivraTheme.foreground(for: scheme))
-                    } else {
+                    } else if appState.storeKit.isLoadingProducts {
                         ProgressView().scaleEffect(0.75)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(HivraTheme.muted(for: scheme))
                     }
                 }
                 Text(tier.summary)
@@ -175,7 +186,7 @@ struct PaywallView: View {
                     .multilineTextAlignment(.leading)
 
                 if let intro = product?.subscription?.introductoryOffer {
-                    Text("Includes \(intro.period.value)-\(intro.period.unit == .day ? "day" : "week") intro offer for eligible accounts")
+                    Text(introOfferLabel(for: intro))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(HivraTheme.crimson(for: scheme))
                 }
@@ -184,5 +195,18 @@ struct PaywallView: View {
             .hivraCard(padding: 16, highlighted: isSelected)
         }
         .buttonStyle(.plain)
+    }
+
+    private func introOfferLabel(for intro: Product.SubscriptionOffer) -> String {
+        let unitLabel: String
+        switch intro.period.unit {
+        case .day: unitLabel = "day"
+        case .week: unitLabel = "week"
+        case .month: unitLabel = "month"
+        case .year: unitLabel = "year"
+        @unknown default: unitLabel = "period"
+        }
+        let kind = intro.paymentMode == .freeTrial ? "free trial" : "intro offer"
+        return "Includes \(intro.period.value)-\(unitLabel) \(kind) for eligible accounts"
     }
 }

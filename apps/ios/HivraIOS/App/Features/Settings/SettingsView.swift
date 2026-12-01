@@ -63,7 +63,7 @@ struct SettingsView: View {
                             }
                             .buttonStyle(HivraPrimaryButtonStyle())
                         } else {
-                            Text("Managed via your existing Hivra web subscription.")
+                            Text("Your Hivra plan is active on this account.")
                                 .font(.system(size: 13))
                                 .foregroundStyle(HivraTheme.secondary(for: scheme))
                         }
@@ -179,6 +179,12 @@ struct SettingsView: View {
                         .foregroundStyle(HivraTheme.crimson(for: scheme))
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
+
+                    Text(appVersionLabel)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(HivraTheme.muted(for: scheme))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
                 }
                 .padding(18)
             }
@@ -192,5 +198,11 @@ struct SettingsView: View {
                 DeleteAccountView()
             }
         }
+    }
+
+    private var appVersionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "Hivra \(short) (\(build))"
     }
 }
