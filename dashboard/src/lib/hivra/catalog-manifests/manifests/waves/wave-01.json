@@ -5450,8 +5450,8 @@
         "VUIO_WEB_PORT": "8090",
         "VUIO_INTERFACE": "0.0.0.0",
         "VUIO_SERVER_NAME": "VuIO",
-        "VUIO_UUID": "550e8400-e29b-41d4-a716-446655440000",
-        "VUIO_IP": "192.168.1.173",
+        "VUIO_UUID": "${VUIO_UUID}",
+        "VUIO_IP": "127.0.0.1",
         "VUIO_MEDIA_DIRS": "/media",
         "VUIO_SCAN_ON_STARTUP": "true",
         "VUIO_WATCH_CHANGES": "true",
@@ -5463,6 +5463,9 @@
         "VUIO_DB_BACKUP": "true",
         "RUST_LOG": "debug"
       },
+      "generatedSecrets": [
+        "VUIO_UUID"
+      ],
       "proxyMode": "standard"
     },
     "seo": {

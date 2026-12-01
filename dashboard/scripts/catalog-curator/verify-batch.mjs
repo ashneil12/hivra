@@ -130,6 +130,10 @@ function switchProxyModeLoopback(spec) {
 }
 
 function appendLedger(spec, status, note) {
+  const safeNote = String(note ?? "")
+    .replace(/\b(?!127\.)(?:\d{1,3}\.){3}\d{1,3}\b/g, "<redacted-ip>")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<redacted-uuid>")
+    .slice(0, 240);
   const row = {
     slug: spec.id,
     name: spec.name,
@@ -137,7 +141,7 @@ function appendLedger(spec, status, note) {
     license: spec.license,
     status,
     checkedAt: new Date().toISOString(),
-    note: String(note ?? "").slice(0, 240),
+    note: safeNote,
   };
   appendFileSync(LEDGER_PATH, JSON.stringify(row) + "\n");
 }
