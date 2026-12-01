@@ -14,6 +14,7 @@ COPY dashboard ./dashboard
 WORKDIR /app/dashboard
 ENV HIVRA_AUTH_MODE=local \
     HIVRA_STANDALONE_BUILD=1 \
+    NEXT_PUBLIC_HIVRA_AGENTS=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     NODE_OPTIONS="--max-old-space-size=4096"
 RUN npm run build -- --webpack && ls -la .next/standalone
@@ -28,6 +29,7 @@ RUN apk add --no-cache bash curl openssh-client postgresql17-client \
 WORKDIR /app/dashboard
 ENV NODE_ENV=production \
     HIVRA_AUTH_MODE=local \
+    NEXT_PUBLIC_HIVRA_AGENTS=1 \
     HIVRA_LOCAL_AVATAR_DIR=/data/avatars \
     HOSTNAME=0.0.0.0 \
     PORT=3000

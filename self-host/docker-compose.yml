@@ -44,6 +44,7 @@ services:
         condition: service_started
     environment:
       HIVRA_AUTH_MODE: local
+      NEXT_PUBLIC_HIVRA_AGENTS: "1"
       HIVRA_LOCAL_AVATAR_DIR: /data/avatars
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:3000}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://127.0.0.1:3000}
