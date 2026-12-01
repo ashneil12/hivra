@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CANARY_QA_EMAIL_ENV } from './canary-qa/config';
+import { CANARY_QA_EMAIL_ENV, hasCanaryQaEmail } from './canary-qa/config';
 
 /**
  * Tier-1 signed-in golden path: the dashboard opens and its Launch link
@@ -7,7 +7,7 @@ import { CANARY_QA_EMAIL_ENV } from './canary-qa/config';
  */
 
 test.describe('golden path: dashboard + deploy', () => {
-  test.skip(!process.env[CANARY_QA_EMAIL_ENV], `${CANARY_QA_EMAIL_ENV} is not set.`);
+  test.skip(!hasCanaryQaEmail(), `${CANARY_QA_EMAIL_ENV} is not set.`);
 
   test('dashboard shell loads for the QA user', async ({ page }) => {
     const resp = await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });

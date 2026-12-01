@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CANARY_QA_EMAIL_ENV } from "./canary-qa/config";
+import { CANARY_QA_EMAIL_ENV, hasCanaryQaEmail } from "./canary-qa/config";
 import type { ActivitySnapshot } from "../src/lib/activity-observability/types";
 import {
   capabilityExplanation,
@@ -18,7 +18,7 @@ import {
 test.describe("Activity observatory (deployed canary)", () => {
   test.beforeEach(() => {
     test.skip(
-      !process.env[CANARY_QA_EMAIL_ENV],
+      !hasCanaryQaEmail(),
       `requires ${CANARY_QA_EMAIL_ENV} for a real signed-in account`,
     );
   });
