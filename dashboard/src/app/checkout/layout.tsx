@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 
-import { PostHogIdentify } from "@/app/providers/PostHogProvider";
+import { PostHogIdentify } from "@/app/providers/PostHogIdentify";
 import { AuthClerkProvider } from "@/components/auth/AuthClerkProvider";
 import { AuthRuntimeNotice } from "@/components/auth/AuthRuntimeNotice";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 
 export const metadata: Metadata = {
+  // Only /checkout/canceled lives here; the root template adds " | Hivra".
+  title: "Checkout not completed",
   robots: {
     index: false,
     follow: false,

@@ -1,0 +1,312 @@
+/* "Deploy from a GitHub link" card in Launch's Choose step.
+   Uses the same surface tokens and radii as LaunchCatalog and LaunchJourney. */
+
+.card {
+  margin-top: 1.2rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--etched-border);
+  border-radius: var(--hg-radius-md, 12px);
+  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.titleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--ink-black);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0.85rem;
+}
+
+.inputWrap {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 11px;
+  border: 1px solid var(--etched-border);
+  border-radius: var(--hg-radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+}
+
+.inputWrap:focus-within {
+  border-color: var(--hg-stroke-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hg-focus) 22%, transparent);
+}
+
+.inputWrap input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink-black);
+  font: inherit;
+  font-size: 0.86rem;
+  padding: 9px 0;
+}
+
+.detectButton {
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: var(--hg-radius-sm);
+  border: 1px solid var(--ink-black);
+  background: var(--ink-black);
+  color: var(--bg-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.detectButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.error {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--hg-radius-sm);
+  border: 1px solid color-mix(in srgb, #dc2626 35%, transparent);
+  background: color-mix(in srgb, #dc2626 8%, transparent);
+  color: #b91c1c;
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--etched-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.repoHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.repoTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--ink-black);
+}
+
+.repoLink {
+  color: inherit;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.repoLink:hover {
+  text-decoration: underline;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badge {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--etched-border);
+  color: var(--text-secondary);
+}
+
+.badgeWarn {
+  border-color: color-mix(in srgb, #d97706 45%, transparent);
+  background: color-mix(in srgb, #d97706 10%, transparent);
+  color: #92400e;
+}
+
+.badgeOk {
+  border-color: color-mix(in srgb, #16a34a 40%, transparent);
+  background: color-mix(in srgb, #16a34a 10%, transparent);
+  color: #166534;
+}
+
+.description {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.summaryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  padding: 0.7rem 0.8rem;
+  border-radius: var(--hg-radius-sm);
+  border: 1px solid var(--etched-border);
+  background: var(--bg-primary);
+  font-size: 0.82rem;
+}
+
+.summaryItem dt {
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  margin-bottom: 2px;
+}
+
+.summaryItem dd {
+  margin: 0;
+  color: var(--ink-black);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.warnings {
+  margin: 0;
+  padding: 0.6rem 0.8rem 0.6rem 1.8rem;
+  border-radius: var(--hg-radius-sm);
+  border: 1px solid color-mix(in srgb, #d97706 35%, transparent);
+  background: color-mix(in srgb, #d97706 7%, transparent);
+  color: #92400e;
+  font-size: 0.8rem;
+}
+
+.customize {
+  border: 1px solid var(--etched-border);
+  border-radius: var(--hg-radius-sm);
+  padding: 0.7rem 0.85rem;
+  background: var(--bg-primary);
+}
+
+.customize summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink-black);
+}
+
+.fields {
+  margin-top: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.field input,
+.field textarea {
+  border: 1px solid var(--etched-border);
+  border-radius: var(--hg-radius-sm);
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--ink-black);
+  background: var(--bg-primary);
+}
+
+.fieldFull {
+  grid-column: 1 / -1;
+}
+
+.licenseBox {
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--hg-radius-sm);
+  border: 1px solid var(--etched-border);
+  background: var(--bg-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+}
+
+.licenseBoxWarn {
+  border-color: color-mix(in srgb, #d97706 45%, transparent);
+  background: color-mix(in srgb, #d97706 7%, transparent);
+}
+
+.licenseTitle {
+  font-weight: 600;
+  color: var(--ink-black);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.licenseBody {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--ink-black);
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.checkboxLabel input {
+  margin-top: 3px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}

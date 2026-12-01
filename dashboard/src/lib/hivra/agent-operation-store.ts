@@ -2,6 +2,7 @@ import "server-only";
 
 import { supabaseAdmin } from "@/lib/supabase";
 import { cleanupHivraAgentAccess, HivraAgentDeleteCleanupError } from "./agent-delete-cleanup";
+import { proxmoxPlacementRpcPolicy } from "@/lib/proxmox/placement-policy";
 
 import type {
   HivraAgentDesiredState,
@@ -10,6 +11,7 @@ import type {
 
 type HivraAgentOperationStoreErrorCode =
   | "database_unavailable"
+  | "holder_capacity"
   | "database_error"
   | "conflict";
 
@@ -37,6 +39,7 @@ export function isHivraAgentAuthorityConflict(error: unknown): boolean {
 }
 
 function operationError(error: DatabaseError): HivraAgentOperationStoreError {
+  if (error?.code === "P0057") return new HivraAgentOperationStoreError("holder_capacity");
   return new HivraAgentOperationStoreError(
     isHivraAgentAuthorityConflict(error) ? "conflict" : "database_error",
   );
@@ -91,6 +94,7 @@ export async function claimHivraAgentOperation(input: {
     p_operation_kind: input.operationKind,
     p_desired_state: input.desiredState,
     p_operation_payload: input.operationPayload ?? null,
+    ...proxmoxPlacementRpcPolicy(process.env),
   });
 }
 
@@ -372,14 +376,20 @@ export async function beginHivraAgentVmAllocation(input: {
   userId: string;
   agentId: string;
   operationId: string;
+  hermesStandbyGeneration?: string;
 }): Promise<boolean> {
   const { data, error } = await database().from("hivra_agents")
-    .update({ operation_payload: null })
+    .update({ operation_payload: input.hermesStandbyGeneration
+      ? { stage: "hermes_standby_allocation", hermes_standby_generation: input.hermesStandbyGeneration }
+      : null })
     .eq("user_id", input.userId).eq("id", input.agentId)
     .eq("operation_id", input.operationId).eq("operation_kind", "provision")
     .eq("desired_state", "running").eq("status", "provisioning")
     .is("vmid", null)
-    .contains("operation_payload", { stage: "pre_allocation_access" })
+    .contains("operation_payload", {
+      stage: "pre_allocation_access",
+      ...(input.hermesStandbyGeneration ? { hermes_standby_generation: input.hermesStandbyGeneration } : {}),
+    })
     .select("id").maybeSingle();
   if (error) throw operationError(error);
   return Boolean(data);

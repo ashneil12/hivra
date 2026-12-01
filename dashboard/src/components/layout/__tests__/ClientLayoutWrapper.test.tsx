@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createPortal } from 'react-dom';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { ClientLayoutWrapper } from '../ClientLayoutWrapper';
 import { usePathname } from 'next/navigation';
@@ -12,6 +13,8 @@ import { useWorkspaceViewport } from '../useWorkspaceViewport';
 import { FleetControlPane } from '@/components/hivra/FleetControlPane';
 import { resetResourceInventory, resourceInventory } from '@/lib/workspace/resource-inventory';
 import { recordVisit } from '@/lib/workspace/recents';
+import { useAppShell } from '../AppShellContext';
+import { CookieConsentDockProvider, useCookieConsentDock } from '@/components/consent/CookieConsentDock';
 
 jest.mock('../ClientLayoutWrapper.module.css', () => ({
   __esModule: true,
@@ -23,6 +26,8 @@ jest.mock('next/navigation', () => ({
   usePathname: jest.fn(),
   useRouter: () => ({ push: jest.fn() }),
 }));
+
+jest.mock('@/components/hivra/PendingBridgeCard', () => ({ PendingBridgeCard: () => <div data-testid="pending-bridge-card" /> }));
 
 jest.mock('../useDashboardResources', () => ({
   useDashboardResources: jest.fn(),
@@ -36,6 +41,11 @@ jest.mock('next-themes', () => ({
 function WorkspaceModalProbe({ active }: { active: boolean }) {
   useWorkspaceModalLayer('agent-picker', active);
   return <div data-testid="workspace-modal-probe">Workspace</div>;
+}
+
+function ConsentDockProbe() {
+  const dock = useCookieConsentDock();
+  return dock ? createPortal(<span>Docked consent</span>, dock) : null;
 }
 
 describe('ClientLayoutWrapper', () => {
@@ -86,12 +96,37 @@ describe('ClientLayoutWrapper', () => {
     expect(screen.getAllByText('Account code QJK7-53FK').length).toBeGreaterThan(0);
   });
 
-  it('uses native chrome only when both injected capabilities are present, with one metadata source', () => {
+  it('reserves a consent slot below the agent workspace without changing other dashboard routes', () => {
+    (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/hermes');
+    const layout = (
+      <CookieConsentDockProvider>
+        <ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>
+        <ConsentDockProbe />
+      </CookieConsentDockProvider>
+    );
+    const view = render(layout);
+    const docked = within(screen.getByRole('main')).getByText('Docked consent');
+    expect(screen.getByTestId('test-content').nextElementSibling).toContainElement(docked);
+
+    (usePathname as jest.Mock).mockReturnValue('/dashboard/workspace');
+    view.rerender(
+      <CookieConsentDockProvider>
+        <ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>
+        <ConsentDockProbe />
+      </CookieConsentDockProvider>
+    );
+    expect(screen.queryByText('Docked consent')).not.toBeInTheDocument();
+  });
+
+  it('leaves web chrome to a desktop app that wraps the page, but opens the metadata bridge only with both injected capabilities', () => {
     const host = window as Window & { __HIVRA_NATIVE_WORKSPACE__?: unknown; webkit?: unknown };
     host.__HIVRA_NATIVE_WORKSPACE__ = { version: 1 };
     const view = render(<ClientLayoutWrapper {...mockProps} resourceOwnerKey="user_123">{mockChildren}</ClientLayoutWrapper>);
-    expect(screen.getByTestId('dashboard-sidebar-chrome')).toBeInTheDocument();
-    expect(screen.getByTestId('dashboard-mobile-header')).toBeInTheDocument();
+    // The marker alone is a presentation signal: the app draws its own chrome...
+    expect(screen.queryByTestId('dashboard-sidebar-chrome')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-mobile-header')).not.toBeInTheDocument();
+    // ...but it never enables the bridge or loads inventory for it.
+    expect(useDashboardResources).not.toHaveBeenCalled();
 
     const postMessage = jest.fn();
     host.webkit = { messageHandlers: { hivraWorkspace: { postMessage } } };
@@ -130,6 +165,66 @@ describe('ClientLayoutWrapper', () => {
     expect(screen.queryByRole('region', { name: 'Account' })).not.toBeInTheDocument();
   });
 
+  it('leaves the sidebar, phone chrome and environment banner to a desktop app that wraps the page in its own navigation', () => {
+    process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = 'canary';
+    Object.defineProperty(window.navigator, 'userAgent', { value: 'Mozilla/5.0 AppleWebKit/605.1.15 HivraMac/0.1', configurable: true });
+    (window as Window & { __HIVRA_NATIVE_WORKSPACE__?: unknown }).__HIVRA_NATIVE_WORKSPACE__ = { version: 1 };
+    try {
+      render(<ClientLayoutWrapper {...mockProps} resourceOwnerKey="user_123">{mockChildren}</ClientLayoutWrapper>);
+      expect(screen.queryByTestId('dashboard-sidebar-chrome')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('dashboard-mobile-header')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('pwa-bottom-navigation')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('environment-banner')).not.toBeInTheDocument();
+      expect(screen.getByRole('main')).not.toHaveClass('hermes-pwa-bottom-nav-offset');
+      expect(screen.getByTestId('test-content')).toBeInTheDocument();
+    } finally {
+      delete (window.navigator as unknown as Record<string, unknown>).userAgent;
+    }
+  });
+
+  it('keeps web navigation in a desktop app window with no native navigation around it', () => {
+    // The Mac alpha's detached surfaces and pop-ups send its user-agent token
+    // but get no workspace marker: the page is all the window has.
+    process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = 'canary';
+    (usePathname as jest.Mock).mockReturnValue('/dashboard/settings');
+    Object.defineProperty(window.navigator, 'userAgent', { value: 'Mozilla/5.0 AppleWebKit/605.1.15 HivraMac/0.1', configurable: true });
+    try {
+      render(<ClientLayoutWrapper {...mockProps} resourceOwnerKey="user_123">{mockChildren}</ClientLayoutWrapper>);
+      const sidebar = within(screen.getByTestId('dashboard-sidebar-chrome'));
+      expect(sidebar.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+      expect(sidebar.getByRole('button', { name: 'Switch agent or computer' })).toBeInTheDocument();
+      expect(sidebar.getByTestId('mock-user-button')).toBeInTheDocument();
+      expect(screen.getByTestId('dashboard-mobile-header')).toBeInTheDocument();
+      expect(screen.getByTestId('environment-banner')).toBeInTheDocument();
+      // Account and sign-out stay in the sidebar, once.
+      expect(screen.queryByRole('region', { name: 'Account' })).not.toBeInTheDocument();
+      expect(screen.getAllByTestId('mock-user-button')).toHaveLength(1);
+    } finally {
+      delete (window.navigator as unknown as Record<string, unknown>).userAgent;
+    }
+  });
+
+  it('keeps account and sign-out reachable on Settings in a desktop app without the web sidebar', () => {
+    (usePathname as jest.Mock).mockReturnValue('/dashboard/settings');
+    // The marker without the message handler: wrapped by the app, no bridge.
+    (window as Window & { __HIVRA_NATIVE_WORKSPACE__?: unknown }).__HIVRA_NATIVE_WORKSPACE__ = { version: 1 };
+    render(<ClientLayoutWrapper {...mockProps} resourceOwnerKey="user_123">{mockChildren}</ClientLayoutWrapper>);
+    expect(screen.queryByTestId('dashboard-sidebar-chrome')).not.toBeInTheDocument();
+    const account = within(screen.getByRole('region', { name: 'Account' }));
+    expect(account.getByTestId('mock-user-button')).toBeInTheDocument();
+    expect(screen.getAllByTestId('mock-user-button')).toHaveLength(1);
+  });
+
+  it('marks every piece of server-rendered web chrome so a desktop app can hide it before hydration', () => {
+    process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = 'canary';
+    render(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
+    for (const testId of ['dashboard-sidebar-chrome', 'dashboard-mobile-header', 'pwa-bottom-navigation', 'environment-banner']) {
+      expect(screen.getByTestId(testId)).toHaveAttribute('data-web-chrome');
+    }
+    expect(screen.getByRole('main')).not.toHaveAttribute('data-web-chrome');
+    expect(screen.getByTestId('test-content').closest('[data-web-chrome]')).toBeNull();
+  });
+
   it('renders children and sidebar correctly', () => {
     render(
       <ClientLayoutWrapper {...mockProps}>
@@ -143,7 +238,7 @@ describe('ClientLayoutWrapper', () => {
     expect(screen.getByRole('navigation', { name: /app navigation/i })).toBeInTheDocument();
   });
 
-  it('shares the resolved section with mobile navigation without confusing matching source IDs', () => {
+  it('keeps Home selected in every navigation while a runtime is open', () => {
     const resources: DashboardResource[] = [
       { uid: 'h-shared', id: 'shared', source: 'hermes', kind: 'agent', name: 'Writer', description: 'Hermes', status: 'running', href: '/dashboard/instances/shared' },
       { uid: 'x-shared', id: 'shared', source: 'hivra', kind: 'computer', name: 'Desktop', description: 'Ubuntu Desktop', status: 'running', href: '/dashboard/agent/shared?tab=desktop' },
@@ -151,30 +246,21 @@ describe('ClientLayoutWrapper', () => {
     (useDashboardResources as jest.Mock).mockReturnValue({ resources, loading: false, errors: { hermes: null, hivra: null }, refresh: jest.fn() });
     (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/shared');
     const view = render(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
-    const expectSelected = (name: string | null) => {
-      for (const label of ['Primary', 'App navigation']) {
+    const expectHomeSelected = () => {
+      // The agent view draws its own sidebar, so the global rail ("Primary") is only there on other pages.
+      const onAgentPage = /^\/dashboard\/agent\//.test((usePathname as jest.Mock)() ?? '');
+      for (const label of onAgentPage ? ['App navigation'] : ['Primary', 'App navigation']) {
         const nav = within(screen.getByRole('navigation', { name: label }));
-        if (name) expect(nav.getAllByRole('link', { current: 'page' })).toEqual([nav.getByRole('link', { name })]);
-        else expect(nav.queryByRole('link', { current: 'page' })).not.toBeInTheDocument();
+        expect(nav.getAllByRole('link', { current: 'page' })).toEqual([nav.getByRole('link', { name: 'Home' })]);
       }
     };
-    expectSelected('Computers');
+    expectHomeSelected();
 
-    (usePathname as jest.Mock).mockReturnValue('/dashboard/instances/shared/console');
-    view.rerender(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
-    expectSelected('Agents');
-
-    (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/unknown');
-    view.rerender(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
-    expectSelected(null);
-
-    (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/shared');
-    view.rerender(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
-    expectSelected('Computers');
-
-    (useDashboardResources as jest.Mock).mockReturnValue({ resources: [], loading: true, errors: { hermes: null, hivra: null }, refresh: jest.fn() });
-    view.rerender(<ClientLayoutWrapper {...mockProps} resourceOwnerKey="another-owner">{mockChildren}</ClientLayoutWrapper>);
-    expectSelected(null);
+    for (const pathname of ['/dashboard/instances/shared/console', '/dashboard/agent/unknown']) {
+      (usePathname as jest.Mock).mockReturnValue(pathname);
+      view.rerender(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
+      expectHomeSelected();
+    }
   });
 
   it('preserves the active work pane while the shell switcher opens and closes', () => {
@@ -359,7 +445,8 @@ describe('ClientLayoutWrapper', () => {
 
   it('badges More with the sidebar attention count on phones', () => {
     const resources: DashboardResource[] = [
-      { uid: 'h-a', id: 'a', source: 'hermes', kind: 'agent', name: 'Writer', description: 'Hermes', status: 'error', href: '/dashboard/instances/a' },
+      // An errored row carries attention "error", as the resource feed builds it; the badge counts what Need you lists.
+      { uid: 'h-a', id: 'a', source: 'hermes', kind: 'agent', name: 'Writer', description: 'Hermes', status: 'error', attention: 'error', href: '/dashboard/instances/a' },
       { uid: 'x-b', id: 'b', source: 'hivra', kind: 'computer', name: 'Desktop', description: 'Ubuntu Desktop', status: 'running', href: '/dashboard/agent/b?tab=desktop' },
     ];
     (useDashboardResources as jest.Mock).mockReturnValue({ resources, loading: false, errors: { hermes: null, hivra: null }, refresh: jest.fn() });
@@ -380,7 +467,7 @@ describe('ClientLayoutWrapper', () => {
     expect(screen.queryByTestId('dashboard-mobile-header')).not.toBeInTheDocument();
     const appNav = screen.getByRole('navigation', { name: /app navigation/i });
     expect(appNav).toBeInTheDocument();
-    expect(within(appNav).getByRole('link', { name: /agents/i })).toHaveAttribute('aria-current', 'page');
+    expect(within(appNav).getByRole('link', { name: /home/i })).toHaveAttribute('aria-current', 'page');
   });
 
   it('suppresses app navigation on the dedicated full-screen TUI route', () => {
@@ -420,13 +507,59 @@ describe('ClientLayoutWrapper', () => {
       );
       expect(screen.queryByText('ACCOUNT_A_PROJECT')).not.toBeInTheDocument();
       expect(screen.queryByTestId('home-continue')).not.toBeInTheDocument();
-      await waitFor(() => expect(screen.getByText('Choose an agent to work with, or a computer of your own.')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('What would you like to work on?')).toBeInTheDocument());
       expect(screen.queryByText('ACCOUNT_A_PROJECT')).not.toBeInTheDocument();
     } finally {
       global.fetch = originalFetch;
       resetResourceInventory();
       window.localStorage.clear();
     }
+  });
+
+  describe('on the agent view, which draws its own sidebar beside the rail', () => {
+    function OpenSearch() {
+      const shell = useAppShell();
+      return <button type="button" onClick={shell?.openSwitcher}>Agent page search</button>;
+    }
+
+    beforeEach(() => {
+      Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', ''); } });
+      Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open'); } });
+    });
+
+    it('keeps the global rail as icons beside it, so Home is one click away, and keeps the bottom navigation', () => {
+      // Without the rail there was no way back from an agent (owner feedback).
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/agent_123');
+      const { container } = render(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
+      const rail = screen.getByRole('complementary', { name: 'Workspace navigation' });
+      expect(rail.className).toMatch(/collapsed/);
+      expect(rail.className).not.toMatch(/expanded/);
+      expect(container.querySelector<HTMLElement>('[class*="spacer"]')?.style.width).toBe('72px');
+      expect(screen.getAllByRole('link', { name: 'Hivra home' })[0]).toHaveAttribute('href');
+      expect(screen.getByRole('navigation', { name: 'App navigation' })).toBeInTheDocument();
+    });
+
+    it('leaves other pages with their full rail', () => {
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/settings');
+      const view = render(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
+      expect(screen.getByRole('complementary', { name: 'Workspace navigation' }).className).toMatch(/expanded/);
+      // Sub-paths of the agent route are not the agent view.
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/agent_123/other');
+      view.rerender(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
+      expect(screen.getByRole('complementary', { name: 'Workspace navigation' }).className).toMatch(/expanded/);
+    });
+
+    it('still opens the switcher with ⌘K, and for the page through AppShellContext', () => {
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/agent_123');
+      render(<ClientLayoutWrapper {...mockProps}><OpenSearch /></ClientLayoutWrapper>);
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'k', metaKey: true });
+      expect(screen.getByRole('combobox')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Close switcher' }));
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Agent page search' }));
+      expect(screen.getByRole('combobox')).toBeInTheDocument();
+    });
   });
 
   it('leaves no pending timers after unmount', () => {
@@ -439,5 +572,19 @@ describe('ClientLayoutWrapper', () => {
     unmount();
 
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('shows the "Waiting for your OK" card on the home page and on an agent page, and nowhere else', () => {
+    const shown = (path: string) => {
+      (usePathname as jest.Mock).mockReturnValue(path);
+      const { unmount } = render(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
+      const found = screen.queryByTestId('pending-bridge-card') !== null;
+      unmount();
+      return found;
+    };
+    expect(shown('/dashboard')).toBe(true);
+    expect(shown('/dashboard/agent/11111111-1111-4111-8111-111111111111')).toBe(true);
+    expect(shown('/dashboard/settings')).toBe(false);
+    expect(shown('/dashboard/agents')).toBe(false);
   });
 });

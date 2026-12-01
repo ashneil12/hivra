@@ -29,6 +29,11 @@ const mockProviderPower = jest.fn(), mockClaimProviderPower = jest.fn(), mockPro
 const mockMutateGvisorComputer = jest.fn();
 jest.mock("@/lib/hivra/provider-agent-power", () => ({ advanceProviderAgentPower: (...args: unknown[]) => mockProviderPower(...args) }));
 jest.mock("@/lib/hivra/provider-agent-power-store", () => ({ claimProviderAgentPowerOperation: (...args: unknown[]) => mockClaimProviderPower(...args) }));
+const mockClaimProviderUpdate = jest.fn(), mockDispatchProviderUpdate = jest.fn();
+jest.mock("@/lib/hivra/provider-runtime-update", () => ({
+  claimProviderRuntimeUpdate: (...args: unknown[]) => mockClaimProviderUpdate(...args),
+  dispatchProviderRuntimeUpdate: (...args: unknown[]) => mockDispatchProviderUpdate(...args),
+}));
 jest.mock("@/lib/authenticated-rate-limit", () => ({ enforceAuthenticatedRouteRateLimit: (...args: unknown[]) => mockProviderRateLimit(...args) }));
 jest.mock("@/lib/hivra/gvisor-computer-service", () => ({
   ...jest.requireActual("@/lib/hivra/gvisor-computer-service"),
@@ -43,6 +48,8 @@ let mockSnapshot: Record<string, unknown>;
 let mockAttachments: Array<{ id: string }> = [];
 let mockLifecycleUpdateError: unknown;
 let mockContinueOperationResult: boolean;
+let mockAgentLookupError: unknown = null;
+let mockRenameError: unknown = null;
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
@@ -55,9 +62,6 @@ jest.mock("@/lib/supabase", () => ({
   },
 }));
 
-jest.mock("@/lib/hivra/hivra-flag", () => ({
-  isHivraApiAllowed: () => true,
-}));
 
 jest.mock("@/lib/services/proxmox-instance-service", () => ({
   resolveProxmoxTargetConfiguration: (...args: unknown[]) => mockResolveProxmoxTargetConfiguration(...args),
@@ -125,6 +129,8 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     jest.clearAllMocks();
     mockRevokeRemoteDesktopCapability.mockReset().mockResolvedValue({ ok: true, revoked: true });
     mockLifecycleUpdateError = null;
+    mockAgentLookupError = null;
+    mockRenameError = null;
     mockContinueOperationResult = true;
     mockProviderRateLimit.mockReset().mockReturnValue(null);
     mockMutateGvisorComputer.mockReset();
@@ -132,6 +138,10 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     mockClaimProviderPower.mockReset().mockImplementation(async (operation, kind) => {
       mockAgent = { ...mockAgent, operation_id: operation.operationId, operation_kind: kind, status: "provisioning" }; return true;
     });
+    mockClaimProviderUpdate.mockReset().mockImplementation(async (operation) => {
+      mockAgent = { ...mockAgent, operation_id: operation.operationId, operation_kind: "runtime_update", status: "provisioning" }; return true;
+    });
+    mockDispatchProviderUpdate.mockReset().mockResolvedValue("dispatched");
     mockAuth.mockResolvedValue({ userId: "user-free" });
     mockValidateAgentResources.mockResolvedValue({ ok: true });
     mockCheckHostWakeCapacity.mockResolvedValue({ ok: true, freeMb: 32_768 });
@@ -245,21 +255,22 @@ describe("POST /api/hivra/agents/[id]/action", () => {
         select: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
         single: jest.fn(async () => ({
-          data: mockAgent,
-          error: null,
+          data: mockAgentLookupError ? null : mockAgent,
+          error: mockAgentLookupError,
         })),
         update: jest.fn((payload: Record<string, unknown>) => {
           const updated = { ...mockAgent, ...payload };
           type UpdateChain = {
             eq: () => UpdateChain;
             select: () => UpdateChain;
-            single: () => Promise<{ data: typeof updated; error: null }>;
+            single: () => Promise<{ data: typeof updated | null; error: unknown }>;
             then: (resolve: (value: { data: typeof updated; error: unknown }) => void) => void;
           };
           const chain: UpdateChain = {
             eq: jest.fn(() => chain),
             select: jest.fn(() => chain),
-            single: jest.fn(async () => ({ data: updated, error: null })),
+            single: jest.fn(async () =>
+              mockRenameError ? { data: null, error: mockRenameError } : { data: updated, error: null }),
             then: (resolve: (value: { data: Record<string, unknown>; error: unknown }) => void) =>
               resolve({
                 data: updated,
@@ -287,6 +298,24 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     expect(mockMutateGvisorComputer).toHaveBeenCalledWith("user-free", "agent-1", { action: "resize", cpu: 2, ramGb: 4 });
     expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
   });
+
+  it.each([["sleep", "stop", "stopped"], ["wake", "start", "running"]])(
+    "routes managed gVisor %s through the owner's sandbox lifecycle", async (action, adapterAction, status) => {
+      mockAgent = { ...mockAgent, deployment_mode: "hivra-managed", computer_substrate: "gvisor",
+        type: "linux-terminal", computer_profile: "linux-terminal", vmid: null };
+      mockMutateGvisorComputer.mockResolvedValue({ ...mockAgent, status });
+      const request = new NextRequest("https://hivra.cloud/api/hivra/agents/agent-1/action", {
+        method: "POST",
+        headers: { Host: "hivra.cloud", Origin: "https://hivra.cloud", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const response = await POST(request, { params: Promise.resolve({ id: "agent-1" }) });
+
+      expect(response.status).toBe(200);
+      expect(mockMutateGvisorComputer).toHaveBeenCalledWith("user-free", "agent-1", { action: adapterAction });
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects a gVisor resize whose maximum differs from its reservation", async () => {
     mockAgent = { ...mockAgent, computer_substrate: "gvisor", vmid: null, type: "linux-terminal", computer_profile: "linux-terminal" };
@@ -447,11 +476,42 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     it("does not route provider resize to the managed host", async () => {
       expect((await POST(request("resize"), params)).status).toBe(400); expect(mockClaimProviderPower).not.toHaveBeenCalled();
     });
-    it("keeps provider runtime updates fail-closed until their update transport exists", async () => {
+    it("updates a My cloud agent's runtime under its own lease and answers with observed progress", async () => {
+      // The regression: every My cloud update was refused ("not supported yet").
       const response = await POST(request("update_runtime"), params);
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ success: false, error: expect.stringMatching(/not supported yet/i) });
+      expect(response.status).toBe(202);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toMatchObject({ success: true, data: { status: "provisioning",
+        agent: { status: "provisioning", runtime_update_stage: "updating" } } });
+      const operation = mockClaimProviderUpdate.mock.calls[0][0];
+      expect(operation).toEqual({ userId: "user-free", agentId: "agent-1", operationId: expect.any(String) });
+      expect(mockDispatchProviderUpdate).toHaveBeenCalledWith(operation);
       expect(mockClaimProviderPower).not.toHaveBeenCalled();
+    });
+    it("keeps a My cloud update whose dispatch could not be confirmed for the poll to settle", async () => {
+      mockDispatchProviderUpdate.mockRejectedValue(new Error("unreachable"));
+      const response = await POST(request("update_runtime"), params);
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ data: { agent: { runtime_update_stage: "verification_unavailable" } } });
+    });
+    it.each([
+      ["a My cloud desktop", { type: "linux-desktop", computer_profile: "ubuntu-desktop" }, "unsupported"],
+      ["DeepSeek on My cloud", { type: "deepseek-harness" }, "unsupported"],
+      ["a stopped computer", { status: "stopped", desired_state: "stopped" }, "not_running"],
+    ])("refuses %s before any lease or guest call", async (_name, extra, code) => {
+      mockAgent = { ...mockAgent, ...extra };
+      const response = await POST(request("update_runtime"), params);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ success: false, code });
+      expect(mockClaimProviderUpdate).not.toHaveBeenCalled();
+      expect(mockDispatchProviderUpdate).not.toHaveBeenCalled();
+    });
+    it("does not dispatch when another operation holds the computer", async () => {
+      mockClaimProviderUpdate.mockResolvedValue(false);
+      const response = await POST(request("update_runtime"), params);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "busy" });
+      expect(mockDispatchProviderUpdate).not.toHaveBeenCalled();
     });
     it("rate limits before taking lifecycle authority", async () => {
       mockProviderRateLimit.mockReturnValue(new Response("Slow down", { status: 429 }));
@@ -581,6 +641,18 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     }));
   });
 
+  it.each([
+    ["ubuntu-server", { cpu: 0.5, ram: 1 }],
+    ["ubuntu-desktop", { cpu: 2, ram: 4 }],
+  ])("resizes a %s computer against its own profile floor", async (profile, floor) => {
+    mockAgent = { ...mockAgent, type: "linux-desktop", computer_profile: profile };
+    const response = await POST(makeRequest({ action: "resize", cpu: 0.5, ram: 1 }) as never, { params: Promise.resolve({ id: "agent-1" }) });
+    expect(response.status).toBe(200);
+    expect(mockValidateAgentResources).toHaveBeenCalledWith(expect.objectContaining({
+      type: "linux-desktop", mode: "resize", floor, cpu: floor.cpu, ram: floor.ram,
+    }));
+  });
+
   it("resizes free Claude to 0.5 CPU by using one core plus a half-core scheduler cap", async () => {
     const response = await POST(
       makeRequest({ action: "resize", cpu: 0.5, ram: 1 }) as never,
@@ -608,6 +680,32 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     );
   });
 
+  it("keeps the resize allocation lock in the host shell and out of both VM starts", async () => {
+    const response = await POST(
+      makeRequest({ action: "resize", cpu: 2, ram: 4 }) as never,
+      { params: Promise.resolve({ id: "agent-1" }) },
+    );
+    expect(response.status).toBe(200);
+
+    const script: string = mockRunProxmoxHostScript.mock.calls[0][0];
+    const starts = [...script.matchAll(/\b(qm start 1090[^;|\n]*)/g)].map((match) => match[1]);
+    expect(starts).toHaveLength(2);
+    for (const start of starts) {
+      const result = spawnSync("bash", ["-ec", `
+exec 8>/dev/null
+qm() {
+  if ( : >&8 ) 2>/dev/null; then
+    echo 'VM start inherited the allocation lock descriptor' >&2
+    return 1
+  fi
+}
+${start}
+: >&8
+`], { encoding: "utf8" });
+      expect(result).toMatchObject({ status: 0, stderr: "" });
+    }
+  });
+
   it("resizes an explicit envelope with the maximum as quota and guarantee as balloon floor", async () => {
     const response = await POST(
       makeRequest({ action: "resize", cpu: 0.5, ram: 1, maximumCpu: 2, maximumRam: 4 }) as never,
@@ -628,6 +726,18 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_resize_operation", expect.objectContaining({
       p_cpu: 0.5, p_ram: 1, p_cpu_max: 2, p_ram_max: 4,
     }));
+  });
+
+  it("returns a holder reservation refusal before any host resize even when the paid plan gate passes", async () => {
+    mockAgent = { ...mockAgent, seat_funding: "holder" };
+    mockSupabaseRpc.mockImplementation(async (name: string) => name === "claim_hivra_agent_operation"
+      ? { data: null, error: { code: "P0057" } } : { data: true, error: null });
+    const response = await POST(makeRequest({ action: "resize", cpu: 4, ram: 8 }) as never, {
+      params: Promise.resolve({ id: "agent-1" }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: expect.stringMatching(/token-holder reservation/) });
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
   });
 
   it("rejects an explicit resize maximum below the reserved allocation before mutation", async () => {
@@ -701,24 +811,27 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     expect(mockSupabaseRpc.mock.calls.some(([rpc]) => rpc === "continue_hivra_agent_resize_operation")).toBe(false);
   });
 
-  it("keeps Linux desktop resize free of agent-container cgroup commands", async () => {
-    mockAgent.type = "linux-desktop";
+  it.each(["linux-desktop", "agent-zero"])("resizes the %s VM using its VM resource envelope", async (type) => {
+    mockAgent.type = type;
     const response = await POST(
       makeRequest({ action: "resize", cpu: 2, ram: 4, maximumCpu: 4, maximumRam: 8 }) as never,
       { params: Promise.resolve({ id: "agent-1" }) },
     );
 
     expect(response.status).toBe(200);
-    expect(mockRunProxmoxHostScript.mock.calls[0][0]).not.toContain("CGROUP_SCRIPT_B64");
+    const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+    expect(script).toContain("qm set 1090 --cores 4 --cpulimit 4 --memory 8192 --balloon 4096");
+    expect(script).not.toContain("CGROUP_SCRIPT_B64");
   });
 
   it.each([
-    ["start", { action: "start" }],
-    ["restart", { action: "restart" }],
-    ["resize", { action: "resize", cpu: 2, ram: 4 }],
+    // Resize also runs the host's capacity admission helper, so it asks for it.
+    ["start", { action: "start" }, "lifecycle"],
+    ["restart", { action: "restart" }, "lifecycle"],
+    ["resize", { action: "resize", cpu: 2, ram: 4 }, "resize"],
   ])(
     "fails closed before claiming or mutating when the exact managed host cannot prove the current helper for %s",
-    async (_name, body) => {
+    async (_name, body, purpose) => {
       mockCheckManagedHivraHostReadiness.mockResolvedValueOnce({
         ok: false,
         status: 503,
@@ -743,7 +856,7 @@ describe("POST /api/hivra/agents/[id]/action", () => {
           PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
         }),
         channel: "default",
-        purpose: "lifecycle",
+        purpose,
       });
       expect(mockSupabaseRpc).not.toHaveBeenCalled();
       expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
@@ -972,8 +1085,8 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     const rpcNames = () => mockSupabaseRpc.mock.calls.map((call) => call[0]);
 
     it.each([
-      ["HIVRA_AGENT_CLI name=codex version=0.149.1 target=0.156.1 state=scheduled", { name: "codex", version: "0.149.1", target: "0.156.1", state: "scheduled" }],
-      ["HIVRA_AGENT_CLI name=claude-code version=unknown target=2.1.246 state=failed", { name: "claude-code", version: null, target: "2.1.246", state: "failed" }],
+      ["HIVRA_AGENT_CLI name=codex version=0.149.1 target=latest state=scheduled", { name: "codex", version: "0.149.1", target: "latest", state: "scheduled" }],
+      ["HIVRA_AGENT_CLI name=claude-code version=unknown target=latest state=failed", { name: "claude-code", version: null, target: "latest", state: "failed" }],
     ])("returns the agent CLI state the updater reported: %s", async (line, agentCli) => {
       mockRunProxmoxHostScript.mockResolvedValue({ ok: true, stdout: `${line}\n${RECEIPT}`, stderr: "" });
       const response = await POST(updateRequest(), params());
@@ -982,7 +1095,7 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     });
 
     it("ignores an agent CLI line in any other shape", async () => {
-      mockRunProxmoxHostScript.mockResolvedValue({ ok: true, stdout: `HIVRA_AGENT_CLI name=codex version=0.149.1 target=latest state=scheduled\n${RECEIPT}`, stderr: "" });
+      mockRunProxmoxHostScript.mockResolvedValue({ ok: true, stdout: `HIVRA_AGENT_CLI name=codex version=0.149.1 target=0.156.1 state=scheduled\n${RECEIPT}`, stderr: "" });
       const response = await POST(updateRequest(), params());
       expect(await response.json()).toEqual({ success: true, data: { status: "running" } });
     });
@@ -1073,15 +1186,29 @@ describe("POST /api/hivra/agents/[id]/action", () => {
       expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
     });
 
-    it("refuses a DeepSeek computer before any host call or lease, so nothing is locked", async () => {
+    // Manage's Updates section says what happened in the owner's words, by code.
+    it.each([
+      ["not_running", () => { mockAgent = { ...mockAgent, status: "stopped" }; }, 409],
+      ["host_not_ready", () => { mockCheckManagedHivraHostReadiness.mockResolvedValue({ ok: false, status: 503, message: "Host not ready", error: {} }); }, 503],
+      ["busy", () => { mockSupabaseRpc.mockImplementation(async (name: string) => ({ data: name !== "claim_hivra_agent_operation", error: null })); }, 409],
+      ["unverified", () => { mockRunProxmoxHostScript.mockResolvedValue({ ok: true, stdout: "", stderr: "" }); }, 502],
+    ])("answers a refusal with its code: %s", async (code, arrange, status) => {
+      arrange();
+      const response = await POST(updateRequest(), params());
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ success: false, code });
+    });
+
+    it("updates a DeepSeek computer through the same helper, whose guest half runs its owned update", async () => {
+      // The regression: the route refused every DeepSeek computer.
       mockAgent = { ...mockAgent, type: "deepseek-harness" };
+      mockRunProxmoxHostScript.mockResolvedValue({ ok: true, stdout: RECEIPT, stderr: "" });
       const response = await POST(updateRequest(), params());
 
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ success: false, error: expect.stringMatching(/DeepSeek computers can’t update their connection service/) });
-      expect(mockCheckManagedHivraHostReadiness).not.toHaveBeenCalled();
-      expect(mockSupabaseRpc).not.toHaveBeenCalled();
-      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ success: true, data: { status: "running" } });
+      expect(mockCheckManagedHivraHostReadiness).toHaveBeenCalledWith(expect.objectContaining({ purpose: "runtime-update" }));
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledWith(expect.stringContaining("hivra-update-guest-runtime.sh"), expect.anything(), expect.anything());
     });
   });
 
@@ -1168,6 +1295,57 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     expect(restoreAt).toBeGreaterThan(lockAt);
     expect(postRestoreBindingAt).toBeGreaterThan(restoreAt);
     expect(script).toContain(`hivra-bind-${"b".repeat(32)}`);
+  });
+
+  describe("Try again on a computer in error", () => {
+    const start = () => POST(makeRequest({ action: "start" }) as never, { params: Promise.resolve({ id: "agent-1" }) });
+
+    it("starts a computer that kept its machine through the normal start path, after plan admission", async () => {
+      mockAgent = { ...mockAgent, status: "error", provisioned_at: "2026-09-12T08:30:00Z", error: "Desktop never answered" };
+
+      const response = await start();
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ data: { status: "provisioning" } });
+      expect(mockValidateAgentResources).toHaveBeenCalledWith(expect.objectContaining({
+        userId: "user-free", mode: "launch", cpu: 1, ram: 2, floor: { cpu: 1, ram: 2 },
+      }));
+      expect(mockCheckHostWakeCapacity).toHaveBeenCalled();
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_operation", expect.objectContaining({ p_status: "provisioning" }));
+    });
+
+    it("refuses before any host command when the plan has no free slot or pool for it", async () => {
+      mockAgent = { ...mockAgent, status: "error", provisioned_at: "2026-09-12T08:30:00Z" };
+      mockValidateAgentResources.mockResolvedValue({ ok: false, status: 403, message: "Your Free plan allows 1 active agent." });
+
+      const response = await start();
+
+      expect(response.status).toBe(403);
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("claim_hivra_agent_operation", expect.anything());
+    });
+
+    it.each([
+      ["never finished setting up", { provisioned_at: null }],
+      ["has no computer identity", { provisioned_at: "2026-09-12T08:30:00Z", vmid: null }],
+    ])("sends nothing for an errored launch that %s, and says to launch again", async (_label, patch) => {
+      mockAgent = { ...mockAgent, status: "error", ...patch };
+
+      const response = await start();
+
+      // A row with no machine identity is refused even earlier (400); either way nothing is sent.
+      expect([400, 409]).toContain(response.status);
+      if (response.status === 409) expect(await response.json()).toMatchObject({ error: expect.stringContaining("launch it again") });
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      expect(mockValidateAgentResources).not.toHaveBeenCalled();
+    });
+
+    it("does not run plan admission for an ordinary stopped computer", async () => {
+      mockAgent = { ...mockAgent, status: "stopped" };
+
+      expect((await start()).status).toBe(200);
+      expect(mockValidateAgentResources).not.toHaveBeenCalled();
+    });
   });
 
   it("targets the STORED ip (not a vmid-derived octet) so a collision-relocated box restarts the right guest", async () => {
@@ -1763,6 +1941,39 @@ read_activity_credential "$1"`,
       expect(response.status).toBe(200);
       expect(mockCollectorUpsert).toHaveBeenCalledTimes(1);
       expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_operation", expect.anything());
+    });
+  });
+
+  describe("failed database reads and writes are not reported as missing agents or saved renames", () => {
+    function actionRequest(body: Record<string, unknown>) {
+      return new NextRequest("https://hivra.cloud/api/hivra/agents/agent-1/action", {
+        method: "POST",
+        headers: { Host: "hivra.cloud", Origin: "https://hivra.cloud", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }) as never;
+    }
+
+    it("answers 503 when the agent lookup fails, and 404 for a malformed id", async () => {
+      mockAgentLookupError = { code: "08006", message: "connection failure" };
+      const outage = await POST(actionRequest({ action: "rename", name: "Renamed" }), { params: Promise.resolve({ id: "agent-1" }) });
+      expect(outage.status).toBe(503);
+
+      mockAgentLookupError = { code: "22P02", message: "invalid input syntax for type uuid" };
+      const malformed = await POST(actionRequest({ action: "rename", name: "Renamed" }), { params: Promise.resolve({ id: "agent-1" }) });
+      expect(malformed.status).toBe(404);
+    });
+
+    it("does not report a rename as saved when the write fails", async () => {
+      mockRenameError = { code: "08006", message: "connection failure" };
+      const response = await POST(actionRequest({ action: "rename", name: "Renamed" }), { params: Promise.resolve({ id: "agent-1" }) });
+      expect(response.status).toBe(503);
+      expect(await response.json()).not.toMatchObject({ success: true });
+    });
+
+    it("answers 409 when the agent disappears during a rename", async () => {
+      mockRenameError = { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" };
+      const response = await POST(actionRequest({ action: "rename", name: "Renamed" }), { params: Promise.resolve({ id: "agent-1" }) });
+      expect(response.status).toBe(409);
     });
   });
 });

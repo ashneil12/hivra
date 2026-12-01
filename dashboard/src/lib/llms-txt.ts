@@ -15,13 +15,13 @@
 
 import { getHivraTokenPhase, type HivraTokenPhase } from "@/lib/billing/token-registry";
 import { NON_AFFILIATION_LINE, SITE_DESCRIPTION } from "@/lib/brand-description";
-import {
-  ENTRY_PLAN_PRICE,
-  ENTRY_PLAN_SIZE,
-  LARGER_PLAN_PRICE,
-  LARGER_PLAN_SIZE,
-} from "@/lib/blog/plan-facts";
+import { CONNECTED_SERVER_ELIGIBILITY, HOSTED_COMPUTE_NEEDS_PLAN_SHORT, HOSTED_COMPUTE_PAID_PLANS_DEFAULT, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
+import { HOSTED_AI, HOSTED_DISK, hostedSizes } from "@/app/pricing/pricing-content";
+import { HOSTED_COMPETITORS, hostedComparisonPath } from "@/lib/compare/hosted-competitors";
+import { ECOSYSTEM_STAGES } from "@/lib/ecosystem-map";
+import { SELF_HOST_QUICKSTART_URL } from "@/lib/public-project-links";
 import { getTokenPhaseCopy } from "@/lib/token-phase-copy";
+import { isAgentToolsEnabled } from "@/lib/tools/agent-tools-flag";
 
 export interface LlmsTxtSection {
   heading: string;
@@ -33,30 +33,78 @@ export interface LlmsTxtSection {
 // GitHub URLs. Every link is a real public page.
 export const PUBLIC_REPOSITORY_URL = "https://github.com/ashneil12/hivra";
 
+/** "A", "A and B" or "A, B and C". */
+function joinNames(names: readonly string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The products the /ecosystem page puts under "Next" (planned, not available), read
+ * from the same module as the page so the two cannot name different products.
+ */
+const ECOSYSTEM_NEXT_NAMES = joinNames(
+  ECOSYSTEM_STAGES.filter((stage) => stage.id === "next").flatMap((stage) => stage.products.map((product) => product.name)),
+);
+
 /**
  * The curated sections for a $HIVRA phase (only the Tokenomics note differs).
  * `restricted` leaves out the Tokenomics and Token rows.
  */
 export function llmsTxtSections(
   phase: HivraTokenPhase = getHivraTokenPhase(),
-  { restricted = false, tokenSurfaces = true }: { restricted?: boolean; tokenSurfaces?: boolean } = {}
+  { restricted = false, tokenSurfaces = true, agentTools = isAgentToolsEnabled(), entryMonthlyCents, paidSleep = false }: {
+    restricted?: boolean;
+    tokenSurfaces?: boolean;
+    agentTools?: boolean;
+    entryMonthlyCents?: number;
+    paidSleep?: boolean;
+  } = {}
 ): readonly LlmsTxtSection[] {
   const { tokenomicsNote } = getTokenPhaseCopy(phase).llmsTxt;
+  const sizes = hostedSizes(entryMonthlyCents);
   return [
     {
       heading: "Product",
       links: [
-        { label: "Home", path: "/", note: "Launch an agent on a computer of its own, or launch a computer and use it yourself" },
-        { label: "Agents", path: "/agents", note: "Claude Code, Codex, Hermes, OpenClaw, Agent Zero and Aeon, each on a computer of its own" },
-        { label: "Pricing", path: "/pricing", note: `Self-host free, or Hivra Cloud at ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE} or ${LARGER_PLAN_PRICE} a month for ${LARGER_PLAN_SIZE}` },
-        { label: "Free tools", path: "/tools", note: "Keep-awake commands, a tmux cheat sheet, Claude Code plan and limit-reset calculators, an agent survival check and a hosting cost calculator" },
+        { label: "Home", path: "/", note: "Launch an agent on a computer of its own, or start with a computer and use it yourself, on Hivra Cloud, your own server or self-hosted" },
+        { label: "Linux sandboxes", path: "/sandboxes", note: "Compare gVisor isolation, persistent files and managed Light access with a full KVM computer" },
+        { label: "Agent catalog", path: "/agents", note: "Available agents, where each one runs and how its model access works" },
+        { label: "Set up from your coding agent", path: "/setup.md", note: "Step-by-step instructions for an AI coding agent (Claude Code, Codex, Cursor) to set its person up with an agent on Hivra, and to carry its current work over" },
+        { label: "Pricing", path: "/pricing", note: `Self-host the open-source platform at no software cost, or use Hivra Cloud at ${sizes.map((size) => `${size.price} a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM`).join(" or ")}, with a ${MONEY_BACK_GUARANTEE}. The plan does not include AI usage. ${CONNECTED_SERVER_ELIGIBILITY}` },
+        { label: "Free tools", path: "/tools", note: "Keep-awake commands, a tmux cheat sheet, Claude Code plan and limit-reset calculators, an agent survival check and a hosting cost calculator. Free, with no signup" },
         { label: "Keep a Mac awake (caffeinate)", path: "/tools/keep-mac-awake", note: "Builds the caffeinate (macOS) or systemd-inhibit (Linux) command that keeps a laptop awake while an agent runs, and lists what it does not cover" },
         { label: "tmux cheat sheet", path: "/tools/tmux-cheat-sheet", note: "tmux commands and keys with copy buttons, plus running AI coding agents in named sessions" },
-        { label: "Ecosystem", path: "/ecosystem", note: "What is available now, next, later and still research" },
-        { label: "Features", path: "/features", note: "Persistent memory, browser automation, scheduled tasks and several agents on one account" },
-        { label: "About", path: "/about", note: "Who and what Hivra is, formerly HermesOS, what it is not, what it costs and how to contact it" },
-        { label: "Why I'm building Hivra", path: "/why-hivra", note: "The founder's note on AI, accountability and why the limits should live outside the model" },
-        { label: "Compare", path: "/compare", note: "Hivra vs Agent 37, Hostinger, xCloud, Nous Hermes Cloud, self-hosting, Railway and Render, with a dated price table" },
+        ...(agentTools
+          ? [
+              { label: "Hermes vs OpenClaw agent picker", path: "/tools/hermes-vs-openclaw", note: "Six questions to choose between Hermes, OpenClaw, Agent Zero, Claude Code and Codex, with the tradeoffs stated" },
+              { label: "AI agent running cost calculator", path: "/tools/ai-agent-running-cost-calculator", note: "Monthly cost of one always-on agent split into server, model usage and your own time" },
+              { label: "Free and cheap models for AI agents", path: "/tools/best-free-models-for-ai-agents", note: "A filterable table of tool-calling models with prices, context size and privacy" },
+              { label: "AI agent jobs library", path: "/tools/ai-agent-use-cases", note: "Forty copy-and-paste jobs to hand an AI agent, with schedules and what each needs connected" },
+              { label: "Telegram and Discord bot setup", path: "/tools/telegram-discord-bot-setup", note: "Step-by-step bot creation, a credential format check and a Discord invite link builder" },
+              { label: "AI agent security checklist", path: "/tools/ai-agent-security-checklist", note: "Twelve checks for a self-run agent, with the fix for each" },
+              { label: "SOUL.md generator", path: "/tools/soul-md-generator", note: "Builds a SOUL.md for Hermes or OpenClaw from a short form" },
+            ]
+          : []),
+        { label: "Ecosystem", path: "/ecosystem", note: "What is available now, what is planned next and then, and what is still research, with the status of each product" },
+        { label: "Features", path: "/features", note: "Persistent memory, browser automation, scheduled tasks and several agents on one account, and which agent and plan each depends on" },
+        { label: "About", path: "/about", note: "How Hivra began as HermesOS, what it does today and what it is not, its open source code, what it costs, where it is going and how to contact it" },
+        { label: "Why I'm building Hivra", path: "/why-hivra", note: "The founder's note on why AI agents need separate computers, meaningful limits and infrastructure people can inspect" },
+        { label: "Compare", path: "/compare", note: "Compare personal agent hosting, sandbox services and self-hosting" },
+      ],
+    },
+    {
+      heading: "Hosted plans and comparisons",
+      links: [
+        ...sizes.map((size) => ({
+          label: `Hivra Cloud: ${size.cpu} vCPU and ${size.ramGb} GB RAM`,
+          path: `/pricing#cloud-${size.planKey}`,
+          note: `${size.price} USD a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM in a plan-level pool. Full virtual machine hosting. ${HOSTED_DISK}. ${paidSleep ? "Stays on by default. Supported owner access wakes eligible computers with idle sleep turned on." : "Stays on when you close your browser."} ${HOSTED_AI}`,
+        })),
+        ...HOSTED_COMPETITORS.map((provider) => ({
+          label: `Hivra vs ${provider.name}`,
+          path: hostedComparisonPath(provider.slug),
+          note: `${provider.description} Source checked ${provider.checked}.`,
+        })),
       ],
     },
     ...(tokenSurfaces ? [    {
@@ -76,29 +124,30 @@ export function llmsTxtSections(
       heading: "Source and self-hosting",
       links: [
         { label: "Source code", path: PUBLIC_REPOSITORY_URL, note: "The open source repository" },
-        { label: "Self-host quickstart", path: `${PUBLIC_REPOSITORY_URL}/blob/main/docs/self-host/QUICKSTART.md`, note: "Run the platform on your own hardware with your own sign-in" },
+        { label: "Self-host quickstart", path: SELF_HOST_QUICKSTART_URL, note: "Run the platform on your own hardware in the single-operator preview" },
       ],
     },
     {
       heading: "Updates",
       links: [
+        { label: "Docs", path: "/docs", note: "How to launch, open and update an agent, with a page for every supported agent and computer" },
         { label: "Blog", path: "/blog", note: "Guides and explainers on AI agents, hosting, and memory" },
-        { label: "Changelog", path: "/changelog", note: "Dated entries for every notable ship" },
+        { label: "Changelog", path: "/changelog", note: "A dated shipping history of notable changes: new features, fixes, upstream syncs and infrastructure work. Not a promise of future features" },
         { label: "Changelog RSS feed", path: "/changelog/rss.xml", note: "Subscribe to product ships" },
-        { label: "Roadmap", path: "/roadmap", note: "What is being built next" },
+        { label: "Roadmap", path: "/roadmap", note: "What is available today, what is planned next and then, what is still research and what happened to the original 2026 plan" },
       ],
     },
     {
       heading: "Status",
       links: [
-        { label: "Status", path: "/status", note: "Live operational health of the public surfaces" },
-        { label: "Stats", path: "/stats", note: "Live deploy counter" },
+        { label: "Status", path: "/status", note: "Live status of the public pages, checked from your browser in real time" },
+        { label: "Stats", path: "/stats", note: "A live, dated count of the agents and computers launched on Hivra, with a 30-day chart when one is available" },
       ],
     },
     {
       heading: "Legal",
       links: [
-        { label: "Security", path: "/security", note: "How to report a vulnerability privately" },
+        { label: "Security", path: "/security", note: "How to report a vulnerability privately, which versions receive fixes and the limits of the agent security model" },
         { label: "Privacy", path: "/privacy" },
         { label: "Terms", path: "/terms" },
       ],
@@ -119,31 +168,37 @@ export function buildLlmsTxt({
   phase = getHivraTokenPhase(),
   restricted = false,
   tokenSurfaces = true,
+  entryMonthlyCents,
+  paidSleep,
 }: {
   siteUrl: string;
   phase?: HivraTokenPhase;
   restricted?: boolean;
   /** False while HIVRA_NEW_TOKEN_SURFACES is off: no papers section, no token sentence. */
   tokenSurfaces?: boolean;
+  entryMonthlyCents?: number;
+  paidSleep?: boolean;
 }): string {
   const lines: string[] = [];
+  const entry = hostedSizes(entryMonthlyCents)[0];
+  const hostedCompute = restricted || !tokenSurfaces ? HOSTED_COMPUTE_PAID_PLANS_DEFAULT : HOSTED_COMPUTE_NEEDS_PLAN_SHORT;
 
   lines.push("# Hivra");
   lines.push("");
   lines.push(`> ${SITE_DESCRIPTION}`);
   lines.push("");
   lines.push(
-    `Available now on Hivra Cloud: launch Claude Code, Codex, Hermes, Agent Zero, OpenClaw or Aeon on a computer of its own, or launch an Ubuntu computer and use it yourself. Hermes runs on Hivra Cloud only. OpenClaw and Agent Zero need a paid plan. You can also self-host the platform on your own server, with no Hivra account${restricted ? "" : " and no token"}.`
+    `Examples of agents you can launch on Hivra Cloud: Claude Code, Codex, Hermes, Agent Zero, OpenClaw, Aeon and DeepSeek Harness (alpha). You can also launch an Ubuntu computer and use it yourself. Hermes runs on Hivra Cloud only. DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later. OpenBot and Nuphos are previews, off by default. ${hostedCompute} Paid Hivra Cloud plans start at ${entry.price} a month for ${entry.cpu} vCPU and ${entry.ramGb} GB of RAM. You can also self-host the platform on your own server, with no Hivra account${restricted ? "" : " and no token"}. Whole-platform self-hosting is a single-operator preview.`
   );
   lines.push("");
   lines.push(
-    `Also available: Windows (on your own Proxmox host, from your own licensed ISO) and Omarchy. In preview: DeepSeek. Coming next: Hivra Orchestrator, macOS computers and custom images.${restricted || !tokenSurfaces ? "" : ` ${getTokenPhaseCopy(phase).llmsTxt.tokenStatus}`}`
+    `Also offered, with conditions: Omarchy (prepared computer), and Windows on your own server with your licensed image (your own Proxmox host and your own licensed ISO). Coming next, planned and not yet available: ${ECOSYSTEM_NEXT_NAMES} on the ecosystem map. We also intend to explore an Orchestrator, macOS computers where technically and legally feasible, and custom images.${restricted || !tokenSurfaces ? "" : ` ${getTokenPhaseCopy(phase).llmsTxt.tokenStatus}`}`
   );
   lines.push("");
   lines.push(NON_AFFILIATION_LINE);
   lines.push("");
 
-  for (const section of llmsTxtSections(phase, { restricted, tokenSurfaces })) {
+  for (const section of llmsTxtSections(phase, { restricted, tokenSurfaces, entryMonthlyCents, paidSleep })) {
     lines.push(`## ${section.heading}`);
     lines.push("");
     for (const link of section.links) {

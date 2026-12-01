@@ -20,6 +20,15 @@ import { applyTierChange } from "@/lib/services/tier-change-service";
 import { tierFromPlanKey } from "@/lib/services/tier-specs";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { log } from "@/lib/logger";
+import { isInCardTrial } from "@/lib/billing/card-trial";
+import { loadPlanLadderTag } from "@/lib/billing/plan-ladder-entitlement";
+import {
+  PLAN_LADDER_ID,
+  ladderPriceId,
+  ladderSubscriptionColumns,
+  readLadderSubscription,
+  readPlanLadderConfig,
+} from "@/lib/subscription/plan-ladder";
 
 /**
  * Self-serve plan DOWNGRADE (e.g. Power → Pro) is gated behind this flag so
@@ -35,14 +44,13 @@ function isSelfServeDowngradeEnabled(): boolean {
 }
 
 /**
- * The exact rejection the route has always returned for downgrades. Kept as a
- * named constant so the flag-off path is byte-for-byte identical to the
- * pre-Batch-6 behavior.
+ * The rejection the route returns for downgrades while the self-serve
+ * downgrade flag is off. A named constant so the flag-off path stays a single
+ * fixed message.
  */
 const DOWNGRADE_UNAVAILABLE_MESSAGE =
-  "Plan downgrades are not available due to dedicated server infrastructure. " +
-  "You can upgrade your plan anytime. To switch to a lower tier, cancel your " +
-  "subscription and re-subscribe — note this will remove your current server.";
+  "Moving to a smaller plan isn't available yet. You can upgrade any time, " +
+  "or email info@hivra.cloud and we'll help.";
 
 const Schema = z.object({
   newPlan: z.enum(["operator", "fleet", "command"]),
@@ -82,13 +90,19 @@ export async function POST(req: NextRequest) {
     if (!clerkUserId) return apiError("Unauthorized", 401);
     if (!supabaseAdmin) return apiError("Database not configured", 500);
 
-    const body = await req.json();
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return apiError("Invalid JSON body", 400, { failureType: "change_plan_invalid_json" });
+    }
     const parsed = Schema.safeParse(body);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400);
 
     const { newPlan } = parsed.data;
 
     // ── 1. Load current subscription ────────────────────────────────────────
+    const ladderConfig = readPlanLadderConfig();
     const { data: sub } = await supabaseAdmin
       .from("hermes_subscriptions")
       .select(
@@ -142,8 +156,8 @@ export async function POST(req: NextRequest) {
       // cancellation, not a downgrade — route the user to the cancel flow.
       if (!isPaidPlanDowngrade(currentPlan, newPlan)) {
         return apiError(
-          "To move to the Free plan, cancel your subscription instead — " +
-            "in-place plan changes only switch between paid tiers.",
+          "To move to the free account, cancel your subscription instead. " +
+            "In-place plan changes only switch between paid plans.",
           400,
           { failureType: "change_plan_downgrade_to_free_not_supported" }
         );
@@ -233,18 +247,48 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const subscriptionItemId = stripeSubscription.items.data[0]?.id;
+    // A plan bought on the ladder moves within the ladder: its plan item is
+    // found by price (an always-on extra may sit beside it) and it keeps the
+    // ladder's prices and limits. Older plans keep the code's prices.
+    const ladder = readLadderSubscription(ladderConfig, stripeSubscription);
+    const onLadder = ladder.isLadder || (await loadPlanLadderTag(clerkUserId)) === PLAN_LADDER_ID;
+    if (onLadder && (!ladderConfig || !ladder.planItem?.id)) {
+      log.error("change-plan blocked: ladder plan cannot be resolved", new Error("plan ladder unresolved"), {
+        source: "billing-change-plan",
+        route: "/api/billing/change-plan",
+        method: "POST",
+        failureType: !ladderConfig ? "plan_ladder_config_missing" : "plan_ladder_item_missing",
+        userId: clerkUserId,
+        subscriptionId: sub.stripe_subscription_id,
+      });
+      return apiError("Plan changes are paused for a moment. Please try again shortly.", 503);
+    }
+
+    const subscriptionItemId = onLadder ? ladder.planItem?.id : stripeSubscription.items.data[0]?.id;
     if (!subscriptionItemId) {
       return apiError("Stripe subscription item not found. Please contact support.", 500);
     }
+    const targetPriceId =
+      onLadder && ladderConfig ? ladderPriceId(ladderConfig, newPlan, "monthly") : targetPlan.stripePriceId;
+    if (!targetPriceId) {
+      return apiError("This plan is not available right now.", 400);
+    }
+    const targetName = onLadder && ladderConfig ? ladderConfig.plans[newPlan].name : targetPlan.name;
+    const ladderColumns =
+      onLadder && ladderConfig ? ladderSubscriptionColumns(ladderConfig, newPlan, ladder.alwaysOnExtras) : null;
 
+    // Changing plan during the card trial ends the trial and charges now, so
+    // the larger plan's limits are never granted unpaid. A failed charge
+    // throws and changes nothing.
+    const endsTrial = await isInCardTrial(clerkUserId);
     const updatedSubscription = await stripe.subscriptions.update(
       sub.stripe_subscription_id,
       {
+        ...(endsTrial ? { trial_end: "now" as const, payment_behavior: "error_if_incomplete" as const } : {}),
         items: [
           {
             id: subscriptionItemId,
-            price: targetPlan.stripePriceId,
+            price: targetPriceId,
           },
         ],
         proration_behavior: "create_prorations",
@@ -253,6 +297,7 @@ export async function POST(req: NextRequest) {
           plan: newPlan,
           previous_plan: currentPlan,
           changed_at: new Date().toISOString(),
+          ...(onLadder ? { plan_ladder: PLAN_LADDER_ID } : {}),
         },
       }
     );
@@ -270,27 +315,58 @@ export async function POST(req: NextRequest) {
     });
 
     // ── 6. Optimistic DB update (webhook will also confirm this) ─────────────
-    await supabaseAdmin
-      .from("hermes_subscriptions")
-      .update({
-        plan: newPlan,
-        instance_limit: targetPlan.maxAgents,
-        total_cpu_budget: targetPlan.totalCpu,
-        total_ram_budget: targetPlan.totalRam,
-        excess_resources: false,
-        updated_at: new Date().toISOString(),
-        // Conversion stamp (write-once): only a free->paid transition counts
-        // as the first upgrade. Paid->paid plan changes OMIT the keys so the
-        // original conversion timestamp can never move. (Free rows are
-        // currently routed to checkout above, so this is defensive.)
-        ...(wasFreePlan
-          ? {
-              upgraded_at: new Date().toISOString(),
-              upgrade_source: "change_plan",
-            }
-          : {}),
-      })
-      .eq("user_id", clerkUserId);
+    // Stripe has already applied the proration, so a failed local write must not
+    // pass silently: retry once, then log and say so in the response. The
+    // customer.subscription.updated webhook rewrites this row from the Stripe
+    // subscription metadata (which carries newPlan) and is the backstop.
+    const optimisticPlanUpdate = {
+      plan: newPlan,
+      instance_limit: targetPlan.maxAgents,
+      total_cpu_budget: targetPlan.totalCpu,
+      total_ram_budget: targetPlan.totalRam,
+      ...(ladderColumns ?? {}),
+      ...(endsTrial ? { trial_ends_at: null } : {}),
+      excess_resources: false,
+      updated_at: new Date().toISOString(),
+      // Conversion stamp (write-once): only a free->paid transition counts
+      // as the first upgrade. Paid->paid plan changes OMIT the keys so the
+      // original conversion timestamp can never move. (Free rows are
+      // currently routed to checkout above, so this is defensive.)
+      ...(wasFreePlan
+        ? {
+            upgraded_at: new Date().toISOString(),
+            upgrade_source: "change_plan",
+          }
+        : {}),
+    };
+
+    let dbSyncFailure: { code?: unknown; message?: string } | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const { error: planWriteError } = await supabaseAdmin
+        .from("hermes_subscriptions")
+        .update(optimisticPlanUpdate)
+        .eq("user_id", clerkUserId);
+      dbSyncFailure = planWriteError;
+      if (!planWriteError) break;
+    }
+
+    if (dbSyncFailure) {
+      log.error(
+        "change-plan applied the Stripe plan change but the local plan write failed",
+        new Error(dbSyncFailure.message || "change_plan_db_sync_failed"),
+        {
+          source: "billing-change-plan",
+          route: "/api/billing/change-plan",
+          method: "POST",
+          failureType: "change_plan_db_sync_failed",
+          userId: clerkUserId,
+          subscriptionId: sub.stripe_subscription_id,
+          previousPlan: currentPlan,
+          newPlan,
+          errorCode: typeof dbSyncFailure.code === "string" ? dbSyncFailure.code : undefined,
+        }
+      );
+    }
 
     // ── 7. Apply the tier change inline (idempotent) ─────────────────────────
     // The resulting customer.subscription.updated webhook ALSO calls
@@ -360,8 +436,17 @@ export async function POST(req: NextRequest) {
       direction: isUpgrade ? "upgraded" : "downgraded",
       skippedTiers: Math.abs(toIndex - fromIndex) - 1,
       message: isUpgrade
-        ? `Successfully upgraded to ${targetPlan.name}. Prorated charge applied.`
-        : `Switched to ${targetPlan.name}. You'll get account credit for the unused time on your previous plan.`,
+        ? `Successfully upgraded to ${targetName}. Prorated charge applied.`
+        : `Switched to ${targetName}. You'll get account credit for the unused time on your previous plan.`,
+      // Only present when the local row could not be written after Stripe
+      // accepted the change; the webhook is expected to bring the row in line.
+      ...(dbSyncFailure
+        ? {
+            syncPending: true,
+            warning:
+              "Your plan change was saved with Stripe, but your account limits have not updated yet. They will update automatically; contact support if they do not.",
+          }
+        : {}),
     });
   } catch (err) {
     if (err instanceof Stripe.errors.StripeError) {

@@ -10,8 +10,11 @@ import {
 } from "@/lib/billing/client";
 import { isPlanKey } from "@/lib/billing/plan-display";
 import { readHoldAmounts, type HoldAmounts } from "@/lib/billing/hold-amounts";
+import { HIVRA_DISPLAY_UNIT, getHivraTokenPhase } from "@/lib/billing/token-registry";
+import { HERMESOS_DISPLAY_UNIT } from "@/lib/billing/token-plan-prices";
 import { resolveSubscriptionManagementView } from "@/lib/billing/subscription-management-copy";
 import { clientLog } from "@/lib/client/logger";
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { planReturnParams, safeReturnPath, withReturnParams } from "@/lib/safe-return-path";
 import { LAUNCH_ROUTE } from "@/lib/hivra/launch-navigation";
 import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";
@@ -105,6 +108,8 @@ export interface BillingUsageData {
     totalRam: number;
     status: string;
     currentPeriodEnd: string | null;
+    /** When the card trial ends; null or missing when the account is not in one. */
+    trialEndsAt?: string | null;
     source?: BillingPlanSource;
     tokenTier?: "pro" | "power";
     canChangePlanInPlace?: boolean;
@@ -130,7 +135,6 @@ export interface BillingUsageData {
   } | null;
   credits: {
     balance: number;
-    monthlyGrant: number;
     unit: string;
   };
   /**
@@ -206,6 +210,51 @@ function planReturnDestination(
   return returnTo ? withReturnParams(returnTo, planReturnParams(isPlanKey(planKey) ? planKey : null)) : null;
 }
 
+/**
+ * What Billing may offer in tokens. See the token-payments comment in
+ * useBillingController. Exported for tests.
+ */
+export function resolveTokenPaymentsView(params: {
+  hivraPhaseActive: boolean;
+  answer: { available: boolean; displayUnit: string } | "failed" | null;
+  eligibilityAccess:
+    | { phase: string; grandfathered: boolean; paymentToken: string; newTiersAvailable?: boolean }
+    | "not_ready"
+    | null;
+  /** The eligibility request has answered, failed, or will not be made. */
+  eligibilitySettled: boolean;
+}): { available: boolean; displayUnit: string; pending: boolean } {
+  const { answer, eligibilityAccess } = params;
+  if (answer && answer !== "failed") return { ...answer, pending: false };
+  // Before activation every account pays in $HermesOS, exactly as before.
+  if (!params.hivraPhaseActive) return { available: true, displayUnit: HERMESOS_DISPLAY_UNIT, pending: false };
+  if (answer === null || (!params.eligibilitySettled && eligibilityAccess === null)) {
+    return { available: false, displayUnit: HERMESOS_DISPLAY_UNIT, pending: true };
+  }
+  // The request failed: fall back to the access the eligibility API reported.
+  if (eligibilityAccess && eligibilityAccess !== "not_ready") {
+    const hivra = eligibilityAccess.paymentToken === "hivra";
+    const gated = eligibilityAccess.phase === "active" && !eligibilityAccess.grandfathered;
+    return {
+      available: !gated || eligibilityAccess.newTiersAvailable === true,
+      displayUnit: hivra ? HIVRA_DISPLAY_UNIT : HERMESOS_DISPLAY_UNIT,
+      pending: false,
+    };
+  }
+  // Nothing says this account is grandfathered: fail closed.
+  return { available: false, displayUnit: HERMESOS_DISPLAY_UNIT, pending: false };
+}
+
+
+function isHolderAdmissionState(value: unknown): value is "none" | "waitlisted" | "admitted" {
+  return value === "none" || value === "waitlisted" || value === "admitted";
+}
+
+export type HolderAdmissionControllerState =
+  | { status: "loading"; state: null }
+  | { status: "error"; state: null }
+  | { status: "ready"; state: "none" | "waitlisted" | "admitted" };
+
 export function useBillingController() {
   const router = useRouter();
   const searchParams = useBillingSearchParams();
@@ -263,6 +312,7 @@ export function useBillingController() {
   const [cryptoMode, setCryptoMode] = useState<"yearly" | "permanent">("yearly");
   const [changingPlan, setChangingPlan] = useState<string | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
+  const [endingTrial, setEndingTrial] = useState(false);
   // Cancel save-flow: one survey question + a matched save offer shown
   // BEFORE the existing cancel path (the Stripe billing portal). "Cancel
   // anyway" runs handlePortal unchanged.
@@ -424,8 +474,102 @@ export function useBillingController() {
       });
   }, []);
 
-  // Per-plan hold amounts for this user (epoch- and founders-aware), from the
-  // wallet eligibility API. Refetched when the verified balance changes.
+  // Whether token payments and new holder tiers can be offered to this
+  // account, and in which token (GET /api/billing/token-payments). After
+  // $HIVRA launches, accounts outside the $HermesOS grandfather cohort get
+  // them only once $HIVRA passes the price gate; the server enforces the same
+  // rule on every quote.
+  //
+  // Before activation nothing changes and nothing waits. After it, until the
+  // answer arrives the page holds its first-load spinner (tokenPayments.pending)
+  // so neither a grandfathered nor a gated account sees token options flash.
+  // If the request fails, the token access the eligibility API reports decides:
+  // a grandfathered account keeps its $HermesOS options, and only an account
+  // that depends on $HIVRA readiness loses them.
+  const [tokenPaymentsState, setTokenPaymentsState] = useState<
+    { available: boolean; displayUnit: string } | "failed" | null
+  >(null);
+  const [eligibilityAccess, setEligibilityAccess] = useState<
+    { phase: string; grandfathered: boolean; paymentToken: string; newTiersAvailable?: boolean } | "not_ready" | null
+  >(null);
+  const [eligibilitySettled, setEligibilitySettled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/billing/token-payments", { cache: "no-store" })
+      .then(readApiPayload)
+      .then((payload) => {
+        if (cancelled) return;
+        const data = apiSuccessData(payload);
+        if (!data || typeof data.available !== "boolean") {
+          setTokenPaymentsState("failed");
+          return;
+        }
+        setTokenPaymentsState({
+          available: data.available,
+          displayUnit:
+            typeof data.displayUnit === "string" && data.displayUnit.trim() ? data.displayUnit : HERMESOS_DISPLAY_UNIT,
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) setTokenPaymentsState("failed");
+        clientLog.warn("Billing token payment availability fetch failed", {
+          source: "billing-page",
+          failureType: "billing_token_payments_fetch_failed",
+          errorName: err instanceof Error ? err.name : typeof err,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Holder admission is authoritative server-side cohort state. The route is
+  // owned by the admissions worker; Billing only consumes the current-user
+  // response and never infers identity or admission from client input. While
+  // it loads, or when it errors, new Hold-to-qualify CTAs stay quiet rather
+  // than flashing an offer the account may not use.
+  const [holderAdmission, setHolderAdmission] = useState<HolderAdmissionControllerState>({
+    status: "loading",
+    state: null,
+  });
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/billing/holder-admission", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`holder-admission ${response.status}`);
+        return response.json();
+      })
+      .then((payload) => {
+        if (cancelled) return;
+        if (isRecord(payload) && isHolderAdmissionState(payload.state)) {
+          setHolderAdmission({ status: "ready", state: payload.state });
+        } else {
+          setHolderAdmission({ status: "error", state: null });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setHolderAdmission({ status: "error", state: null });
+        clientLog.warn("Billing holder admission fetch failed", {
+          source: "billing-page",
+          failureType: "billing_holder_admission_fetch_failed",
+          errorName: err instanceof Error ? err.name : typeof err,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hivraPhaseActive = getHivraTokenPhase() === "active";
+  const tokenPayments = resolveTokenPaymentsView({
+    hivraPhaseActive,
+    answer: tokenPaymentsState,
+    eligibilityAccess,
+    eligibilitySettled: !cryptoBillingEnabled || eligibilitySettled,
+  });
+
+  // Per-plan hold amounts for this user, resolved server-side from live token
+  // prices and any locked qualification rows. Refetched when the verified balance changes.
   const [holdAmounts, setHoldAmounts] = useState<HoldAmounts | null>(null);
   const tokenBalanceKey = tokenHolding?.snapshot?.balanceDisplay ?? null;
   useEffect(() => {
@@ -434,7 +578,23 @@ export function useBillingController() {
     fetch("/api/billing/wallet/eligibility", { cache: "no-store" })
       .then(readApiPayload)
       .then((payload) => {
-        if (!cancelled) setHoldAmounts(readHoldAmounts(apiSuccessData(payload)));
+        if (cancelled) return;
+        const data = apiSuccessData(payload);
+        setHoldAmounts(readHoldAmounts(data));
+        const access = isRecord(data?.tokenAccess) ? data.tokenAccess : null;
+        if (access && typeof access.phase === "string" && typeof access.grandfathered === "boolean") {
+          setEligibilityAccess({
+            phase: access.phase,
+            grandfathered: access.grandfathered,
+            paymentToken: typeof access.paymentToken === "string" ? access.paymentToken : "hermesos",
+            ...(typeof access.newTiersAvailable === "boolean" ? { newTiersAvailable: access.newTiersAvailable } : {}),
+          });
+        } else if (payload?.reason === "hivra_not_ready") {
+          setEligibilityAccess("not_ready");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setEligibilitySettled(true);
       })
       .catch((err) => {
         clientLog.warn("Billing hold amounts fetch failed", {
@@ -777,6 +937,7 @@ export function useBillingController() {
     setYearlyTokenLoading(false);
   };
 
+  const yearlyQuotePollInFlightRef = useRef(false);
   // While a yearly $HermesOS quote is active, an expired quote may still
   // receive a late payment, OR an activated sub still has
   // sweep_status='pending', poll every 15 s so the dashboard banner animates
@@ -791,9 +952,15 @@ export function useBillingController() {
       (recentYearlySubs.pro !== null && recentYearlySubs.pro.sweepStatus === "pending") ||
       (recentYearlySubs.power !== null && recentYearlySubs.power.sweepStatus === "pending");
     if (!hasActiveQuote && !hasLatePaymentWatch && !hasPendingSweep) return;
-    const handle = window.setInterval(() => {
-      void loadYearlyQuotes();
-    }, 15_000);
+    const handle = window.setInterval(pollWhenVisible(() => {
+      // Skip a tick while the previous read is still pending, so a slow
+      // response does not stack requests behind it.
+      if (yearlyQuotePollInFlightRef.current) return;
+      yearlyQuotePollInFlightRef.current = true;
+      void loadYearlyQuotes().finally(() => {
+        yearlyQuotePollInFlightRef.current = false;
+      });
+    }), 15_000);
     return () => window.clearInterval(handle);
   }, [
     activeYearlyQuotes.pro,
@@ -882,7 +1049,11 @@ export function useBillingController() {
       const result = await res.json();
 
       if (result.success) {
-        setSuccessMsg(result.data?.message || "Plan changed successfully.");
+        const planMessage = result.data?.message || "Plan changed successfully.";
+        // The charge went through but the local record is still catching up.
+        setSuccessMsg(result.data?.syncPending && result.data?.warning
+          ? `${planMessage} ${result.data.warning}`
+          : planMessage);
         // Keep the dialog busy until the new plan has loaded, so the page
         // never shows the old plan with live buttons in between.
         await fetchUsage();
@@ -1143,6 +1314,26 @@ export function useBillingController() {
     }
   };
 
+  const handleEndTrial = async () => {
+    setEndingTrial(true);
+    captureBillingEvent("upgrade_clicked", { surface: "billing", via: "end_trial", from_plan: "trial", to_plan: "operator" });
+    try {
+      const res = await fetch("/api/billing/end-trial", { method: "POST" });
+      const result = await res.json();
+      if (result.success) {
+        setSuccessMsg("You're on full Pro now: 3 agents, 2 vCPU and 4 GB, and Keep awake.");
+        await fetchUsage();
+      } else {
+        setViolation(result.error || "Couldn't upgrade right now. Please try again.");
+      }
+    } catch (err) {
+      clientLog.error("End trial request failed", err, { source: "billing-page" });
+      setViolation("Couldn't upgrade right now. Please try again.");
+    } finally {
+      setEndingTrial(false);
+    }
+  };
+
   const handleEnableBackup = async (instanceId: string) => {
     setEnablingBackup(instanceId);
     try {
@@ -1174,6 +1365,10 @@ export function useBillingController() {
       selfServeDowngradeEnabled,
     },
     tokenGeo,
+    /** Token payments and new holder tiers for this account, and their token. */
+    tokenPayments,
+    /** Current-user holder admission exactly as reported by the admissions API. */
+    holderAdmission,
     status: { loading, confirming },
     /** The page a plan change returns to, when one started elsewhere. */
     returnTo,
@@ -1213,6 +1408,7 @@ export function useBillingController() {
     setCryptoMode,
     changingPlan,
     portalLoading,
+    endingTrial,
     showCancelSaveFlow,
     setShowCancelSaveFlow,
     toppingUp,
@@ -1268,6 +1464,7 @@ export function useBillingController() {
     handleRefreshTokenHolding,
     handleConnectWallet,
     handlePortal,
+    handleEndTrial,
     handleEnableBackup,
   };
 }

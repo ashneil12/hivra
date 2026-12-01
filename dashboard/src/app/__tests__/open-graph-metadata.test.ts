@@ -12,7 +12,8 @@ import { buildBlogArticleMetadata } from '@/lib/blog/metadata';
 import { generateMetadata as generateFeatureMetadata } from '../features/[slug]/page';
 import { generateMetadata as generateCompareMetadata } from '../compare/[slug]/page';
 
-// Both token pages generate their metadata from the $HIVRA phase; dormant here.
+// Both token pages generate their metadata from the $HIVRA phase: launched (the committed launch block) here.
+// The dormant titles are covered in token-phase-pages.test.tsx and token-phase-copy.test.ts.
 let tokenomicsMetadata: Metadata;
 let tokenMetadata: Metadata;
 beforeAll(async () => {
@@ -34,31 +35,38 @@ function getTwitterValue(metadataValue: unknown, key: string): unknown {
 }
 
 describe('route Open Graph metadata', () => {
-  it('reflects the current homepage computer choices in metadata', () => {
-    expect(homeMetadata.description).toContain('launch Ubuntu, Windows or Omarchy for yourself');
-    expect(String(homeMetadata.description)).not.toMatch(/launching now/i);
-    // Windows and Omarchy are private-preview templates in the computer catalog, not generally available.
-    expect(String(homeMetadata.description)).not.toContain('Launch Ubuntu, Windows or Omarchy');
-    expect(getTwitterValue(homeMetadata.twitter, 'description')).toContain('launch Ubuntu, Windows or Omarchy for yourself');
-  });
-
-  it('keeps the Hermes OS brand bridge on the homepage, where most search clicks come from', () => {
-    // ~75% of hivra.cloud's Search Console clicks (Jun-Sep 2026) were "hermes os" searches.
-    expect(String(homeMetadata.title)).toMatch(/^Hermes OS is now Hivra \| /);
-    expect(String(homeMetadata.description)).toMatch(/^Hermes OS is now Hivra\./);
+  it('words the homepage description for non-brand agent hosting intent, with no keep-running claim and no token', () => {
+    expect(homeMetadata.description).toBe(
+      'Run Claude Code, Codex, Hermes and OpenClaw on dedicated cloud computers. Bring your own AI key. Hivra Cloud from $9.99/month, or use your own server.',
+    );
     expect(String(homeMetadata.description).length).toBeLessThanOrEqual(160);
-    expect(getOpenGraphValue(homeMetadata.openGraph, 'title')).toBe(homeMetadata.title);
+    expect(String(homeMetadata.description)).not.toMatch(/keep(?:s)? (?:them )?running|\$HIVRA|\$HermesOS|launching now|preview/i);
+    expect(getTwitterValue(homeMetadata.twitter, 'description')).toBe(homeMetadata.description);
+    expect(getOpenGraphValue(homeMetadata.openGraph, 'description')).toBe(homeMetadata.description);
   });
 
-  it('labels the /tokenomics title as proposed and sets its own description', () => {
-    expect(tokenomicsMetadata.title).toBe('Proposed $HIVRA tokenomics');
-    expect(String(tokenomicsMetadata.description)).toMatch(/proposed migration/);
+  it('keeps the Hermes OS brand bridge on the homepage title within 60 chars so SERPs do not truncate it', () => {
+    // ~75% of hivra.cloud's Search Console clicks (Jun-Sep 2026) were "hermes os" searches.
+    // The title is written finished (absoluteTitle), so the layout does not add " | Hivra" after it.
+    const title = (homeMetadata.title as { absolute: string }).absolute;
+    expect(title).toBe('Hermes OS is now Hivra | Cloud computers for your AI agents');
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(title).toMatch(/^Hermes OS is now Hivra \| /);
+    expect(getOpenGraphValue(homeMetadata.openGraph, 'title')).toBe(title);
+    expect(getTwitterValue(homeMetadata.twitter, 'title')).toBe(title);
+  });
+
+  it('gives /tokenomics the launched title and its own description', () => {
+    expect(tokenomicsMetadata.title).toBe('$HIVRA tokenomics: access, migration and future uses');
+    expect(String(tokenomicsMetadata.description)).toMatch(/eligible \$HermesOS holders claim \$HIVRA/);
+    expect(String(tokenomicsMetadata.description)).not.toMatch(/proposed migration/);
   });
 
   it('gives /download its own title and description, not the site defaults', () => {
-    expect(downloadMetadata.title).toBe('Download Hivra');
-    expect(downloadMetadata.description).toBe('The Hivra desktop app for macOS is coming soon. Open Hivra in your browser today.');
-    expect(String(downloadMetadata.description)).not.toMatch(/Windows/);
+    expect(downloadMetadata.title).toEqual({ absolute: 'Download Hivra | Desktop Availability' });
+    expect(getOpenGraphValue(downloadMetadata.openGraph, 'title')).toBe('Download Hivra | Desktop Availability');
+    expect(getTwitterValue(downloadMetadata.twitter, 'title')).toBe('Download Hivra | Desktop Availability');
+    expect(downloadMetadata.description).toBe('Find Hivra desktop downloads, system requirements, and browser access.');
   });
 
   it('keeps the shared website Open Graph defaults on every static route that overrides openGraph metadata', () => {

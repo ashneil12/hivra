@@ -7,7 +7,6 @@ import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { restoreBrainPageRevision } from "@/lib/agent-network/brain-store";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -20,9 +19,6 @@ export async function POST(
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
     if (!isSameOriginMutationRequest(req)) return apiError("Forbidden", 403);
-    if (!isAgentNetworkEnabled()) {
-      return apiError("Shared Memory is not enabled on this deployment.", 403);
-    }
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { pageId } = await context.params;

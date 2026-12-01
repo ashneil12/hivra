@@ -32,6 +32,9 @@
  * alone for the next sweep so a slow-but-healthy provision is never killed.
  */
 
+import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { randomUUID } from "node:crypto";
+
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
@@ -47,6 +50,7 @@ import {
   validateHivraChatOrigin,
   validateHivraHostRunningResult,
 } from "@/lib/hivra/agent-host-result";
+import { isHermesStandbyGeneration, isHermesStandbyVmid } from "@/lib/hivra/hermes-standby";
 import {
   checkpointHivraAgentOperation,
   completeHivraAgentDelete,
@@ -61,9 +65,13 @@ import {
   failHivraAgentSnapshotRestore,
   persistHivraAgentProvisionIdentity,
   releaseHivraAgentOperation,
+  requestHivraAgentDelete,
 } from "@/lib/hivra/agent-operation-store";
+import { COMPUTER_BACKUP_DELETE_LOCKS, REFUSE_COMPUTER_BACKUP_SNAPSHOTS } from "@/lib/hivra/computer-backups/scripts";
 import {
+  hivraPrivateAccessAuthority,
   prepareHivraTailscaleForDelete,
+  sameHivraPrivateAccessAuthority,
   type HivraPrivateAccessAgentRow,
 } from "@/lib/hivra/tailscale-private-access";
 import {
@@ -77,6 +85,7 @@ import {
   shellQuote,
 } from "@/lib/hivra/proxmox-target";
 import { log } from "@/lib/logger";
+import { releaseExactProvisionIntentScript } from "@/lib/hivra/provision-intent-cleanup";
 import {
   abandonDesktopPrepare,
   cancelUndispatchedDesktopPrepare,
@@ -90,6 +99,9 @@ import {
 import { deleteBoxTunnel } from "@/lib/services/cloudflare-tunnel";
 import { runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
 import { supabaseAdmin } from "@/lib/supabase";
+import { markAgentAwake } from "./sleep-aware";
+import { PREPARED_OMARCHY_REFRESH_STAGE } from "./prepared-omarchy-refresh-contract";
+import { preparedComputerForDelete, releasePreparedComputerClaim } from "./prepared-canary-computers";
 
 const LOG_SOURCE = "hivra/recover-stuck-provisioning";
 
@@ -103,6 +115,17 @@ const STUCK_AGENT_COLUMNS = "id, user_id, type, computer_profile, computer_subst
  */
 export const STUCK_PROVISIONING_THRESHOLD_MS = 10 * 60 * 1000;
 
+/**
+ * Hard deadline for a first launch. The guest installer is bounded at 45
+ * minutes and the copy step has its own bound, so a launch still without a
+ * terminal result 75 minutes after the row was created will not finish on its
+ * own. Past this, a VM that exists with no completion marker and no healthy
+ * tunnel is cleaned up and the row is marked `error`. Applies only to the
+ * first-launch lease (`provision`): running computers carry no lease, and a
+ * runtime update or power change is a different operation kind.
+ */
+export const PROVISION_HARD_DEADLINE_MS = 75 * 60 * 1000;
+
 /** Per-run cap: each candidate costs an SSH round-trip (and maybe an HTTPS probe). */
 const MAX_CANDIDATES_PER_RUN = 12;
 
@@ -114,6 +137,7 @@ const MAX_CANDIDATES_PER_RUN = 12;
  */
 export const STALE_DESKTOP_PREPARE_THRESHOLD_MS = 30 * 60 * 1000;
 const MAX_DESKTOP_PREPARE_CANDIDATES_PER_RUN = 4;
+const MAX_ORPHANED_DELETE_CANDIDATES_PER_RUN = 4;
 
 const HEALTHZ_TIMEOUT_MS = 8_000;
 // Reconciliation may wait up to 60s for the shared FD8 mutation lock and, for
@@ -198,7 +222,6 @@ function buildCancelledProvisionCleanupScript(
     hivraAgentProvisionSecretPath(context, vmid),
     `/run/hivra-provision/${vmid}.env`,
     `/run/hivra-provision/${vmid}.allocated`,
-    `/var/lib/hivra/provision-operations/operation-${operationId}.selected`,
   ].filter((path): path is string => Boolean(path)).map((path) => shellQuote(path)).join(" ");
   return `set -euo pipefail
 VMID=${vmid}
@@ -207,8 +230,10 @@ OPERATION_TAG=${shellQuote(operationTag)}
 BINDING_TAG=${shellQuote(context.infrastructureBindingTag)}
 STORAGE=${shellQuote(context.paths.storage)}
 install -d -m 0755 /run/lock
+${COMPUTER_BACKUP_DELETE_LOCKS}
 exec 8>/run/lock/hivra-allocation.lock
 flock -w 60 8 || { echo "timed out waiting for cancellation cleanup lock" >&2; exit 1; }
+${allocationLockAcquired("provision-cancel-cleanup")}
 PIDFILE="/run/hivra-provision/$VMID.pid"
 if [ -r "$PIDFILE" ]; then
   PID="$(tr -dc '0-9' < "$PIDFILE")"
@@ -235,6 +260,7 @@ if qm status "$VMID" >/dev/null 2>&1; then
     printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq "$OPERATION_TAG" \
       && printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq "$BINDING_TAG" \
       || { echo "VM ownership changed during cancellation" >&2; exit 1; }
+    ${REFUSE_COMPUTER_BACKUP_SNAPSHOTS}
     qm stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
     qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
     sleep 1
@@ -245,6 +271,7 @@ VOLUMES="$(pvesm list "$STORAGE" 2>/dev/null)" \
   || { echo "could not verify storage after cancellation" >&2; exit 1; }
 printf '%s\\n' "$VOLUMES" | grep -Eq "vm-${vmid}-" \
   && { echo "VM volumes remain after cancellation" >&2; exit 1; }
+${releaseExactProvisionIntentScript(operationId, vmid, context.infrastructureBindingTag)}
 rm -f -- "$PIDFILE" ${cleanupPaths}
 printf 'HIVRA_CANCELLED_PROVISION_CLEANED %s\\n' "$VMID"`;
 }
@@ -267,9 +294,6 @@ function buildRecoveredDeleteCleanupScript(
     `/run/hivra-provision/${vmid}.env`,
     `/run/hivra-provision/${vmid}.allocated`,
     `/var/lib/hivra/provision-results/${vmid}.secret`,
-    row.operation_id
-      ? `/var/lib/hivra/provision-operations/operation-${row.operation_id}.selected`
-      : null,
   ].filter((path): path is string => Boolean(path)).map(shellQuote).join(" ");
   return `set -euo pipefail
 VMID=${vmid}
@@ -278,8 +302,10 @@ BINDING_TAG=${shellQuote(context.infrastructureBindingTag)}
 ALLOCATION_TAG=${shellQuote(allocationTag ?? "")}
 ALLOW_MANAGED_LEGACY=${allowManagedLegacy ? "1" : "0"}
 install -d -m 0755 /run/lock
+${COMPUTER_BACKUP_DELETE_LOCKS}
 exec 8>/run/lock/hivra-allocation.lock
 flock -w 60 8 || { echo "timed out waiting for delete reconciliation lock" >&2; exit 1; }
+${allocationLockAcquired("provision-delete-reconcile")}
 # Migration-window managed provisioners predate operation/binding tags and did
 # not inherit FD8. A user-requested delete may still reconcile those exact
 # managed host/VMID rows, but only after every exact legacy provision child for
@@ -309,6 +335,7 @@ if qm status "$VMID" >/dev/null 2>&1; then
   for _ in 1 2 3; do
     qm status "$VMID" >/dev/null 2>&1 || break
     owned || { echo "VM ownership changed during delete reconciliation" >&2; exit 1; }
+    ${REFUSE_COMPUTER_BACKUP_SNAPSHOTS}
     qm stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
     qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
     sleep 1
@@ -319,6 +346,7 @@ VOLUMES="$(pvesm list "$STORAGE" 2>/dev/null)" \
   || { echo "could not verify storage after delete reconciliation" >&2; exit 1; }
 printf '%s\\n' "$VOLUMES" | grep -Eq "vm-${vmid}-" \
   && { echo "VM volumes remain after delete reconciliation" >&2; exit 1; }
+${releaseExactProvisionIntentScript(row.allocation_operation_id, vmid, context.infrastructureBindingTagEnforced ? context.infrastructureBindingTag : null)}
 rm -f -- ${cleanupPaths}
 printf 'HIVRA_RECOVERED_DELETE_OK %s\\n' "$VMID"`;
 }
@@ -356,6 +384,7 @@ function buildProbeScript(
 install -d -m 0755 /run/lock
 exec 8>/run/lock/hivra-allocation.lock
 flock -w 60 8 || { echo "timed out waiting for Hivra recovery evidence lock" >&2; exit 1; }
+${allocationLockAcquired("provision-recovery-evidence")}
 LOG=${shellQuote(logPath)}
 MARKER="$(grep -oE '\\{"vmid":[^{}]*"ready":(true|false)[^{}]*\\}' "$LOG" 2>/dev/null | tail -1 || true)"
 if grep -Fxq ${shellQuote(`HIVRA_OPERATION_ID ${row.operation_id ?? ""}`)} "$LOG" 2>/dev/null; then
@@ -447,16 +476,34 @@ async function recoverPersistedProvisionIntent(
   context: HivraAgentExecutionContext,
 ): Promise<{ vmid: number; ip: string } | null> {
   if (!row.operation_id || row.operation_kind !== "provision") return null;
-  const intentPath = `/var/lib/hivra/provision-operations/operation-${row.operation_id}.selected`;
+  const generation = row.operation_payload?.hermes_standby_generation;
+  const warm = generation !== undefined;
+  if (warm && (!isHermesStandbyGeneration(generation) || row.type !== "hermes"
+      || row.deployment_mode !== "hivra-managed" || row.managed_provisioner_channel !== "canary"
+      || !context.infrastructureBindingTagEnforced)) return null;
+  const intentPath = `/var/lib/hivra/provision-operations/operation-${row.operation_id}.${warm ? "warm-claimed" : "selected"}`;
   const result = await runProxmoxHostScript(
     `set -euo pipefail
 INTENT=${shellQuote(intentPath)}
+[ -f "$INTENT" ] && [ ! -L "$INTENT" ] || exit 1
 [ "$(stat -c '%a:%U:%G' "$INTENT" 2>/dev/null)" = "600:root:root" ] \
   || { echo "persistent operation intent is missing or has unsafe ownership" >&2; exit 1; }
 grep -Fxq ${shellQuote(`operation_id=${row.operation_id}`)} "$INTENT"
 VMID="$(awk -F= '$1=="vmid" {print $2; exit}' "$INTENT")"
 IP="$(awk -F= '$1=="ip" {print $2; exit}' "$INTENT")"
 [[ "$VMID" =~ ^[0-9]+$ ]] || exit 1
+${warm ? `exec 8>/run/lock/hivra-allocation.lock
+flock -w 5 8
+${allocationLockAcquired("provision-warm-reconcile")}
+exec 9>"/run/lock/hivra-vmids/$VMID.lock"
+flock -w 5 9
+grep -Fxq ${shellQuote(`generation=${generation}`)} "$INTENT"
+grep -Fxq ${shellQuote(`binding_tag=${context.infrastructureBindingTag}`)} "$INTENT"
+CONFIG="$(qm config "$VMID")"
+TAGS="$(printf '%s\\n' "$CONFIG" | sed -n 's/^tags:[[:space:]]*//p' | tr ';' '\\n')"
+printf '%s\\n' "$TAGS" | grep -Fxq ${shellQuote(context.infrastructureBindingTag)}
+printf '%s\\n' "$TAGS" | grep -Fxq ${shellQuote(`hivra-op-${row.operation_id.replace(/-/g, "")}`)}
+printf '%s\\n' "$CONFIG" | sed -n 's/^ipconfig0:[[:space:]]*//p' | tr ',' '\\n' | grep -Fxq "ip=$IP/24"` : ""}
 printf 'HIVRA_RECOVERY_INTENT %s %s\\n' "$VMID" "$IP"`,
     context.env,
     { timeoutMs: SSH_TIMEOUT_MS },
@@ -471,7 +518,7 @@ printf 'HIVRA_RECOVERY_INTENT %s %s\\n' "$VMID" "$IP"`,
   const prefix = resolveHivraSubnetPrefix(context.env);
   const octet = Number(ip.slice(`${prefix}.`.length));
   if (
-    !Number.isSafeInteger(vmid) || vmid < vmidStart || vmid > vmidEnd ||
+    !(warm ? isHermesStandbyVmid(vmid) : Number.isSafeInteger(vmid) && vmid >= vmidStart && vmid <= vmidEnd) ||
     !Number.isInteger(octet) || octet < 2 || octet > 254 ||
     ip !== `${prefix}.${octet}`
   ) return null;
@@ -657,21 +704,24 @@ async function markError(row: StuckAgentRow, reason: string, message: string): P
   if (flipped && (row.cf_tunnel_id || row.cf_hostname)) {
     await deleteBoxTunnel({ tunnelId: row.cf_tunnel_id, hostname: row.cf_hostname });
   }
-  await logHivraAgentEvent({
-    userId: row.user_id,
-    event: "failed",
-    agentId: row.id,
-    agentType: row.type,
-    detail: { vmid: row.vmid, reason },
-  });
-  log.error("stuck hivra agent marked as failed", new Error(message), {
-    source: LOG_SOURCE,
-    failureType: "hivra_agent_stuck_provisioning_terminal",
-    agentId: row.id,
-    vmid: row.vmid,
-    proxmoxHost: row.proxmox_host,
-    reason,
-  });
+  // Record the failure only when this call moved the row: a superseded row is not failed.
+  if (flipped) {
+    await logHivraAgentEvent({
+      userId: row.user_id,
+      event: "failed",
+      agentId: row.id,
+      agentType: row.type,
+      detail: { vmid: row.vmid, reason },
+    });
+    log.error("stuck hivra agent marked as failed", new Error(message), {
+      source: LOG_SOURCE,
+      failureType: "hivra_agent_stuck_provisioning_terminal",
+      agentId: row.id,
+      vmid: row.vmid,
+      proxmoxHost: row.proxmox_host,
+      reason,
+    });
+  }
   return flipped;
 }
 
@@ -787,8 +837,82 @@ async function compensateFailedOwnedProvision(
   return { ...base, action: "cancelled_delete", reason: "delete superseded an exactly compensated provision" };
 }
 
+// The one-shot provision bearer is consumed into api_token as soon as any
+// recovery branch flips the row to running. Remove it on every such branch,
+// not only the ready:true marker branch, or it stays readable on the host.
+async function removeConsumedProvisionSecret(
+  row: StuckAgentRow,
+  context: HivraAgentExecutionContext,
+  secret: string | null,
+): Promise<void> {
+  if (!row.vmid || !secret) return;
+  const secretPath = hivraAgentProvisionSecretPath(context, row.vmid);
+  const cleanup = await runProxmoxHostScript(
+    `rm -f -- ${shellQuote(secretPath)} && [ ! -e ${shellQuote(secretPath)} ]`,
+    context.env,
+    { timeoutMs: SSH_TIMEOUT_MS },
+  );
+  if (!cleanup.ok) {
+    log.warn("recovered provision secret cleanup failed", {
+      source: LOG_SOURCE,
+      failureType: "hivra_agent_stuck_provisioning_secret_cleanup_failed",
+      agentId: row.id,
+      vmid: row.vmid,
+      errorMessage: cleanup.error ?? cleanup.stderr?.slice(0, 300) ?? null,
+    });
+  }
+}
+
 async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryResult> {
   const base = { agentId: row.id, vmid: row.vmid };
+  if (row.operation_payload?.stage === PREPARED_OMARCHY_REFRESH_STAGE) {
+    return { ...base, action: "skipped", reason: "prepared Omarchy refresh owns this reservation" };
+  }
+  // A provider operation released after a delete request leaves the delete
+  // intent without any lease, and lifecycle claims all refuse deleted intent:
+  // the row would wait on nothing forever. The intent is still authoritative,
+  // so re-claim the delete lease here and let the stale-delete teardown below
+  // finish it. The fresh lease is already this reconciler's, so it must not
+  // pass through the stale-lease recovery CAS (which refuses leases younger
+  // than the staleness threshold).
+  let ownsFreshDeleteLease = false;
+  if (!row.operation_id || !row.operation_started_at) {
+    if (row.desired_state !== "deleted" || row.status === "deleted") {
+      return { ...base, action: "skipped", reason: "durable operation recovery evidence is missing" };
+    }
+    const reclaimOperationId = randomUUID();
+    const disposition = await requestHivraAgentDelete({
+      userId: row.user_id,
+      agentId: row.id,
+      operationId: reclaimOperationId,
+    });
+    if (disposition === "deleted") {
+      return { ...base, action: "cancelled_delete", reason: "orphaned delete intent was already terminal" };
+    }
+    if (disposition !== "claimed") {
+      return { ...base, action: "skipped", reason: `orphaned delete lease reclaim refused (${disposition})` };
+    }
+    if (!supabaseAdmin) {
+      return { ...base, action: "skipped", reason: "database unavailable for reclaimed delete verification" };
+    }
+    const { data: reclaimed } = await supabaseAdmin
+      .from("hivra_agents")
+      .select(STUCK_AGENT_COLUMNS)
+      .eq("id", row.id)
+      .eq("user_id", row.user_id)
+      .single();
+    if (
+      !reclaimed ||
+      reclaimed.operation_id !== reclaimOperationId ||
+      reclaimed.operation_kind !== "delete" ||
+      reclaimed.desired_state !== "deleted" ||
+      !reclaimed.operation_started_at
+    ) {
+      return { ...base, action: "skipped", reason: "reclaimed delete lease could not be verified" };
+    }
+    row = reclaimed as StuckAgentRow;
+    ownsFreshDeleteLease = true;
+  }
   if (!row.operation_id || !row.operation_started_at) {
     return { ...base, action: "skipped", reason: "durable operation recovery evidence is missing" };
   }
@@ -840,7 +964,7 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
     }
   }
 
-  const recoveryClaimed = await claimHivraAgentOperationRecovery({
+  const recoveryClaimed = ownsFreshDeleteLease || await claimHivraAgentOperationRecovery({
     userId: row.user_id,
     agentId: row.id,
     operationId: row.operation_id,
@@ -871,6 +995,12 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
           ? { ...base, action: "cancelled_delete", reason: "delete had no provider identity" }
           : { ...base, action: "skipped", reason: "delete completion was superseded" };
       }
+      // A prepared computer's slot outlives its claim: recovery releases the
+      // claim's binding exactly as Delete does and never destroys the VM.
+      const prepared = preparedComputerForDelete(row);
+      if (prepared === "unconfigured") {
+        return { ...base, action: "skipped", reason: "prepared computer slot is not configured here" };
+      }
       let teardownContext: HivraAgentExecutionContext;
       try {
         teardownContext = recoveryContext ?? await resolveHivraAgentTeardownExecutionContext(row.user_id, row);
@@ -884,20 +1014,40 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
         });
         return { ...base, action: "skipped", reason: "owner-bound teardown context unavailable" };
       }
-      const privateAccessCleanup = await prepareHivraTailscaleForDelete({
+      const privateAccessAgent = {
         ...row,
         type: row.type ?? "",
-        computer_profile: row.computer_profile,
         desired_state: row.desired_state ?? "",
-      } as HivraPrivateAccessAgentRow, teardownContext);
-      if (!privateAccessCleanup.ok) {
-        return { ...base, action: "skipped", reason: "private-access logout could not be verified" };
+      } as HivraPrivateAccessAgentRow;
+      let needsGuestLogout = true;
+      if (prepared) {
+        // Once a prepared binding is released, guest logout can no longer
+        // prove ownership. As with interactive Delete, only try it for a
+        // recorded connection that belongs to this exact claim.
+        const { data: connection, error } = await supabaseAdmin!
+          .from("hivra_private_access_connections")
+          .select("authority")
+          .eq("agent_id", row.id)
+          .eq("user_id", row.user_id)
+          .maybeSingle();
+        if (error) return { ...base, action: "skipped", reason: "private-access authority could not be checked" };
+        needsGuestLogout = Boolean(connection && sameHivraPrivateAccessAuthority(
+          connection.authority, hivraPrivateAccessAuthority(privateAccessAgent),
+        ));
       }
-      const cleanup = await runProxmoxHostScript(
-        buildRecoveredDeleteCleanupScript(teardownContext, row),
-        teardownContext.env,
-        { timeoutMs: SSH_TIMEOUT_MS },
-      );
+      if (needsGuestLogout) {
+        const privateAccessCleanup = await prepareHivraTailscaleForDelete(privateAccessAgent, teardownContext);
+        if (!privateAccessCleanup.ok) {
+          return { ...base, action: "skipped", reason: "private-access logout could not be verified" };
+        }
+      }
+      const cleanup = prepared
+        ? await releasePreparedComputerClaim(row, prepared)
+        : await runProxmoxHostScript(
+          buildRecoveredDeleteCleanupScript(teardownContext, row),
+          teardownContext.env,
+          { timeoutMs: SSH_TIMEOUT_MS },
+        );
       if (!cleanup.ok) {
         return { ...base, action: "skipped", reason: "delete provider cleanup could not be verified" };
       }
@@ -968,6 +1118,8 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
         row.vmid = recoveredIntent.vmid;
         row.ip = recoveredIntent.ip;
         if (row.infrastructure_binding_token_enforced) row.allocation_operation_id = row.operation_id;
+      } else if (row.operation_payload?.hermes_standby_generation !== undefined) {
+        return { ...base, action: "skipped", reason: "Hermes standby lacks confirmed warm ownership; keep it reserved" };
       } else if (nMinusOneCompatibility) {
         return { ...base, action: "skipped", reason: "legacy launch has no provider coordinate; manual reconciliation required" };
       } else {
@@ -1204,6 +1356,8 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
       if (row.infrastructure_binding_token_enforced) {
         row.allocation_operation_id = row.operation_id;
       }
+    } else if (row.operation_payload?.hermes_standby_generation !== undefined) {
+      return { ...base, action: "skipped", reason: "Hermes standby lacks confirmed warm ownership; keep it reserved" };
     } else {
       const nMinusOneCompatibility =
         row.deployment_mode === "hivra-managed" &&
@@ -1281,6 +1435,12 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
         expectedDesiredState: "stopped",
         status: vmStatus,
       });
+      // A stop that converged here never reached the route's own reset: a computer that was
+      // napping or hibernated when it was switched off must not keep a sleep record, or
+      // Start would refuse it as asleep. Best effort; the sweep also clears these.
+      if (completed && vmStatus === "stopped") {
+        try { await markAgentAwake(row.id); } catch { /* the stop stands */ }
+      }
       return completed
         ? {
             ...base,
@@ -1377,23 +1537,7 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
     if (!flipped) {
       return { ...base, action: "skipped", reason: "status changed concurrently before recovery" };
     }
-    const secretPath = hivraAgentProvisionSecretPath(context, row.vmid);
-    if (secretPath && secret) {
-      const cleanup = await runProxmoxHostScript(
-        `rm -f -- ${shellQuote(secretPath)} && [ ! -e ${shellQuote(secretPath)} ]`,
-        context.env,
-        { timeoutMs: SSH_TIMEOUT_MS },
-      );
-      if (!cleanup.ok) {
-        log.warn("recovered provision secret cleanup failed", {
-          source: LOG_SOURCE,
-          failureType: "hivra_agent_stuck_provisioning_secret_cleanup_failed",
-          agentId: row.id,
-          vmid: row.vmid,
-          errorMessage: cleanup.error ?? cleanup.stderr?.slice(0, 300) ?? null,
-        });
-      }
-    }
+    await removeConsumedProvisionSecret(row, context, secret);
     return { ...base, action: "recovered_from_log", reason: "orchestrator log marker ready:true" };
   }
 
@@ -1423,6 +1567,7 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
         now,
       );
       if (!flipped) return { ...base, action: "skipped", reason: "running completion was superseded" };
+      await removeConsumedProvisionSecret(row, context, secret);
       return { ...base, action: "recovered_via_tunnel", reason: "marker ready:false but tunnel serves healthz" };
     }
     if (["start", "restart", "resize"].includes(String(row.operation_kind))) {
@@ -1484,6 +1629,7 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
       now,
     );
     if (!flipped) return { ...base, action: "skipped", reason: "running completion was superseded" };
+    await removeConsumedProvisionSecret(row, context, secret);
     return { ...base, action: "recovered_via_tunnel", reason: "no marker yet but tunnel serves healthz" };
   }
   if (["start", "restart", "resize"].includes(String(row.operation_kind))) {
@@ -1495,6 +1641,18 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
     );
   }
   if (row.operation_kind === "provision" && !nMinusOneCompatibility) {
+    const createdAtMs = Date.parse(String(row.created_at));
+    if (Number.isFinite(createdAtMs) && now.getTime() - createdAtMs >= PROVISION_HARD_DEADLINE_MS) {
+      // Same exact-ownership cleanup as a reported failure: the VM is removed
+      // only with matching provider tags, then the row is marked error and the
+      // tunnel released. Without ownership evidence it is left for an operator.
+      return compensateFailedOwnedProvision(
+        row,
+        context,
+        "provision_hard_deadline",
+        "This computer did not finish setting up in time, so Hivra stopped the attempt and cleaned it up. You can launch it again.",
+      );
+    }
     // The observation threshold is not an installation deadline. A cold desktop
     // image can still be building with no public tunnel or completion marker.
     // Ownership proves which VM this is, not that its installer has failed.
@@ -1681,13 +1839,16 @@ export async function runRecoverStuckHivraProvisioningSweep(
     // Desktop preparation has its own evidence rules and candidate cap below,
     // and an attached agent's steps end only through the attach worker's own
     // receipts; their long-lived leases must not be cleared by, or starve,
-    // this limited lifecycle sweep.
-    .not("operation_kind", "in", "(desktop_prepare,agent_attach,agent_access_change,agent_detach)")
+    // this limited lifecycle sweep. A sleep or wake lease is the sleep sweep's
+    // to settle from the host's observed state: this sweep reads the start log,
+    // which a sleep never writes, and could end such a lease as an error.
+    .not("operation_kind", "in", "(desktop_prepare,agent_attach,agent_access_change,agent_detach,sleep,wake)")
     .lt("operation_started_at", cutoffIso)
     // Folder transfers have a dedicated encrypted-artifact resume path. Their
     // intentionally retained leases must not fill the oldest-12 snapshot/
     // lifecycle sweep forever and starve unrelated recoverable computers.
     .or("operation_kind.neq.restore,operation_payload->>folderRecoveryId.is.null")
+    .or("operation_payload->>stage.is.null,operation_payload->>stage.neq.prepared_omarchy_refresh")
     .order("operation_started_at", { ascending: true })
     .limit(MAX_CANDIDATES_PER_RUN);
   if (options.agentId) query = query.eq("id", options.agentId);
@@ -1714,12 +1875,32 @@ export async function runRecoverStuckHivraProvisioningSweep(
     throw new Error(`stale desktop preparation candidate query failed: ${prepareError.message}`);
   }
   const prepareRows = (Array.isArray(prepareData) ? prepareData : []) as StuckAgentRow[];
-  summary.scanned = rows.length + prepareRows.length;
+  // A delete requested while another provider op held the lease survives that
+  // op's release as desired_state='deleted' with no operation at all. No
+  // staleness threshold applies — there is no lease timestamp to age — and the
+  // intent still has to be driven to completion, so each pass picks a bounded
+  // batch and lets the normal delete teardown run under a fresh lease.
+  let orphanQuery = supabaseAdmin
+    .from("hivra_agents")
+    .select(STUCK_AGENT_COLUMNS)
+    .is("operation_id", null)
+    .eq("desired_state", "deleted")
+    .neq("status", "deleted")
+    .order("created_at", { ascending: true })
+    .limit(MAX_ORPHANED_DELETE_CANDIDATES_PER_RUN);
+  if (options.agentId) orphanQuery = orphanQuery.eq("id", options.agentId);
+  const { data: orphanData, error: orphanError } = await orphanQuery;
+  if (orphanError) {
+    throw new Error(`orphaned delete candidate query failed: ${orphanError.message}`);
+  }
+  const orphanRows = (Array.isArray(orphanData) ? orphanData : []) as StuckAgentRow[];
+  summary.scanned = rows.length + prepareRows.length + orphanRows.length;
 
   // Sequential on purpose: each probe is an SSH session against a prod Proxmox
   // host; a stampede of parallel sessions is worse than a slightly longer cron.
   const candidates = [
     ...rows.map(row => ({ row, recover: recoverOne })),
+    ...orphanRows.map(row => ({ row, recover: recoverOne })),
     ...prepareRows.map(row => ({ row, recover: recoverStaleDesktopPreparation })),
   ];
   for (const { row, recover } of candidates) {

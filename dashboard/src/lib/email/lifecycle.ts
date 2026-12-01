@@ -19,9 +19,11 @@ import {
   resolveFromEmail,
   resolveReplyToEmail,
 } from "@/lib/email/config";
+import { ENTRY_PLAN_SIZE } from "@/lib/blog/plan-facts";
 import { GOALS } from "@/lib/hivra/agent-identity";
 import { log } from "@/lib/logger";
 import { SITE_URL } from "@/lib/seo-urls";
+import { PLANS, formatPrice } from "@/lib/subscription/plans";
 
 export const LIFECYCLE_EMAIL_KEYS = [
   "day1_idle",
@@ -90,8 +92,10 @@ const DASHBOARD_URL = `${SITE_URL}/dashboard`;
 /** A new launch in the one place agents and computers start from. */
 const LAUNCH_URL = `${SITE_URL}/dashboard/launch?kind=agent&start=1`;
 const BILLING_URL = `${SITE_URL}/dashboard/billing`;
+/** The entry paid plan's prices, from the same table checkout reads. */
+const ENTRY_PRICE_LINE = `${formatPrice(PLANS.operator.price)}/mo, or ${formatPrice(PLANS.operator.yearlyPrice)}/yr`;
 
-function greeting(firstName?: string | null): string {
+export function greeting(firstName?: string | null): string {
   return firstName?.trim() ? `Hey ${firstName.trim()},` : "Hey,";
 }
 
@@ -159,7 +163,7 @@ function oneLine(value: string, maxLen = 140): string {
 }
 
 /** Minimal HTML escaping for user-supplied text dropped into email markup. */
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -172,7 +176,7 @@ const PARAGRAPH_STYLE = "margin:0 0 20px;font-size:16px;line-height:1.6;color:#1
 const LIST_STYLE = "margin:0 0 20px;padding-left:20px;font-size:16px;line-height:1.6;color:#1a1a1a;";
 const LIST_ITEM_STYLE = "margin:0 0 12px;";
 
-function htmlParagraph(content: string): string {
+export function htmlParagraph(content: string): string {
   return `<p style="${PARAGRAPH_STYLE}">${content}</p>`;
 }
 
@@ -181,8 +185,13 @@ function htmlList(items: string[]): string {
   return `<ul style="${LIST_STYLE}">${lis}</ul>`;
 }
 
+/** The greeting as HTML. The first name is user-typed, so it is escaped (F106). */
+export function htmlGreeting(firstName?: string | null): string {
+  return htmlParagraph(escapeHtml(greeting(firstName)));
+}
+
 /** Same shell as the other customer emails (see cold-storage.ts). */
-function shellHtml(opts: {
+export function shellHtml(opts: {
   preheader: string;
   eyebrow: string;
   title: string;
@@ -264,7 +273,7 @@ function buildDay1Idle(params: LifecycleEmailContentParams): LifecycleEmailConte
     eyebrow: "Day one",
     title: "Your agent is still waiting.",
     body: [
-      htmlParagraph(greeting(params.firstName)),
+      htmlGreeting(params.firstName),
       htmlParagraph(goalPhrase ? escapeHtml(introText) : introText),
       htmlParagraph("Three things people actually ask theirs:"),
       htmlList(asks),
@@ -295,11 +304,9 @@ function buildDay1Active(params: LifecycleEmailContentParams): LifecycleEmailCon
     "",
     `${agent} has been up for a day now. Good start.`,
     "",
-    "Three things it can't do yet on a free account:",
+    "Three things worth trying next:",
     "",
     ...capabilitiesText.map((c) => `  • ${c}`),
-    "",
-    "All three come with Pro. No rush — a free account stays free for as long as you want it.",
     "",
     `Keep going: ${ctaUrl}`,
     "",
@@ -307,17 +314,14 @@ function buildDay1Active(params: LifecycleEmailContentParams): LifecycleEmailCon
     "Founder, Hivra",
   ].join("\n");
   const html = shellHtml({
-    preheader: "Day one done. Three things your agent can't do yet.",
+    preheader: "Day one done. Three things worth trying next.",
     eyebrow: "Day one",
-    title: `${agent} made it through day one.`,
+    title: `${escapeHtml(agent)} made it through day one.`,
     body: [
-      htmlParagraph(greeting(params.firstName)),
-      htmlParagraph(`${agent} has been up for a day now. Good start.`),
-      htmlParagraph("Three things it can't do yet on a free account:"),
+      htmlGreeting(params.firstName),
+      htmlParagraph(`${escapeHtml(agent)} has been up for a day now. Good start.`),
+      htmlParagraph("Three things worth trying next:"),
       htmlList(capabilities),
-      htmlParagraph(
-        "All three come with Pro. No rush — a free account stays free for as long as you want it."
-      ),
     ].join("\n"),
     ctaText: "Open your agent",
     ctaUrl,
@@ -396,7 +400,7 @@ function buildDay3Usecase(params: LifecycleEmailContentParams): LifecycleEmailCo
     eyebrow: "Day three",
     title: "Give your agent a standing order.",
     body: [
-      htmlParagraph(greeting(params.firstName)),
+      htmlGreeting(params.firstName),
       htmlParagraph(task || goalPhrase ? escapeHtml(introText) : introText),
       htmlParagraph("A worked example. Tell your agent:"),
       htmlParagraph(`<em>${escapeHtml(example)}</em>`),
@@ -412,28 +416,28 @@ function buildDay3Usecase(params: LifecycleEmailContentParams): LifecycleEmailCo
 }
 
 function buildDay7Offer(params: LifecycleEmailContentParams): LifecycleEmailContent {
-  const subject = "the honest pitch for Pro";
+  const subject = "what a paid plan adds";
   const ctaUrl = BILLING_URL;
   const changes = [
-    `<strong>Always-on</strong> — your agent is never paused for inactivity (a free agent sleeps after 4 idle days).`,
-    `<strong>2 vCPU / 4 GB RAM</strong> — double the headroom, noticeably faster under load.`,
-    `<strong>Web browsing</strong> — your agent can read live pages, not just what it already knows.`,
-    `<strong>Persistent memory</strong> — context carries across conversations instead of resetting.`,
-    `<strong>Scheduled tasks</strong> — standing jobs that run on a timer, no prompt needed.`,
+    `<strong>A computer that stays on:</strong> Hivra runs it for you and does not pause it for inactivity.`,
+    `<strong>${ENTRY_PLAN_SIZE}:</strong> run by Hivra, so you don't set up or look after a server.`,
+    `<strong>Web browsing:</strong> your agent can read live pages, not just what it already knows.`,
+    `<strong>Persistent memory:</strong> context carries across conversations instead of resetting.`,
+    `<strong>Scheduled tasks:</strong> standing jobs that run on a timer, no prompt needed.`,
   ];
   const changesText = [
-    "Always-on — your agent is never paused for inactivity (a free agent sleeps after 4 idle days).",
-    "2 vCPU / 4 GB RAM — double the headroom, noticeably faster under load.",
-    "Web browsing — your agent can read live pages, not just what it already knows.",
-    "Persistent memory — context carries across conversations instead of resetting.",
-    "Scheduled tasks — standing jobs that run on a timer, no prompt needed.",
+    "A computer that stays on: Hivra runs it for you and does not pause it for inactivity.",
+    `${ENTRY_PLAN_SIZE}: run by Hivra, so you don't set up or look after a server.`,
+    "Web browsing: your agent can read live pages, not just what it already knows.",
+    "Persistent memory: context carries across conversations instead of resetting.",
+    "Scheduled tasks: standing jobs that run on a timer, no prompt needed.",
   ];
   const text = [
     greeting(params.firstName),
     "",
-    "You've had a week with a free account. If you'd like Hivra to run the computer, here's the honest pitch for Pro — and if you're happy on your own computer, skip this email.",
+    "You've had a week with a free account. If you'd like Hivra to run the computer, here is what a paid plan adds. If you're happy on your own computer, skip this email.",
     "",
-    "$9.99/mo, or $79/yr.",
+    `${ENTRY_PRICE_LINE}.`,
     "",
     "What actually changes:",
     "",
@@ -447,15 +451,15 @@ function buildDay7Offer(params: LifecycleEmailContentParams): LifecycleEmailCont
     "Founder, Hivra",
   ].join("\n");
   const html = shellHtml({
-    preheader: "$9.99/mo or $79/yr. Five things change. That's the list.",
+    preheader: `${ENTRY_PRICE_LINE}. Five things change. That's the list.`,
     eyebrow: "Day seven",
-    title: "The honest pitch for Pro.",
+    title: "What a paid plan adds.",
     body: [
-      htmlParagraph(greeting(params.firstName)),
+      htmlGreeting(params.firstName),
       htmlParagraph(
-        "You've had a week with a free account. If you'd like Hivra to run the computer, here's the honest pitch for Pro — and if you're happy on your own computer, skip this email."
+        "You've had a week with a free account. If you'd like Hivra to run the computer, here is what a paid plan adds. If you're happy on your own computer, skip this email."
       ),
-      htmlParagraph("<strong>$9.99/mo, or $79/yr.</strong> What actually changes:"),
+      htmlParagraph(`<strong>${ENTRY_PRICE_LINE}.</strong> What actually changes:`),
       htmlList(changes),
       htmlParagraph("That's the whole list. Cancel any time from the same page."),
     ].join("\n"),
@@ -500,15 +504,15 @@ function buildStalled5d(params: LifecycleEmailContentParams): LifecycleEmailCont
   const html = shellHtml({
     preheader: "Still running. Two things I could be doing right now.",
     eyebrow: "Still running",
-    title: `It's ${agent}.`,
+    title: `It's ${escapeHtml(agent)}.`,
     body: [
-      htmlParagraph(greeting(params.firstName)),
+      htmlGreeting(params.firstName),
       htmlParagraph(
         `You haven't said anything in a few days. I'm still here, running. Two things I could be doing right now:`
       ),
       htmlList(ideas),
       htmlParagraph("Pick one, or tell me something better."),
-      htmlParagraph(`— ${agent}`),
+      htmlParagraph(`— ${escapeHtml(agent)}`),
     ].join("\n"),
     ctaText: "Open the chat",
     ctaUrl,
@@ -579,19 +583,19 @@ function buildActivityDigest(params: LifecycleEmailContentParams): LifecycleEmai
   ].join("\n");
 
   const bodyParts = [
-    htmlParagraph(greeting(params.firstName)),
-    htmlParagraph(`Here's what ${agent} got up to over the last week.`),
-    htmlList(stats),
+    htmlGreeting(params.firstName),
+    htmlParagraph(`Here's what ${escapeHtml(agent)} got up to over the last week.`),
+    htmlList(stats.map(escapeHtml)),
   ];
   if (hasAttention) {
     bodyParts.push(htmlParagraph(attentionIntro));
-    bodyParts.push(htmlList(attention));
+    bodyParts.push(htmlList(attention.map(escapeHtml)));
   }
 
   const html = shellHtml({
     preheader: `${sessionLine}. Here's the recap.`,
     eyebrow: "Weekly recap",
-    title: `What ${agent} did this week.`,
+    title: `What ${escapeHtml(agent)} did this week.`,
     body: bodyParts.join("\n"),
     ctaText: "Open your agent",
     ctaUrl,

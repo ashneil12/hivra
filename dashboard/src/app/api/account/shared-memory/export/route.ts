@@ -7,7 +7,6 @@ import { auth } from "@clerk/nextjs/server";
 
 import { exportBrainToMarkdownBundle } from "@/lib/agent-network/brain-markdown";
 import { listBrainPages } from "@/lib/agent-network/brain-store";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -16,9 +15,6 @@ export async function GET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
-    if (!isAgentNetworkEnabled()) {
-      return apiError("Shared Memory is not enabled on this deployment.", 403);
-    }
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { data: org, error: orgError } = await supabaseAdmin

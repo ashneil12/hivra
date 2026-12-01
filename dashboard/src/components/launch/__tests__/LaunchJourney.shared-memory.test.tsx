@@ -63,10 +63,8 @@ async function advanceToCodexReview() {
   render(<LaunchJourney />);
   await screen.findByRole("heading", { name: "What do you want to launch?" });
   fireEvent.click(screen.getByRole("button", { name: /^Codex/ }));
-  await screen.findByRole("heading", { name: "Codex — here's the plan" });
+  await screen.findByRole("heading", { name: "Settings" });
   await waitFor(() => expect(screen.getByTestId("launch-primary-action")).toBeEnabled());
-  fireEvent.click(screen.getByTestId("launch-primary-action"));
-  await screen.findByRole("heading", { name: "Review and launch Codex 1" });
 }
 
 describe("LaunchJourney Shared Memory toggle", () => {

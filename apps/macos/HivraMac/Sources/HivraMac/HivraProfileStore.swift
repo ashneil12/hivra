@@ -11,15 +11,33 @@ final class HivraProfileStore: ObservableObject {
     private let profilesKey = "hivra.mac.connection-profiles.v1"
     private let selectionKey = "hivra.mac.selected-profile.v1"
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    static let developerConnectionsKey = "hivra.mac.developer-connections.v1"
+    let allowsDeveloperConnections: Bool
+    @Published private(set) var developerConnections: Bool
 
-        if let data = defaults.data(forKey: profilesKey),
+    init(
+        defaults: UserDefaults = .standard,
+        allowsDeveloperConnections: Bool = Bundle.main.object(forInfoDictionaryKey: "HivraDeveloperConnections") as? Bool == true
+    ) {
+        self.defaults = defaults
+        self.allowsDeveloperConnections = allowsDeveloperConnections
+        let developer = allowsDeveloperConnections &&
+            (defaults.object(forKey: Self.developerConnectionsKey) == nil || defaults.bool(forKey: Self.developerConnectionsKey))
+        developerConnections = developer
+
+        guard allowsDeveloperConnections else {
+            profiles = [.hivra]
+            selectedProfileID = HivraConnectionProfile.builtInHivraID
+            return
+        }
+
+        if developer,
+           let data = defaults.data(forKey: profilesKey),
            let decoded = try? JSONDecoder().decode([HivraConnectionProfile].self, from: data),
            !decoded.isEmpty {
-            profiles = decoded
+            profiles = HivraConnectionProfile.addingHivra(to: decoded)
         } else {
-            profiles = HivraConnectionProfile.defaults
+            profiles = HivraConnectionProfile.defaults(includeDeveloper: developer)
         }
 
         if let rawSelection = defaults.string(forKey: selectionKey),
@@ -53,7 +71,7 @@ final class HivraProfileStore: ObservableObject {
     func remove(_ profile: HivraConnectionProfile) {
         profiles.removeAll(where: { $0.id == profile.id })
         if profiles.isEmpty {
-            profiles = HivraConnectionProfile.defaults
+            profiles = HivraConnectionProfile.defaults(includeDeveloper: developerConnections)
         }
         if selectedProfileID == profile.id {
             selectedProfileID = profiles.first?.id
@@ -61,9 +79,31 @@ final class HivraProfileStore: ObservableObject {
         persist()
     }
 
+    func setDeveloperConnections(_ enabled: Bool) {
+        guard allowsDeveloperConnections else { return }
+        defaults.set(enabled, forKey: Self.developerConnectionsKey)
+        developerConnections = enabled
+        if enabled {
+            if let data = defaults.data(forKey: profilesKey),
+               let decoded = try? JSONDecoder().decode([HivraConnectionProfile].self, from: data),
+               !decoded.isEmpty {
+                profiles = HivraConnectionProfile.addingHivra(to: decoded)
+            } else {
+                profiles = HivraConnectionProfile.defaults(includeDeveloper: true)
+            }
+        } else {
+            profiles = HivraConnectionProfile.defaults(includeDeveloper: false)
+            selectedProfileID = HivraConnectionProfile.builtInHivraID
+            persistSelection()
+            return
+        }
+        persist()
+    }
+
     func select(_ profile: HivraConnectionProfile) {
+        guard profiles.contains(profile) else { return }
         selectedProfileID = profile.id
-        persistSelection()
+        if allowsDeveloperConnections { persistSelection() }
     }
 
     private func persist() {

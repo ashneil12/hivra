@@ -9,6 +9,8 @@ import {
   FLEET_SYNC_SKIP_LIFECYCLE_IN_LIST,
   isAwaitingTeardown,
   isPausedLifecycleState,
+  LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE,
+  LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE,
 } from "@/lib/instance-lifecycle";
 import { extractGlobalHermesSettings } from "@/lib/instance-settings";
 import { log } from "@/lib/logger";
@@ -20,6 +22,7 @@ import {
 } from "@/lib/services/inflight-update-gate";
 import {
   applyLiveUpdate,
+  LIVE_UPDATE_ATTEMPT_TAKEOVER_MS,
   resolveInstanceIpv4,
   type InstanceRowForOrchestration,
 } from "@/lib/services/instance-orchestrator";
@@ -31,6 +34,22 @@ import {
 } from "@/lib/services/live-update-initiator";
 import { loadBoxRelease } from "@/lib/hermes-releases/box";
 import { isRegistryMissingError } from "@/lib/hermes-releases/live-update";
+import { evaluateNoForkOffer, parseNoForkStatus } from "@/lib/hermes-releases/no-fork";
+import type { HermesRelease } from "@/lib/hermes-releases/policy";
+import { loadReleases } from "@/lib/hermes-releases/store";
+import { sshExec, type ProxmoxSshHostConfig } from "@/lib/hetzner/ssh";
+import {
+  buildNoForkMigrationLauncher,
+  buildNoForkMigrationScript,
+  NOFORK_OVERLAY_REPO,
+  NOFORK_STATUS_DIR,
+  NOFORK_UPSTREAM_ALIAS,
+} from "@/lib/services/no-fork-migration-builder";
+import {
+  getHermesGuestSshTarget,
+  getProxmoxHostRoutingConfigFromInfrastructure,
+  getProxmoxInfrastructure,
+} from "@/lib/services/proxmox-infrastructure";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isWebfreeBackend, WEBFREE_BACKENDS } from "@/lib/types/instance";
 
@@ -58,6 +77,7 @@ const INSTANCE_SELECT = [
   "ram_limit",
   "infrastructure_provider",
   "proxmox_vmid",
+  "release_channel",
 ].join(", ");
 
 type RedeployInstanceRow = InstanceRowForOrchestration & {
@@ -66,6 +86,7 @@ type RedeployInstanceRow = InstanceRowForOrchestration & {
   lifecycle_state?: string | null;
   infrastructure_provider?: string | null;
   proxmox_vmid?: number | null;
+  release_channel?: string | null;
 };
 
 type RedeployResult = {
@@ -135,7 +156,41 @@ function applyFleetSyncEligibility<T>(query: T): T {
   // result types (rows vs {count}) intact at both call sites.
   const filtered = (query as unknown as FleetSyncFilterable)
       .in("backend", WEBFREE_BACKENDS)
-      .or("lifecycle_state.in.(active,failed),status.eq.running")
+      // lifecycle_state='failed' is NOT eligible on its own: a
+      // failed-lifecycle row whose status is also failed/error has no VM the
+      // redeploy can reach (prod 2026-11: daily "launch failed" events for
+      // powered-off VMs, archived rows the mutation guard refuses, and boxes
+      // with no IP — every tick, forever). But the status='running' rescue
+      // arm is not enough either: applyLiveUpdate's failure write stamps BOTH
+      // status and lifecycle_state 'failed', so an update that died ON the
+      // box (image pull, update script, health wait) orphaned the row —
+      // recover-stuck can restart the VM but never re-applies the release.
+      // The third arm re-admits exactly that case: the failure write records
+      // in lifecycle_substate whether the launch got a command onto the
+      // guest (live_update_failed_vm_reached) or only may have — a
+      // post-connect timeout cannot prove either way
+      // (live_update_failed_vm_maybe_reached), and dropping it would orphan
+      // a box whose update is already running. Both stay in the retry queue
+      // while a launch refused before the guest (unreachable marker, or no
+      // marker at all — powered off, wrong VMID, dead agent channel) stays
+      // out and keeps belonging to recovery.
+      //
+      // The fourth arm is the same retry evidence one write earlier: when
+      // the box's own failed report lands but the failed-state write
+      // errors, the update-report route leaves the row 'redeploying' with
+      // ONLY the reached marker stamped (instance-orchestrator clears the
+      // marker on every claim, so an in-flight attempt never matches this
+      // arm — a 'redeploying' row carrying it is exactly a reported box-side
+      // failure whose lifecycle stamp never landed). The stamp-age bound
+      // keeps a freshly-marked row from burning a batch slot while its
+      // attempt could still settle; applyLiveUpdate refuses the takeover
+      // until the attempt is abandoned anyway, but not selecting it yet is
+      // what keeps the fairness cursor honest for the rest of the fleet.
+      .or(
+        `lifecycle_state.eq.active,status.eq.running,` +
+        `and(lifecycle_state.eq.failed,lifecycle_substate.in.("${LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE}","${LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE}")),` +
+        `and(status.eq.redeploying,lifecycle_substate.in.("${LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE}","${LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE}"),last_lifecycle_transition_at.lt."${new Date(Date.now() - LIVE_UPDATE_ATTEMPT_TAKEOVER_MS).toISOString()}")`
+      )
       .not("lifecycle_state", "in", FLEET_SYNC_SKIP_LIFECYCLE_IN_LIST)
       // Never sweep a row armed for teardown. The orphan sweep (Mon 09:00)
       // powers the VM off and sets this status with a 72h grace; this sweep ran
@@ -254,7 +309,18 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
     if (!state || !state.governed) return null;
     const { decision } = state;
     if (!decision.target) return "No release is offered to this box";
-    if (decision.direction === "none") return "Already on its target release";
+    if (decision.direction === "none") {
+      // A box on its target digest is only "current" while its update stack
+      // is healthy. A paused, failed or rolled-back update can leave the
+      // target image running (digest matches, direction 'none') with the
+      // roll itself still needing Try again — and this sweep is that retry:
+      // applyLiveUpdate reruns the same update, and a healthy dashboard
+      // update is what clears the box-side pause/failure marker. Skipping
+      // here would also stamp last_synced_at, reading a broken update as
+      // freshly synced.
+      if (state.updateHealth && state.updateHealth !== "ok") return null;
+      return "Already on its target release";
+    }
     if (!decision.autoMove) return "Release registry does not move this box automatically";
     return null;
   } catch (err) {
@@ -270,10 +336,113 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
   }
 }
 
+async function loadOverlayReleases(): Promise<HermesRelease[]> {
+  try {
+    return await loadReleases(supabaseAdmin!, NOFORK_OVERLAY_REPO);
+  } catch (err) {
+    if (!isRegistryMissingError(err)) {
+      log.warn("overlay release lookup failed; continuing without auto no-fork migration", {
+        source: SOURCE,
+        route: ROUTE,
+        failureType: "fleet_sync_overlay_release_lookup_failed",
+      });
+    }
+    return [];
+  }
+}
+
+async function tryAutoNoForkMigration(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+  overlayReleases: readonly HermesRelease[],
+): Promise<RedeployResult | null> {
+  if (overlayReleases.length === 0) return null;
+
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const offer = evaluateNoForkOffer(
+    {
+      id: instance.id,
+      status: instance.status ?? null,
+      backend: instance.backend ?? null,
+      release_channel: instance.release_channel ?? null,
+      config,
+    },
+    overlayReleases,
+  );
+  if (!offer.available || !offer.target) return null;
+
+  const name = instance.name ?? null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const read = await sshExec(
+    ipv4,
+    `cat ${NOFORK_STATUS_DIR(instance.id)}/status.json 2>/dev/null || true`,
+    { timeoutMs: 15_000, proxmoxHostConfig },
+  ).catch(() => null);
+  const progress = parseNoForkStatus(read?.ok ? read.stdout : null);
+
+  if (progress?.state === "done") {
+    const nextConfig = {
+      ...(config ?? {}),
+      webuiAgentImage: NOFORK_UPSTREAM_ALIAS,
+      agentSource: "upstream-overlay",
+    };
+    await supabaseAdmin!
+      .from("hermes_instances")
+      .update({ config: nextConfig, last_synced_at: new Date().toISOString() })
+      .eq("id", instance.id);
+    return skippedResult(instance.id, name, "Recorded completed upstream Hermes migration");
+  }
+
+  if (progress?.state === "running") {
+    return skippedResult(instance.id, name, "Upstream Hermes migration already in progress");
+  }
+
+  if (progress?.state === "failed" || progress?.state === "rolled_back") {
+    const detail = redactSensitiveCommandOutput(progress.message || "operator attention required");
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: `Upstream Hermes migration ${progress.state}: ${detail}`,
+    };
+  }
+
+  // Idle-gated launch only (never pass skipIdleGate): the guest script checks
+  // 45-minute idle, free disk, and container health before touching anything,
+  // and rolls back atomically on any verification failure.
+  const script = buildNoForkMigrationScript({
+    instanceId: instance.id,
+    overlayImage: offer.target.overlayImage,
+  });
+  const launch = await sshExec(
+    ipv4,
+    buildNoForkMigrationLauncher(script, instance.id),
+    { timeoutMs: 60_000, proxmoxHostConfig },
+  );
+  if (!launch.ok) {
+    const detail = redactSensitiveCommandOutput(
+      launch.stderr?.trim() || "Failed to launch upstream Hermes migration",
+    );
+    return { id: instance.id, name, success: false, error: detail };
+  }
+
+  return { id: instance.id, name, success: true, status: "redeploying" };
+}
+
 async function redeployOne(
   instance: RedeployInstanceRow,
   getGlobalSettings: (userId: string) => Promise<Record<string, unknown>>,
   initiator: LiveUpdateInitiator,
+  overlayReleases: readonly HermesRelease[] = [],
 ): Promise<RedeployResult> {
   const name = instance.name ?? null;
 
@@ -360,6 +529,9 @@ async function redeployOne(
     });
     return { id: instance.id, name, success: false, error: "Instance has no reachable IP" };
   }
+
+  const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases);
+  if (migrated) return migrated;
 
   const globalSettings = await getGlobalSettings(instance.user_id);
   const update = await applyLiveUpdate(instance, ipv4, globalSettings, supabaseAdmin!, {
@@ -465,16 +637,45 @@ export async function POST(req: NextRequest) {
   const rowsById = new Map(
     ((data || []) as unknown as RedeployInstanceRow[]).map((row) => [row.id, row]),
   );
+  const overlayReleases = await loadOverlayReleases();
   const getGlobalSettings = createGlobalSettingsCache();
   const results: RedeployResult[] = [];
-  for (const id of instanceIds) {
-    const row = rowsById.get(id);
-    if (!row) {
-      results.push(skippedResult(id, null, "Instance not found"));
-      continue;
-    }
-    // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
-    results.push(await redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE));
+  // Same waves as the scheduled sweep: up to 10 serial redeploys (~30-90s each)
+  // would run past maxDuration and lose the results of the ones already done.
+  // Results keep the order of instanceIds.
+  for (let i = 0; i < instanceIds.length; i += CONCURRENT_REDEPLOYS) {
+    const waveIds = instanceIds.slice(i, i + CONCURRENT_REDEPLOYS);
+    const settled = await Promise.allSettled(
+      waveIds.map(async (id) => {
+        const row = rowsById.get(id);
+        if (!row) {
+          return skippedResult(id, null, "Instance not found");
+        }
+        // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
+        return redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE, overlayReleases);
+      }),
+    );
+    settled.forEach((outcome, index) => {
+      if (outcome.status === "fulfilled") {
+        results.push(outcome.value);
+        return;
+      }
+      const id = waveIds[index];
+      log.error("webui redeploy threw", new Error("redeploy_one_threw"), {
+        source: SOURCE,
+        route: ROUTE,
+        method: "POST",
+        instanceId: id,
+        failureType: "webui_redeploy_unexpected_throw",
+        errorName: outcome.reason instanceof Error ? outcome.reason.name : typeof outcome.reason,
+      });
+      results.push({
+        id,
+        name: rowsById.get(id)?.name ?? null,
+        success: false,
+        error: "Redeploy threw unexpectedly",
+      });
+    });
   }
 
   const launched = results.filter((result) => result.success).length;
@@ -532,10 +733,13 @@ async function requeueDeferredRows(ids: string[]): Promise<void> {
  *
  * Selection criteria:
  *   - backend in WEBFREE_BACKENDS ('webui' | 'gateway')
- *   - lifecycle_state in ('active', 'running', 'provisioned') OR status =
- *     'running' — the OR is load-bearing: a lifecycle_state-only filter
- *     permanently starves a healthy box whose lifecycle_state has drifted
- *     (see the comment on the query below)
+ *   - lifecycle_state = 'active' OR status = 'running' — the OR is
+ *     load-bearing: a lifecycle_state-only filter permanently starves a
+ *     healthy box whose lifecycle_state has drifted (see the comment on the
+ *     query below). lifecycle_state='failed' alone is NOT eligible: with a
+ *     non-running status there is no reachable VM to redeploy, so sweeping it
+ *     only manufactures a guaranteed daily failure; a failed row whose VM is
+ *     actually up is still rescued by the status='running' arm.
  *   - minus rows armed for teardown (status='scheduled_for_deletion')
  *   - ordered by last_sync_attempt_at NULLS FIRST so the longest-unattempted
  *     VMs get picked up first; ties broken by id for determinism
@@ -686,6 +890,7 @@ export async function GET(req: NextRequest) {
 
   // Process in concurrent waves so a fleet of ~100 VMs lands inside the
   // 300s maxDuration ceiling. Sequential would be ~100 × 60s = far over.
+  const overlayReleases = await loadOverlayReleases();
   const getGlobalSettings = createGlobalSettingsCache();
   const results: RedeployResult[] = [];
   for (let i = 0; i < rows.length; i += CONCURRENT_REDEPLOYS) {
@@ -699,7 +904,7 @@ export async function GET(req: NextRequest) {
     // or one that cannot confirm it is idle, is deferred (bounded by the
     // in-flight gate's cap) instead of recreated.
     const settled = await Promise.allSettled(
-      wave.map((row) => redeployOne(row, getGlobalSettings, systemLiveUpdate("fleet_sync")))
+      wave.map((row) => redeployOne(row, getGlobalSettings, systemLiveUpdate("fleet_sync"), overlayReleases))
     );
     settled.forEach((outcome, index) => {
       if (outcome.status === "fulfilled") {
@@ -782,9 +987,19 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Dead-man heartbeat: the sweep ran to completion (per-VM failures are in
-  // `results`, not a route-level failure). Best-effort.
-  await recordCronHeartbeat("redeploy-webui-instances");
+  // Dead-man heartbeat: the sweep ran to completion, but per-VM failures are
+  // real failures — record ok:false so the run does not look clean. Best-effort.
+  await recordCronHeartbeat(
+    "redeploy-webui-instances",
+    failed > 0
+      ? {
+          ok: false,
+          detail:
+            `failed=${failed} of ${rows.length} attempted ` +
+            `(launched=${launched} skipped=${skipped} deferred=${deferred})`,
+        }
+      : undefined,
+  );
 
   return apiSuccess({
     mode: "fleet-sync",

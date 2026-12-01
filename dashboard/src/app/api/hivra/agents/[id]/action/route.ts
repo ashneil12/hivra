@@ -1,3 +1,4 @@
+import { hibernationDiscardBody, lifecycleMutationPrelude, lifecycleVmAuthorityBody, verifiedStopVmBody, verifiedStopVmScript } from "@/lib/hivra/agent-power-scripts";
 // Hivra agent lifecycle: stop / start / restart / force_stop / force_restart /
 // update_runtime / resize / snapshot / restore / rename.
 // stop: qm shutdown (qm stop if it hasn't shut down after 50 s; the response
@@ -7,8 +8,9 @@
 // start helper (qm start + re-establish the box tunnel + rewrite the prov log)
 // and set status=provisioning so the existing [id] poll captures the (new)
 // chat_url. update_runtime: refresh the guest's Hivra runtime in place (no VM
-// power change) and complete as running on the helper's receipt. rename:
-// metadata only (no host call).
+// power change) and complete as running on the helper's receipt
+// (runHivraAgentRuntimeUpdate, which the automatic agent-software sweep runs
+// too). rename: metadata only (no host call).
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -20,6 +22,7 @@ import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-lim
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { advanceProviderAgentPower } from "@/lib/hivra/provider-agent-power";
 import { claimProviderAgentPowerOperation } from "@/lib/hivra/provider-agent-power-store";
+import { claimProviderRuntimeUpdate, dispatchProviderRuntimeUpdate } from "@/lib/hivra/provider-runtime-update";
 import type { ProviderAgentPowerStage } from "@/lib/hivra/provider-power-contract";
 
 import { supabaseAdmin } from "@/lib/supabase";
@@ -30,7 +33,6 @@ import {
   resolveProxmoxTargetConfiguration,
   runProxmoxHostScript,
   buildAgentContainerCgroupScript,
-  type HostScriptResult,
 } from "@/lib/services/proxmox-instance-service";
 import { resizeFloor, getAgent, MAX_CPU, MAX_RAM } from "@/lib/hivra/agent-catalog";
 import { validateAgentResources } from "@/lib/hivra/resource-gate";
@@ -38,27 +40,22 @@ import { GOALS } from "@/lib/hivra/agent-identity";
 import { MAX_CONTEXT_LEN } from "@/lib/hivra/agent-limits";
 import { getPersonaSoul } from "@/lib/persona-souls-accessor";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
-import { isHivraApiAllowed } from "@/lib/hivra/hivra-flag";
 import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
 import { checkHostWakeCapacity } from "@/lib/proxmox/wake-admission";
 import { resolveRamBurst } from "@/lib/services/ram-burst";
 import { buildHostCapacityAdmissionCommand, resolveProxmoxHostCapacityPolicy } from "@/lib/infrastructure/host-capacity-policy";
-import { PORTABLE_HIVRA_PROVISIONER_VERSION } from "@/lib/infrastructure/portable-provisioner-contract";
 import { buildHivraRestoreIfMissingScript } from "@/lib/hivra/archive-agent";
+import { shellQuote } from "@/lib/hivra/proxmox-target";
 import {
-  resolveHivraIpLastOctetStart,
-  resolveHivraSubnetPrefix,
-  resolveHivraVmidStart,
-  shellQuote,
-} from "@/lib/hivra/proxmox-target";
-import {
-  describeHivraAgentExecutionContextError,
   hivraAgentProvisionLogPath,
   hivraAgentStartLogPath,
-  resolveHivraAgentExecutionContext,
-  type HivraAgentExecutionContext,
 } from "@/lib/hivra/agent-execution-context";
-import { checkManagedHivraHostReadiness } from "@/lib/hivra/managed-provisioner-readiness";
+import {
+  lifecycleActivityCredential,
+  providerFailureDetail,
+  resolveHivraLifecycleTarget,
+} from "@/lib/hivra/agent-lifecycle-host";
+import { runHivraAgentRuntimeUpdate } from "@/lib/hivra/agent-runtime-update";
 import {
   buildHivraSnapshotCreateScript,
   buildHivraSnapshotRestoreScript,
@@ -68,6 +65,7 @@ import {
 import {
   beginHivraAgentSnapshot,
   beginHivraAgentSnapshotRestore,
+  HivraAgentOperationStoreError,
   claimHivraAgentOperation,
   completeHivraAgentSnapshot,
   completeHivraAgentSnapshotRestore,
@@ -87,6 +85,7 @@ import {
 } from "@/lib/hivra/prepared-canary-computers";
 import {
   doSessionActionFor,
+  errorKeepsComputer,
   isForcePowerAction,
   isGvisorAction,
   isPreparedAction,
@@ -100,37 +99,16 @@ import { revokeRemoteDesktopCapability } from "@/lib/remote-computers/session-br
 import { GvisorComputerError, mutateGvisorComputer } from "@/lib/hivra/gvisor-computer-service";
 import { managedSessionAction } from "@/lib/hivra/do-managed-sessions";
 import { managedSessionFailure } from "@/app/api/hivra/managed-sessions/route-support";
-import {
-  issueActivityCollectorCredential,
-  parseActivityCollectorMarker,
-  recordActivityCollectorIssued,
-  recordCollectorInstallResult,
-  supportsNativeTracing,
-  type ActivityCollectorCredential,
-} from "@/lib/activity-observability/collectors";
-
-// Printed by the start kickoff only after the reporter credential file was
-// written for a start helper that consumes it.
-const ACTIVITY_CREDENTIAL_STAGED = "HIVRA_ACTIVITY_CREDENTIAL_STAGED";
-
-// The in-place runtime update runs synchronously inside this request. Bound the
-// host script below maxDuration so a stalled guest yields a recorded unknown
-// outcome for the reconciler instead of a killed function with nothing saved.
-const RUNTIME_UPDATE_TIMEOUT_MS = 240_000;
-// The updater's own deadline, counted on the host from the first line of the
-// script (so it includes the FD8 wait). The margin covers the SSH connection
-// and the result's trip back before RUNTIME_UPDATE_TIMEOUT_MS; the updater
-// skips its optional reporter step rather than run past this deadline.
-const RUNTIME_UPDATE_HOST_BUDGET_SECONDS = RUNTIME_UPDATE_TIMEOUT_MS / 1000 - 20;
+import { isStartBlockedForLapse } from "@/lib/hivra/lapse-gate";
+import { lifecycleBusyResponse, lifecycleFailureResponse } from "@/lib/hivra/lifecycle-failure-reason";
+import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
+import { markAgentAwake, wakeForUserAction, type WakeForActionResult } from "@/lib/hivra/sleep-aware";
+import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 
 function clampInt(v: unknown, def: number, min: number, max: number): number {
   const n = Math.floor(Number(v));
   if (!Number.isFinite(n)) return def;
   return Math.min(max, Math.max(min, n));
-}
-
-function providerFailureDetail(result: HostScriptResult, fallback: string): string {
-  return result.stderr.trim() || result.error?.trim() || fallback;
 }
 
 function clampCpu(v: unknown, def: number, min: number, max: number): number {
@@ -143,38 +121,6 @@ function clampCpu(v: unknown, def: number, min: number, max: number): number {
 function clampStr(v: unknown, max: number): string | null {
   const s = typeof v === "string" ? v.trim() : "";
   return s ? s.slice(0, max) : null;
-}
-
-function lifecycleBindingVerificationBody(): string {
-  return `if [ -n "$EXPECTED_BINDING_TAG" ]; then
-  TAGS="$(qm config "$VMID" 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p')"
-  printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq "$EXPECTED_BINDING_TAG" \
-    || { echo "refusing to mutate VMID $VMID without its exact Hivra binding tag" >&2; exit 1; }
-fi`;
-}
-
-function lifecycleVmAuthorityBody(): string {
-  return `qm status "$VMID" >/dev/null
-${lifecycleBindingVerificationBody()}`;
-}
-
-function lifecycleMutationPrelude(
-  vmid: number,
-  bindingTag: string | null,
-  allowMissingForManagedRestore = false,
-): string {
-  const vmAuthority = allowMissingForManagedRestore
-    ? `if qm status "$VMID" >/dev/null 2>&1; then
-  ${lifecycleBindingVerificationBody().replaceAll("\n", "\n  ")}
-fi`
-    : lifecycleVmAuthorityBody();
-  return `set -euo pipefail
-VMID=${vmid}
-EXPECTED_BINDING_TAG=${shellQuote(bindingTag ?? "")}
-install -d -m 0755 /run/lock
-exec 8>/run/lock/hivra-allocation.lock
-flock -w 60 8 || { echo "timed out waiting for the Hivra lifecycle lock" >&2; exit 1; }
-${vmAuthority}`;
 }
 
 // How a stop ended, printed by the host: "graceful" (the computer shut itself
@@ -207,30 +153,6 @@ function stopOutcomeEvent(outcome: StopOutcome | null): { detail?: { forced: tru
   return { detail: { forced: true, reason: outcome.waitedSeconds ? "shutdown_timeout" : "shutdown_failed" } };
 }
 
-function verifiedStopVmBody(vmid: number, timeoutSeconds: number): string {
-  return `VMID=${vmid}
-STOP_MODE=already
-CURRENT_STATUS="$(qm status "$VMID" | awk '{print $2}')"
-if [ "$CURRENT_STATUS" != "stopped" ]; then
-  SHUTDOWN_STARTED="$(date +%s)"
-  if qm shutdown "$VMID" --timeout ${timeoutSeconds}; then
-    STOP_MODE=graceful
-  else
-    SHUTDOWN_WAITED="$(( $(date +%s) - SHUTDOWN_STARTED ))"
-    [ "$SHUTDOWN_WAITED" -ge 0 ] || SHUTDOWN_WAITED=0
-    qm stop "$VMID"
-    STOP_MODE="forced $SHUTDOWN_WAITED ${timeoutSeconds}"
-  fi
-fi
-FINAL_STATUS="$(qm status "$VMID" | awk '{print $2}')"
-if [ "$FINAL_STATUS" != "stopped" ]; then
-  echo "VMID $VMID did not stop (status=$FINAL_STATUS)" >&2
-  exit 1
-fi
-echo "stopped $VMID"
-echo "HIVRA_STOP_MODE $STOP_MODE"`;
-}
-
 // Force off: switch the computer off at once, without asking it to shut
 // down. --overrule-shutdown also ends a shutdown already under way (PVE 8.1
 // and later); an older host without that option still gets a plain qm stop.
@@ -239,7 +161,10 @@ echo "HIVRA_STOP_MODE $STOP_MODE"`;
 const FORCE_STOPPED_RECEIPT = "HIVRA_FORCE_STOPPED";
 
 function forcedStopVmBody(vmid: number): string {
+  // A napping computer (paused) is switched off by qm stop as it is. A hibernated
+  // one reads as stopped, so its saved memory is discarded first.
   return `VMID=${vmid}
+${hibernationDiscardBody()}
 CURRENT_STATUS="$(qm status "$VMID" | awk '{print $2}')"
 if [ "$CURRENT_STATUS" != "stopped" ]; then
   if ! qm stop "$VMID" --overrule-shutdown 1 --timeout 30; then
@@ -252,11 +177,6 @@ if [ "$FINAL_STATUS" != "stopped" ]; then
   exit 1
 fi
 echo "${FORCE_STOPPED_RECEIPT} vmid=$VMID"`;
-}
-
-function verifiedStopVmScript(vmid: number, timeoutSeconds: number, bindingTag: string | null): string {
-  return `${lifecycleMutationPrelude(vmid, bindingTag)}
-${verifiedStopVmBody(vmid, timeoutSeconds)}`;
 }
 
 // Live browser-automation state for a box, read from the same source the UI uses
@@ -279,38 +199,8 @@ async function probeBoxBrowserEnabled(chatUrl: string | null, token: string | nu
   }
 }
 
-/**
- * The runtime updater's host-validated agent CLI line (Claude Code / Codex
- * computers): the installed version, this release's vetted version
- * (AGENT_CLI_VERSIONS) and whether a background swap was scheduled. The swap
- * itself runs on the computer after this request; GET /api/meta agentCli.update
- * reports its progress.
- */
-type AgentCliUpdateReport = {
-  name: "claude-code" | "codex";
-  version: string | null;
-  target: string;
-  state: "current" | "scheduled" | "running" | "failed";
-};
-const AGENT_CLI_LINE = /^HIVRA_AGENT_CLI name=(claude-code|codex) version=(\d{1,6}\.\d{1,6}\.\d{1,6}|unknown) target=(\d{1,6}\.\d{1,6}\.\d{1,6}) state=(current|scheduled|running|failed)$/;
-function parseAgentCliReport(stdout: string): AgentCliUpdateReport | null {
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = AGENT_CLI_LINE.exec(line);
-    if (match) {
-      return {
-        name: match[1] as AgentCliUpdateReport["name"],
-        version: match[2] === "unknown" ? null : match[2],
-        target: match[3],
-        state: match[4] as AgentCliUpdateReport["state"],
-      };
-    }
-  }
-  return null;
-}
-
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!isHivraApiAllowed(req.headers.get("host"))) return apiError("Not found", 404);
     const { id } = await params;
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -319,25 +209,39 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || "");
 
-    const { data: agent } = await supabaseAdmin
+    const { data: loadedAgent, error: agentError } = await supabaseAdmin
       .from("hivra_agents")
       .select("*")
       .eq("id", id)
       .eq("user_id", userId)
       .single();
+    let agent = loadedAgent;
+    // .single() reports zero rows as PGRST116 and a malformed id as 22P02: both
+    // mean no such agent. Any other error is a failed read, not a missing agent.
+    if (agentError && !["PGRST116", "22P02"].includes(agentError.code)) {
+      return apiError("Could not load this computer.", 503);
+    }
     if (!agent) return apiError("Agent not found", 404);
 
     // rename is metadata-only — no box required.
     if (action === "rename") {
       const name = String(body.name ?? "").trim();
       if (name.length < 1 || name.length > 60) return apiError("Name must be 1–60 characters", 400);
-      const { data: updated } = await supabaseAdmin
+      const { data: updated, error: renameError } = await supabaseAdmin
         .from("hivra_agents")
         .update({ name })
         .eq("id", agent.id)
         .select()
         .single();
-      return apiSuccess({ name, agent: sanitizeHivraAgentRow(updated || { ...agent, name }) });
+      // Zero rows (PGRST116) means the agent was removed during the request. Never
+      // report a rename that was not saved.
+      if (renameError) {
+        if (renameError.code === "PGRST116") {
+          return apiError("This computer changed while it was being renamed. Refresh and try again.", 409);
+        }
+        return apiError("Could not rename this computer.", 503);
+      }
+      return apiSuccess({ name, agent: sanitizeHivraAgentRow(updated) });
     }
 
     if (action === "onboarding") {
@@ -424,12 +328,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if (agent.computer_substrate === "gvisor") {
       if (!isSameOriginMutationRequest(req)) return apiError("Same-origin request required.", 403);
-      if (!isGvisorAction(action)) {
+      const sandboxAction = agent.deployment_mode === "hivra-managed"
+        ? (action === "wake" ? "start" : action === "sleep" ? "stop" : action)
+        : action;
+      if (!isGvisorAction(sandboxAction)) {
         return apiError("This Linux terminal sandbox does not support that lifecycle operation.", 400);
       }
       let cpu: number | undefined;
       let ramGb: number | undefined;
-      if (action === "resize") {
+      if (sandboxAction === "resize") {
         cpu = Number(body.cpu);
         ramGb = Number(body.ram);
         const maximumCpu = body.maximumCpu === undefined ? cpu : Number(body.maximumCpu);
@@ -442,13 +349,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       }
       try {
         const updated = await mutateGvisorComputer(userId, String(agent.id), {
-          action,
-          ...(action === "resize" ? { cpu, ramGb } : {}),
+          action: sandboxAction === "update_runtime" ? "update" : sandboxAction,
+          ...(sandboxAction === "resize" ? { cpu, ramGb } : {}),
         });
         return apiSuccess({ agent: sanitizeHivraAgentRow(updated) });
       } catch (error) {
         if (error instanceof GvisorComputerError) {
-          const status = error.code === "not_found" ? 404
+          if (error.code === "capacity_limit") {
+            return apiError(error.message, 409, undefined, { code: error.code });
+          }
+          const status = error.code === "plan_required" ? 402 : error.code === "not_found" ? 404
             : error.code === "conflict" || error.code === "not_ready" ? 409 : 503;
           return apiError(error.message, status);
         }
@@ -462,15 +372,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if ((["update_runtime", "snapshot", "restore"].includes(action) || isForcePowerAction(action)) && !isSameOriginMutationRequest(req)) {
       return apiError("Same-origin request required.", 403);
     }
-    // A DeepSeek guest also runs a native adapter and service generation that
-    // the gateway-only updater cannot replace, so the guest step refuses before
-    // changing anything. Refuse here, before any lease or host call: sent to
-    // the host, that refusal would read as an unverified outcome and hold the
-    // lease (blocking Stop, Restart and Resize) until the reconciler clears it.
-    if (action === "update_runtime" && runtimeUpdateRefusal(agent) === "deepseek") {
-      return apiError("DeepSeek computers can’t update their connection service here yet. Nothing was changed.", 409);
+    // A Hivra Cloud computer needs a paid plan. Refuse to bring one up for an owner
+    // without one, before any capacity check, lease or host call. Stop, snapshot,
+    // export and delete stay open. Decided live, so it clears when payment resumes.
+    if (await isStartBlockedForLapse(agent, action)) {
+      return apiError(
+        `${HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE} This computer's files are kept; press Start once you have a plan.`,
+        402,
+        undefined,
+        { code: "instance_entitlement_suspended" },
+      );
     }
-
     const invalidateDesktopBeforePower = async (operationId: string) => {
       // Fence the previous boot's attestation under the claimed power operation.
       // The existing revocation contract preserves controller release ACKs.
@@ -542,7 +454,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         desiredState,
         operationPayload: null,
       });
-      if (!claimed) return apiError(forced ? FORCE_BUSY : "Another lifecycle operation is already in progress.", 409);
+      if (!claimed) {
+        const busy = lifecycleBusyResponse(agent);
+        return apiError(forced ? FORCE_BUSY : busy.message, 409, undefined, busy.extra);
+      }
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const result = await runProxmoxHostScript(
         preparedCanaryLifecycleScript(preparedComputer.profile, preparedComputer.slot, action),
@@ -592,6 +507,36 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     if (agent.computer_substrate === "provider-vm") {
       if (!isSameOriginMutationRequest(req)) return apiError("Same-origin request required.", 403);
+      if (action === "update_runtime") {
+        // The update runs detached in the computer; the agent poll observes it
+        // and releases the lease (provider-runtime-update.ts).
+        if (runtimeUpdateRefusal(agent)) {
+          return apiError("Hivra can’t update the connection service on this My cloud computer yet. Nothing was changed.", 409, undefined, { code: "unsupported" });
+        }
+        if (agent.status !== "running" || agent.operation_id != null || agent.operation_kind != null) {
+          return apiError("Start this computer and wait for it to settle before updating its connection service.", 409, undefined, { code: "not_running" });
+        }
+        const limited = enforceAuthenticatedRouteRateLimit(req, { routeKey: "provider_agent_power", userId, limit: 30, windowMs: 5 * 60_000 });
+        if (limited) return limited;
+        const operation = { userId, agentId: String(agent.id), operationId: randomUUID() };
+        if (!await claimProviderRuntimeUpdate(operation)) {
+          return apiError("This computer can’t start an update in its current state. Refresh its status before trying again.", 409, undefined, { code: "busy" });
+        }
+        let dispatched: "dispatched" | "uncertain" = "uncertain";
+        try { dispatched = await dispatchProviderRuntimeUpdate(operation); }
+        catch { dispatched = "uncertain"; }
+        if (dispatched !== "dispatched") {
+          log.warn("provider runtime update dispatch is unverified", { source: "hivra/agents/[id]/action",
+            failureType: "provider_runtime_update_unverified", userId, agentId: agent.id });
+        }
+        const { data: current, error: reloadError } = await supabaseAdmin.from("hivra_agents").select("*")
+          .eq("id", agent.id).eq("user_id", userId).eq("computer_substrate", "provider-vm").single();
+        if (reloadError || !current) return apiError("The update was sent, but this computer’s status could not be refreshed. Check its status before sending another action.", 503);
+        const response = apiSuccess({ status: "provisioning", agent: { ...sanitizeHivraAgentRow(current),
+          ...(current.operation_id === operation.operationId ? { runtime_update_stage: dispatched === "dispatched" ? "updating" : "verification_unavailable" } : {}) } }, 202);
+        response.headers.set("Cache-Control", "no-store");
+        return response;
+      }
       const refusal = providerRefusalFor(action);
       if (refusal) return apiError(refusal, 400);
       const limited = enforceAuthenticatedRouteRateLimit(req, { routeKey: "provider_agent_power", userId, limit: 30, windowMs: 5 * 60_000 });
@@ -615,89 +560,60 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       response.headers.set("Cache-Control", "no-store");
       return response;
     }
-    if (!agent.vmid) return apiError("Agent has no box yet", 400);
-
-    let executionContext: HivraAgentExecutionContext;
-    try {
-      executionContext = await resolveHivraAgentExecutionContext(userId, agent);
-    } catch (contextError) {
-      const safeError = describeHivraAgentExecutionContextError(contextError);
-      if (safeError) return apiError(safeError.message, safeError.status);
-      throw contextError;
-    }
-    // Self-managed unenforced rows fail during context resolution. Managed
-    // N-1 rows are the one narrow compatibility exception: migration cannot
-    // safely stamp a provider tag without touching live hosts. Every new row is
-    // enforced, and the legacy path remains exact managed host + persisted VMID.
-    const lifecycleBindingTag = executionContext.infrastructureBindingTagEnforced
-      ? executionContext.infrastructureBindingTag
-      : null;
-    const env = executionContext.env;
-
-    // start/restart/resize all invoke the versioned start helper after crossing
-    // a provider mutation boundary. Existing managed agents may still live on
-    // hosts with an older compatible bundle, so prove the exact selected host
-    // and persisted channel have an admitted VERSION, intact manifest, and
-    // exact-result-path capability before claiming an operation lease or issuing
-    // any VM command. Explicit runtime updates require the current version. Stop
-    // and Force off do not call the helper and deliberately remain available for
-    // stale hosts.
-    if (executionContext.kind === "managed" && action !== "stop" && action !== "force_stop") {
-      const readiness = await checkManagedHivraHostReadiness({
-        targetId: executionContext.host,
-        env,
-        channel: executionContext.provisionerChannel,
-        purpose: action === "update_runtime" ? "runtime-update" : "lifecycle",
-      });
-      if (!readiness.ok) {
-        // error, not warn: a blocked start/restart/resize is a customer-visible
-        // outage, and only error level is mirrored into ops_events. Without
-        // this the whole failure surfaced as one anonymous "API 503
-        // Deployment target is temporarily unavailable…" row with no host and
-        // no missing-prerequisite list, which cost a hand probe of every host
-        // to diagnose.
-        log.error("hivra managed lifecycle blocked by stale host provisioner", new Error(readiness.message), {
-          source: "hivra/agents/[id]/action",
-          failureType: "hivra_agent_lifecycle_host_readiness_failed",
-          userId,
-          agentId: agent.id,
-          proxmoxHost: executionContext.host,
-          action,
-          readinessError: readiness.error,
-        });
-        return apiError(readiness.message, readiness.status);
+    // A sleeping computer is woken before any action touches it: its guest
+    // cannot answer while it is napping, and a hibernated one holds a config
+    // lock that refuses qm set and qm destroy. Awake computers pass straight
+    // through. Stop and Force off never wake it first: their scripts switch off
+    // a napping computer and discard a hibernation themselves, so a computer
+    // whose wake is failing, refused or full can still be switched off, and a
+    // plain Stop does not pay for a full memory restore before shutting down.
+    {
+      const stopping = action === "stop" || action === "force_stop";
+      const wake: WakeForActionResult = stopping
+        ? { ok: true, woke: false, cold: false }
+        : await wakeForUserAction(agent);
+      if (!wake.ok) return apiError(wake.message, wake.status, undefined, { code: wake.code });
+      if (wake.woke) {
+        // The wake changed the row (its lease, its sleep state); act on the fresh copy.
+        const { data: reloaded, error: reloadError } = await supabaseAdmin
+          .from("hivra_agents")
+          .select("*")
+          .eq("id", id)
+          .eq("user_id", userId)
+          .single();
+        if (reloadError || !reloaded) return apiError("Could not load this computer.", 503);
+        agent = reloaded;
+      }
+      if (wake.cold && action === "update_runtime") {
+        return apiError("This computer is switched off. Start it before updating its connection service.", 409, undefined, { code: "not_running" });
+      }
+      // A stopped computer holds no saved memory and nothing napping. A stale sleep
+      // record left on one (a stop that could not reset it) goes back to awake here,
+      // best effort, so the sweep never has to heal a stopped row.
+      if (action === "start" && agent.status !== "running" && !isAgentAwake(agent)) {
+        await markAgentAwake(String(agent.id));
       }
     }
-
-    const vmid = Number(agent.vmid);
-    const vmidStart = resolveHivraVmidStart(env);
-    // The IP we stored at provision time is the source of truth. The octet is no
-    // longer a fixed function of VMID (the allocator now skips in-use IPs to avoid
-    // collisions) and legacy boxes use an older vmid->octet scheme — so recomputing
-    // from VMID would ssh to the wrong guest (or a negative octet for legacy boxes,
-    // 500ing their lifecycle ops). Fall back to the VMID-derived octet only when
-    // the row predates ip persistence.
-    const storedOctet =
-      typeof agent.ip === "string"
-        ? Number.parseInt(String(agent.ip).split(".").pop() ?? "", 10)
-        : NaN;
-    const octet = Number.isInteger(storedOctet)
-      ? storedOctet
-      : resolveHivraIpLastOctetStart(env) + (vmid - vmidStart);
-    if (!Number.isInteger(vmid) || !Number.isInteger(octet) || octet < 2 || octet > 254) {
-      log.error("hivra agent lifecycle IP octet is outside the host range", new Error("Invalid Hivra IP octet"), {
-        source: "hivra/agents/[id]/action",
-        failureType: "hivra_agent_lifecycle_invalid_ip_octet",
-        userId,
-        agentId: agent.id,
-        proxmoxHost: agent.proxmox_host ?? null,
-        vmid,
-        vmidStart,
-        octet,
-      });
-      return apiError("Hivra host IP range is not configured for this box", 500);
+    // The in-place connection-service update is shared with the automatic
+    // agent-software sweep; its failures carry a code for Manage's copy.
+    if (action === "update_runtime") {
+      const outcome = await runHivraAgentRuntimeUpdate({ userId, agent, trigger: "owner" });
+      if (!outcome.ok) return apiError(outcome.message, outcome.status, undefined, { code: outcome.code });
+      return apiSuccess({ status: "running", ...(outcome.agentCli ? { agentCli: outcome.agentCli } : {}), ...(outcome.agentApp ? { agentApp: outcome.agentApp } : {}) });
     }
-    const subnetPrefix = resolveHivraSubnetPrefix(env);
+
+    // The exact owner-bound host, VM and guest address (with the managed host's
+    // provisioner readiness), or why this action can't run.
+    const lifecycleTarget = await resolveHivraLifecycleTarget({ userId, agent, action });
+    if (!lifecycleTarget.ok) return apiError(lifecycleTarget.message, lifecycleTarget.status);
+    const {
+      executionContext,
+      bindingTag: lifecycleBindingTag,
+      env,
+      vmid,
+      octet,
+      subnetPrefix,
+    } = lifecycleTarget.target;
     // Named-tunnel boxes have a stable URL; pass it so the start helper keeps it
     // (reconnects the systemd tunnel) instead of minting a fresh quick-tunnel URL.
     const tunnelEnv = agent.cf_hostname ? `HIVRA_TUNNEL_URL='https://${String(agent.cf_hostname).replace(/[^a-zA-Z0-9.-]/g, "")}' ` : "";
@@ -747,7 +663,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     ].filter((value): value is string => Boolean(value)).join(" ") + " ";
     const startHelper = `${executionContext.paths.provisionerDirectory}/hivra-start-on-host.sh`;
     const capacityPolicy = resolveProxmoxHostCapacityPolicy(executionContext.capacityPolicy);
-    const runtimeUpdateHelper = `${executionContext.paths.provisionerDirectory}/hivra-update-guest-runtime.sh`;
     const lifecyclePrelude = lifecycleMutationPrelude(
       vmid,
       lifecycleBindingTag,
@@ -761,80 +676,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       ? `${lifecycleMutationPrelude(vmid, lifecycleBindingTag, true)}
 ${restorePrefix}${lifecycleVmAuthorityBody()}`
       : lifecyclePrelude;
-    // Agent-run reporting: every start-helper run (and every in-place runtime
-    // update) of a Claude Code / Codex Proxmox computer re-issues its 7-day
-    // reporter credential, replacing one that expired while stopped and
-    // backfilling computers launched before reporting existed once their host
-    // carries the new helper. The credential reaches the host only inside this
-    // script (stdin to bash -s) and a root-only file the helper consumes and
-    // deletes. Lifecycle readiness admits older helpers that cannot consume it,
-    // so the file is written only after probing the exact helper that will run.
-    // A deployment without an origin or signing secret skips silently; Activity
-    // then shows the computer's coverage as missing.
-    const activityCredentialFile = `/run/hivra-lifecycle/${vmid}.activity.env`;
-    let stagedActivityCredential: ActivityCollectorCredential | null = null;
-    const activityTelemetryKickoff = (helper: string): { stage: string; env: string } => {
-      stagedActivityCredential = supportsNativeTracing(agent)
-        ? issueActivityCollectorCredential({ userId: String(agent.user_id), agentId: String(agent.id) })
-        : null;
-      if (!stagedActivityCredential) return { stage: "", env: "" };
-      const file = shellQuote(activityCredentialFile);
-      const encoded = Buffer.from(JSON.stringify(stagedActivityCredential), "utf8").toString("base64");
-      return {
-        stage: `HIVRA_ACTIVITY_FILE=''; if grep -Fq HIVRA_ACTIVITY_TELEMETRY_FILE ${shellQuote(helper)} 2>/dev/null && install -d -m 0700 /run/hivra-lifecycle && install -m 0600 /dev/null ${file} && printf '%s\\n' ${shellQuote(`HIVRA_ACTIVITY_TELEMETRY_B64=${encoded}`)} > ${file}; then HIVRA_ACTIVITY_FILE=${file}; echo ${ACTIVITY_CREDENTIAL_STAGED}; else rm -f -- ${file} 2>/dev/null || true; fi; `,
-        env: `HIVRA_ACTIVITY_TELEMETRY_FILE="$HIVRA_ACTIVITY_FILE" `,
-      };
-    };
-    // Best effort, and only once the host confirmed the credential file exists:
-    // a failed record never fails the lifecycle operation.
-    const recordActivityCredentialIssued = async (result: HostScriptResult) => {
-      const credential = stagedActivityCredential;
-      if (!credential || !supabaseAdmin) return;
-      if (!(result.stdout || "").split(/\r?\n/).includes(ACTIVITY_CREDENTIAL_STAGED)) return;
-      const recorded = await recordActivityCollectorIssued(supabaseAdmin, {
-        agentId: String(agent.id),
-        userId: String(agent.user_id),
-        expiresAt: credential.expiresAt,
-        reason: "start",
-      });
-      if (!recorded) {
-        log.warn("hivra activity collector issuance could not be recorded", {
-          source: "hivra/agents/[id]/action",
-          failureType: "hivra_activity_collector_issue_record_failed",
-          userId,
-          agentId: agent.id,
-          action,
-        });
-      }
-    };
-    // A synchronous helper (the in-place runtime update) reports the reporter
-    // install outcome on its own stdout instead of the start log the [id] poll
-    // reads. Same closed-enum marker and the same best-effort record.
-    const recordActivityCollectorInstall = async (result: HostScriptResult) => {
-      if (!stagedActivityCredential || !supabaseAdmin) return;
-      const lines = (result.stdout || "").split(/\r?\n/);
-      if (!lines.includes(ACTIVITY_CREDENTIAL_STAGED)) return;
-      const install = parseActivityCollectorMarker(lines);
-      if (!install) return;
-      const recorded = await recordCollectorInstallResult(supabaseAdmin, {
-        agentId: String(agent.id),
-        userId: String(agent.user_id),
-        status: install.status,
-        ...(install.reason ? { reason: install.reason } : {}),
-      });
-      if (!recorded) {
-        log.warn("hivra agent-run reporter install result could not be recorded", {
-          source: "hivra/agents/[id]/action",
-          failureType: "hivra_activity_collector_install_record_failed",
-          userId,
-          agentId: agent.id,
-          action,
-        });
-      }
-    };
+    // Agent-run reporting: every start-helper run re-issues the computer's
+    // reporter credential (lifecycleActivityCredential explains the contract).
+    const activityCredential = lifecycleActivityCredential({ agent, userId, vmid, action });
+    const activityTelemetryKickoff = activityCredential.kickoff;
+    const recordActivityCredentialIssued = activityCredential.recordIssued;
     const startKickoff = (operationId: string) => {
       const activity = activityTelemetryKickoff(startHelper);
-      return `umask 077; install -m 0600 /dev/null ${shellQuote(provisionLog)}; install -m 0600 /dev/null ${shellQuote(startLog)}; printf 'HIVRA_OPERATION_ID %s\\n' ${shellQuote(operationId)} > ${shellQuote(startLog)}; ${activity.stage}nohup env HIVRA_OPERATION_ID=${shellQuote(operationId)} HIVRA_LIFECYCLE_LOCK_FD=8 HIVRA_BINDING_TAG=${shellQuote(lifecycleBindingTag ?? "")} HIVRA_BINDING_TAG_ENFORCED=${executionContext.infrastructureBindingTagEnforced ? "1" : "0"} HIVRA_HOST_MEMORY_RESERVE_MB=${capacityPolicy.hostMemoryReserveMb} HIVRA_ENFORCE_CEILING_DENSITY=${capacityPolicy.mode === "enforce" ? "1" : "0"} HIVRA_CPU_CEILING_DENSITY_MILLI=${Math.round(capacityPolicy.cpuCeilingDensity * 1000)} HIVRA_MEMORY_CEILING_DENSITY_MILLI=${Math.round(capacityPolicy.memoryCeilingDensity * 1000)} ${startEnvironment}HIVRA_SUBNET_PREFIX=${shellQuote(subnetPrefix)} ${tunnelEnv}${activity.env}bash ${shellQuote(startHelper)} ${vmid} ${octet} >>${shellQuote(startLog)} 2>&1 < /dev/null & disown; echo kicked`;
+      // A computer stopped for billing has autostart off (verifiedStopVmScript); every
+      // power-on turns it back on so a host reboot brings a paying owner's computer back.
+      return `qm set ${vmid} --onboot 1 >/dev/null 2>&1 || true; umask 077; install -m 0600 /dev/null ${shellQuote(provisionLog)}; install -m 0600 /dev/null ${shellQuote(startLog)}; printf 'HIVRA_OPERATION_ID %s\\n' ${shellQuote(operationId)} > ${shellQuote(startLog)}; ${activity.stage}nohup env HIVRA_OPERATION_ID=${shellQuote(operationId)} HIVRA_LIFECYCLE_LOCK_FD=8 HIVRA_BINDING_TAG=${shellQuote(lifecycleBindingTag ?? "")} HIVRA_BINDING_TAG_ENFORCED=${executionContext.infrastructureBindingTagEnforced ? "1" : "0"} HIVRA_HOST_MEMORY_RESERVE_MB=${capacityPolicy.hostMemoryReserveMb} HIVRA_ENFORCE_CEILING_DENSITY=${capacityPolicy.mode === "enforce" ? "1" : "0"} HIVRA_CPU_CEILING_DENSITY_MILLI=${Math.round(capacityPolicy.cpuCeilingDensity * 1000)} HIVRA_MEMORY_CEILING_DENSITY_MILLI=${Math.round(capacityPolicy.memoryCeilingDensity * 1000)} ${startEnvironment}HIVRA_SUBNET_PREFIX=${shellQuote(subnetPrefix)} ${tunnelEnv}${activity.env}bash ${shellQuote(startHelper)} ${vmid} ${octet} >>${shellQuote(startLog)} 2>&1 < /dev/null & disown; echo kicked`;
     };
 
     const claimProviderOperation = async (
@@ -854,7 +705,43 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         desiredState,
         operationPayload,
       });
-      return claimed ? operationId : null;
+      if (!claimed) return null;
+      // The row was read before this lease: the sleep sweep may have napped the
+      // computer in between. Stop only needs the computer off, and its script handles a
+      // napping or hibernated one itself. Every other action needs it awake, so give the
+      // lease back untouched and ask the caller to try again once it is up.
+      // A computer that was not running when the row was read (a start of a stopped
+      // one) is not napping; a stale sleep record on it is not a reason to refuse.
+      if (operationKind !== "stop" && agent.status === "running" && supabaseAdmin) {
+        const { data: live, error: liveError } = await supabaseAdmin
+          .from("hivra_agents")
+          .select("sleep_state")
+          .eq("id", agent.id)
+          .eq("user_id", userId)
+          .single();
+        // An unreadable row is not proof of sleep: the wake check above already passed, so go on.
+        if (!liveError && live && !isAgentAwake(live)) {
+          asleepAfterClaim = true;
+          await releaseHivraAgentOperation({
+            userId,
+            agentId: String(agent.id),
+            operationId,
+            error: "The computer fell asleep before this action started.",
+            markError: false,
+          }).catch(() => false);
+          return null;
+        }
+      }
+      return operationId;
+    };
+    // True when the last claim was given back because the computer had fallen asleep.
+    let asleepAfterClaim = false;
+    const claimRefusedResponse = () => {
+      if (asleepAfterClaim) {
+        return apiError("Your computer fell asleep just now. Try again in a few seconds.", 503, undefined, { code: "computer_asleep" });
+      }
+      const busy = lifecycleBusyResponse(agent);
+      return apiError(busy.message, 409, undefined, busy.extra);
     };
 
     const releaseProviderOperation = async (
@@ -1057,7 +944,10 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
 
     if (action === "stop") {
       const operationId = await claimProviderOperation("stop", "stopped");
-      if (!operationId) return apiError("Another lifecycle operation is already in progress.", 409);
+      if (!operationId) {
+        const busy = lifecycleBusyResponse(agent);
+        return apiError(busy.message, 409, undefined, busy.extra);
+      }
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const r = await runProxmoxHostScript(
         verifiedStopVmScript(vmid, 50, lifecycleBindingTag),
@@ -1065,7 +955,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       );
       if (!r.ok) {
         await retainUnknownProviderOperation(operationId, providerFailureDetail(r, "Stop outcome is unknown"));
-        return apiError("Stop failed", 502);
+        const failure = lifecycleFailureResponse("Stop", providerFailureDetail(r, ""));
+        return apiError(failure.message, 502, undefined, failure.extra);
       }
       const completed = await completeHivraAgentOperation({
         userId,
@@ -1088,6 +979,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       // Stop asks the computer to shut down and switches it off only if it
       // hasn't in time; say which happened.
       const switchedOff = stopOutcome(r.stdout);
+      // A stopped computer holds no saved memory and nothing napping.
+      await markAgentAwake(String(agent.id));
       await logHivraAgentEvent({
         userId, event: "stopped", agentId: agent.id, agentType: agent.type,
         ...stopOutcomeEvent(switchedOff),
@@ -1125,11 +1018,41 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         });
         return apiError("The computer switched off, but a newer change superseded it. Refresh before trying again.", 409);
       }
+      await markAgentAwake(String(agent.id));
       await logHivraAgentEvent({ userId, event: "force_stopped", agentId: agent.id, agentType: agent.type });
       return apiSuccess({ status: "stopped", forced: true });
     }
 
     if (action === "start") {
+      // Try again on a computer in error. It must still have its computer: a
+      // launch that never finished is launched again, not started. Error rows
+      // are not counted in the plan's slots or pool, so bringing one back is
+      // admitted like a new launch of the same size before anything is sent.
+      if (agent.status === "error") {
+        if (!errorKeepsComputer(agent)) {
+          return apiError("This computer never finished setting up, so there is nothing to start. Delete it, then launch it again.", 409);
+        }
+        if (executionContext.kind === "managed") {
+          const agentDef = getAgent(String(agent.type));
+          const cpu = Number(agent.cpu) || 0;
+          const ram = Number(agent.ram) || 0;
+          const gate = await validateAgentResources({
+            userId,
+            type: String(agent.type),
+            cpu,
+            ram,
+            maximumCpu: Math.max(cpu, Number(agent.cpu_max) || cpu),
+            maximumRam: Math.max(ram, Number(agent.ram_max) || ram),
+            browser: false,
+            mode: "launch",
+            poolExempt: Boolean(agentDef?.poolExempt),
+            // The computer already exists at this size; the launch floor must not refuse it.
+            floor: { cpu, ram },
+            agentLabel: agentDef?.name,
+          });
+          if (!gate.ok) return apiError(gate.message, gate.status);
+        }
+      }
       // Wake-admission: don't wake onto a host without headroom (OOM guard).
       const cap = await checkHostWakeCapacity(Number(agent.ram) * 1024, env);
       if (!cap.ok) return apiError("Host is at capacity — try again shortly", 503);
@@ -1140,7 +1063,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         );
       }
       const operationId = await claimProviderOperation("start", "running");
-      if (!operationId) return apiError("Another lifecycle operation is already in progress.", 409);
+      if (!operationId) return claimRefusedResponse();
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const r = await runProxmoxHostScript(
         `${startLifecyclePrelude}\n${startKickoff(operationId)}`,
@@ -1148,7 +1071,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       );
       if (!r.ok) {
         await retainUnknownProviderOperation(operationId, providerFailureDetail(r, "Start outcome is unknown"));
-        return apiError("Start failed", 502);
+        const failure = lifecycleFailureResponse("Start", providerFailureDetail(r, ""));
+        return apiError(failure.message, 502, undefined, failure.extra);
       }
       await recordActivityCredentialIssued(r);
       const continued = await continueHivraAgentOperation({
@@ -1175,7 +1099,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
 
     if (action === "restart") {
       const operationId = await claimProviderOperation("restart", "running");
-      if (!operationId) return apiError("Another lifecycle operation is already in progress.", 409);
+      if (!operationId) return claimRefusedResponse();
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const r = await runProxmoxHostScript(
         `${lifecyclePrelude}\n${verifiedStopVmBody(vmid, 40)}\nsleep 2\n${startKickoff(operationId)}`,
@@ -1183,7 +1107,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       );
       if (!r.ok) {
         await retainUnknownProviderOperation(operationId, providerFailureDetail(r, "Restart outcome is unknown"));
-        return apiError("Restart failed", 502);
+        const failure = lifecycleFailureResponse("Restart", providerFailureDetail(r, ""));
+        return apiError(failure.message, 502, undefined, failure.extra);
       }
       await recordActivityCredentialIssued(r);
       const continued = await continueHivraAgentOperation({
@@ -1249,99 +1174,6 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       return apiSuccess({ status: "provisioning", forced: true });
     }
 
-    if (action === "update_runtime") {
-      if (agent.status !== "running") {
-        return apiError("Start this computer before updating its connection service.", 409);
-      }
-      if (executionContext.kind === "self-managed") {
-        const readiness = await runProxmoxHostScript(
-          `set -euo pipefail
-PROVISIONER_DIR=${shellQuote(executionContext.paths.provisionerDirectory)}
-test "$(tr -d '[:space:]' < "$PROVISIONER_DIR/VERSION")" = ${shellQuote(PORTABLE_HIVRA_PROVISIONER_VERSION)}
-(cd "$PROVISIONER_DIR" && sha256sum -c --status BUNDLE.sha256)
-test -x "$PROVISIONER_DIR/hivra-update-guest-runtime.sh"
-bash -n "$PROVISIONER_DIR/hivra-update-guest-runtime.sh"
-printf 'HIVRA_RUNTIME_UPDATE_READY\\n'`,
-          env,
-          { timeoutMs: 20_000 },
-        );
-        if (!readiness.ok || !readiness.stdout.includes("HIVRA_RUNTIME_UPDATE_READY")) {
-          return apiError("Prepare this infrastructure target with the current Hivra runtime bundle before updating the computer.", 503);
-        }
-      }
-      // The update is in place: the helper restarts only the guest's chat
-      // gateway (detached runs survive it), so the VM, its agent services,
-      // tmux-backed agent terminals and desktop apps keep running. It still
-      // takes the same operation lease as before (the "restart" kind; a stale
-      // one settles from provider state in the reconciler). FD8 is taken here
-      // for the host-side checks; the helper releases it before its guest
-      // steps, as the start helper does, so a slow guest never holds other
-      // lifecycle work on this host past its own 60 s lock wait.
-      const operationId = await claimProviderOperation("restart", "running");
-      if (!operationId) return apiError("Another lifecycle operation is already in progress.", 409);
-      const guestIp = `${subnetPrefix}.${octet}`;
-      const activity = activityTelemetryKickoff(runtimeUpdateHelper);
-      // The helper consumes and deletes a staged credential itself; the trap
-      // only covers an exit before it ran (for example a refused prelude step).
-      const activityCleanup = activity.stage
-        ? `trap ${shellQuote(`rm -f -- ${shellQuote(activityCredentialFile)}`)} EXIT\n`
-        : "";
-      const updateCommand = `${activity.stage}HIVRA_VM_SSH_KEY_PATH=${shellQuote(executionContext.paths.vmSshKeyPath ?? "")} HIVRA_LIFECYCLE_LOCK_FD=8 HIVRA_RUNTIME_UPDATE_DEADLINE="$HIVRA_RUNTIME_UPDATE_DEADLINE" ${activity.env}bash ${shellQuote(runtimeUpdateHelper)} ${vmid} ${shellQuote(guestIp)}`;
-      // The deadline is set before the prelude so it also counts the FD8 wait.
-      const r = await runProxmoxHostScript(
-        `HIVRA_RUNTIME_UPDATE_DEADLINE="$(( $(date +%s) + ${RUNTIME_UPDATE_HOST_BUDGET_SECONDS} ))"\n${lifecyclePrelude}\n${activityCleanup}${updateCommand}`,
-        env,
-        { timeoutMs: RUNTIME_UPDATE_TIMEOUT_MS },
-      );
-      // Only the helper's host-authored receipt for this exact VM proves the
-      // guest committed the update; its guest output never reaches stdout.
-      const updated = r.ok
-        && (r.stdout || "").split(/\r?\n/).includes(`HIVRA_GUEST_RUNTIME_UPDATED vmid=${vmid}`);
-      if (!updated) {
-        log.warn("hivra runtime update outcome could not be verified", {
-          source: "hivra/agents/[id]/action",
-          failureType: "hivra_agent_runtime_update_unverified",
-          userId,
-          agentId: agent.id,
-          vmid,
-          hostOk: r.ok,
-          errorMessage: r.error ?? null,
-          stderr: r.stderr?.slice(0, 300) ?? null,
-        });
-        await retainUnknownProviderOperation(operationId, providerFailureDetail(r, "Runtime update outcome is unknown"));
-        return apiError("The connection service update could not be verified. Refresh this computer before trying again.", 502);
-      }
-      await recordActivityCredentialIssued(r);
-      await recordActivityCollectorInstall(r);
-      const completed = await completeHivraAgentOperation({
-        userId,
-        agentId: String(agent.id),
-        operationId,
-        expectedDesiredState: "running",
-        status: "running",
-      });
-      if (!completed) {
-        await releaseProviderOperation(operationId, "Runtime update completion was superseded.", false);
-        log.error("hivra agent runtime updated but operation completion was superseded", new Error("Operation CAS failed"), {
-          source: "hivra/agents/[id]/action",
-          failureType: "hivra_agent_runtime_update_status_persist_failed",
-          userId,
-          agentId: agent.id,
-          vmid,
-        });
-        return apiError("The connection service was updated, but a newer lifecycle request superseded it. Refresh before retrying.", 409);
-      }
-      const agentCli = parseAgentCliReport(r.stdout || "");
-      await logHivraAgentEvent({
-        userId,
-        event: "runtime_updated",
-        agentId: agent.id,
-        agentType: agent.type,
-        detail: { inPlace: true, ...(agentCli ? { agentCli } : {}) },
-      });
-      return apiSuccess({ status: "running", ...(agentCli ? { agentCli } : {}) });
-    }
-
     if (action === "resize") {
       // Authoritative floor. The browser-on surcharge (+1 CPU / +2 GB) only applies
       // to agent types that actually ship a browser, so we only probe those; for the
@@ -1355,7 +1187,7 @@ printf 'HIVRA_RUNTIME_UPDATE_READY\\n'`,
           (agent.chat_url as string | null) ?? null,
           (agent.api_token as string | null) ?? null,
         ));
-      const floor = resizeFloor(String(agent.type), browserOn);
+      const floor = resizeFloor(String(agent.type), browserOn, agent.computer_profile as string | null | undefined);
       const cpu = clampCpu(body.cpu, agent.cpu, floor.cpu, MAX_CPU);
       const ram = clampInt(body.ram, agent.ram, floor.ram, MAX_RAM);
       const maximumCpu = body.maximumCpu === undefined
@@ -1410,7 +1242,7 @@ printf 'HIVRA_RUNTIME_UPDATE_READY\\n'`,
         : { data: null };
       const cpuunits = priorityToCpuUnits((pool as { priority?: number } | null)?.priority);
       const operationId = await claimProviderOperation("resize", "running", { cpu, ram, maximumCpu, maximumRam });
-      if (!operationId) return apiError("Another lifecycle operation is already in progress.", 409);
+      if (!operationId) return claimRefusedResponse();
       const reductionOnly = Number.isFinite(currentRam)
         && ram <= currentRam
         && maximumRam <= currentMaximumRam
@@ -1425,7 +1257,10 @@ printf 'HIVRA_RUNTIME_UPDATE_READY\\n'`,
         policy: capacityPolicy,
         allowReduction: reductionOnly,
       });
-      const strictContainerCgroup = String(agent.type) !== "linux-desktop"
+      // Agent Zero runs in a dedicated VM without a separate Docker ceiling.
+      // The VM quota and memory envelope enforce the selected limits.
+      const usesVmEnvelopeOnly = agent.type === "linux-desktop" || agent.type === "agent-zero";
+      const strictContainerCgroup = !usesVmEnvelopeOnly
         ? Buffer.from(buildAgentContainerCgroupScript({
             memoryMb: ramEnvelope.ceilingMb,
             cpus: maximumCpu,
@@ -1493,7 +1328,7 @@ restore_previous_size_and_restart() {
   local restore_container="\${1:-0}"
   ${verifiedStopVmBody(vmid, 40)}
   restore_previous_size || return 1
-  qm start ${vmid} >/dev/null || return 1
+  qm start ${vmid} 8>&- >/dev/null || return 1
   ${strictContainerCgroup ? '[ "$restore_container" = 0 ] || apply_guest_cgroup "$PREVIOUS_CGROUP_SCRIPT_B64" || return 1' : ""}
 }
 if ! qm set ${vmid} --cores ${cores} --cpulimit ${maximumCpu} --memory ${ramEnvelope.ceilingMb} --balloon ${ramEnvelope.baselineMb} --cpuunits ${cpuunits}; then
@@ -1501,7 +1336,7 @@ if ! qm set ${vmid} --cores ${cores} --cpulimit ${maximumCpu} --memory ${ramEnve
   echo "HIVRA_RESIZE_ROLLED_BACK"
   exit 1
 fi
-if ! qm start ${vmid} >/dev/null; then
+if ! qm start ${vmid} 8>&- >/dev/null; then
   restore_previous_size_and_restart 0 || { echo "new size failed to start and prior config could not be restored" >&2; exit 1; }
   echo "HIVRA_RESIZE_ROLLED_BACK"
   exit 1
@@ -1524,7 +1359,8 @@ ${startKickoff(operationId)}`,
         } else {
           await retainUnknownProviderOperation(operationId, providerFailureDetail(r, "Resize outcome is unknown"));
         }
-        return apiError("Resize failed", 502);
+        const failure = lifecycleFailureResponse("Resize", providerFailureDetail(r, ""));
+        return apiError(failure.message, 502, undefined, failure.extra);
       }
       await recordActivityCredentialIssued(r);
       const continued = await continueHivraAgentResizeOperation({
@@ -1557,6 +1393,9 @@ ${startKickoff(operationId)}`,
 
     return apiError("Unknown action", 400);
   } catch (err) {
+    if (err instanceof HivraAgentOperationStoreError && err.code === "holder_capacity") {
+      return apiError("This action exceeds the available token-holder reservation.", 409);
+    }
     return handleApiError(err);
   }
 }

@@ -46,6 +46,13 @@ deployment holds it, its source (Git or CLI) and its commit, and report it. A
 mismatch means a change is missing from or unmerged into `canary`, not a stale
 cache. To undo a Canary change, revert it by PR into `canary`.
 
+Project environment changes do not update a running deployment. When testing a
+Canary feature flag, finish saving its settings before the Git build starts.
+Verify the alias serves that build and check the flag through the authenticated
+workflow; a Ready deployment that started before the settings changed does not
+prove the flag took effect. Removing the settings also takes effect on a new
+Git build, so give temporary enrollment an expiry where the feature supports it.
+
 Keep experiments on feature branches. After reviewing a contributor's proposed
 code and build scripts, a maintainer can apply the selected commits to a branch
 based on `canary` and open a PR into `canary`. This allows testing before accepting
@@ -59,6 +66,16 @@ Once testing is satisfactory, open or complete the PR into `main`, verify that t
 production candidate contains the tested changes, and use the separate promotion
 steps below. Neither merging into Canary nor accepting into main releases to live.
 Do not overwrite Canary experiments with a blanket reset to main.
+
+The Git build does not apply Supabase migrations. Before merging code that
+needs a schema change on deploy (or enabling a flag that needs one), verify the
+Canary database against the exact reviewed revision. Check the ledger and
+actual object definitions for all migrations the change needs, including
+prerequisites already on `canary`. Record the version and result in the release
+record. If a migration is missing, have an authorized operator apply that
+reviewed file and recheck both schema and ledger before enabling the dependent
+code. A same-name ledger entry at a different timestamp is not proof of
+equivalence, and the drift cron is not a release gate.
 
 ## Release one exact revision
 
@@ -82,12 +99,48 @@ Do not overwrite Canary experiments with a blanket reset to main.
    merging a PR, passing CI, or preparing a candidate does not authorize it.
 5. Confirm the custom domain points to that deployment, then verify the affected
    authenticated user workflow and preservation of existing state. If it regresses,
-   restore the recorded prior deployment and investigate before trying again.
+   use the [rollback decision](#rollback-decision) before switching traffic back.
+
+When a change in the candidate fixes a problem a customer reported, the Promote
+packet must name it as customer-waiting. Do not tell the customer it is fixed
+until `hivra.cloud` serves a deployment containing the fix — and, where the fix
+touches a box runtime or provisioner component, until the customer's own box
+reports the matching version.
 
 A source/tree match is necessary but insufficient: production environment values
 can differ from Canary. Check changed configuration and migration compatibility.
 Keep the previous deployment available. Vercel rollback does not undo database
 migrations or external side effects; those require a separately reviewed plan.
+
+## Rollback decision
+
+Before Promote, record the exact fallback deployment and have an authorized
+operator verify the target's migration ledger and affected schema. A Git diff
+and a synthetic rehearsal cannot establish what is in the target database.
+If the release regresses, use these checks before sending traffic or background
+work to the fallback:
+
+1. **Stop if the fallback could grant paid access to a trial.** Check active
+   card trials against Stripe and the database, and include pending checkouts
+   and webhook deliveries or retries. Turning off new trial offers does not
+   cancel an existing trial or its events. If any trial or event can reach a
+   build that treats `trialing` as paid, or the inventory is unknown, **do not
+   switch to that build**. Keep a trial-aware handler or roll forward. Before
+   resuming affected writes, reconcile subscription status, quotas, credits and
+   sleep policy; verify that replaying a trial event cannot grant paid limits.
+2. **Keep compatible database changes in place.** An app rollback does not
+   reverse setup claims, provider bundle admissions, or a Stripe charge or
+   cancellation. Check open claims, in-flight server creation receipts and
+   installed bundles against the fallback; do not resume lifecycle or deletion
+   work that cannot distinguish those states.
+3. **Do not restore a pre-release snapshot over the live database to undo a
+   migration.** It would also discard unrelated writes after the snapshot.
+   Prefer a narrowly scoped, reviewed correction. If a restore is unavoidable,
+   record the recovery point, preserve subsequent writes and external events
+   through a consistent cutover, and restore into an isolated database first.
+   Rehearse replay without duplicating side effects; verify that unrelated
+   later records survive and billing still agrees with Stripe. If any interval
+   is unaccounted for, stop. Require separate owner approval for live recovery.
 
 ## Queued database steps
 
@@ -113,6 +166,9 @@ Where each queued step stands:
   with no refusal logged. **Production** is pending:
   apply the same file with the same version only after the owner's Promote,
   never in the schema catch-up before it. The file stays here until then.
+  As of 2026-10-29 production serves the slot-lock code (main `bd02b283`,
+  promoted by the owner) and has migration A; migration B still waits for a
+  launch smoke test on production before and after it.
 
 ## Provisioner releases in flight
 
@@ -124,6 +180,27 @@ merged first keeps its number. A lower number is never shipped after a higher
 one: hosts install the newest sealed bundle and a runtime update moves a
 computer to it, so an older-numbered bundle released later would take back what
 the higher release shipped.
+
+An owner's runtime update needs the host's bundle for that deployment's channel
+to be exactly the version the deployment ships. With
+`HIVRA_MANAGED_BUNDLE_SYNC_ENABLED=true`, the `sync-managed-provisioner-bundles`
+cron (every 10 minutes) brings managed hosts up to it, one host per run, busiest
+host first, through the same identity-checked, preserving, rolled-back sync as
+`POST /api/ops/hivra/provisioner-bundle`. It only upgrades an existing bundle
+directory: it never prepares a new host and never replaces a newer bundle, and
+it reports those hosts and failed syncs to the ops feed. Off by default; with
+it off, every host still needs that operator route after each release.
+`?dryRun=1` reports which hosts are behind without changing any.
+
+Before booking a Canary fixture that needs an unchanged installed bundle, an
+authorized operator can record the exact host, installed version and expiry in
+`hivra_canary_bundle_sync_holds`. The table is empty by default. Automatic
+Canary sync checks it immediately before applying each bundle; a read failure
+blocks the automatic apply. A matching unexpired hold skips that host, including
+when its installed version cannot be read. A different known installed version
+is outside that hold. Verify any pending sync has settled before using the
+fixture, and do not use the manual operator route during the hold unless you
+intend to override it. Manual sync and the default channel are unchanged.
 
 Last pair: #124 (persistent sessions, 2026.09.24.2) merged first, so the
 attach release (`claude/agent-computer`) is sealed again as 2026.09.24.3 on top

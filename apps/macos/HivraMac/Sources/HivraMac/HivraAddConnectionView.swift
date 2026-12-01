@@ -52,7 +52,7 @@ struct HivraAddConnectionView: View {
                     .accessibilityLabel("Connection could not be added. \(validationMessage)")
             }
 
-            Divider()
+            Rectangle().fill(HivraDesign.stroke(.regular, for: colorScheme)).frame(height: 1)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -66,7 +66,7 @@ struct HivraAddConnectionView: View {
             .padding(20)
         }
         .frame(width: 510)
-        .background(HivraDesign.background(for: colorScheme))
+        .background { HivraWindowBackground(tintStrength: 0.9) }
         .onChange(of: kind) { previous, next in
             if address.isEmpty || address == defaultAddress(for: previous) {
                 address = defaultAddress(for: next)
@@ -83,7 +83,7 @@ struct HivraAddConnectionView: View {
     private var connectionHint: String {
         switch kind {
         case .local: "Connect to a running local workspace. To create one, open Local Hivra in the app’s Settings."
-        case .hivraCloud: "The suggested address opens Hivra Canary. Use the address for your hosted workspace."
+        case .hivraCloud: "Use the address for your hosted workspace."
         case .custom: "Enter your Hivra server address. The connection is saved on this Mac."
         }
     }
@@ -91,7 +91,7 @@ struct HivraAddConnectionView: View {
     private func defaultAddress(for kind: HivraConnectionKind) -> String {
         switch kind {
         case .local: "http://127.0.0.1:3000"
-        case .hivraCloud: "https://canary.hermesos.cloud"
+        case .hivraCloud: HivraConnectionProfile.hivra.url.absoluteString
         case .custom: ""
         }
     }

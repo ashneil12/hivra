@@ -11,6 +11,7 @@ import {
 import { supabaseAdmin } from "@/lib/supabase";
 import { appendManagedVeniceFinancialEvent } from "@/lib/billing/managed-venice-financial-events";
 import { assertManagedVeniceWithinSpendCap } from "@/lib/billing/managed-venice-spend-caps";
+import { assertManagedVeniceAgentWithinSpendCap } from "@/lib/billing/managed-venice-agent-spend-caps";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { responsesUsageTokens, VENICE_RESPONSES_ENDPOINT } from "./responses-protocol";
@@ -44,6 +45,7 @@ import {
   resolveVeniceMultimodalMarkup,
   type VeniceMultimodalSkipReason,
 } from "./multimodal-pricing";
+import { requireDb } from "@/lib/billing/db-utils";
 
 type QueryError = { code?: string; message?: string } | null;
 
@@ -74,11 +76,6 @@ const DEFAULT_SUBSIDY_STATE: ManagedVeniceSubsidyState = {
 
 function table(db: SupabaseLike, name: string): DbTable {
   return db.from(name) as DbTable;
-}
-
-function requireDb(db: SupabaseLike | null | undefined): SupabaseLike {
-  if (!db) throw new Error("Database not configured");
-  return db;
 }
 
 function readNumericField(record: Record<string, unknown>, key: string): number | null {
@@ -132,6 +129,7 @@ function readUsageTokens(usage: unknown) {
 export async function reserveManagedVeniceChatRequest(
   params: {
     userId: string;
+    existingWalletAccountId?: string;
     proxyKeyId: string;
     walletType: ManagedVeniceWalletType;
     referenceId: string;
@@ -171,6 +169,15 @@ export async function reserveManagedVeniceChatRequest(
     { userId: params.userId, addMicroUsd: estimate.estimatedCostMicroUsd },
     client
   );
+  // Per-agent daily limit (off by default): the same refusal, scoped to this
+  // agent's own key. No-op when the flag is off or no limit applies.
+  // Checked against the whole hold (what capture may take), counting holds of
+  // requests still running; the stamp makes the database guard re-check it in
+  // the same transaction as the insert, so parallel requests cannot all pass.
+  const agentCapStamp = await assertManagedVeniceAgentWithinSpendCap(
+    { userId: params.userId, proxyKeyId: params.proxyKeyId, addMicroUsd: estimate.reservedCostMicroUsd },
+    client
+  );
   const subsidyState = params.subsidyState ?? DEFAULT_SUBSIDY_STATE;
   // What the stale-hold sweep charges this hold if Venice answers but the
   // exact usage never arrives: the input estimate plus a bounded share of the
@@ -198,6 +205,7 @@ export async function reserveManagedVeniceChatRequest(
   const reservation = await createManagedVeniceReservation(
     {
       userId: params.userId,
+      ...(params.existingWalletAccountId ? { existingWalletAccountId: params.existingWalletAccountId } : {}),
       walletType: params.walletType,
       amountMicroUsd: estimate.reservedCostMicroUsd,
       referenceId: params.referenceId,
@@ -215,6 +223,7 @@ export async function reserveManagedVeniceChatRequest(
         : {}),
       metadata: {
         proxyKeyId: params.proxyKeyId,
+        ...(agentCapStamp ?? {}),
         estimatedCostMicroUsd: estimate.estimatedCostMicroUsd,
         reservedCostMicroUsd: estimate.reservedCostMicroUsd,
         inputEstimateMicroUsd: estimate.inputCostMicroUsd,
@@ -256,7 +265,7 @@ export async function reserveManagedVeniceChatRequest(
  * wallet cannot cover it; any other failure throws.
  */
 async function debitManagedVeniceOverage(
-  params: { userId: string; walletType: ManagedVeniceWalletType; referenceId: string; overageMicroUsd: number },
+  params: { userId: string; walletType: ManagedVeniceWalletType; referenceId: string; overageMicroUsd: number; existingWalletAccountId?: string },
   client: SupabaseLike
 ): Promise<"none" | "captured" | "reconciliation_required"> {
   if (params.overageMicroUsd <= 0) return "none";
@@ -264,6 +273,7 @@ async function debitManagedVeniceOverage(
     await debitManagedVeniceWallet(
       {
         userId: params.userId,
+        ...(params.existingWalletAccountId ? { existingWalletAccountId: params.existingWalletAccountId } : {}),
         walletType: params.walletType,
         amountMicroUsd: params.overageMicroUsd,
         referenceId: `${params.referenceId}:overage`,
@@ -285,6 +295,7 @@ async function debitManagedVeniceOverage(
 async function fileManagedVeniceUncoveredOverage(
   params: {
     userId: string;
+    existingWalletAccountId?: string;
     proxyKeyId: string | null;
     referenceId: string;
     model: string | null;
@@ -300,6 +311,7 @@ async function fileManagedVeniceUncoveredOverage(
   await markManagedVeniceReconciliationRequired(
     {
       userId: params.userId,
+      existingWalletAccountId: params.existingWalletAccountId,
       proxyKeyId: params.proxyKeyId,
       referenceId: params.referenceId,
       reason: "managed_venice_overage_uncovered",
@@ -359,6 +371,7 @@ export async function captureManagedVeniceHoldCost(
       model?: string | null;
     };
     proxyKeyId: string | null;
+    existingWalletAccountId?: string;
     costMicroUsd: number;
     cause: string;
     source: string;
@@ -385,7 +398,7 @@ export async function captureManagedVeniceHoldCost(
   let overageStatus: "none" | "captured" | "reconciliation_required" | "debit_failed";
   try {
     overageStatus = await debitManagedVeniceOverage(
-      { userId: hold.user_id, walletType, referenceId: hold.reference_id, overageMicroUsd },
+      { userId: hold.user_id, walletType, referenceId: hold.reference_id, overageMicroUsd, existingWalletAccountId: params.existingWalletAccountId },
       client
     );
   } catch (error) {
@@ -403,6 +416,7 @@ export async function captureManagedVeniceHoldCost(
       await fileManagedVeniceUncoveredOverage(
         {
           userId: hold.user_id,
+          existingWalletAccountId: params.existingWalletAccountId,
           proxyKeyId: params.proxyKeyId,
           referenceId: hold.reference_id,
           model: hold.model ?? null,
@@ -438,6 +452,7 @@ export async function captureManagedVeniceHoldCost(
 export async function captureManagedVeniceChatUsage(
   params: {
     userId: string;
+    existingWalletAccountId?: string;
     proxyKeyId: string;
     walletType: ManagedVeniceWalletType;
     referenceId: string;
@@ -545,6 +560,7 @@ export async function captureManagedVeniceChatUsage(
       walletType: params.walletType,
       referenceId: params.referenceId,
       overageMicroUsd,
+      existingWalletAccountId: params.existingWalletAccountId,
     },
     client
   );
@@ -554,7 +570,7 @@ export async function captureManagedVeniceChatUsage(
       ? cappedCaptureMicroUsd
       : cappedCaptureMicroUsd + overageMicroUsd;
 
-  const account = await ensureManagedVeniceWalletAccount(params.userId, client);
+  const account = params.existingWalletAccountId ? { id: params.existingWalletAccountId } : await ensureManagedVeniceWalletAccount(params.userId, client);
   const { error: usageError } = await table(client, "managed_venice_usage_events").insert({
     account_id: account.id,
     user_id: params.userId,
@@ -625,6 +641,7 @@ export async function captureManagedVeniceChatUsage(
     await markManagedVeniceReconciliationRequired(
       {
         userId: params.userId,
+        existingWalletAccountId: params.existingWalletAccountId,
         proxyKeyId: params.proxyKeyId,
         referenceId: params.referenceId,
         reason: surcharge.reconciliationReason,
@@ -656,6 +673,7 @@ export async function captureManagedVeniceChatUsage(
     await fileManagedVeniceUncoveredOverage(
       {
         userId: params.userId,
+        existingWalletAccountId: params.existingWalletAccountId,
         proxyKeyId: params.proxyKeyId,
         referenceId: params.referenceId,
         model: params.model,
@@ -823,6 +841,7 @@ export type ManagedVeniceObservedOutputOutcome =
 export async function captureManagedVeniceObservedOutput(
   params: {
     userId: string;
+    existingWalletAccountId?: string;
     proxyKeyId: string;
     referenceId: string;
     model: string;
@@ -867,7 +886,7 @@ export async function captureManagedVeniceObservedOutput(
     const basis = observedCost === null ? "pre_request_estimate" : "observed_output";
     // Past the hold, the rest is debited as an overage (#167 second review).
     const charge = await captureManagedVeniceHoldCost(
-      { hold: holdRow, proxyKeyId: params.proxyKeyId, costMicroUsd, cause: params.cause, source: params.source },
+      { hold: holdRow, proxyKeyId: params.proxyKeyId, costMicroUsd, cause: params.cause, source: params.source, existingWalletAccountId: params.existingWalletAccountId },
       client
     );
     if (!charge.captured) return { outcome: "already_settled", chargedMicroUsd: 0 };
@@ -915,6 +934,7 @@ export async function captureManagedVeniceObservedOutput(
       await markManagedVeniceReconciliationRequired(
         {
           userId: params.userId,
+          existingWalletAccountId: params.existingWalletAccountId,
           proxyKeyId: params.proxyKeyId,
           referenceId: params.referenceId,
           reason: params.reconciliationReason,
@@ -954,6 +974,7 @@ export async function captureManagedVeniceObservedOutput(
 export async function releaseManagedVeniceChatReservationOrFile(
   params: {
     userId: string;
+    existingWalletAccountId?: string;
     proxyKeyId: string | null;
     referenceId: string;
     cause: string;
@@ -986,6 +1007,7 @@ export async function releaseManagedVeniceChatReservationOrFile(
       await markManagedVeniceReconciliationRequired(
         {
           userId: params.userId,
+          existingWalletAccountId: params.existingWalletAccountId,
           proxyKeyId: params.proxyKeyId,
           referenceId: params.referenceId,
           reason: CHAT_RELEASE_FAILED_RECONCILIATION_REASON,
@@ -1044,6 +1066,7 @@ export async function releaseManagedVeniceChatReservation(
 export async function markManagedVeniceReconciliationRequired(
   params: {
     userId: string;
+    existingWalletAccountId?: string;
     // Null only when the key is unknown (a release the Worker sends by
     // reference alone); such an item never pauses a key.
     proxyKeyId: string | null;
@@ -1064,7 +1087,7 @@ export async function markManagedVeniceReconciliationRequired(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ) {
   const client = requireDb(db);
-  const account = await ensureManagedVeniceWalletAccount(params.userId, client);
+  const account = params.existingWalletAccountId ? { id: params.existingWalletAccountId } : await ensureManagedVeniceWalletAccount(params.userId, client);
   const { error: reconciliationError } = await table(
     client,
     "managed_venice_reconciliation_items"

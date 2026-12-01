@@ -173,10 +173,10 @@ describe("AdvancedConsolePage", () => {
     expect(await screen.findByText("configuration:inst_123")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /backups/i }));
-    expect(screen.getByText("backups")).toBeInTheDocument();
+    expect(await screen.findByText("backups")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /logs/i }));
-    expect(screen.getByText("logs")).toBeInTheDocument();
+    expect(await screen.findByText("logs")).toBeInTheDocument();
   });
 
   it("renders the Tasks tab when its tab button is clicked", async () => {
@@ -191,7 +191,7 @@ describe("AdvancedConsolePage", () => {
     expect(await screen.findByText("configuration:inst_123")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /tasks/i }));
-    expect(screen.getByText("tasks:inst_123")).toBeInTheDocument();
+    expect(await screen.findByText("tasks:inst_123")).toBeInTheDocument();
   });
 
   it("offers the Resources tab from Advanced Console", async () => {

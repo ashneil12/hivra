@@ -7,11 +7,11 @@ const mockFrom = jest.fn();
 const mockInspect = jest.fn();
 const mockReadConfig = jest.fn();
 const mockBuildToken = jest.fn();
+const mockMatches = jest.fn();
 const mockFetch = jest.fn();
 const mockWarn = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({ auth: () => mockAuth() }));
-jest.mock("@/lib/hivra/hivra-flag", () => ({ isHivraApiAllowed: () => true }));
 jest.mock("@/lib/logger", () => ({ log: { warn: (...args: unknown[]) => mockWarn(...args) } }));
 jest.mock("@/lib/rate-limit", () => ({ enforceRateLimit: () => ({ success: true }), getIP: () => "127.0.0.1" }));
 jest.mock("@/lib/remote-computers/capability-inspection", () => ({
@@ -19,7 +19,8 @@ jest.mock("@/lib/remote-computers/capability-inspection", () => ({
 }));
 jest.mock("@/lib/remote-computers/windows-rdp-gateway", () => ({
   readWindowsRdpGatewayConfig: () => mockReadConfig(),
-  windowsDescriptorMatchesGateway: () => true,
+  windowsDescriptorMatchesGateway: (...args: unknown[]) => mockMatches(...args),
+  windowsRdpCertificatePin: jest.requireActual("@/lib/remote-computers/windows-rdp-gateway").windowsRdpCertificatePin,
   buildWindowsGatewayToken: (...args: unknown[]) => mockBuildToken(...args),
   guacamoleClientIdentifier: () => "client-id",
 }));
@@ -57,6 +58,7 @@ beforeEach(() => {
   mockAuth.mockResolvedValue({ userId: "user_fixture" });
   mockReadConfig.mockReturnValue(config);
   mockBuildToken.mockReturnValue("encrypted-token");
+  mockMatches.mockReturnValue(true);
   mockFrom.mockReturnValue({ select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
     maybeSingle: jest.fn().mockResolvedValue({ data: agent, error: null }) });
   mockInspect.mockResolvedValue({ ok: true, windowsDescriptor: { protocol: "hivra-windows-rdp-prepared-v1" } });
@@ -81,6 +83,26 @@ it.each(["hq", "qhd", "uhd"] as const)("passes the explicit %s profile to the Wi
   const response = await POST(request({ streamingMode }), params);
   expect(response.status).toBe(200);
   expect(mockBuildToken).toHaveBeenCalledWith(expect.objectContaining({ streamingMode }));
+});
+
+it("checks and pins the certificate this computer's last preparation stored", async () => {
+  const stored = `sha256:${"e".repeat(64)}`;
+  loadAgent({ windows_rdp_certificate_fingerprint: stored });
+  expect((await POST(request(), params)).status).toBe(200);
+  expect(mockMatches).toHaveBeenCalledWith(expect.anything(), config, stored);
+  expect(mockBuildToken).toHaveBeenCalledWith(expect.objectContaining({ certificateFingerprint: stored }));
+});
+
+it("asks for preparation when the guest's certificate no longer matches the pin", async () => {
+  // Preparation reads the renewed certificate and stores it; until then no
+  // gateway token is issued for a certificate the computer has not pinned.
+  loadAgent({ windows_rdp_certificate_fingerprint: null });
+  mockMatches.mockReturnValue(false);
+  const response = await POST(request(), params);
+  expect(response.status).toBe(409);
+  await expect(response.json()).resolves.toMatchObject({ code: "windows_prepare_required" });
+  expect(mockMatches).toHaveBeenCalledWith(expect.anything(), config, config.certificateFingerprint);
+  expect(mockBuildToken).not.toHaveBeenCalled();
 });
 
 it("passes only validated panel geometry to the owner-bound handoff", async () => {
@@ -120,14 +142,24 @@ it("requires normal preparation for a confirmed competing boot account, without 
   expect(mockFetch).not.toHaveBeenCalled();
 });
 
-it.each(["guest_console_autologon_invalid", "host_timeout", "host_ssh", "guest_remote_exit", "guest_inspection_failed", "guest_rdp_firewall_filter_association_unverified", "capability_marker_absent", "qga_dispatch", "qga_guest_exit_1", "host_phase_guest_exec", "host_remote_exit_255"])(
-  "does not authorize preparation after an unconfirmed %s inspection", async failure => {
+it.each([
+  ["guest_console_autologon_invalid", "rdp_unavailable"], ["host_timeout", "host_unreachable"], ["host_ssh", "host_unreachable"],
+  ["guest_remote_exit", "guest_not_ready"], ["guest_inspection_failed", "guest_not_ready"],
+  ["guest_rdp_firewall_filter_association_unverified", "rdp_unavailable"], ["capability_marker_absent", "guest_not_ready"],
+  ["qga_dispatch", "guest_not_ready"], ["qga_guest_exit_1", "guest_not_ready"], ["host_phase_guest_exec", "guest_not_ready"],
+  ["host_remote_exit_255", "host_unreachable"],
+])(
+  "does not authorize preparation after an unconfirmed %s inspection, and says why in one coarse reason (%s)", async (failure, reason) => {
     mockInspect.mockResolvedValueOnce({ ok: false,
       error: `Remote desktop capability could not be verified (${failure}).` });
     const response = await POST(request(), params);
     expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ success: false,
+    const body = await response.json();
+    expect(body).toEqual({ success: false, reason,
       error: "Windows RDP inspection could not be confirmed. Try opening it again." });
+    // Only the coarse code: never the diagnostic, a host name, an address or a credential.
+    expect(JSON.stringify(body)).not.toContain(failure);
+    expect(JSON.stringify(body)).not.toContain(config.rdpPassword);
     expect(mockBuildToken).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
     expect(mockWarn).toHaveBeenCalledWith("Windows desktop inspection unconfirmed", {
@@ -148,6 +180,10 @@ it.each([
   mockInspect.mockResolvedValueOnce({ ok: false, error });
   const response = await POST(request(), params);
   expect(response.status).toBe(503);
+  // An unrecognised failure is only "unknown"; none of its text reaches the page.
+  const sent = await response.clone().json();
+  expect(sent.reason).toBe("unknown");
+  expect(JSON.stringify(sent)).not.toContain(error);
   expect(mockWarn).toHaveBeenCalledWith("Windows desktop inspection unconfirmed", expect.objectContaining({
     reason: "inspection_unknown", failureType: "inspection_unconfirmed", phase: "capability_inspection",
   }));
@@ -172,7 +208,9 @@ it("does not authorize preparation when a successful inspection has no Windows d
   mockInspect.mockResolvedValueOnce({ ok: true });
   const response = await POST(request(), params);
   expect(response.status).toBe(503);
-  expect((await response.json()).code).toBeUndefined();
+  const body = await response.json();
+  expect(body.code).toBeUndefined();
+  expect(body.reason).toBe("not_prepared");
   expect(mockBuildToken).not.toHaveBeenCalled();
   expect(mockWarn).toHaveBeenCalledWith("Windows desktop inspection unconfirmed", expect.objectContaining({
     reason: "windows_descriptor_missing",
@@ -201,7 +239,9 @@ it.each([
   loadAgent(overrides);
   const response = await POST(request(), params);
   expect(response.status).toBe(409);
-  expect((await response.json()).code).toBeUndefined();
+  const refusal = await response.json();
+  expect(refusal.code).toBeUndefined();
+  expect(refusal.reason).toBe("not_prepared");
   expect(mockInspect).not.toHaveBeenCalled();
   expect(mockBuildToken).not.toHaveBeenCalled();
   expect(mockFetch).not.toHaveBeenCalled();

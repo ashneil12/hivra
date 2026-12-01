@@ -17,10 +17,8 @@ import { hermesosTransferUri } from '@/lib/billing/eip681';
 import { displayTokenUnit } from '@/lib/billing/token-plan-prices';
 import { HERMESOS_TOKEN, primaryPlatformToken } from '@/lib/billing/token-registry';
 import {
-  LAUNCH_PROMO_END,
   STANDARD_USD_CENTS,
   formatCountdown,
-  formatDaysRemaining,
   formatTokensWithCommas,
   formatUsdFromCents,
   interpolateCopy,
@@ -44,7 +42,7 @@ export const HERMESOS_TOKEN_ADDRESS = HERMESOS_TOKEN.publishedAddress;
  * countdown copy refreshes without making render impure (React's
  * no-impure-render lint rejects raw Date.now() in JSX).
  */
-export function useNowMs(intervalMs: number): number {
+function useNowMs(intervalMs: number): number {
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const handle = window.setInterval(() => setNowMs(Date.now()), intervalMs);
@@ -92,8 +90,9 @@ export function BuyTokenCard() {
     <section
       aria-label={forToken(buyCopy.ariaLabel)}
       style={{
-        border: '1px solid var(--etched-border)',
-        background: 'var(--bg-surface)',
+        border: '1px solid var(--hg-stroke)',
+        borderRadius: 10,
+        background: 'var(--hg-glass)',
         padding: 'clamp(1.25rem, 4vw, 1.75rem)',
         marginBottom: '1.5rem',
         display: 'flex',
@@ -118,6 +117,7 @@ export function BuyTokenCard() {
           style={{
             padding: '8px 14px',
             border: '1px solid var(--ink-black)',
+            borderRadius: 7,
             background: 'var(--ink-black)',
             color: 'var(--bg-surface)',
             textDecoration: 'none',
@@ -137,7 +137,8 @@ export function BuyTokenCard() {
 
       <div
         style={{
-          border: '1px solid var(--etched-border)',
+          border: '1px solid var(--hg-stroke)',
+          borderRadius: 10,
           padding: '0.65rem 0.85rem',
           background: 'var(--bg-elevated, transparent)',
           display: 'flex',
@@ -191,6 +192,7 @@ export function SelfCustodyVerificationPanel({
   lockTier,
   lockQuote,
   lockedAmountDisplay,
+  quoteUnit,
   tokenSymbol,
   veniceBoostEligible,
   error,
@@ -208,11 +210,13 @@ export function SelfCustodyVerificationPanel({
   lockQuote: DepositQuotePayload | null;
   lockedAmountDisplay: string | null;
   tokenSymbol: string;
+  quoteUnit: string | null;
   veniceBoostEligible: boolean;
   error: string | null;
   success: string | null;
   onConnect: () => void;
-  onLockPrice: () => void;
+  /** Absent while no new price lock can be offered: the button is hidden. */
+  onLockPrice?: () => void;
 }) {
   const { copy } = useLocale();
   const verificationCopy = copy.dashboard.wallet.verification;
@@ -230,8 +234,9 @@ export function SelfCustodyVerificationPanel({
     <section
       aria-label={verificationCopy.ariaLabel}
       style={{
-        border: '1px solid var(--etched-border)',
-        background: 'var(--bg-surface)',
+        border: '1px solid var(--hg-stroke)',
+        borderRadius: 10,
+        background: 'var(--hg-glass)',
         padding: 'clamp(1.25rem, 4vw, 1.75rem)',
         marginBottom: '1.5rem',
         display: 'flex',
@@ -251,6 +256,7 @@ export function SelfCustodyVerificationPanel({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {connected ? (
             <>
+              {onLockPrice && (
               <button
                 type="button"
                 onClick={onLockPrice}
@@ -259,6 +265,7 @@ export function SelfCustodyVerificationPanel({
                 style={{
                   padding: '9px 14px',
                   border: '1px solid var(--ink-black)',
+                  borderRadius: 10,
                   background: 'var(--ink-black)',
                   color: 'var(--bg-surface)',
                   cursor: locking ? 'wait' : 'pointer',
@@ -276,6 +283,7 @@ export function SelfCustodyVerificationPanel({
                 {locking ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <Zap size={12} />}
                 {locking ? verificationCopy.checking : lockButtonLabel}
               </button>
+              )}
               <button
                 type="button"
                 onClick={onConnect}
@@ -283,7 +291,8 @@ export function SelfCustodyVerificationPanel({
                 className={touchStyles.touchTarget}
                 style={{
                   padding: '9px 12px',
-                  border: '1px solid var(--etched-border)',
+                  border: '1px solid var(--hg-stroke)',
+                  borderRadius: 10,
                   background: 'transparent',
                   color: 'var(--ink-black)',
                   cursor: connecting || locking ? 'wait' : 'pointer',
@@ -311,6 +320,7 @@ export function SelfCustodyVerificationPanel({
               style={{
                 padding: '9px 14px',
                 border: '1px solid var(--ink-black)',
+                borderRadius: 10,
                 background: 'var(--ink-black)',
                 color: 'var(--bg-surface)',
                 cursor: connecting ? 'wait' : 'pointer',
@@ -341,7 +351,8 @@ export function SelfCustodyVerificationPanel({
               className="mono"
               title={connectedAddress ?? undefined}
               style={{
-                border: '1px solid var(--etched-border)',
+                border: '1px solid var(--hg-stroke)',
+                borderRadius: 7,
                 padding: '4px 8px',
                 fontSize: 11,
               }}
@@ -362,11 +373,11 @@ export function SelfCustodyVerificationPanel({
                 text siblings it throws NotFoundError (removeChild/insertBefore)
                 and trips the dashboard error boundary. The token amounts are
                 marked notranslate so translators never rewrite live numbers. */}
-            {lockTierName && quoteAmountDisplay ? (
+            {lockTierName && lockQuote && quoteAmountDisplay ? (
               <span key="quote-locked">
                 {interpolateCopy(verificationCopy.lockedFor20, { tier: lockTierName })}{' '}
                 <strong>
-                  <code className="mono notranslate" translate="no">{quoteAmountDisplay} {displayTokenUnit(tokenSymbol)}</code>
+                  <code className="mono notranslate" translate="no">{quoteAmountDisplay} {displayTokenUnit(lockQuote.tokenSymbol, lockQuote.tokenAddress)}</code>
                 </strong>
                 . {verificationCopy.holdAtLeastThatAmount}
               </span>
@@ -391,7 +402,7 @@ export function SelfCustodyVerificationPanel({
             )}
           </p>
           {veniceBoostEligible && (
-            <p style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#16a34a', margin: 0, lineHeight: 1.5, fontWeight: 600 }}>
+            <p style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--hg-ok)', margin: 0, lineHeight: 1.5, fontWeight: 600 }}>
               <CheckCircle2 size={13} style={{ flexShrink: 0 }} />
               Eligible — you&apos;re holding enough VVV for the Venice compute boost (+1 vCPU / +2 GB per agent).
             </p>
@@ -402,16 +413,16 @@ export function SelfCustodyVerificationPanel({
         </div>
       ) : (
         <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0, lineHeight: 1.55 }}>
-          {verificationCopy.disconnectedBody}
+          {quoteUnit && verificationCopy.disconnectedBody.replace(/\$hermesos/gi, quoteUnit)}
         </p>
       )}
       {success && (
-        <p role="status" style={{ fontSize: 12.5, color: '#16a34a', margin: 0, lineHeight: 1.5 }}>
+        <p role="status" style={{ fontSize: 12.5, color: 'var(--hg-ok)', margin: 0, lineHeight: 1.5 }}>
           {success}
         </p>
       )}
       {error && (
-        <p role="alert" style={{ fontSize: 12.5, color: '#dc2626', margin: 0, lineHeight: 1.5 }}>
+        <p role="alert" style={{ fontSize: 12.5, color: 'var(--hg-bad)', margin: 0, lineHeight: 1.5 }}>
           {error}
         </p>
       )}
@@ -436,18 +447,17 @@ export function QuoteCard({
   tier,
   quote,
   alreadyEligible,
-  launchEpoch,
   minting,
   depositAddress,
+  quoteUnit,
   onMint,
 }: {
   tier: 'pro' | 'power';
   quote: DepositQuotePayload | null;
   alreadyEligible: boolean;
-  /** Server-resolved epoch: true while the launch ("founders") rate applies. */
-  launchEpoch: boolean;
   minting: boolean;
   depositAddress: string | null;
+  quoteUnit: string | null;
   onMint: () => void;
 }) {
   // Lazy initial state: lint disallows calling Date.now() inline as
@@ -480,12 +490,13 @@ export function QuoteCard({
     return (
       <div
         style={{
-          border: '1px solid #16a34a',
+          border: '1px solid var(--hg-ok)',
+          borderRadius: 10,
           padding: '1rem 1.25rem',
-          background: 'var(--bg-surface)',
+          background: 'var(--hg-glass)',
         }}
       >
-        <span className="mono" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.18em', fontWeight: 700, color: '#16a34a' }}>
+        <span className="mono" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.18em', fontWeight: 700, color: 'var(--hg-ok)' }}>
           {tierLabel(tier)} tier · eligible
         </span>
         <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
@@ -495,24 +506,17 @@ export function QuoteCard({
     );
   }
 
-  // Launch-rate framing: $99 Pro / $199 Power vs $149 / $299 standard
-  // (~34% off Pro launch, 33% off Power launch). The savings badge + "lock
-  // the launch rate" copy only show while the server says we're in the
-  // launch epoch — after the global promo window closes (and for users not
-  // on the founders allowlist) we drop to plain standard-rate framing.
-  const launchUsdCents = tier === 'pro' ? 9900 : 19900;
-  const standardUsdCents = STANDARD_USD_CENTS[tier];
-  const savingsCents = standardUsdCents - launchUsdCents;
-  const savingsPctOff = Math.round((savingsCents / standardUsdCents) * 100);
-  // USD target the user actually pays right now (epoch-dependent).
-  const activeUsdCents = launchEpoch ? launchUsdCents : standardUsdCents;
+  // The current public USD target. The token amount itself is never static:
+  // minting a quote computes it from the live token price server-side.
+  const activeUsdCents = STANDARD_USD_CENTS[tier];
 
   return (
     <div
       style={{
-        border: '1px solid var(--etched-border)',
+        border: '1px solid var(--hg-stroke)',
+        borderRadius: 10,
         padding: '1rem 1.25rem',
-        background: 'var(--bg-surface)',
+        background: 'var(--hg-glass)',
         display: 'flex',
         flexDirection: 'column',
         gap: 12,
@@ -521,44 +525,16 @@ export function QuoteCard({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <span className="mono" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.18em', fontWeight: 700 }}>
           {tierLabel(tier)} tier
-          {quote && (
-            <span style={{ marginLeft: 8, opacity: 0.6 }}>
-              · {quote.epoch === 'launch' ? 'launch rate' : 'standard rate'}
-            </span>
-          )}
         </span>
-        {launchEpoch && (
-          <span
-            className="mono"
-            style={{
-              fontSize: 10,
-              padding: '3px 7px',
-              border: '1px solid #ff2c2d',
-              color: '#ff2c2d',
-              fontWeight: 700,
-              letterSpacing: '0.1em',
-            }}
-          >
-            Save {formatUsdFromCents(savingsCents)} · {savingsPctOff}% off
-          </span>
-        )}
       </div>
 
       {!quote && (
         <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {launchEpoch ? (
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                Pay <strong>{formatUsdFromCents(launchUsdCents)}</strong> in $HERMESOS now to lock the launch rate.{' '}
-                The standard rate ({formatUsdFromCents(standardUsdCents)}) applies once the launch
-                window closes.
-              </span>
-            ) : (
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                Pay <strong>{formatUsdFromCents(standardUsdCents)}</strong> in $HERMESOS to qualify
-                for {tierLabel(tier)}. Lock today&apos;s $HERMESOS price for 20 minutes.
-              </span>
-            )}
+            <span style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              Hold <strong>{formatUsdFromCents(activeUsdCents)}</strong> worth of {quoteUnit ?? 'the quoted token'} to qualify
+              for {tierLabel(tier)}. Lock today&apos;s {quoteUnit} price for 20 minutes.
+            </span>
           </div>
           <button
             type="button"
@@ -569,6 +545,7 @@ export function QuoteCard({
               alignSelf: 'flex-start',
               padding: '10px 18px',
               border: '1px solid var(--ink-black)',
+              borderRadius: 10,
               background: 'var(--ink-black)',
               color: 'var(--bg-surface)',
               cursor: minting ? 'wait' : 'pointer',
@@ -582,7 +559,7 @@ export function QuoteCard({
           >
             {minting
               ? 'Locking…'
-              : `Lock ${formatUsdFromCents(activeUsdCents)} · ${launchEpoch ? 'launch rate' : `${tierLabel(tier)} tier`}`}
+              : `Lock ${formatUsdFromCents(activeUsdCents)} · ${tierLabel(tier)} tier`}
           </button>
         </>
       )}
@@ -595,7 +572,7 @@ export function QuoteCard({
             </span>
             <span className="serif notranslate" translate="no" style={{ fontSize: '1.65rem', fontWeight: 700, lineHeight: 1.1, overflowWrap: 'anywhere' }}>
               {formatTokensWithCommas(quote.tokensRequiredDisplay)}{' '}
-              <span style={{ fontSize: '0.95rem', opacity: 0.7 }}>{displayTokenUnit(quote.tokenSymbol)}</span>
+              <span style={{ fontSize: '0.95rem', opacity: 0.7 }}>{displayTokenUnit(quote.tokenSymbol, quote.tokenAddress)}</span>
             </span>
             <div className={touchStyles.copyRow} style={{ margin: '4px 0 2px' }}>
               <CopyAmountButton amount={quote.tokensRequiredDisplay} />
@@ -618,7 +595,7 @@ export function QuoteCard({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {/* Ticks every second — keep translators away from the live text
                 node or React's 1s updates race their <font> rewrites. */}
-            <span className="mono notranslate" translate="no" style={{ fontSize: 11, color: '#16a34a' }}>
+            <span className="mono notranslate" translate="no" style={{ fontSize: 11, color: 'var(--hg-ok)' }}>
               Expires in {formatCountdown(remainingMs)}
             </span>
             <span className="mono" style={{ fontSize: 9, opacity: 0.55, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
@@ -645,6 +622,7 @@ export function QuoteCard({
               alignSelf: 'flex-start',
               padding: '8px 14px',
               border: '1px solid var(--ink-black)',
+              borderRadius: 7,
               background: 'var(--ink-black)',
               color: 'var(--bg-surface)',
               cursor: minting ? 'wait' : 'pointer',
@@ -668,39 +646,34 @@ export function QuotePanel({
   powerQuote,
   proEligible,
   powerEligible,
-  launchEpoch,
   mintingTier,
   depositAddress,
+  quoteUnit,
   onMint,
 }: {
   proQuote: DepositQuotePayload | null;
   powerQuote: DepositQuotePayload | null;
   proEligible: boolean;
   powerEligible: boolean;
-  /** Server-resolved epoch: true while the launch ("founders") rate applies. */
-  launchEpoch: boolean;
   mintingTier: 'pro' | 'power' | null;
   depositAddress: string | null;
+  quoteUnit: string | null;
   onMint: (tier: 'pro' | 'power') => void;
 }) {
-  const panelNowMs = useNowMs(60_000);
-  // The global promo window — drives the live countdown. A founders-rate
-  // user keeps launchEpoch=true past this without a (now meaningless)
-  // countdown.
-  const launchWindowOpen = panelNowMs < LAUNCH_PROMO_END.getTime();
   return (
     <section
       aria-label="Deposit quotes"
       style={{
         position: 'relative',
-        border: '1px solid var(--etched-border)',
-        background: 'var(--bg-surface)',
+        border: '1px solid var(--hg-stroke)',
+        borderRadius: 10,
+        background: 'var(--hg-glass)',
         padding: 'clamp(1.5rem, 4vw, 2.25rem)',
         marginBottom: '1.5rem',
         display: 'flex',
         flexDirection: 'column',
         gap: 18,
-        boxShadow: '0 18px 40px -18px rgba(0,0,0,0.18)',
+        boxShadow: 'var(--hg-shadow-md)',
       }}
     >
       <span
@@ -729,11 +702,12 @@ export function QuotePanel({
               color: 'var(--gold-leaf)',
               padding: '4px 10px',
               border: '1px solid color-mix(in srgb, var(--gold-leaf) 35%, transparent)',
+              borderRadius: 7,
               background: 'color-mix(in srgb, var(--gold-leaf) 5%, transparent)',
             }}
           >
             <Zap size={10} fill="currentColor" />
-            Step 02 · {launchEpoch ? 'Lock launch rate' : 'Lock your tier'}
+            Step 02 · Lock your tier
           </span>
           <h2
             className="serif"
@@ -748,120 +722,20 @@ export function QuotePanel({
           >
             Lock today&apos;s rate.
           </h2>
-          {launchEpoch ? (
-            <p style={{ margin: '8px 0 0', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              Pro and Power are roughly <strong>33% off</strong> during the launch window — $99 / $199
-              instead of $149 / $299. Click a tier to lock today&apos;s $HERMESOS price for 20
-              minutes; send the quoted amount and you&apos;re qualified at that rate, even if the
-              price moves.
-            </p>
-          ) : (
-            <p style={{ margin: '8px 0 0', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              Pro is <strong>$149</strong> and Power is <strong>$299</strong> in $HERMESOS. Click a
-              tier to lock today&apos;s $HERMESOS price for 20 minutes; send the quoted amount and
-              you&apos;re qualified at that rate, even if the price moves.
-            </p>
-          )}
+          <p style={{ margin: '8px 0 0', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            New quotes use <strong>{formatUsdFromCents(STANDARD_USD_CENTS.pro)}</strong> worth of {quoteUnit ?? 'the quoted token'} for Pro
+            and <strong>{formatUsdFromCents(STANDARD_USD_CENTS.power)}</strong> for Power. Select a tier to lock the price for
+            20 minutes. Use the token and amount shown on your quote.
+          </p>
         </div>
-        {launchWindowOpen ? (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 4,
-              border: '2px solid #ff2c2d',
-              padding: '14px 20px',
-              minWidth: 160,
-              background: 'rgba(255, 44, 45, 0.06)',
-              position: 'relative',
-            }}
-          >
-            <span
-              className="mono"
-              style={{
-                fontSize: 9,
-                letterSpacing: '0.22em',
-                textTransform: 'uppercase',
-                color: '#ff2c2d',
-                fontWeight: 800,
-              }}
-            >
-              Launch ends in
-            </span>
-            <span
-              className="serif"
-              style={{
-                fontSize: '1.85rem',
-                fontWeight: 700,
-                color: '#ff2c2d',
-                lineHeight: 1.05,
-                letterSpacing: '-0.01em',
-              }}
-            >
-              {formatDaysRemaining(LAUNCH_PROMO_END, panelNowMs)}
-            </span>
-            <span
-              className="mono"
-              style={{
-                fontSize: 8,
-                letterSpacing: '0.18em',
-                textTransform: 'uppercase',
-                opacity: 0.55,
-                fontWeight: 700,
-              }}
-            >
-              {LAUNCH_PROMO_END.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} cutoff
-            </span>
-          </div>
-        ) : launchEpoch ? (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 4,
-              border: '2px solid #ff2c2d',
-              padding: '14px 20px',
-              minWidth: 160,
-              background: 'rgba(255, 44, 45, 0.06)',
-            }}
-          >
-            <span
-              className="mono"
-              style={{
-                fontSize: 9,
-                letterSpacing: '0.22em',
-                textTransform: 'uppercase',
-                color: '#ff2c2d',
-                fontWeight: 800,
-              }}
-            >
-              Founder rate
-            </span>
-            <span
-              className="serif"
-              style={{
-                fontSize: '1.35rem',
-                fontWeight: 700,
-                color: '#ff2c2d',
-                lineHeight: 1.1,
-                letterSpacing: '-0.01em',
-                textAlign: 'center',
-              }}
-            >
-              Locked in for you
-            </span>
-          </div>
-        ) : null}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 10 }}>
         <QuoteCard
           tier="pro"
           quote={proQuote}
+          quoteUnit={quoteUnit}
           alreadyEligible={proEligible}
-          launchEpoch={launchEpoch}
           minting={mintingTier === 'pro'}
           depositAddress={depositAddress}
           onMint={() => onMint('pro')}
@@ -869,8 +743,8 @@ export function QuotePanel({
         <QuoteCard
           tier="power"
           quote={powerQuote}
+          quoteUnit={quoteUnit}
           alreadyEligible={powerEligible}
-          launchEpoch={launchEpoch}
           minting={mintingTier === 'power'}
           depositAddress={depositAddress}
           onMint={() => onMint('power')}

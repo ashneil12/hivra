@@ -392,9 +392,7 @@ async function resolveReadSources(
         principalId: context.principalId,
         action: "brain.read",
         source,
-      },
-      context.env
-    );
+      });
     if (!decision.allow) {
       return { ok: false, decision, attemptedSource: source };
     }
@@ -413,9 +411,7 @@ async function resolveReadSources(
         principalId: context.principalId,
         action: "brain.read",
         source,
-      },
-      context.env
-    );
+      });
     if (decision.allow) {
       allowed.push(source);
     } else if (!firstDenial) {
@@ -715,9 +711,7 @@ export async function handleBrainMcpRequest(
             principalId: context.principalId,
             action: "brain.read",
             source,
-          },
-          context.env
-        );
+          });
         if (!decision.allow) {
           await context.appendAudit({
             orgId: context.orgId,
@@ -806,9 +800,7 @@ export async function handleBrainMcpRequest(
             principalId: context.principalId,
             action: "brain.write",
             source,
-          },
-          context.env
-        );
+          });
         if (!decision.allow) {
           await context.appendAudit({
             orgId: context.orgId,
@@ -913,9 +905,7 @@ export async function handleBrainMcpRequest(
             principalId: context.principalId,
             action: "brain.write",
             source,
-          },
-          context.env
-        );
+          });
         if (!decision.allow) {
           await context.appendAudit({
             orgId: context.orgId,

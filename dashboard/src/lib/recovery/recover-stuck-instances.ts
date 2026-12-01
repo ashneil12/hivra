@@ -41,6 +41,7 @@
  */
 
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
+import { mapWithConcurrencyLimit } from "@/lib/concurrency";
 import { decryptApiKey } from "@/lib/crypto";
 import { buildGatewayProbeUrls } from "@/lib/gateway-probe";
 import {
@@ -381,8 +382,10 @@ export async function runRecoverStuckRestoringSweep(): Promise<RecoverStuckResto
   let stillUnreachable = 0;
   let errors = 0;
 
-  await Promise.all(
-    candidates.map(async (row) => {
+  await mapWithConcurrencyLimit(
+    candidates,
+    10,
+    async (row) => {
       const healthy = await probeHealth({
         ...row,
         // probeHealth only reads gateway_url + ipv4_address + identity fields.
@@ -442,7 +445,7 @@ export async function runRecoverStuckRestoringSweep(): Promise<RecoverStuckResto
         lifecycleSubstate: row.lifecycle_substate,
         gatewayUrl: row.gateway_url,
       });
-    }),
+    },
   );
 
   const summary: RecoverStuckRestoringSummary = {
@@ -515,8 +518,10 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
   let restartFailed = 0;
   let errors = 0;
 
-  await Promise.all(
-    candidates.map(async (row) => {
+  await mapWithConcurrencyLimit(
+    candidates,
+    10,
+    async (row) => {
       const healthy = await probeHealth(row);
       if (healthy) {
         const patch = {
@@ -598,7 +603,7 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
           proxmoxNode: row.proxmox_node,
         });
       }
-    }),
+    },
   );
 
   const summary: RecoverStuckInstancesSummary = {

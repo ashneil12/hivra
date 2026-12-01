@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { buildProviderDesktopRuntimeProbe, parseProviderDesktopRuntimeReceipt, buildProviderDesktopPowerProbe, parseProviderDesktopPowerReceipt,
   buildProviderWorkspaceRuntimeProbe, parseProviderWorkspaceRuntimeReceipt } from "../provider-desktop-runtime";
 // The fixture identity is bound to the current release, so install its gateway files.
-import workspaceRelease from "../../../../provisioner-releases/2026.09.24.2.json";
+import workspaceRelease from "../../../../provisioner-releases/2026.11.17.4.json";
 import { desktopInstallFixture } from "@/lib/hivra/__tests__/provider-desktop-install.fixtures";
 import { REMOTE_DESKTOP_BUNDLE_REVISION } from "@/lib/remote-computers/capability-inspection";
 import { parseProviderDesktopWorkerIdentity } from "../provider-desktop-worker";
@@ -54,6 +54,18 @@ it("observes retained .05.9 workspace against its original manifest, never the n
   const script = buildProviderWorkspaceRuntimeProbe({ ...workspaceInput, identity });
   expect(script).toContain("fc03785b18ddc8681a868c6cd7e6e1cda8b2fed97971af0909eb148c92db04d4");
   expect(script).not.toContain("b0838bdc61079929144590cc8f606f2ad22db35d4fa9062920548884d92f032c");
+});
+it.each([
+  ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", 314099,
+    "57e588cac55072b68a408a722f58331e17ebc29251465a4d3ec970c87a86d52b"],
+  ["2026.11.29.2", "03e5dafec33febccf7578fab0026918f8ddd6e72d901cb31711a141df3da2f5b", 314604,
+    "47a4651c5f33f484f353e5cae430510bcee586e5ebd1a35d01a038911f0da2e2"],
+] as const)("observes retained %s workspace against its original gateway", (provisionerVersion, bundleSha256, bytes, sha256) => {
+  const identity = parseProviderDesktopWorkerIdentity({ ...f.identity, bundle: { ...f.identity.bundle,
+    provisionerVersion, bundleSha256 } });
+  const script = buildProviderWorkspaceRuntimeProbe({ ...workspaceInput, identity });
+  const files = JSON.parse(Buffer.from(script.match(/WORKSPACE_FILES=json.loads\(base64.b64decode\("([A-Za-z0-9+/=]+)"\)/)![1], "base64").toString());
+  expect(files).toContainEqual({ path: "hivra-chat/server.js", bytes, sha256 });
 });
 it("executes installed workspace observations and suppresses credentials across failures", () => {
   const script = buildProviderWorkspaceRuntimeProbe(workspaceInput);

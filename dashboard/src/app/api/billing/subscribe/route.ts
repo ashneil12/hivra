@@ -16,7 +16,27 @@ import {
   isLiveStripeSubscriptionId,
 } from "@/lib/billing/subscription-status";
 import { log } from "@/lib/logger";
+import {
+  accountHadCardTrial,
+  cardTrialCheckoutFields,
+  checkoutGetsCardTrial,
+  getCardTrialOffer,
+} from "@/lib/billing/card-trial";
+import { FREE_PLAN_CLOSED_MESSAGE, accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import { safeReturnPath } from "@/lib/safe-return-path";
+import { loadPlanLadderTag } from "@/lib/billing/plan-ladder-entitlement";
+import {
+  PLAN_LADDER_ID,
+  activePlanLadder,
+  asLadderPlanKey,
+  isPlanLadderEnabled,
+  ladderPriceId,
+  ladderSubscriptionColumns,
+  planLadderConfigProblem,
+  sellsLadderTo,
+  type PlanLadderConfig,
+  type LadderPaidPlanKey,
+} from "@/lib/subscription/plan-ladder";
 
 // First-touch UTM/referrer stash captured client-side (PostHogProvider) and
 // forwarded by the billing client on the first subscribe call. Unknown keys
@@ -58,11 +78,13 @@ function buildPendingSubscriptionRecord({
   stripeCustomerId,
   planKey,
   attribution = null,
+  ladder = null,
 }: {
   clerkUserId: string;
   stripeCustomerId: string;
   planKey: PlanKey;
   attribution?: SignupAttribution | null;
+  ladder?: { config: PlanLadderConfig; planKey: LadderPaidPlanKey } | null;
 }) {
   const plan = PLANS[planKey];
 
@@ -74,6 +96,7 @@ function buildPendingSubscriptionRecord({
     instance_limit: plan.maxAgents,
     total_cpu_budget: plan.totalCpu,
     total_ram_budget: plan.totalRam,
+    ...(ladder ? ladderSubscriptionColumns(ladder.config, ladder.planKey, 0) : {}),
     updated_at: new Date().toISOString(),
     // First-touch only: the key is omitted entirely (not nulled) unless we
     // have fresh attribution AND the existing row has none, so upserts can
@@ -148,7 +171,7 @@ export async function POST(req: NextRequest) {
     }
 
     const rawPlanKey = parsedRequest.data.plan;
-    const planKey = rawPlanKey in PLANS ? (rawPlanKey as PlanKey) : null;
+    const planKey = Object.hasOwn(PLANS, rawPlanKey) ? (rawPlanKey as PlanKey) : null;
     const cadence: Cadence = parsedRequest.data.cadence;
     const returnTo = safeReturnPath(parsedRequest.data.returnTo);
     if (parsedRequest.data.returnTo !== undefined && !returnTo) {
@@ -170,13 +193,30 @@ export async function POST(req: NextRequest) {
     }
 
     // Check if user already has a subscription record
-    const { data: existingSub } = await supabaseAdmin
+    const { data: existingSub, error: existingSubError } = await supabaseAdmin
       .from("hermes_subscriptions")
       .select(
-        "stripe_customer_id, stripe_subscription_id, plan, status, updated_at, signup_attribution"
+        "stripe_customer_id, stripe_subscription_id, plan, status, updated_at, signup_attribution, upgraded_at"
       )
       .eq("user_id", clerkUserId)
       .maybeSingle();
+
+    // A failed read is not "no subscription". Treating it as new would create a
+    // second Stripe customer and overwrite a live paid row, so stop before any
+    // Stripe or DB write and let the client retry.
+    if (existingSubError) {
+      return apiError(
+        "Unable to check your subscription right now. Please try again.",
+        503,
+        {
+          failureType: "billing_subscribe_existing_read_failed",
+          errorCode:
+            typeof existingSubError.code === "string" ? existingSubError.code : undefined,
+          detailsPresent: Boolean(existingSubError.details),
+          hintPresent: Boolean(existingSubError.hint),
+        }
+      );
+    }
 
     // Write-once first-touch attribution: persist only when the client sent a
     // stash AND the row doesn't already carry one. Otherwise the field is
@@ -242,6 +282,13 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      // Closed to new sign-ups (HIVRA_FREE_PLAN_CLOSED_AT); existing free accounts keep it.
+      if (existingSub?.plan !== "free" && (await accountNeedsPlanForFree(clerkUserId))) {
+        return apiError(FREE_PLAN_CLOSED_MESSAGE, 403, undefined, {
+          reason: BILLING_SUBSCRIBE_REASON.FREE_PLAN_CLOSED,
+        });
+      }
+
       const { error: freeActivationError } = await supabaseAdmin
         .from("hermes_subscriptions")
         .upsert(
@@ -272,15 +319,59 @@ export async function POST(req: NextRequest) {
       return apiSuccess({ activated: true, plan: "free" });
     }
 
+    // Plan ladder (HIVRA_PLAN_LADDER=on): new sign-ups buy the ladder's
+    // prices and limits. Anyone already paying on a plan from before the
+    // ladder never reaches here (they already hold an active subscription).
+    let ladderSale: { config: PlanLadderConfig; planKey: LadderPaidPlanKey } | null = null;
+    if (isPlanLadderEnabled()) {
+      const config = activePlanLadder();
+      const ladderKey = asLadderPlanKey(planKey);
+      if (!config) {
+        log.error("plan ladder is on but its settings are invalid", new Error("plan ladder config invalid"), {
+          source: "billing-subscribe",
+          route: "/api/billing/subscribe",
+          failureType: "plan_ladder_config_invalid",
+          problem: planLadderConfigProblem(),
+        });
+        return apiError("Plans are being updated. Please try again in a few minutes.", 503);
+      }
+      const planLadder = existingSub ? await loadPlanLadderTag(clerkUserId) : null;
+      if (
+        ladderKey &&
+        sellsLadderTo(existingSub ? { plan: existingSub.plan, plan_ladder: planLadder } : null, hasActivePaidSubscription)
+      ) {
+        ladderSale = { config, planKey: ladderKey };
+      }
+    }
+
     let stripePriceId: string;
     try {
-      stripePriceId = getStripePriceId(planKey, cadence);
+      if (ladderSale) {
+        const ladderPrice = ladderPriceId(ladderSale.config, ladderSale.planKey, cadence);
+        if (!ladderPrice) {
+          return apiError(`${ladderSale.config.plans[ladderSale.planKey].name} has no ${cadence} price.`, 400, undefined, {
+            reason: BILLING_SUBSCRIBE_REASON.INVALID_PLAN,
+          });
+        }
+        stripePriceId = ladderPrice;
+      } else {
+        stripePriceId = getStripePriceId(planKey, cadence);
+      }
     } catch (configError) {
       return apiError(
         configError instanceof Error ? configError.message : "Stripe price not configured",
         500
       );
     }
+
+    // The card trial (HIVRA_CARD_TRIAL=on): 7 days of the entry plan, card
+    // required, once per account. Off, every checkout is direct payment.
+    const trialCandidate =
+      !hasActivePaidSubscription &&
+      checkoutGetsCardTrial({ planKey, cadence, existingSub, hadTrial: false }) &&
+      getCardTrialOffer() !== null;
+    const withTrial = trialCandidate && !(await accountHadCardTrial(clerkUserId));
+    const trial = withTrial ? cardTrialCheckoutFields() : null;
 
     const stripe = getStripe();
 
@@ -354,6 +445,7 @@ export async function POST(req: NextRequest) {
             stripeCustomerId: customer.id,
             planKey,
             attribution: attributionToPersist,
+            ladder: ladderSale,
           }),
         { onConflict: "user_id" }
       );
@@ -395,7 +487,9 @@ export async function POST(req: NextRequest) {
           (session) =>
             session.url &&
             session.metadata?.plan === planKey &&
-            (session.metadata?.return_to ?? null) === returnTo
+            (session.metadata?.plan_ladder ?? null) === (ladderSale ? PLAN_LADDER_ID : null) &&
+            (session.metadata?.return_to ?? null) === returnTo &&
+            (session.metadata?.hivra_trial ?? null) === (trial?.metadata.hivra_trial ?? null)
         );
 
         if (matchingSession?.url) {
@@ -461,14 +555,18 @@ export async function POST(req: NextRequest) {
     const expiredKey = expiredSessionIds.length
       ? `_x${keyDigest([...expiredSessionIds].sort().join(","))}`
       : "";
-    const idempotencyKey = `checkout_np_${clerkUserId}_${planKey}_${cadence}${returnKey}${expiredKey}_${Math.floor(Date.now() / 3600000)}`;
+    const ladderKeyPart = ladderSale ? `_l${PLAN_LADDER_ID}` : "";
+    const trialKeyPart = trial ? "_t" : "";
+    const idempotencyKey = `checkout_np_${clerkUserId}_${planKey}_${cadence}${ladderKeyPart}${trialKeyPart}${returnKey}${expiredKey}_${Math.floor(Date.now() / 3600000)}`;
     const returnQuery = returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : "";
 
-    const sessionMetadata = {
+    const sessionMetadata: Record<string, string> = {
       user_id: clerkUserId,
       plan: planKey,
       cadence,
       checkout_ip: ip,
+      ...(ladderSale ? { plan_ladder: PLAN_LADDER_ID } : {}),
+      ...(trial ? trial.metadata : {}),
     };
 
     const session = await stripe.checkout.sessions.create(
@@ -479,10 +577,11 @@ export async function POST(req: NextRequest) {
         customer: stripeCustomerId,
         metadata: returnTo ? { ...sessionMetadata, return_to: returnTo } : sessionMetadata,
         line_items: [{ price: stripePriceId, quantity: 1 }],
-        // Direct payment only: no trial_period_days, ever (owner decision
-        // 2026-10-07: you purchase and you get what you want).
+        // Direct payment unless this checkout gets the card trial (owner
+        // decision 2026-11-19). The card is collected either way.
         subscription_data: {
           metadata: sessionMetadata,
+          ...(trial ? trial.subscription_data : {}),
         },
         // {CHECKOUT_SESSION_ID} is replaced by Stripe — used by confirm-checkout
         // to instantly activate the account without waiting for webhook delivery
@@ -515,6 +614,7 @@ export async function POST(req: NextRequest) {
             stripeCustomerId,
             planKey,
             attribution: attributionToPersist,
+            ladder: ladderSale,
           }),
           { onConflict: "user_id" }
         );

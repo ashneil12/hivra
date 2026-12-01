@@ -6,24 +6,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import {
   AlertTriangle,
-  AppWindow,
   ArrowLeft,
   ArrowRight,
-  Bot,
-  Boxes,
   Check,
   Cloud,
-  Code2,
-  Cpu,
   Droplet,
-  Loader2,
-  Monitor,
-  Orbit,
   Server,
-  TerminalSquare,
-  Triangle,
-  type LucideIcon,
 } from "lucide-react";
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 
 import {
   DeploymentDestinationControl,
@@ -35,6 +25,7 @@ import {
 } from "@/components/dashboard/welcome/DeploymentDestinationControl";
 import { parseLaunchTargetHandoff } from "@/components/dashboard/welcome/launch-target-handoff";
 import { useHermesWorkspaceReadiness } from "@/components/dashboard/welcome/useHermesWorkspaceReady";
+import { useAgentRunningReadiness } from "@/components/dashboard/welcome/useAgentRunningReadiness";
 import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";
 import { ManagedVeniceDepositModal } from "@/components/billing/ManagedVeniceDepositModal";
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
@@ -52,7 +43,11 @@ import {
 import { DigitalOceanLaunchPlan, digitalOceanBalanceProblem } from "./DigitalOceanLaunchPlan";
 import { LaunchCapacitySheet } from "./LaunchCapacitySheet";
 import { AttachEntryLink } from "./AttachEntryLink";
-import { getAgent } from "@/lib/hivra/agent-catalog";
+import { fetchCatalogOrder } from "./catalog-claims-client";
+import { LaunchCatalogPage, LaunchCatalogToolbar } from "./LaunchCatalog";
+import { GitHubDeployPanel } from "./GitHubDeployPanel";
+import { CLAUDE_SANDBOX_TILE, COMPUTER_TILES, offeredAgentTiles, type ChooseTile } from "./launch-tiles";
+import catalogStyles from "./LaunchCatalog.module.css";
 import { agentLaunchWatchRow } from "@/lib/agent-computers/agent-surfaces";
 import { targetSupportsLaunchModelSettings } from "@/lib/hivra/agent-placement";
 import { providerComputerResourceFloor } from "@/lib/hivra/provider-computer-resource-floor";
@@ -65,6 +60,9 @@ import {
 } from "@/lib/hivra/agent-api";
 import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client";
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
+import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
+import { getCatalogAppManifest, isCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests";
+import { describeGitHubRuntimeImages, isGithubDeployEnabled } from "@/lib/hivra/github-deploy";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import {
   HERMES_NAME_MAX_LENGTH,
@@ -72,13 +70,16 @@ import {
   LAUNCH_NAME_MAX_LENGTH,
   PROFILE_DETAILS,
   profileHasBrowser,
+  runsOnHivraCloudOnly,
   type LaunchCapacityChoice,
   type LaunchDraft,
+  type LaunchGitHubDeployDraft,
   type LaunchModelAccess,
   type LaunchProfileId,
   type LaunchResourceKind,
   type LaunchStage,
 } from "@/lib/launch/contracts";
+import { HERMES_LAUNCH_PROFILE, withHermesLane } from "@/lib/hermes-computer/launch-lane";
 import {
   clearLaunchDraft,
   createLaunchDraft,
@@ -91,6 +92,7 @@ import {
   launchResultHref,
   launchResumeModeFor,
   opensOnAcceptanceFor,
+  holdsForReadiness,
   reconcileLaunchDraft,
   savedMemoryKey,
   submitLaunchDraft,
@@ -102,7 +104,6 @@ import {
   hasModelAccess,
   modelAccessOptions,
   modelAccessProblem,
-  modelAccessSummary,
   modelCostNote,
   recommendedModelAccessMode,
   savedKeyHint,
@@ -121,7 +122,6 @@ import {
   formatLaunchSize,
   isolationDetail,
   isPaidPlan,
-  launchChangesSummary,
   launchFit,
   launchNameProblem,
   launchProfileFitSubject,
@@ -129,6 +129,7 @@ import {
   launchSubstrate,
   matchingSizePreset,
   ownCapacityLabel,
+  ownServerHolds,
   parseLaunchArrival,
   planHoldAction,
   planHoldMessage,
@@ -149,6 +150,16 @@ import {
 } from "@/lib/launch/launch-plan";
 import { launchResourcePolicy } from "@/lib/launch/resource-envelope";
 import {
+  catalogJobCounts,
+  filterCatalog,
+  isCatalogFiltered,
+  isLaunchCatalogEnabled,
+  NO_CATALOG_FILTER,
+  orderCatalogByUse,
+  relatedCatalogItems,
+  type CatalogFilter,
+} from "@/lib/launch/launch-catalog";
+import {
   captureLaunchEvent,
   captureLaunchEventOnce,
   launchErrorMessage,
@@ -165,7 +176,20 @@ import {
 import { PLANS } from "@/lib/subscription/plans";
 
 import styles from "./LaunchJourney.module.css";
+import { attributionFromParams, captureVeniceAttribution } from "@/lib/venice/attribution";
+import { parseAgentParam, parseVeniceInference, withVeniceInference } from "@/lib/venice/launch-link";
+
+/** The cheapest paid plan's monthly price, as the Free notice names it. */
+const firstPaidPrice = "$" + (PLANS.operator.price / 100).toFixed(2);
 import { ModelAccessControl } from "./ModelAccessControl";
+
+async function prepareVenicePromoForLaunch(): Promise<void> {
+  try {
+    await fetch("/api/billing/venice-promo?prepareLaunch=1", { cache: "no-store" });
+  } catch {
+    // The promo is optional: Launch reads the balance either way.
+  }
+}
 
 function planCanFit(plan: PlanInfo | null, resources: LaunchDraft["resources"], poolExempt = false): boolean {
   if (!plan?.usage) return false;
@@ -403,21 +427,34 @@ function managedCapacityShortfall(
 }
 
 function stepBack(stage: LaunchStage): LaunchStage {
-  if (stage === "plan") return "choose";
-  if (stage === "review") return "plan";
-  return stage;
+  return stage === "plan" || stage === "review" ? "choose" : stage;
 }
 
-type HistoryStage = Exclude<LaunchStage, "launch">;
-const HISTORY_STAGES: readonly HistoryStage[] = ["choose", "plan", "review"];
-/** Stage names links and history entries used before Choose was merged. */
+/** The journey has two steps, Choose and Review. A "plan" stage saved by an
+ * earlier version is the same screen as Review now. */
+function withCurrentStage(draft: LaunchDraft): LaunchDraft {
+  return draft.stage === "plan" ? { ...draft, stage: "review" } : draft;
+}
+
+type HistoryStage = "choose" | "review";
+const HISTORY_STAGES: readonly HistoryStage[] = ["choose", "review"];
+/** Stage names links and history entries used before Choose and Plan were merged. */
 const LEGACY_HISTORY_STAGES: Readonly<Record<string, HistoryStage>> = {
   type: "choose",
   profile: "choose",
-  capacity: "plan",
+  plan: "review",
+  capacity: "review",
 };
 const HISTORY_STAGE_KEY = "hivraLaunchStage";
 const HISTORY_PUSHED_KEY = "hivraLaunchPushed";
+/** The catalog page open on the Choose step, kept on its own history entry so
+ * the system back gesture returns to the list. */
+const HISTORY_ABOUT_KEY = "hivraLaunchAbout";
+
+function historyAbout(): LaunchProfileId | null {
+  const about = (window.history.state as Record<string, unknown> | null)?.[HISTORY_ABOUT_KEY];
+  return isLaunchProfileId(about) ? about : null;
+}
 
 function parseHistoryStage(value: unknown): HistoryStage | null {
   const stage = HISTORY_STAGES.find(candidate => candidate === value);
@@ -458,11 +495,11 @@ function writeStageHistory(stage: LaunchStage, mode: "push" | "replace") {
 // A stage restored from history must still have the choices it depends on.
 function reachableStage(stage: HistoryStage, draft: LaunchDraft): HistoryStage {
   if (stage === "choose" || !draft.profileId) return "choose";
-  if (stage === "review" && launchNameProblem(draft.profileId, draft.name)) return "plan";
   return stage;
 }
 
-const STAGE_ORDER: Readonly<Record<HistoryStage, number>> = { choose: 0, plan: 1, review: 2 };
+// "plan" is the old name of the Review screen, so it sits where Review does.
+const STAGE_ORDER: Readonly<Record<Exclude<LaunchStage, "launch">, number>> = { choose: 0, plan: 1, review: 1 };
 
 /** Brings the current history entry in line with the step on screen after
  * one of the journey's own Back pops lands. The owner may have pressed Back
@@ -487,32 +524,22 @@ function keptResult(draft: LaunchDraft): LaunchDraft["result"] {
   return draft.result?.status === "error" ? draft.result : null;
 }
 
-const JOURNEY_STEPS = ["Choose", "Plan", "Review"] as const;
+const JOURNEY_STEPS = ["Choose", "Review"] as const;
 
 function visibleStep(stage: LaunchStage): number {
-  if (stage === "choose") return 0;
-  return stage === "plan" ? 1 : 2;
+  return stage === "choose" ? 0 : 1;
 }
 
 // ── Choose ──────────────────────────────────────────────────────────────────
 
-type ChooseTile = { id: LaunchProfileId; name: string; description: string; icon: LucideIcon | null };
+/** Tiles whose server-only form says so in one line and offers to add one. */
+const SERVER_ONLY_TILES: ReadonlySet<LaunchProfileId> = new Set(["linux-terminal"]);
 
-const AGENT_TILES: readonly ChooseTile[] = ([
-  { id: "claude-code", name: "Claude Code", description: "Anthropic's coding agent. Sign in with your Claude account after it opens.", icon: Code2 },
-  { id: "codex", name: "Codex", description: "OpenAI's coding agent. Sign in with ChatGPT after it opens.", icon: Boxes },
-  { id: "hermes", name: "Hermes", description: "A general-purpose agent for research and automation.", icon: Bot },
-  { id: "openclaw", name: "OpenClaw", description: "An always-on agent you reach from your messaging apps.", icon: Cpu },
-  { id: "agent-zero", name: "Agent Zero", description: "An autonomous agent with its own dashboard and browser.", icon: Orbit },
-  { id: "aeon", name: "Aeon", description: "An agent framework that runs its work on your GitHub.", icon: Triangle },
-] satisfies ChooseTile[]).filter(tile => getAgent(PROFILE_DETAILS[tile.id].runtimeId)?.available === true);
-
-const COMPUTER_TILES: readonly ChooseTile[] = [
-  { id: "ubuntu-desktop", name: "Ubuntu Desktop", description: "A desktop, terminal and files you open in your browser.", icon: Monitor },
-  { id: "linux-terminal", name: "Linux Sandbox", description: "A lightweight terminal workspace on a Linux server you connected.", icon: TerminalSquare },
-  { id: "omarchy", name: "Omarchy (Preview)", description: "A prepared Omarchy desktop with a setup console.", icon: null },
-  { id: "windows", name: "Windows (your ISO)", description: "Install Windows from your own ISO on a server you connected.", icon: AppWindow },
-];
+function tileDescription(tile: ChooseTile, managedLinuxSandboxEligible: boolean): string {
+  return tile.id === "linux-terminal" && managedLinuxSandboxEligible
+    ? "One-shot shell commands and a persistent workspace. Managed access is limited and requires a paid plan."
+    : tile.description;
+}
 
 /** The owner's Capacity page, opened for this runtime when it can use a
  * server they connect. */
@@ -543,6 +570,9 @@ function browserCopy(profileId: LaunchProfileId): string {
 
 /** Plain words for the receipt phase a launch in flight last reported. */
 function observedLaunchText(observation: LaunchObservation | null, resend: boolean): string {
+  if (observation?.kind === "waiting-for-room") {
+    return "All our servers are busy right now. Your agent is in line and starts by itself as soon as one has room. Keep this page open.";
+  }
   if (observation?.kind === "checking-host") return "Checking your Linux host is still ready before Hivra starts the sandbox.";
   if (observation?.kind === "receipt") {
     if (observation.phase === "reserved") return "Hivra has recorded the request and is creating the computer.";
@@ -557,6 +587,17 @@ function observedLaunchText(observation: LaunchObservation | null, resend: boole
 function elapsedSince(at: number, now: number): string {
   const seconds = Math.max(0, Math.floor((now - at) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** Time since the request was sent: an observed fact, never a guess at progress.
+ * It owns its own clock so the rest of the journey does not re-render each second. */
+function SentAgo({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <>{elapsedSince(since, now)}</>;
 }
 
 /** Records a funnel moment once it is on screen, once per key: later
@@ -582,7 +623,7 @@ function LoadingDraft() {
   return (
     <main className={styles.page}>
       <div className={styles.loading} role="status">
-        <Loader2 size={18} aria-hidden /> Restoring your launch
+        <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0 }}><ThinkingOrb state="searching" size={20} /></span> Restoring your launch
       </div>
     </main>
   );
@@ -603,45 +644,58 @@ function Stepper({ current }: { current: number }) {
 
 type ResumeChoice = { stored: LaunchDraft; fresh: LaunchDraft };
 
-/** A Hermes agent the launch created. Its computer exists; the screen says
- * so, and offers Start chatting once its workspace actually answers. */
-function HermesLaunched({
-  name,
-  instanceId,
-  href,
-  onLeave,
-  onStartNew,
-}: {
+type LaunchedScreenProps = {
   name: string;
-  instanceId: string;
   href: string;
+  readiness: { ready: boolean; checking: boolean; recheck: () => void; failed?: boolean };
+  /** The primary action once the agent answers. */
+  readyLabel: string;
+  /** A secondary link shown once ready, when the agent has one. */
+  extraLink?: { href: string; label: string };
   onLeave: () => void;
   onStartNew: () => void;
-}) {
-  const { ready, checking, recheck } = useHermesWorkspaceReadiness(instanceId);
-  const telegramHref = `${href}${href.includes("?") ? "&" : "?"}connect=telegram`;
+};
+
+/** The calm screen after an agent launch: Setting up, then Ready. The primary
+ * action is offered only once the agent can answer; until then the owner can
+ * still open it to watch it start. */
+function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave, onStartNew }: LaunchedScreenProps) {
+  const { ready, checking, recheck, failed } = readiness;
+  if (failed) {
+    return (
+      <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
+        <span className={styles.eyebrow}>Didn&apos;t start</span>
+        <h1 id="launch-accepted-heading">{name} couldn&apos;t start.</h1>
+        <p>Something went wrong while setting up its computer. Open it to see what happened and remove it, then try again.</p>
+        <Link className={styles.secondaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
+          Open {name}
+        </Link>
+        <button type="button" className={styles.outcomeLink} onClick={onStartNew}>Launch something else</button>
+      </section>
+    );
+  }
   return (
     <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
       <span className={styles.successIcon}><Check size={24} aria-hidden /></span>
-      <span className={styles.eyebrow}>{ready ? "Ready to chat" : "Launch accepted"}</span>
-      <h1 id="launch-accepted-heading">{ready ? `${name} is ready.` : `${name} has its own computer and is starting.`}</h1>
+      <span className={styles.eyebrow}>{ready ? "Ready" : "Setting up"}</span>
+      <h1 id="launch-accepted-heading">{ready ? "Your agent's computer is ready." : `${name} is setting up.`}</h1>
       <p>{ready
-        ? "Its workspace answered. Start your first chat."
-        : "Hivra is waiting for its workspace to answer. This usually takes a few minutes; you can open it now and watch it start."}</p>
+        ? "Open your agent and start working. You can return to the same computer from your browser whenever it's running."
+        : "This usually takes a few minutes. You can wait here, or open it now and watch it start."}</p>
       {ready ? (
         <>
           <Link className={styles.primaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
-            Start chatting <ArrowRight size={15} aria-hidden />
+            {readyLabel} <ArrowRight size={15} aria-hidden />
           </Link>
-          <Link className={styles.outcomeLink} href={telegramHref} onClick={onLeave}>Also chat from Telegram</Link>
+          {extraLink ? <Link className={styles.outcomeLink} href={extraLink.href} onClick={onLeave}>{extraLink.label}</Link> : null}
         </>
       ) : (
         <>
           {checking ? (
-            <p className={styles.observed} role="status"><Loader2 size={13} className={styles.spin} aria-hidden /> Waiting for the workspace to answer</p>
+            <p className={styles.observed} role="status"><span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0, verticalAlign: "middle" }}><ThinkingOrb state="connecting" size={20} /></span> Checking whether you can open your agent</p>
           ) : (
             <p className={styles.observed} role="status">
-              The workspace hasn&apos;t answered yet, and Hivra has stopped checking.{" "}
+              Hivra couldn&apos;t confirm that your agent was ready to open and has stopped checking.{" "}
               <button type="button" className={styles.outcomeLink} onClick={recheck}>Check again</button>
             </p>
           )}
@@ -655,8 +709,47 @@ function HermesLaunched({
   );
 }
 
+/** A Hermes agent on the instances lane. Ready when its workspace answers. */
+function HermesLaunched({ name, instanceId, href, onLeave, onStartNew }: {
+  name: string; instanceId: string; href: string; onLeave: () => void; onStartNew: () => void;
+}) {
+  const readiness = useHermesWorkspaceReadiness(instanceId);
+  const telegramHref = `${href}${href.includes("?") ? "&" : "?"}connect=telegram`;
+  return (
+    <LaunchedScreen name={name} href={href} readiness={readiness} readyLabel="Open my agent"
+      extraLink={{ href: telegramHref, label: "Also chat from Telegram" }} onLeave={onLeave} onStartNew={onStartNew} />
+  );
+}
+
+/** Any other agent the launch created. Ready once its record says running with
+ * a chat address, the same bar the agent page uses. */
+function AgentLaunched({ name, agentId, href, readyLabel, onLeave, onStartNew }: {
+  name: string; agentId: string; href: string; readyLabel: string; onLeave: () => void; onStartNew: () => void;
+}) {
+  const readiness = useAgentRunningReadiness(agentId);
+  return <LaunchedScreen name={name} href={href} readiness={readiness} readyLabel={readyLabel} onLeave={onLeave} onStartNew={onStartNew} />;
+}
+
+/** What a connected server needs before it can run this profile. */
+function ownServerNeeds(profileId: LaunchProfileId | null): string {
+  return profileId === "linux-terminal" || profileId === "claude-code-sandbox"
+    ? "Linux Sandbox needs an Ubuntu server connected with the one-command setup."
+    : "This needs a Proxmox VE server connected with SSH details. An Ubuntu server connected with the one-command setup only runs Linux Sandbox.";
+}
+
 export function LaunchJourney(
-  { preparedProfiles = [] }: { preparedProfiles?: readonly ("omarchy" | "windows")[] },
+  { preparedProfiles = [], legacyHermesLane = false, managedLinuxSandboxEligible = false, catalogCertifier = false, claudeSandboxTargetId }: {
+    preparedProfiles?: readonly ("omarchy" | "windows")[];
+    /**
+     * Tests only: launch Hermes on the old instances lane. Every real launch
+     * uses the Hermes computer lane; the old lane's launch path is kept, and
+     * tested, until it is deleted.
+     */
+    legacyHermesLane?: boolean;
+    managedLinuxSandboxEligible?: boolean;
+    catalogCertifier?: boolean;
+    claudeSandboxTargetId?: string;
+  },
 ) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -674,6 +767,8 @@ export function LaunchJourney(
   const [existingNames, setExistingNames] = useState<string[] | null>(null);
   const [whereExpanded, setWhereExpanded] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  // Each setting on Review has its own Change button; several can be open.
+  const [sizeExpanded, setSizeExpanded] = useState(false);
   const [windowsImages, setWindowsImages] = useState<Array<{ volume: string; name: string; sizeBytes: number; modifiedAtSeconds: number; fileIdentitySha256: string; source: "unknown" | "windows-11" | "windows-server-evaluation" }>>([]);
   const [windowsIsoStorages, setWindowsIsoStorages] = useState<Array<{ id: string; label: string }>>([]);
   const [windowsImagesLoading, setWindowsImagesLoading] = useState(false);
@@ -708,7 +803,6 @@ export function LaunchJourney(
   const [pastedKey, setPastedKey] = useState<{ launchRequestId: string; value: string } | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [observation, setObservation] = useState<LaunchObservation | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const [reconciling, setReconciling] = useState(false);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   // Shared Memory (Canary): best-effort check for personal auto-join default.
@@ -727,6 +821,13 @@ export function LaunchJourney(
   // The step on screen, for catching the history up when that pop lands.
   const shownStageRef = useRef<LaunchStage | null>(null);
   const journeyRef = useRef<HTMLElement | null>(null);
+  // The catalog view of Choose (off unless its switch is on): a search and
+  // filters over the tiles, and a page for each one before Review.
+  const catalogOn = isLaunchCatalogEnabled();
+  const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>(NO_CATALOG_FILTER);
+  const [aboutId, setAboutId] = useState<LaunchProfileId | null>(null);
+  // Agent types by how many people use each, most first. Empty until it is read, and where nothing is known.
+  const [useOrder, setUseOrder] = useState<readonly string[]>([]);
   const activeStage = resumeChoice ? "resume" : draft?.stage;
   const activeOutcome = activeStage === "launch" ? draft?.launchState : null;
 
@@ -742,7 +843,14 @@ export function LaunchJourney(
   const targetValues = searchParams?.getAll("targetId") ?? [];
   const targetValuesKey = targetValues.join("\u0000");
   const requestedKindParam = searchParams?.get("kind") ?? null;
-  const requestedProfileParam = searchParams?.get("profile") ?? null;
+  // `agent=` is the short deep-link spelling of `profile=` (Venice links).
+  const requestedProfileParam = searchParams?.get("profile") ?? parseAgentParam(searchParams?.get("agent"));
+  const inferenceParam = parseVeniceInference(searchParams?.get("inference"));
+  const refParam = searchParams?.get("ref") ?? null;
+  const codeParam = searchParams?.get("code") ?? null;
+  useEffect(() => {
+    captureVeniceAttribution(attributionFromParams(key => key === "ref" ? refParam : key === "code" ? codeParam : null));
+  }, [refParam, codeParam]);
   const startParam = searchParams?.get("start") ?? null;
   const draftParam = searchParams?.get("draft") ?? null;
   const upgradedParam = searchParams?.get("upgraded") ?? null;
@@ -790,11 +898,17 @@ export function LaunchJourney(
   const destination = useLaunchDestination(profile?.placementRuntimeId ?? null, {
     handoff,
     // A self-managed-only profile opens on the owner's infrastructure even
-    // before a compatible host exists; Hivra Cloud is never its selection.
-    managedAvailable: profile?.managedCapacity !== "self-managed-only",
-    // Hermes runs on Hivra Cloud only, whatever was chosen for another agent.
-    selfManagedAvailable: profile?.lane !== "hermes-instance",
+    // before a compatible host exists. Linux Sandbox is the exception only
+    // when the server says this deployment's managed sandbox lane is configured.
+    managedAvailable: profile?.managedCapacity !== "self-managed-only"
+      || (draft?.profileId === "linux-terminal" && managedLinuxSandboxEligible),
+    // Hermes and DeepSeek Harness run on Hivra Cloud only, whatever was chosen for another agent.
+    selfManagedAvailable: !runsOnHivraCloudOnly(draft?.profileId ?? null),
+    // Hivra Cloud needs a paid plan, so a Free account opens on a ready host
+    // it connected instead of on a plan blocker.
+    preferSelfManaged: planChecked && Boolean(plan?.usage) && !isPaidPlan(plan),
     targetKind: profile?.placementRuntimeId === "linux-terminal" ? "gvisor" : "any",
+    lockedTargetId: draft?.profileId === "claude-code-sandbox" ? claudeSandboxTargetId : undefined,
   });
 
   // DigitalOcean Managed Agents teams the owner connected. They run a
@@ -937,29 +1051,36 @@ export function LaunchJourney(
     if (ownerId === undefined) return;
     // A template link decides once the template has been read.
     if (templateParam && !templateResult) return;
-    const stored = readLaunchDraft(ownerId);
+    const hermesProfile = legacyHermesLane ? "hermes" : HERMES_LAUNCH_PROFILE;
+    const saved = readLaunchDraft(ownerId);
+    const stored = saved ? withHermesLane(saved, hermesProfile) : null;
     const requestedProfileId = isLaunchProfileId(requestedProfileParam) ? requestedProfileParam : null;
     // A deep link to the prepared Canary computer is ignored where it cannot
     // be claimed, so the link lands on Choose instead of an unusable profile.
     // Read directly: this effect only ever runs on the client.
-    const requestedProfile = linkedTemplate?.profileId
+    const linkedProfile = linkedTemplate?.profileId
       ?? (requestedProfileId === "omarchy" && !preparedCanaryAvailable ? null : requestedProfileId);
+    const linkedManifest = getCatalogAppManifest(linkedProfile);
+    const requestedProfile = linkedManifest && !isCatalogAppLaunchable(linkedManifest, catalogCertifier && !selfHosted)
+      ? null : linkedProfile === "hermes" || linkedProfile === "hermes-computer" ? hermesProfile : linkedProfile;
     const freshFromIntent = (): LaunchDraft => {
       const next = createLaunchDraft();
       if (!requestedProfile) return next;
       const details = PROFILE_DETAILS[requestedProfile];
       const name = linkedTemplate?.name ?? defaultLaunchName(requestedProfile, []);
       if (!linkedTemplate?.name) autoNameRef.current = { launchRequestId: next.launchRequestId, name };
-      return {
+      return withVeniceInference({
         ...next,
-        stage: "plan",
+        stage: "review",
         resourceKind: details.resourceKind,
         profileId: requestedProfile,
         name,
         resources: { ...details.recommended },
         template: linkedTemplate ? { id: linkedTemplate.id, name: linkedTemplate.name } : null,
-      };
+      }, inferenceParam);
     };
+    // A URL already carrying our stage is a return to the journey, not a new preset.
+    const insideJourney = new URLSearchParams(window.location.search).has("stage");
     let initial: LaunchDraft;
     if (stored && (stored.launchState === "uncertain" || stored.launchState === "submitting")) {
       // A launch whose outcome is unknown is never set aside for a new one.
@@ -968,19 +1089,27 @@ export function LaunchJourney(
       // Back from an upgrade this draft started.
       initial = stored;
     } else if (startParam === "1" || requestedProfile) {
-      if (isUnfinishedLaunchDraft(stored) && startParam !== "1" && stored.profileId === requestedProfile
-        && (stored.template?.id ?? null) === (linkedTemplate?.id ?? null)) {
-        initial = stored;
-      } else if (isUnfinishedLaunchDraft(stored)) {
-        setDraft(null);
-        setResumeChoice({ stored, fresh: freshFromIntent() });
-        return;
+      if (isUnfinishedLaunchDraft(stored)) {
+        const linkedAccess = withVeniceInference(stored, inferenceParam).modelAccess;
+        if (startParam !== "1" && stored.profileId === requestedProfile
+          && (stored.template?.id ?? null) === (linkedTemplate?.id ?? null)
+          && (insideJourney || (stored.modelAccess.mode === linkedAccess.mode && stored.modelAccess.provider === linkedAccess.provider))) {
+          initial = stored;
+        } else {
+          setDraft(null);
+          setResumeChoice({ stored, fresh: freshFromIntent() });
+          return;
+        }
       } else {
         initial = freshFromIntent();
       }
     } else {
-      initial = stored ?? createLaunchDraft();
+      // A plain Launch link names nothing, so it opens Choose with nothing
+      // picked, whatever an earlier visit left saved. Only a reload or a
+      // history step inside the journey (its URL carries a stage) restores it.
+      initial = insideJourney && stored ? stored : createLaunchDraft();
     }
+    initial = withCurrentStage(initial);
     setResumeChoice(null);
     writeLaunchDraft(initial, ownerId);
     setDraft(initial);
@@ -988,7 +1117,22 @@ export function LaunchJourney(
     // an unpatched replaceState would drop the router's own entry state.
     const timer = window.setTimeout(() => writeStageHistory(initial.stage, "replace"), 0);
     return () => window.clearTimeout(timer);
-  }, [linkedTemplate, ownerId, preparedCanaryAvailable, requestedProfileParam, returningDraftId, startParam, targetValuesKey, templateParam, templateResult]);
+  }, [catalogCertifier, legacyHermesLane, linkedTemplate, ownerId, preparedCanaryAvailable, requestedProfileParam, inferenceParam, returningDraftId, selfHosted, startParam, targetValuesKey, templateParam, templateResult]);
+
+  // Following a plain Launch link while already inside the journey drops the
+  // stage from the URL; that is a new start, so Choose opens with nothing picked.
+  const stageParam = searchParams?.get("stage") ?? null;
+  const previousStageParam = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousStageParam.current;
+    previousStageParam.current = stageParam;
+    if (previous === null || stageParam !== null) return;
+    if (requestedProfileParam || startParam === "1" || returningDraftId) return;
+    setDraft(current => {
+      if (!current || current.stage === "launch" || current.stage === "choose") return current;
+      return createLaunchDraft();
+    });
+  }, [stageParam, requestedProfileParam, startParam, returningDraftId]);
 
   useEffect(() => {
     let active = true;
@@ -1012,7 +1156,7 @@ export function LaunchJourney(
     const auto = autoNameRef.current;
     if (!existingNames || !auto || !draft?.profileId) return;
     if (draft.launchRequestId !== auto.launchRequestId || draft.name !== auto.name) return;
-    if (draft.stage !== "choose" && draft.stage !== "plan") return;
+    if (draft.stage === "launch") return;
     const name = defaultLaunchName(draft.profileId, existingNames);
     autoNameRef.current = null;
     if (name === draft.name) return;
@@ -1020,6 +1164,28 @@ export function LaunchJourney(
       ? { ...current, name }
       : current);
   }, [draft, existingNames]);
+
+  // `about=` opens a catalog page directly (links from elsewhere in the app),
+  // and a reload keeps the page its history entry names.
+  const aboutParam = searchParams?.get("about") ?? null;
+  useEffect(() => {
+    if (!catalogOn) return;
+    const syncAbout = () => setAboutId(historyAbout());
+    setAboutId(historyAbout() ?? (isLaunchProfileId(aboutParam) ? aboutParam : null));
+    window.addEventListener("popstate", syncAbout);
+    return () => window.removeEventListener("popstate", syncAbout);
+  }, [catalogOn, aboutParam]);
+
+  // The catalog lists what more people use first. The order is shared across
+  // the hosted service, so a self-hosted deployment keeps the fixed order.
+  useEffect(() => {
+    if (!catalogOn || selfHosted) return;
+    const controller = new AbortController();
+    void fetchCatalogOrder(controller.signal).then(order => {
+      if (!controller.signal.aborted) setUseOrder(order);
+    });
+    return () => controller.abort();
+  }, [catalogOn, selfHosted]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1068,7 +1234,10 @@ export function LaunchJourney(
     }
     let active = true;
     setCreditsBalance({ state: "loading" });
-    void requestManagedVeniceSummary().then(result => {
+    // The Venice promo endpoint records a /venice attribution cookie for this
+    // account and grants a redeemed launch credit before the balance is read.
+    // It answers at once when the promo is off; a failure never blocks Launch.
+    void prepareVenicePromoForLaunch().then(() => requestManagedVeniceSummary()).then(result => {
       if (!active) return;
       setCreditsBalance(result.ok
         ? { state: "known", cardMicroUsd: result.summary.wallets.card.availableMicroUsd, hermesosMicroUsd: result.summary.wallets.hermesos.availableMicroUsd }
@@ -1114,7 +1283,6 @@ export function LaunchJourney(
         if (!active) return;
         const autoJoin = Boolean(
           body?.success === true
-            && body.data?.enabled === true
             && body.data?.optedIn === true
             && body.data?.config?.autoJoinPersonalDefault === true,
         );
@@ -1124,23 +1292,25 @@ export function LaunchJourney(
     return () => { active = false; };
   }, [isAgentLaunch]);
 
-  // Until the owner chooses, Hermes runs on Hivra credits when they have
-  // some, and every other agent signs in inside itself after it opens.
+  // Until the owner chooses, every agent that can use Hivra credits (Venice)
+  // starts on them, even at $0, where the choice offers to add credit. An
+  // agent signs in inside itself only where credits aren't offered.
+  const defaultSelfManaged = destination.mode === "self-managed";
+  const defaultProviderComputer = defaultSelfManaged && isWholeProviderComputer(destination.selectedTarget);
+  const defaultTarget = destination.selectedTarget;
+  const modelDefaultContext = (profileId: LaunchProfileId | null) => ({
+    selfHosted,
+    providerComputer: defaultProviderComputer,
+    selfManaged: defaultSelfManaged,
+    modelSettingsSupported: !defaultSelfManaged
+      || targetSupportsLaunchModelSettings(defaultTarget, profileId ? PROFILE_DETAILS[profileId].runtimeId : undefined),
+  });
   useLayoutEffect(() => {
-    const context = { balance: creditsBalance, selfHosted };
+    const context = modelDefaultContext(draft?.profileId ?? null);
     if (!draft || withModelAccessDefault(draft, context) === draft) return;
-    setDraft(current => current ? withModelAccessDefault(current, context) : current);
-  }, [creditsBalance, draft, selfHosted]);
-
-  // The launching screen counts time from when the request was sent: an
-  // observed fact, never a guess at progress.
-  const launchInFlight = draft?.stage === "launch" && draft.launchState === "submitting";
-  useEffect(() => {
-    if (!launchInFlight) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [launchInFlight]);
+    setDraft(current => current ? withModelAccessDefault(current, modelDefaultContext(current.profileId)) : current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- modelDefaultContext only reads the values listed here.
+  }, [draft, selfHosted, defaultSelfManaged, defaultProviderComputer, defaultTarget]);
 
   // Until the owner chooses, a browser follows the plan on Hivra Cloud
   // and the selected host's measured capacity on their own infrastructure.
@@ -1209,7 +1379,7 @@ export function LaunchJourney(
 
   useEffect(() => {
     if (draft?.launchState !== "accepted" || !draft.result) return;
-    // Hermes stays here to show when its workspace answers (Start chatting).
+    // Agents stay here to show when they can answer (Start chatting).
     if (!opensOnAcceptanceFor(draft)) return;
     const href = launchResultHref(draft, draft.result.id);
     clearLaunchDraft(storageOwner);
@@ -1274,7 +1444,8 @@ export function LaunchJourney(
     const savedProfile = PROFILE_DETAILS[saved.profileId!];
     const freshProfile = resumeChoice.fresh.profileId ? PROFILE_DETAILS[resumeChoice.fresh.profileId] : null;
     const notes = unfinishedLaunchNotes(saved);
-    const keep = (next: LaunchDraft) => {
+    const keep = (kept: LaunchDraft) => {
+      const next = withCurrentStage(kept);
       setResumeChoice(null);
       writeLaunchDraft(next, storageOwner);
       setRestoredDestinationFor(null);
@@ -1284,7 +1455,8 @@ export function LaunchJourney(
     return (
       <main ref={journeyRef} className={styles.page} data-stage="resume" data-testid="launch-journey">
         <header className={styles.header}>
-          <span className={styles.brand}>Launch</span>
+          {/* A desktop app's toolbar already names Launch. */}
+          <span className={styles.brand} data-web-chrome>Launch</span>
           <Stepper current={0} />
         </header>
         <section className={styles.stage} aria-labelledby="launch-resume-heading">
@@ -1322,15 +1494,16 @@ export function LaunchJourney(
   const currentProfile = draft.profileId ? PROFILE_DETAILS[draft.profileId] : null;
   const preparedCanaryProfile = draft.profileId === "omarchy";
   const managedEntitlementRequired = currentProfile?.managedCapacity === "entitlement-required";
-  const selfManagedOnly = currentProfile?.managedCapacity === "self-managed-only";
-  const gvisorComputer = draft.profileId === "linux-terminal";
+  const gvisorComputer = draft.profileId === "linux-terminal" || draft.profileId === "claude-code-sandbox";
+  const managedGvisorAvailable = draft.profileId === "linux-terminal" && managedLinuxSandboxEligible;
+  const selfManagedOnly = currentProfile?.managedCapacity === "self-managed-only" && !managedGvisorAvailable;
   // The profile always keeps its size and never uses more (its launch sends
   // no maxima): gVisor sandboxes, and the agents whose setup never did.
   const pinnedSize = currentProfile?.sizing === "pinned";
   const hasBrowser = profileHasBrowser(draft.profileId);
   const browserOn = hasBrowser && draft.browser;
   const poolExempt = isPoolExempt(draft.profileId);
-  const fitSubject = draft.profileId ? launchProfileFitSubject(draft.profileId) : null;
+  const fitSubject = draft.profileId ? launchProfileFitSubject(draft.profileId, { managedLinuxSandboxEligible }) : null;
   const hermes = draft.profileId === "hermes";
   const resourceFloor = draft.profileId ? launchResourcePolicy(draft.profileId, { browser: draft.browser }).floor : null;
   const targetCapacity = measuredTargetCapacity(destination.selectedTarget);
@@ -1345,7 +1518,11 @@ export function LaunchJourney(
       && targetCapacity.cpu >= requiredCapacity.cpu
       && targetCapacity.ramGb >= requiredCapacity.ram,
   );
-  // Ubuntu Desktop, OpenClaw and Agent Zero need a paid plan on Hivra Cloud.
+  // Every computer Hivra Cloud runs needs a paid plan. A Free account is refused
+  // below whatever the agent, so this does not decide who needs one.
+  // Hermes (and Omarchy) cannot run on a server you connected.
+  const ownServerOk = fitSubject?.ownServer !== false;
+  const compatibleOwnServerAvailable = ownServerOk && destination.readyTargets.length > 0;
   const managedPaidRequired = fitSubject !== null && fitSubject.hivraCloud === "plan" && fitSubject.minPlan !== "free";
   const atSlotLimit = Boolean(plan?.usage && plan.usage.agentCount >= plan.maxAgents);
   const managedFits = planCanFit(plan, draft.resources, poolExempt);
@@ -1377,7 +1554,9 @@ export function LaunchJourney(
   const reservedRamLimit = sizeLimits.reservedRam;
   const maximumCpuLimit = sizeLimits.maximumCpu;
   const maximumRamLimit = sizeLimits.maximumRam;
-  const substrate = launchSubstrate(destination.mode, destination.selectedTarget);
+  const substrate = gvisorComputer && destination.mode === "hivra-managed"
+    ? "managed-gvisor" as const
+    : launchSubstrate(destination.mode, destination.selectedTarget);
   // Small / Medium / Large as they run here: a preset whose reservation fits
   // stays available with its maximum brought down to what each one may reach.
   const presetOptions = draft.profileId && currentProfile
@@ -1427,9 +1606,15 @@ export function LaunchJourney(
           : digitalOceanBalanceProblem(digitalOceanBalance.balance);
   }
   else if (destination.loading) capacityBlocker = "Checking compatible capacity…";
-  else if (gvisorComputer && (destination.mode !== "self-managed" || !destination.deployment)) capacityBlocker = "Linux Sandbox requires a compatible gVisor host you connected.";
-  else if (preparedCanaryProfile && destination.mode !== "hivra-managed") capacityBlocker = "This preview computer runs on Hivra Cloud only.";
-  else if (destination.mode === "self-managed" && !destination.deployment) capacityBlocker = "No compatible capacity is ready for this profile.";
+  else if (draft.profileId === "claude-code-sandbox" && (!claudeSandboxTargetId || !destination.deployment)) capacityBlocker = "The Claude Code sandbox pilot host is unavailable.";
+  else if (gvisorComputer && !managedGvisorAvailable && (destination.mode !== "self-managed" || !destination.deployment)) capacityBlocker = "Linux Sandbox needs a server you've connected, and none is ready for it yet.";
+  else if (preparedCanaryProfile && destination.mode !== "hivra-managed") capacityBlocker = "Omarchy runs on Hivra Cloud only.";
+  else if (destination.mode === "self-managed" && !destination.deployment) {
+    const agentName = currentProfile?.name ?? "this agent";
+    capacityBlocker = destination.incompatibleReadyTargetCount > 0
+      ? `None of your connected servers can run ${agentName}. ${ownServerNeeds(draft.profileId)}`
+      : "No compatible capacity is ready for this profile.";
+  }
   else if (destination.mode === "self-managed" && !selectedTargetFits) {
     // A size the owner chose is never lowered for them, so say how to get out
     // when a smaller size would fit this host.
@@ -1462,11 +1647,17 @@ export function LaunchJourney(
   } else if (destination.mode === "hivra-managed" && !preparedCanaryProfile && !isPaidPlan(plan)) {
     // A Free account is the platform, not a computer: it works with the
     // owner's own computer. Hivra-hosted compute is bought.
-    capacityBlocker = `${currentProfile?.name ?? "This launch"} on Hivra Cloud needs a paid plan. Your free account works with your own computer: connect one, or choose a plan.`;
+    capacityBlocker = ownServerOk
+      ? compatibleOwnServerAvailable
+        ? `${currentProfile?.name ?? "This launch"} on Hivra Cloud needs a paid plan. A compatible server is already connected; choose it to check capacity, or choose a plan.`
+        : `${currentProfile?.name ?? "This launch"} on Hivra Cloud needs a paid plan. Your free account works with your own server: connect one, or choose a plan. ${ownServerNeeds(draft.profileId)}`
+      : `${currentProfile?.name ?? "This launch"} runs on Hivra Cloud only, and that needs a paid plan. Choose a plan to launch it.`;
     blockerRemedy = "managed-plan";
     paywall = "paid_profile";
   } else if (destination.mode === "hivra-managed" && !managedPlanAllowed) {
-    capacityBlocker = `${currentProfile?.name ?? "This launch"} needs a paid plan on Hivra Cloud, or a server you connected.`;
+    capacityBlocker = ownServerOk
+      ? `${currentProfile?.name ?? "This launch"} needs a paid plan on Hivra Cloud, or a server you connected.`
+      : `${currentProfile?.name ?? "This launch"} runs on Hivra Cloud only, and that needs a paid plan.`;
     blockerRemedy = "managed-plan";
     paywall = "paid_profile";
   } else if (destination.mode === "hivra-managed" && !preparedCanaryProfile && atSlotLimit) {
@@ -1497,7 +1688,7 @@ export function LaunchJourney(
   // The upgrade funnel's paywall moments, recorded once per launch when the
   // blocker is first on screen. A Free account out of agent slots is also
   // the free-limit moment the welcome flow reported.
-  const paywallMoments = paywall && draft.stage === "plan" && !destination.loading ? (
+  const paywallMoments = paywall && draft.stage === "review" && !destination.loading ? (
     <>
       <FunnelMoment
         momentKey={`paywall:${draft.launchRequestId}:${paywall}`}
@@ -1520,16 +1711,11 @@ export function LaunchJourney(
     modelSettingsSupported,
     balance: creditsBalance,
   }) : [];
-  // Hermes' default waits for the balance: it starts on credits only when
-  // there are some.
-  const modelDefaultPending = Boolean(draft.profileId && modelAccessShown
-    && draft.modelAccess.source === "recommended"
-    && recommendedModelAccessMode(draft.profileId, creditsBalance, selfHosted) === null);
   const modelProblem = digitalOceanLane
     ? digitalOceanHarness ? digitalOceanModelProblem(digitalOceanHarness, draft.digitalOcean, currentPastedKey, savedKeys) : null
     : !draft.profileId || !modelAccessShown
     ? null
-    : modelDefaultPending || (draft.modelAccess.mode === "credits" && creditsBalance.state === "loading")
+    : draft.modelAccess.mode === "credits" && creditsBalance.state === "loading"
       ? "Checking your Hivra credits…"
       : modelAccessProblem(draft.profileId, draft.modelAccess, {
         name: draft.name,
@@ -1538,10 +1724,8 @@ export function LaunchJourney(
         options: modelOptions,
       });
   const keyProviders = draft.profileId ? apiKeyProviders(draft.profileId, savedKeys) : [];
-  const modelSummary = digitalOceanLane && digitalOceanHarness
+  const digitalOceanSummary = digitalOceanLane && digitalOceanHarness
     ? digitalOceanModelSummary(digitalOceanHarness, draft.digitalOcean, savedKeys)
-    : draft.profileId
-    ? modelAccessSummary(draft.profileId, draft.modelAccess, { name: draft.name, balance: creditsBalance, savedKeys })
     : null;
   // Hermes' memory can use the owner's saved Honcho key. Like a model key, it
   // is sent to the agent's computer only when the owner ticks it for this
@@ -1576,16 +1760,16 @@ export function LaunchJourney(
     if (!ownBackPendingRef.current) writeStageHistory(stage, "push");
   };
   const chooseProfile = (profileId: LaunchProfileId) => {
-    pushStage("plan");
+    pushStage("review");
     // The same choice again keeps its draft: name, size, place and request.
     if (draft.profileId === profileId) {
-      updateDraft({ stage: "plan" });
+      updateDraft({ stage: "review" });
       return;
     }
     const details = PROFILE_DETAILS[profileId];
     const fresh = createLaunchDraft();
-    // Hermes runs on Hivra Cloud only, whatever the last profile used.
-    const mode = details.lane === "hermes-instance" ? "hivra-managed" as const : destination.mode;
+    // Hermes and DeepSeek Harness run on Hivra Cloud only, whatever the last profile used.
+    const mode = runsOnHivraCloudOnly(profileId) ? "hivra-managed" as const : destination.mode;
     const browser = profileHasBrowser(profileId)
       && (recommendedBrowser(profileId, mode, destination.selectedTarget, plan) ?? false);
     const name = defaultLaunchName(profileId, existingNames ?? []);
@@ -1593,6 +1777,7 @@ export function LaunchJourney(
     setWhereExpanded(false);
     setCustomizeOpen(false);
     setSharedMemoryEnabled(true);
+    setSizeExpanded(false);
     // A DigitalOcean team stays chosen across agents it runs, and the team a
     // DigitalOcean card handed over is chosen for the first one.
     const keptTeam = digitalOceanTeamFor(profileId, draft.capacity.mode === "digitalocean"
@@ -1600,9 +1785,9 @@ export function LaunchJourney(
     setDraft({
       ...fresh,
       capacity: keptTeam ? { mode: "digitalocean", targetId: keptTeam.id }
-        : details.lane === "hermes-instance" ? { mode: "hivra-managed", targetId: null } : freshDraftCapacity(destination.choice),
+        : runsOnHivraCloudOnly(profileId) ? { mode: "hivra-managed", targetId: null } : freshDraftCapacity(destination.choice),
       digitalOcean: keptTeam ? draft.digitalOcean : fresh.digitalOcean,
-      stage: "plan",
+      stage: "review",
       resourceKind: details.resourceKind,
       profileId,
       name,
@@ -1613,13 +1798,46 @@ export function LaunchJourney(
         : recommendedHere(profileId, mode, destination.selectedTarget, plan),
       modelAccess: {
         ...freshModelAccess(),
-        mode: recommendedModelAccessMode(profileId, creditsBalance, selfHosted) ?? "native",
+        mode: recommendedModelAccessMode(profileId, modelDefaultContext(profileId)),
       },
       windowsIsoVolume: null,
       windowsIsoEvidence: null,
       windowsIsoSource: "unknown",
       windowsIsoDownload: null,
       windowsRightsAttested: false,
+    });
+    setRestoredDestinationFor(null);
+  };
+  const chooseGitHubDeploy = (selection: {
+    name: string;
+    resources: { cpu: number; ram: number };
+    githubDeploy: LaunchGitHubDeployDraft;
+  }) => {
+    pushStage("review");
+    const details = PROFILE_DETAILS["github-app"];
+    const fresh = createLaunchDraft();
+    autoNameRef.current = null;
+    setWhereExpanded(false);
+    setCustomizeOpen(false);
+    setSizeExpanded(false);
+    setDraft({
+      ...fresh,
+      capacity: freshDraftCapacity(destination.choice),
+      stage: "review",
+      resourceKind: details.resourceKind,
+      profileId: "github-app",
+      name: selection.name.slice(0, LAUNCH_NAME_MAX_LENGTH),
+      browser: false,
+      browserSource: "recommended",
+      resources: {
+        cpu: selection.resources.cpu,
+        ram: selection.resources.ram,
+        maximumCpu: selection.resources.cpu,
+        maximumRam: selection.resources.ram,
+        source: "recommended",
+      },
+      modelAccess: { ...freshModelAccess(), mode: "native" },
+      githubDeploy: selection.githubDeploy,
     });
     setRestoredDestinationFor(null);
   };
@@ -1721,10 +1939,6 @@ export function LaunchJourney(
       setWindowsDownloadStarting(false);
     }
   };
-  const advanceTo = (stage: HistoryStage, change: Partial<LaunchDraft> = {}) => {
-    pushStage(stage);
-    updateDraft({ ...change, stage });
-  };
   const goBack = () => {
     const previous = stepBack(draft.stage);
     updateDraft({ stage: previous, launchState: "idle", result: keptResult(draft), error: null });
@@ -1745,9 +1959,26 @@ export function LaunchJourney(
     writeLaunchDraft(next, storageOwner);
     setRestoredDestinationFor(null);
     setSharedMemoryEnabled(true);
+    setSizeExpanded(false);
     destination.setMode("hivra-managed");
     setDraft(next);
+    setAboutId(null);
+    setCatalogFilter(NO_CATALOG_FILTER);
     writeStageHistory(next.stage, "replace");
+  };
+  // A catalog page gets its own history entry on the Choose step, so Back
+  // (the button or the system gesture) returns to the list.
+  const openAbout = (profileId: LaunchProfileId) => {
+    setAboutId(profileId);
+    window.history.pushState(
+      { [HISTORY_STAGE_KEY]: "choose", [HISTORY_PUSHED_KEY]: true, [HISTORY_ABOUT_KEY]: profileId },
+      "",
+      `${window.location.pathname}${window.location.search}${window.location.hash}`,
+    );
+  };
+  const closeAbout = () => {
+    setAboutId(null);
+    if (historyAbout()) window.history.back();
   };
   const reviewFailedLaunch = () => {
     const nextIdentity = createLaunchDraft();
@@ -1866,6 +2097,13 @@ export function LaunchJourney(
     ) return;
     const submitting = {
       ...draft,
+      // The capacity the draft records is the destination the owner is
+      // launching to. (A DigitalOcean team is its own choice; the host
+      // destination only speaks for Hivra Cloud and the owner's servers.)
+      capacity: resumingUncertain || digitalOceanLane ? draft.capacity
+        : destination.mode === "hivra-managed"
+          ? { mode: "hivra-managed" as const, targetId: null }
+          : { mode: "self-managed" as const, targetId: destination.selectedTarget?.id ?? null },
       stage: "launch" as const,
       launchState: "submitting" as const,
       submittedDeployment: submissionDeployment,
@@ -1894,6 +2132,7 @@ export function LaunchJourney(
         savedKeys,
         balance: creditsBalance,
         onObserved: setObservation,
+        resumingUncertain,
         digitalOceanTarget,
         selfManagedTarget: destination.selectedTarget,
         ...(submitting.resourceKind === "agent" && sharedMemoryAutoJoin && !sharedMemoryEnabled
@@ -1981,10 +2220,14 @@ export function LaunchJourney(
         : blockerRemedy === "check-plan" ? <button type="button" onClick={recheckPlan}>Check again</button>
         : blockerRemedy === "managed-plan" ? <>
           <Link href={upgradeHref} onClick={() => recordUpgradeClick("plan_blocker")}>{upgrade ? `Upgrade to ${upgrade.name}` : "Review plans"}</Link>
-          <button type="button" onClick={() => setCapacitySheetOpen(true)}>Set up your own capacity</button>
+          {ownServerOk ? compatibleOwnServerAvailable
+            ? <button type="button" onClick={() => chooseDestinationMode("self-managed")}>Use connected server</button>
+            : <button type="button" onClick={() => setCapacitySheetOpen(true)}>Set up your own capacity</button> : null}
         </> : blockerRemedy === "settle-plan" && planHold ? <>
           <Link href={billingSettleHref(draft.launchRequestId)}>{planHoldAction(planHold)}</Link>
-          <button type="button" onClick={() => setCapacitySheetOpen(true)}>Set up your own capacity</button>
+          {ownServerOk ? compatibleOwnServerAvailable
+            ? <button type="button" onClick={() => chooseDestinationMode("self-managed")}>Use connected server</button>
+            : <button type="button" onClick={() => setCapacitySheetOpen(true)}>Set up your own capacity</button> : null}
         </> : null}
     </span>
   ) : null;
@@ -2020,37 +2263,77 @@ export function LaunchJourney(
     targetsError: Boolean(destination.error),
     selfHosted,
   };
-  const renderTile = (tile: ChooseTile) => {
-    const fit = launchFit(launchProfileFitSubject(tile.id), fitEvidence);
+  const renderTile = (tile: ChooseTile & { starter?: FirstRunAgent }) => {
+    const subject = launchProfileFitSubject(tile.id, { managedLinuxSandboxEligible });
+    const fit = launchFit(subject, fitEvidence);
+    const starter = tile.starter;
     const Icon = tile.icon;
-    return (
+    const needsServer = SERVER_ONLY_TILES.has(tile.id)
+      && subject.hivraCloud !== "plan"
+      && !fitEvidence.targetsLoading && !fitEvidence.targetsError
+      && !ownServerHolds(subject, fitEvidence.targets);
+    const button = (
       <button
         key={tile.id}
         type="button"
         className={styles.tile}
         data-selected={draft.profileId === tile.id}
-        onClick={() => chooseProfile(tile.id)}
+        onClick={() => (catalogOn && !starter ? openAbout(tile.id) : chooseProfile(tile.id))}
       >
         {Icon ? <Icon size={22} aria-hidden /> : <span className={styles.letterIcon} aria-hidden>O.</span>}
         <span className={styles.tileText}>
           <strong>{tile.name}</strong>
-          <small>{tile.description}</small>
+          {starter ? (
+            <>
+              <small className={styles.tileHint}>{starter.job}</small>
+              <small>{starter.description}</small>
+              {starter.hosting ? <small>{starter.hosting}</small> : null}
+              {starter.id === "hermes" && fit?.tone === "fits" ? <small className={styles.tileHint}>Recommended for general work</small> : null}
+            </>
+          ) : <small>{tileDescription(tile, managedLinuxSandboxEligible)}</small>}
         </span>
-        <FitBadge fit={fit} />
+        {needsServer ? null : <FitBadge fit={fit} />}
       </button>
     );
+    if (!needsServer) return button;
+    return (
+      <div key={tile.id} className={styles.tileWithNote}>
+        {button}
+        <p className={styles.tileNote}>
+          Needs a server you&apos;ve connected. <Link href="/dashboard/infrastructure">Add a server</Link>
+        </p>
+      </div>
+    );
   };
-  // A self-hosted installation has no Hivra Cloud, so an agent that runs only
-  // there isn't offered.
-  const agentTiles = AGENT_TILES.filter(tile => !selfHosted || PROFILE_DETAILS[tile.id].ownServer);
-  const agentSection = (
+  const offeredAgents = offeredAgentTiles({ selfHosted, hermesProfile: legacyHermesLane ? "hermes" : HERMES_LAUNCH_PROFILE, catalogCertifier });
+  if (claudeSandboxTargetId && !selfHosted) offeredAgents.splice(1, 0, CLAUDE_SANDBOX_TILE);
+  const orderedByUse = catalogOn && useOrder.length > 0;
+  const agentTiles = orderedByUse ? orderCatalogByUse(offeredAgents, useOrder) : offeredAgents;
+  const catalogFiltered = catalogOn && isCatalogFiltered(catalogFilter);
+  const shownAgentTiles = catalogFiltered ? filterCatalog(agentTiles, catalogFilter) : agentTiles;
+  const starterTiles = !selfHosted && !catalogCertifier && !catalogFiltered && requestedKindParam === "agent"
+    && startParam === "1" && !requestedProfileParam && !templateParam
+    ? FIRST_RUN_AGENTS.flatMap(starter => {
+      const tile = shownAgentTiles.find(item => PROFILE_DETAILS[item.id].runtimeId === starter.id);
+      return tile ? [{ ...tile, starter }] : [];
+    })
+    : [];
+  const otherAgentTiles = shownAgentTiles.filter(tile => !starterTiles.some(starter => starter.id === tile.id));
+  const agentSection = shownAgentTiles.length === 0 ? null : (
     <section key="agents" className={styles.chooseSection} aria-labelledby="launch-agents-heading">
       <div className={styles.chooseHeading}>
         <h2 id="launch-agents-heading">An agent</h2>
-        <p>An AI that works on its own computer.</p>
+        <p>An AI that works on its own computer.{orderedByUse && !starterTiles.length ? " The ones more people use come first." : ""}</p>
       </div>
-      <div className={styles.tileGrid}>{agentTiles.map(renderTile)}</div>
-      {selfHosted ? null : <AttachEntryLink className={styles.attachEntry} />}
+      {starterTiles.length > 0 ? (
+        <>
+          <h3 className={styles.chooseSubheading}>Start with one of these agents</h3>
+          <div className={`${styles.tileGrid} ${styles.starterGrid}`}>{starterTiles.map(renderTile)}</div>
+          {otherAgentTiles.length > 0 ? <h3 className={styles.chooseSubheading}>More agents</h3> : null}
+        </>
+      ) : null}
+      {otherAgentTiles.length > 0 ? <div className={styles.tileGrid}>{otherAgentTiles.map(renderTile)}</div> : null}
+      {selfHosted || catalogFiltered ? null : <AttachEntryLink className={styles.attachEntry} />}
     </section>
   );
   // The prepared desktop computer is offered only where this deployment has a
@@ -2058,15 +2341,20 @@ export function LaunchJourney(
   const computerTiles = preparedCanaryAvailable
     ? COMPUTER_TILES
     : COMPUTER_TILES.filter(tile => tile.id !== "omarchy");
-  const computerSection = (
+  const shownComputerTiles = catalogFiltered ? filterCatalog(computerTiles, catalogFilter) : computerTiles;
+  const computerSection = shownComputerTiles.length === 0 ? null : (
     <section key="computers" className={styles.chooseSection} aria-labelledby="launch-computers-heading">
       <div className={styles.chooseHeading}>
         <h2 id="launch-computers-heading">A computer</h2>
         <p>A machine you use yourself. It runs on its own, without an agent.</p>
       </div>
-      <div className={styles.tileGrid}>{computerTiles.map(renderTile)}</div>
+      <div className={styles.tileGrid}>{shownComputerTiles.map(renderTile)}</div>
     </section>
   );
+  // The catalog page on screen: only for a tile this page offers.
+  const aboutTile = catalogOn && aboutId
+    ? [...agentTiles, ...computerTiles].find(tile => tile.id === aboutId) ?? null
+    : null;
 
   const selfHostedTargetLabel = "Connected host";
   const whereForcedOpen = draft.profileId === "windows"
@@ -2103,6 +2391,7 @@ export function LaunchJourney(
     profileId: draft.profileId,
     substrate,
     planName: plan?.name ?? null,
+    cloudPlanAccess: planChecked && plan?.usage ? isPaidPlan(plan) ? "paid" : "free" : "unknown",
     modelNote: modelCostNote(draft.profileId, draft.modelAccess),
     planOnHold: planHold ? planHold.planName : null,
   }) : "";
@@ -2110,6 +2399,22 @@ export function LaunchJourney(
   const launchLabel = draft.profileId === "windows" ? "Start Windows setup"
     : digitalOceanLane ? "Launch and start billing"
     : `Launch ${currentProfile?.name ?? ""}`.trim();
+
+  // Review lists each setting with its current value and its own Change
+  // button (on/off settings are switches). Some launches have a choice only the
+  // owner can make (the Windows ISO, a DigitalOcean team, a server to run on),
+  // so those keep their controls open.
+  const advancedForced = draft.profileId === "windows" || digitalOceanLane || whereForcedOpen;
+  const sizeChangeable = !wholeProviderComputer && presetOptions.length > 0;
+  const sizeOpen = sizeChangeable && sizeExpanded;
+  const digitalOceanSize = digitalOceanLane && digitalOceanTarget ? digitalOceanSizeFor(digitalOceanTarget, draft.digitalOcean) : null;
+  const summarySize = digitalOceanLane
+    ? digitalOceanSize ? `${digitalOceanSizeLabel(digitalOceanSize)} DigitalOcean sandbox` : "No size available"
+    : wholeProviderComputer
+    ? "The whole server"
+    : currentProfile?.sizing === "fixed"
+      ? `${draft.resources.cpu} CPU / ${draft.resources.ram} GB · fixed size`
+      : `${currentSizeLabel} · ${draft.resources.cpu} CPU / ${draft.resources.ram} GB`;
 
   const windowsCapacity = draft.profileId === "windows" ? (
     <section className={styles.windowsCapacity} aria-labelledby="windows-capacity-heading">
@@ -2239,11 +2544,26 @@ export function LaunchJourney(
   return (
     <main ref={journeyRef} className={styles.page} data-stage={draft.stage} data-testid="launch-journey">
       <header className={styles.header}>
-        <span className={styles.brand}>Launch</span>
+        {/* A desktop app's toolbar already names Launch. */}
+        <span className={styles.brand} data-web-chrome>Launch</span>
         <Stepper current={visibleStep(draft.stage)} />
       </header>
 
-      {draft.stage === "choose" ? (
+      {draft.stage === "choose" && aboutTile ? (
+        <LaunchCatalogPage
+          profileId={aboutTile.id}
+          name={aboutTile.name}
+          description={tileDescription(aboutTile, managedLinuxSandboxEligible)}
+          icon={aboutTile.icon}
+          fit={<FitBadge fit={launchFit(launchProfileFitSubject(aboutTile.id, { managedLinuxSandboxEligible }), fitEvidence)} />}
+          selfHosted={selfHosted}
+          related={relatedCatalogItems(aboutTile.id, agentTiles).map(renderTile)}
+          onBack={closeAbout}
+          onReview={() => chooseProfile(aboutTile.id)}
+        />
+      ) : null}
+
+      {draft.stage === "choose" && !aboutTile ? (
         <section className={styles.stage} aria-labelledby="launch-choose-heading">
           <div className={styles.stageIntro}>
             <span className={styles.eyebrow}>Start something new</span>
@@ -2273,9 +2593,15 @@ export function LaunchJourney(
               </span>
             </div>
           ) : planChecked && plan?.usage && !isPaidPlan(plan) && !selfHosted ? (
-            <div className={styles.notice} role="status">
+            <div className={styles.notice} role="status" data-testid="launch-free-notice">
               <Cloud size={16} aria-hidden />
-              <span>Hivra is free to use with your own computer. Connect a computer or server to launch on it, or choose a plan to run on Hivra Cloud.</span>
+              <span className={styles.noticeBody}>
+                <span>Hivra Cloud is part of a paid plan, from {firstPaidPrice} a month. On Free you can run Claude Code, Codex and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server. Hermes needs a paid plan.</span>
+                <span className={styles.noticeActions}>
+                  <Link href="/dashboard/billing">See plans</Link>
+                  <button type="button" onClick={() => setCapacitySheetOpen(true)}>Connect my own server</button>
+                </span>
+              </span>
             </div>
           ) : null}
           {planChecked && !plan?.usage && !selfHosted ? (
@@ -2286,7 +2612,24 @@ export function LaunchJourney(
               </span>
             </div>
           ) : null}
+          {catalogOn ? (
+            <LaunchCatalogToolbar
+              filter={catalogFilter}
+              onChange={setCatalogFilter}
+              counts={{ all: agentTiles.length + computerTiles.length, agent: agentTiles.length, computer: computerTiles.length }}
+              jobs={catalogJobCounts(agentTiles)}
+            />
+          ) : null}
+          {isGithubDeployEnabled() ? (
+            <GitHubDeployPanel onSelectGitHubDeploy={chooseGitHubDeploy} />
+          ) : null}
           {requestedKindParam === "computer" ? [computerSection, agentSection] : [agentSection, computerSection]}
+          {catalogFiltered && !agentSection && !computerSection ? (
+            <p className={catalogStyles.empty} role="status">
+              Nothing matches. Try fewer words, or{" "}
+              <button type="button" className={styles.inlineAction} onClick={() => setCatalogFilter(NO_CATALOG_FILTER)}>show everything</button>
+            </p>
+          ) : null}
           <p className={styles.chooseAside}>
             Saved an agent as a template? <Link href="/dashboard/templates">Start from a template</Link>
           </p>
@@ -2294,16 +2637,16 @@ export function LaunchJourney(
         </section>
       ) : null}
 
-      {draft.stage === "plan" && currentProfile ? (
-        <section className={styles.stage} aria-labelledby="launch-plan-heading">
+      {draft.stage === "review" && currentProfile && draft.profileId ? (
+        <section className={styles.stage} aria-labelledby="launch-review-heading">
           <div className={styles.stageIntro}>
-            <span className={styles.eyebrow}>{draft.resourceKind === "computer" ? "Your computer" : "Your agent"}</span>
-            <h1 id="launch-plan-heading">{currentProfile.name} — here&apos;s the plan</h1>
+            <span className={styles.eyebrow}>Review</span>
+            <h1 id="launch-review-heading">Review and launch {draft.name.trim() || currentProfile.name}</h1>
             <p>{draft.profileId === "windows"
               ? "Choose the server and the ISO. Hivra Cloud isn't available for Windows."
               : selfManagedOnly
-                ? `${currentProfile.name} runs on a Linux server you connected. Change anything, then review before anything starts.`
-                : "Hivra picked where it runs and how big it is. Change anything, then review before anything starts."}</p>
+                ? `${currentProfile.name} runs on a Linux server you connected. Check the settings, then launch. Nothing starts until you do.`
+                : "Hivra picked sensible settings. Check them, change anything you like, then launch. Nothing starts until you do."}</p>
           </div>
           {upgradeNotice}
           {draft.template ? (
@@ -2312,7 +2655,7 @@ export function LaunchJourney(
               <span>{`Starting from the template “${draft.template.name ?? currentProfile.name}”. Its focus, personality and skills come with it.`}</span>
             </div>
           ) : null}
-          <div className={styles.planCard} role="group" aria-label="Launch plan">
+          <div className={styles.planCard} role="group" aria-label="Name">
             <label className={`${styles.planRow} ${styles.nameField}`}>
               <span className={styles.planLabel}>{draft.resourceKind === "computer" ? "Computer name" : "Agent name"}</span>
               <span className={styles.planValue}>
@@ -2336,79 +2679,146 @@ export function LaunchJourney(
                 <small id="launch-name-hint" data-problem={nameProblem ? true : undefined}>{nameProblem ?? "This is how it will appear in Hivra."}</small>
               </span>
             </label>
-
-            {draft.profileId !== "windows" ? (
-              <div className={styles.planRow}>
-                <span className={styles.planLabel}>Where it runs</span>
-                <span className={styles.planValue}>
-                  <span className={styles.planSummary}>
-                    <strong>{whereTitle}</strong>
-                    {whereDetail ? <small>{whereDetail}</small> : null}
-                  </span>
-                  {!whereForcedOpen ? (
+          </div>
+          <section className={styles.settings} aria-labelledby="launch-settings-heading">
+            <div className={styles.settingsHeader}>
+              <h2 id="launch-settings-heading">{advancedForced ? "Your launch" : "Settings"}</h2>
+            </div>
+            <div id="launch-settings" className={styles.planCard} role="group" aria-label="Launch settings">
+              {draft.profileId === "github-app" && draft.githubDeploy ? (
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>GitHub repo</span>
+                  <span className={styles.planValue}>
+                    <span className={styles.planSummary}>
+                      <strong>{draft.githubDeploy.repoFullName}</strong>
+                      <small>
+                        {describeGitHubRuntimeImages(draft.githubDeploy.runtime).join(", ")} · License:{" "}
+                        {draft.githubDeploy.licenseSpdx && draft.githubDeploy.licenseSpdx !== "NOASSERTION"
+                          ? draft.githubDeploy.licenseSpdx
+                          : "Custom / Source-available"}
+                      </small>
+                    </span>
                     <button
                       type="button"
                       className={styles.inlineAction}
-                      aria-expanded={whereOpen}
-                      aria-controls="launch-where-it-runs"
-                      onClick={() => setWhereExpanded(open => !open)}
+                      onClick={() => updateDraft({ stage: "choose" })}
                     >
-                      {whereOpen ? "Done" : "Change"}
+                      Change repo
+                    </button>
+                  </span>
+                </div>
+              ) : null}
+              {draft.profileId !== "windows" ? (
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>Where it runs</span>
+                  <span className={styles.planValue}>
+                    <span className={styles.planSummary}>
+                      <strong>{whereTitle}</strong>
+                      {whereDetail ? <small>{whereDetail}</small> : null}
+                    </span>
+                    {!whereForcedOpen ? (
+                      <button
+                        type="button"
+                        className={styles.inlineAction}
+                        aria-expanded={whereOpen}
+                        aria-controls="launch-where-it-runs"
+                        aria-label={whereOpen ? "Done with where it runs" : "Change where it runs"}
+                        onClick={() => setWhereExpanded(open => !open)}
+                      >
+                        {whereOpen ? "Done" : "Change"}
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+              ) : null}
+              {draft.profileId === "windows" ? windowsCapacity : whereOpen ? (
+                <div id="launch-where-it-runs" className={styles.planPanel}>
+                  <DeploymentDestinationControl
+                    state={{ ...destination, setMode: chooseDestinationMode, setSelectedTargetId: chooseTarget }}
+                    managedAvailable={!selfManagedOnly}
+                    ownServerSupported={!runsOnHivraCloudOnly(draft.profileId)}
+                    runtimeName={currentProfile.name}
+                    resourceLabel={draft.resourceKind ?? "agent"}
+                    capacitySetupHref={capacitySetupHref}
+                    onSetUpCapacity={() => setCapacitySheetOpen(true)}
+                    otherSelected={digitalOceanLane}
+                    otherOptions={digitalOceanChoices.map(team => (
+                      <DestinationOption
+                        key={team.id}
+                        selected={digitalOceanLane && digitalOceanTarget?.id === team.id}
+                        onClick={() => chooseDigitalOcean(team.id)}
+                        icon={<Droplet size={16} aria-hidden="true" />}
+                        title={`DigitalOcean · ${team.displayName}`}
+                        detail="A sandbox on your own DigitalOcean team. DigitalOcean bills it per second."
+                      />
+                    ))}
+                  />
+                </div>
+              ) : null}
+
+              {draft.profileId === "windows" ? <>
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>Installation media</span>
+                  <span className={styles.planSummary}>
+                    <strong>{draft.windowsIsoVolume ?? "No ISO selected"}</strong>
+                    <small>{draft.windowsIsoSource === "windows-server-evaluation" ? "Windows Server Evaluation — evaluation only. " : ""}Already stored on your Proxmox host; Hivra does not upload or redistribute it.</small>
+                  </span>
+                </div>
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>Rights</span>
+                  <span className={styles.planSummary}>
+                    <strong>{draft.windowsRightsAttested ? "Attestation will be stamped to your account at launch." : "Not confirmed"}</strong>
+                  </span>
+                </div>
+              </> : null}
+
+              {digitalOceanLane ? (digitalOceanTarget && digitalOceanHarness ? (<>
+                <DigitalOceanLaunchPlan
+                  target={digitalOceanTarget}
+                  harness={digitalOceanHarness}
+                  agentName={draft.name}
+                  choice={draft.digitalOcean}
+                  onChange={updateDigitalOcean}
+                  pastedKey={currentPastedKey}
+                  onPastedKeyChange={setCurrentPastedKey}
+                  savedKeys={savedKeys}
+                  problem={modelProblem}
+                  balance={digitalOceanBalance}
+                />
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>Size</span>
+                  <span className={styles.planSummary}><strong>{summarySize}</strong></span>
+                </div>
+                {digitalOceanSummary ? (
+                  <div className={styles.planRow}>
+                    <span className={styles.planLabel}>Model access</span>
+                    <span className={styles.planSummary}><strong>{digitalOceanSummary}</strong></span>
+                  </div>
+                ) : null}
+              </>) : null) : (<>
+              <div className={styles.planRow}>
+                <span className={styles.planLabel}>Size</span>
+                <span className={styles.planValue}>
+                  <span className={styles.planSummary}>
+                    <strong>{summarySize}</strong>
+                    {wholeProviderComputer ? <small>Launch uses this server&apos;s CPU and memory as they are. It doesn&apos;t resize the server or reserve a smaller slice.</small> : null}
+                  </span>
+                  {sizeChangeable ? (
+                    <button
+                      type="button"
+                      className={styles.inlineAction}
+                      aria-expanded={sizeOpen}
+                      aria-controls="launch-size-choices"
+                      aria-label={sizeOpen ? "Done with size" : "Change size"}
+                      onClick={() => setSizeExpanded(open => !open)}
+                    >
+                      {sizeOpen ? "Done" : "Change"}
                     </button>
                   ) : null}
                 </span>
               </div>
-            ) : null}
-            {draft.profileId === "windows" ? windowsCapacity : whereOpen ? (
-              <div id="launch-where-it-runs" className={styles.planPanel}>
-                <DeploymentDestinationControl
-                  state={{ ...destination, setMode: chooseDestinationMode, setSelectedTargetId: chooseTarget }}
-                  managedAvailable={!selfManagedOnly}
-                  ownServerSupported={currentProfile.lane !== "hermes-instance"}
-                  runtimeName={currentProfile.name}
-                  resourceLabel={draft.resourceKind ?? "agent"}
-                  capacitySetupHref={capacitySetupHref}
-                  onSetUpCapacity={() => setCapacitySheetOpen(true)}
-                  otherSelected={digitalOceanLane}
-                  otherOptions={digitalOceanChoices.map(team => (
-                    <DestinationOption
-                      key={team.id}
-                      selected={digitalOceanLane && digitalOceanTarget?.id === team.id}
-                      onClick={() => chooseDigitalOcean(team.id)}
-                      icon={<Droplet size={16} aria-hidden="true" />}
-                      title={`DigitalOcean · ${team.displayName}`}
-                      detail="A sandbox on your own DigitalOcean team. DigitalOcean bills it per second."
-                    />
-                  ))}
-                />
-              </div>
-            ) : null}
-
-            {digitalOceanLane ? (digitalOceanTarget && digitalOceanHarness ? (
-              <DigitalOceanLaunchPlan
-                target={digitalOceanTarget}
-                harness={digitalOceanHarness}
-                agentName={draft.name}
-                choice={draft.digitalOcean}
-                onChange={updateDigitalOcean}
-                pastedKey={currentPastedKey}
-                onPastedKeyChange={setCurrentPastedKey}
-                savedKeys={savedKeys}
-                problem={modelProblem}
-                balance={digitalOceanBalance}
-              />
-            ) : null) : (<>
-            <div className={styles.planRow}>
-              <span className={styles.planLabel}>Size</span>
-              <span className={styles.planValue}>
-                {wholeProviderComputer ? (
-                  <span className={styles.planSummary}>
-                    <strong>The whole server</strong>
-                    <small>Launch uses this server&apos;s CPU and memory as they are. It doesn&apos;t resize the server or reserve a smaller slice.</small>
-                  </span>
-                ) : presetOptions.length === 0 ? (
-                  <span className={styles.planSummary}><strong>{sizeSummary}</strong></span>
-                ) : (
+              {sizeOpen ? (
+                <div id="launch-size-choices" className={styles.planPanel}>
                   <span className={styles.sizeChooser}>
                     <span className={styles.presets} role="group" aria-label="Size">
                       {presetOptions.map(preset => {
@@ -2448,66 +2858,70 @@ export function LaunchJourney(
                       {customizeOpen ? "Hide custom size" : "Customize"}
                     </button>
                   </span>
-                )}
-              </span>
-            </div>
-            {customizeOpen && !wholeProviderComputer && presetOptions.length > 0 ? (
-              <div id="launch-customize-size" className={`${styles.planPanel} ${styles.advanced}`}>
-                <p className={styles.customizeNote}>{destination.mode === "hivra-managed"
-                  ? "Reserved CPU and memory count against your plan's pool. Cores are shared, so speed isn't guaranteed."
-                  : "Reserved CPU and memory count against this server's capacity. Cores are shared, so speed isn't guaranteed."}</p>
-                <div className={styles.advancedBody}>
-                  <fieldset aria-label="Reserved CPU">
-                    <legend>Reserved CPU</legend>
-                    <div>{currentProfile.cpuOptions.filter(cpu => cpu >= (resourceFloor?.cpu ?? 0)).map(cpu => (
-                      <button key={cpu} type="button" disabled={cpu > reservedCpuLimit} aria-pressed={draft.resources.cpu === cpu} onClick={() => updateDraft({ resources: { ...draft.resources, cpu, maximumCpu: pinnedSize ? cpu : Math.max(cpu, draft.resources.maximumCpu ?? draft.resources.cpu), source: "custom" } })}>{cpu} CPU</button>
-                    ))}</div>
-                  </fieldset>
-                  {!pinnedSize ? <fieldset aria-label="Maximum CPU">
-                    <legend>Maximum CPU</legend>
-                    <div>{currentProfile.cpuOptions.filter(cpu => cpu >= draft.resources.cpu).map(cpu => (
-                      <button key={cpu} type="button" disabled={cpu > maximumCpuLimit} aria-pressed={(draft.resources.maximumCpu ?? draft.resources.cpu) === cpu} onClick={() => updateDraft({ resources: { ...draft.resources, maximumCpu: cpu, source: "custom" } })}>{cpu} CPU</button>
-                    ))}</div>
-                  </fieldset> : null}
-                  <fieldset aria-label="Reserved memory">
-                    <legend>Reserved memory</legend>
-                    <div>{currentProfile.ramOptions.filter(ram => ram >= (resourceFloor?.ram ?? 0)).map(ram => (
-                      <button key={ram} type="button" disabled={ram > reservedRamLimit} aria-pressed={draft.resources.ram === ram} onClick={() => updateDraft({ resources: { ...draft.resources, ram, maximumRam: pinnedSize ? ram : Math.max(ram, draft.resources.maximumRam ?? draft.resources.ram), source: "custom" } })}>{ram} GB</button>
-                    ))}</div>
-                  </fieldset>
-                  {!pinnedSize ? <fieldset aria-label="Maximum memory">
-                    <legend>Maximum memory</legend>
-                    <div>{currentProfile.ramOptions.filter(ram => ram >= draft.resources.ram).map(ram => (
-                      <button key={ram} type="button" disabled={ram > maximumRamLimit} aria-pressed={(draft.resources.maximumRam ?? draft.resources.ram) === ram} onClick={() => updateDraft({ resources: { ...draft.resources, maximumRam: ram, source: "custom" } })}>{ram} GB</button>
-                    ))}</div>
-                  </fieldset> : null}
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+              {sizeOpen && customizeOpen ? (
+                <div id="launch-customize-size" className={`${styles.planPanel} ${styles.advanced}`}>
+                  <p className={styles.customizeNote}>{destination.mode === "hivra-managed"
+                    ? "Reserved CPU and memory count against your plan's pool. Cores are shared, so speed isn't guaranteed."
+                    : "Reserved CPU and memory count against this server's capacity. Cores are shared, so speed isn't guaranteed."}</p>
+                  <div className={styles.advancedBody}>
+                    <fieldset aria-label="Reserved CPU">
+                      <legend>Reserved CPU</legend>
+                      <div>{currentProfile.cpuOptions.filter(cpu => cpu >= (resourceFloor?.cpu ?? 0)).map(cpu => (
+                        <button key={cpu} type="button" disabled={cpu > reservedCpuLimit} aria-pressed={draft.resources.cpu === cpu} onClick={() => updateDraft({ resources: { ...draft.resources, cpu, maximumCpu: pinnedSize ? cpu : Math.max(cpu, draft.resources.maximumCpu ?? draft.resources.cpu), source: "custom" } })}>{cpu} CPU</button>
+                      ))}</div>
+                    </fieldset>
+                    {!pinnedSize ? <fieldset aria-label="Maximum CPU">
+                      <legend>Maximum CPU</legend>
+                      <div>{currentProfile.cpuOptions.filter(cpu => cpu >= draft.resources.cpu).map(cpu => (
+                        <button key={cpu} type="button" disabled={cpu > maximumCpuLimit} aria-pressed={(draft.resources.maximumCpu ?? draft.resources.cpu) === cpu} onClick={() => updateDraft({ resources: { ...draft.resources, maximumCpu: cpu, source: "custom" } })}>{cpu} CPU</button>
+                      ))}</div>
+                    </fieldset> : null}
+                    <fieldset aria-label="Reserved memory">
+                      <legend>Reserved memory</legend>
+                      <div>{currentProfile.ramOptions.filter(ram => ram >= (resourceFloor?.ram ?? 0)).map(ram => (
+                        <button key={ram} type="button" disabled={ram > reservedRamLimit} aria-pressed={draft.resources.ram === ram} onClick={() => updateDraft({ resources: { ...draft.resources, ram, maximumRam: pinnedSize ? ram : Math.max(ram, draft.resources.maximumRam ?? draft.resources.ram), source: "custom" } })}>{ram} GB</button>
+                      ))}</div>
+                    </fieldset>
+                    {!pinnedSize ? <fieldset aria-label="Maximum memory">
+                      <legend>Maximum memory</legend>
+                      <div>{currentProfile.ramOptions.filter(ram => ram >= draft.resources.ram).map(ram => (
+                        <button key={ram} type="button" disabled={ram > maximumRamLimit} aria-pressed={(draft.resources.maximumRam ?? draft.resources.ram) === ram} onClick={() => updateDraft({ resources: { ...draft.resources, maximumRam: ram, source: "custom" } })}>{ram} GB</button>
+                      ))}</div>
+                    </fieldset> : null}
+                  </div>
+                </div>
+              ) : null}
 
-            {hasBrowser && draft.profileId ? (
-              <label className={`${styles.planRow} ${styles.browserToggle}`}>
-                <span className={styles.planLabel}>Browser</span>
-                <span className={styles.planValue}>
-                  <span className={styles.browserChoice}>
-                    <input type="checkbox" checked={draft.browser} onChange={event => chooseBrowser(event.target.checked)} />
-                    <span>
-                      <strong>Browser for {currentProfile.name}</strong>
-                      <small>
+              {hasBrowser && draft.profileId ? (
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>Browser</span>
+                  <span className={styles.planValue}>
+                    <span className={styles.planSummary}>
+                      <strong>{draft.browser ? "On" : "Off"}</strong>
+                      <small id="launch-browser-help">
                         {browserCopy(draft.profileId)} Needs at least {formatLaunchSize(browserFloorFor(draft.profileId).cpu, browserFloorFor(draft.profileId).ram)} with
                         the browser, or {formatLaunchSize(baseFloorFor(draft.profileId).cpu, baseFloorFor(draft.profileId).ram)} without it.
                         {destination.mode === "hivra-managed" && plan && !isPaidPlan(plan) ? " On Hivra Cloud, the browser needs a paid plan." : null}
                       </small>
                     </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      className={styles.switch}
+                      aria-checked={draft.browser}
+                      aria-label={`Browser for ${currentProfile.name}`}
+                      aria-describedby="launch-browser-help"
+                      onClick={() => chooseBrowser(!draft.browser)}
+                    />
                   </span>
-                </span>
-              </label>
-            ) : null}
+                </div>
+              ) : null}
 
-            {modelAccessShown && draft.profileId ? (
-              <div className={styles.planRow}>
-                <span className={styles.planLabel} aria-hidden>Model access</span>
-                <span className={styles.planValue}>
+              {modelAccessShown && draft.profileId ? (
+                <div className={`${styles.planRow} ${styles.modelAccessRow}`}>
+                  <span className={styles.planLabel} aria-hidden>Model access</span>
                   <ModelAccessControl
                     profileId={draft.profileId}
                     agentName={draft.name}
@@ -2522,94 +2936,36 @@ export function LaunchJourney(
                     onAddCredit={() => setDepositOpen(true)}
                     problem={modelProblem}
                   />
-                </span>
-              </div>
-            ) : null}
-            {hermesMemoryKey ? (
-              <label className={`${styles.planRow} ${styles.browserToggle}`}>
-                <span className={styles.planLabel}>Memory</span>
-                <span className={styles.planValue}>
-                  <span className={styles.browserChoice}>
-                    <input
-                      type="checkbox"
-                      checked={draft.sendMemoryKey}
-                      onChange={event => updateDraft({ sendMemoryKey: event.target.checked })}
-                    />
-                    <span>
-                      <strong>Send my saved Honcho key {savedKeyHint(hermesMemoryKey)} to {draft.name.trim() || "Hermes"}&apos;s computer</strong>
-                      <small>It gives Hermes long-term memory in your Honcho account, for this launch only. Leave it off to launch without it.</small>
+                </div>
+              ) : null}
+              {hermes ? (
+                <div className={styles.planRow}>
+                  <span className={styles.planLabel}>Memory</span>
+                  <span className={styles.planValue}>
+                    <span className={styles.planSummary}>
+                      <strong>{hermesMemoryKey && draft.sendMemoryKey
+                        ? `Honcho, with your saved key ${savedKeyHint(hermesMemoryKey)}, sent to ${draft.name.trim() || "Hermes"}'s computer`
+                        : "Kept on its own computer"}</strong>
+                      {hermesMemoryKey ? <small id="launch-memory-help">It gives Hermes long-term memory in your Honcho account, for this launch only. Leave it off to launch without it.</small> : null}
                     </span>
+                    {hermesMemoryKey ? (
+                      <button
+                        type="button"
+                        role="switch"
+                        className={styles.switch}
+                        aria-checked={draft.sendMemoryKey}
+                        aria-label={`Send my saved Honcho key ${savedKeyHint(hermesMemoryKey)} to ${draft.name.trim() || "Hermes"}'s computer`}
+                        aria-describedby="launch-memory-help"
+                        onClick={() => updateDraft({ sendMemoryKey: !draft.sendMemoryKey })}
+                      />
+                    ) : null}
                   </span>
-                </span>
-              </label>
-            ) : null}
-            <div className={styles.planRow}>
-              <span className={styles.planLabel}>Cost</span>
-              <span className={styles.planValue}><span className={styles.planSummary}><strong>{cost}</strong></span></span>
+                </div>
+              ) : null}
+              </>)}
             </div>
-            <div className={styles.planRow}>
-              <span className={styles.planLabel}>What it can use</span>
-              <span className={styles.planValue}><span className={styles.planSummary}><strong>{whatItCanUse}</strong></span></span>
-            </div>
-            </>)}
-          </div>
-          {capacityBlocker ? (
-            <div className={styles.blocker} role={destination.loading || !planChecked ? "status" : "alert"}>
-              <AlertTriangle size={16} aria-hidden />
-              <span><strong>{capacityBlocker}</strong>{blockerActions}</span>
-              {paywallMoments}
-            </div>
-          ) : null}
-          {footer(primary("Review launch", () => advanceTo("review", {
-            // A DigitalOcean team is its own choice; the host destination only
-            // speaks for Hivra Cloud and the owner's servers.
-            capacity: digitalOceanLane ? draft.capacity
-              : destination.mode === "hivra-managed"
-                ? { mode: "hivra-managed", targetId: null }
-                : { mode: "self-managed", targetId: destination.selectedTarget?.id ?? null },
-          }), Boolean(capacityBlocker || nameProblem || modelProblem)))}
-        </section>
-      ) : null}
-
-      {draft.stage === "review" && currentProfile && draft.profileId ? (
-        <section className={styles.stage} aria-labelledby="launch-review-heading">
-          <div className={styles.stageIntro}>
-            <span className={styles.eyebrow}>Review</span>
-            <h1 id="launch-review-heading">Review and launch {draft.name.trim()}</h1>
-            <p>Check where it runs, what it can use and exactly what changes. Nothing starts until you launch.</p>
-          </div>
-          {upgradeNotice}
-          <dl className={styles.review} aria-label="Launch review">
-            <div><dt>Runs on</dt><dd>
-              {digitalOceanLane
-                ? <>DigitalOcean · {digitalOceanTarget?.displayName ?? "team unavailable"}<small>A sandbox on your own DigitalOcean team</small></>
-                : destination.mode === "hivra-managed" && !selfHosted
-                ? <>Hivra Cloud<small>Private virtual machine</small></>
-                : <>{destination.selectedTarget?.displayName ?? "Unavailable server"}{destination.selectedTarget
-                  ? <small>{selfHosted ? selfHostedTargetLabel : ownCapacityLabel(substrate)}</small> : null}</>}
-            </dd></div>
-            <div><dt>Size</dt><dd>{digitalOceanLane
-              ? (() => { const size = digitalOceanTarget ? digitalOceanSizeFor(digitalOceanTarget, draft.digitalOcean) : null;
-                return size ? `${digitalOceanSizeLabel(size)} DigitalOcean sandbox` : "No size available"; })()
-              : wholeProviderComputer
-              ? "The whole server · its CPU and memory stay as they are"
-              : gvisorComputer
-                ? `${currentSizeLabel} · ${draft.resources.cpu} CPU / ${draft.resources.ram} GB reserved and enforced maximum`
-                : sizeSummary}</dd></div>
-            <div><dt>{draft.resourceKind === "agent" ? "Your agent can use" : "You can use"}</dt><dd>{digitalOceanLane
-              ? "Its own DigitalOcean sandbox and /workspace. Chat and files through Hivra. No browser, desktop or terminal."
-              : whatItCanUse}</dd></div>
-            {draft.resourceKind === "agent" && draft.profileId ? <div><dt>You can see its work in</dt><dd>{
-              // The same decision that draws the agent page's tabs and the note
-              // Hivra gives the agent about its computer (ATT-15).
-              agentLaunchWatchRow(digitalOceanLane
-                ? { type: draft.profileId, computer_substrate: "do-managed-session", deployment_mode: "self-managed" }
-                : { type: draft.profileId, computer_substrate: substrate === "provider-vm" ? "provider-vm" : "proxmox-kvm",
-                  deployment_mode: destination.mode }, { browser: digitalOceanLane ? false : browserOn })}</dd></div> : null}
-            {modelSummary ? <div><dt>Model</dt><dd>{modelSummary}</dd></div> : null}
-            {hermesMemoryKey && draft.sendMemoryKey && !digitalOceanLane
-              ? <div><dt>Memory</dt><dd>Honcho, with your saved key {savedKeyHint(hermesMemoryKey)}, sent to {draft.name.trim()}&apos;s computer</dd></div>
-              : null}
+          </section>
+          <dl className={styles.review} aria-label="Cost">
             {draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryAutoJoin ? (
               <div>
                 <dt>Shared Memory</dt>
@@ -2627,28 +2983,32 @@ export function LaunchJourney(
                 </dd>
               </div>
             ) : null}
-            {draft.template ? <div><dt>Template</dt><dd>{draft.template.name ?? "Saved template"}<small>{digitalOceanLane
-              ? "Not applied on DigitalOcean: its sandbox starts from DigitalOcean's own setup."
-              : "Its focus, personality and skills are applied when it launches."}</small></dd></div> : null}
             <div><dt>Cost</dt><dd>{digitalOceanLane
               ? <>DigitalOcean bills this sandbox per second while it runs, to your team.{digitalOceanBalance.balance && digitalOceanBalance.balance.state !== "unreadable"
                 ? <small>Prepaid balance {formatDigitalOceanBalance(digitalOceanBalance.balance.balance)}</small> : null}</>
               : cost}</dd></div>
-            {digitalOceanLane && draft.digitalOcean.firstTask.trim()
-              ? <div><dt>First task</dt><dd>{draft.digitalOcean.firstTask.trim()}<small>Sent right after Hivra&apos;s setup note.</small></dd></div>
-              : null}
-            <div><dt>Changes</dt><dd>{digitalOceanLane
-              ? `Creates one DigitalOcean sandbox on ${digitalOceanTarget?.displayName ?? "your team"} and starts it. DigitalOcean bills from now. Hivra sends it a short setup note as the first chat message. Nothing is bought from Hivra.`
-              : launchChangesSummary({
-              profileId: draft.profileId,
-              substrate,
-              targetName: destination.selectedTarget?.displayName ?? null,
-            })}</dd></div>
-            {draft.profileId === "windows" ? <>
-              <div><dt>Installation media</dt><dd>{draft.windowsIsoVolume ?? "No ISO selected"}<small>{draft.windowsIsoSource === "windows-server-evaluation" ? "Windows Server Evaluation — evaluation only. " : ""}Already stored on your Proxmox host; Hivra does not upload or redistribute it.</small></dd></div>
-              <div><dt>Rights</dt><dd>{draft.windowsRightsAttested ? "Attestation will be stamped to your account at launch." : "Not confirmed"}</dd></div>
-            </> : null}
           </dl>
+          <details className={styles.technical}>
+            <summary>More details</summary>
+            <dl className={styles.plainList} aria-label="Launch review">
+              <div><dt>{draft.resourceKind === "agent" ? "Your agent can use" : "You can use"}</dt><dd>{digitalOceanLane
+                ? "Its own DigitalOcean sandbox and /workspace. Chat and files through Hivra. No browser, desktop or terminal."
+                : whatItCanUse}</dd></div>
+              {draft.resourceKind === "agent" && draft.profileId ? <div><dt>You can see its work in</dt><dd>{
+                // The same decision that draws the agent page's tabs and the note
+                // Hivra gives the agent about its computer (ATT-15).
+                agentLaunchWatchRow(digitalOceanLane
+                  ? { type: draft.profileId, computer_substrate: "do-managed-session", deployment_mode: "self-managed" }
+                  : { type: draft.profileId, computer_substrate: substrate === "provider-vm" ? "provider-vm" : "proxmox-kvm",
+                    deployment_mode: destination.mode }, { browser: digitalOceanLane ? false : browserOn })}</dd></div> : null}
+              {draft.template ? <div><dt>Template</dt><dd>{draft.template.name ?? "Saved template"}<small>{digitalOceanLane
+                ? "Not applied on DigitalOcean: its sandbox starts from DigitalOcean's own setup."
+                : "Its focus, personality and skills are applied when it launches."}</small></dd></div> : null}
+              {digitalOceanLane && draft.digitalOcean.firstTask.trim()
+                ? <div><dt>First task</dt><dd>{draft.digitalOcean.firstTask.trim()}<small>Sent right after Hivra&apos;s setup note.</small></dd></div>
+                : null}
+            </dl>
+          </details>
           <details className={styles.technical}>
             <summary>Technical details</summary>
             <dl aria-label="Technical details">
@@ -2664,10 +3024,13 @@ export function LaunchJourney(
               <div><dt>Launch request</dt><dd>{draft.launchRequestId}</dd></div>
             </dl>
           </details>
-          {capacityBlocker ? <div className={styles.blocker} role="alert"><AlertTriangle size={16} aria-hidden /><span><strong>{capacityBlocker}</strong>{blockerActions}</span></div> : null}
-          {modelProblem && !capacityBlocker ? <div className={styles.blocker} role="status"><AlertTriangle size={16} aria-hidden /><span><strong>{modelProblem}</strong>
-            <span className={styles.blockerActions}><button type="button" onClick={goBack}>Change model access</button></span>
-          </span></div> : null}
+          {capacityBlocker ? (
+            <div className={styles.blocker} role={destination.loading || !planChecked ? "status" : "alert"}>
+              <AlertTriangle size={16} aria-hidden />
+              <span><strong>{capacityBlocker}</strong>{blockerActions}</span>
+              {paywallMoments}
+            </div>
+          ) : null}
           {draft.error ? <div className={styles.blocker} role="alert"><AlertTriangle size={16} aria-hidden /><span><strong>{draft.error}</strong>
             {draft.errorAction ? <span className={styles.blockerActions}>
               <Link href={draft.errorAction.href}>{draft.errorAction.label}</Link>
@@ -2680,19 +3043,20 @@ export function LaunchJourney(
             </span>
           </div> : null}
           {footer(primary(launchLabel, () => void submit(), Boolean(capacityBlocker
-            || (digitalOceanLane ? !digitalOceanTarget : !destination.deployment) || nameProblem || modelProblem)))}
+            || (digitalOceanLane ? !digitalOceanTarget : !destination.deployment) || nameProblem || modelProblem
+            || (draft.profileId === "github-app" && (!draft.githubDeploy?.licenseAccepted || !draft.githubDeploy?.runtime)))))}
         </section>
       ) : null}
 
       {draft.stage === "launch" && currentProfile && draft.launchState === "submitting" ? (
         <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-progress-heading" role="status" aria-live="polite">
-          <Loader2 size={30} className={styles.spin} aria-hidden />
+          <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0 }}><ThinkingOrb state="working" size={32} /></span>
           <span className={styles.eyebrow}>Launch in progress</span>
           <h1 id="launch-progress-heading">Confirming your launch…</h1>
-          <p>Hivra is checking the request for {draft.name.trim()}. We’ll open it as soon as the launch is confirmed.</p>
+          <p>Hivra is checking the request for {draft.name.trim()}. When the launch is confirmed, you can open it here.</p>
           <p className={styles.observed}>
             {observedLaunchText(observation, resumeMode === "resend")}
-            {draft.submittedAt ? <> · Sent {elapsedSince(Date.parse(draft.submittedAt), now)} ago</> : null}
+            {draft.submittedAt ? <> · Sent <SentAgo since={Date.parse(draft.submittedAt)} /> ago</> : null}
           </p>
         </section>
       ) : null}
@@ -2707,7 +3071,18 @@ export function LaunchJourney(
         />
       ) : null}
 
-      {draft.stage === "launch" && currentProfile && draft.launchState === "accepted" && draft.result && (!hermes || digitalOceanLane) ? (
+      {draft.stage === "launch" && currentProfile && draft.launchState === "accepted" && draft.result && !hermes && !digitalOceanLane && holdsForReadiness(draft.profileId) ? (
+        <AgentLaunched
+          name={draft.result.name || draft.name.trim()}
+          agentId={draft.result.id}
+          href={launchResultHref(draft, draft.result.id)}
+          readyLabel="Open my agent"
+          onLeave={() => clearLaunchDraft(storageOwner)}
+          onStartNew={startNew}
+        />
+      ) : null}
+
+      {draft.stage === "launch" && currentProfile && draft.launchState === "accepted" && draft.result && (digitalOceanLane || (!hermes && !holdsForReadiness(draft.profileId))) ? (
         <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading">
           <span className={styles.successIcon}><Check size={24} aria-hidden /></span>
           <span className={styles.eyebrow}>Launch accepted</span>

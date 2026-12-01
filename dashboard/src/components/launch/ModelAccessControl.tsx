@@ -1,25 +1,55 @@
 "use client";
 
-import { useId } from "react";
+import { Check, CircleUserRound, Coins, KeyRound } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 
 import type { Provider } from "@/lib/models";
 import type { LaunchModelAccess, LaunchProfileId } from "@/lib/launch/contracts";
 import {
   bothWalletsFunded,
+  choicesFromVeniceKeyCheck,
   choosesModel,
+  creditsAvailableMicroUsd,
   effectiveModel,
   effectiveProvider,
+  formatCredits,
   modelChoices,
   providerName,
   requiresSavedKey,
+  AI_CONNECTION_QUESTION,
   savedKeyHint,
   savedKeysFor,
   type CreditsBalance,
+  type ModelChoice,
   type ModelAccessOption,
   type SavedModelKey,
 } from "@/lib/launch/model-access";
 
+import { VENICE_API_KEYS_URL, veniceSetupCallLink } from "@/lib/venice/onboarding";
+
+import type { VeniceKeyCheckResult } from "@/app/api/launch/venice-key-check/route";
+
 import styles from "./ModelAccessControl.module.css";
+
+const KEY_CHECK_DELAY_MS = 600;
+
+const CONNECTION_ICONS = {
+  native: CircleUserRound,
+  "api-key": KeyRound,
+  credits: Coins,
+};
+
+type KeyCheck =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "ok"; models: ModelChoice[] }
+  | { state: "invalid" }
+  | { state: "unreachable" };
+
+function modelOptionLabel(choice: ModelChoice, selected: boolean): string {
+  if (selected) return choice.label;
+  return [choice.label, choice.private && "Private", choice.recommended && "Recommended"].filter(Boolean).join(" · ");
+}
 
 /** How the agent reaches a model, the same three choices for every agent:
  * sign in inside it after it opens, send your own API key to its computer,
@@ -61,9 +91,55 @@ export function ModelAccessControl({
   const saved = savedKeysFor(profileId, access, savedKeys)[0] ?? null;
   const savedOnly = requiresSavedKey(profileId, access);
   const usingSaved = access.mode === "api-key" && (access.keySource === "saved" || savedOnly);
-  const models = modelChoices(profileId, access);
+  const [keyCheck, setKeyCheck] = useState<KeyCheck>({ state: "idle" });
+  const checkedKey = access.mode === "api-key" && provider === "venice" && !usingSaved ? pastedKey.trim() : "";
+  // A Venice key is checked shortly after it is pasted. The key goes to
+  // Hivra's server for that one check only; the answer lists what it can use.
+  useEffect(() => {
+    if (checkedKey.length < 8) { setKeyCheck({ state: "idle" }); return; }
+    const controller = new AbortController();
+    setKeyCheck({ state: "checking" });
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/launch/venice-key-check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: checkedKey }),
+          signal: controller.signal,
+        });
+        const result = await response.json() as VeniceKeyCheckResult;
+        if (controller.signal.aborted) return;
+        setKeyCheck(result.ok
+          ? { state: "ok", models: choicesFromVeniceKeyCheck(result.models) }
+          : { state: result.reason === "invalid_key" ? "invalid" : "unreachable" });
+      } catch {
+        if (!controller.signal.aborted) setKeyCheck({ state: "unreachable" });
+      }
+    }, KEY_CHECK_DELAY_MS);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [checkedKey]);
+  const liveModels = keyCheck.state === "ok" && checkedKey && keyCheck.models.length > 0 ? keyCheck.models : null;
+  const models: ModelChoice[] = liveModels ?? modelChoices(profileId, access);
   const model = effectiveModel(profileId, access);
-  const customModel = model !== "" && !models.some(choice => choice.value === model);
+  // Keep the picker on a model the key can use.
+  const firstLive = liveModels ? (liveModels.find(choice => choice.private) ?? liveModels[0]).value : null;
+  const needsLiveModel = Boolean(liveModels && !access.model.trim() && !liveModels.some(choice => choice.value === model));
+  useEffect(() => {
+    if (needsLiveModel && firstLive) onChange({ model: firstLive });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the list first arrives.
+  }, [needsLiveModel, firstLive]);
+  const selectedModel = models.find(choice => choice.value === model);
+  const modelBadges = [
+    selectedModel?.recommended && "Recommended",
+    selectedModel?.private && "Private",
+  ].filter((badge): badge is string => typeof badge === "string");
+  const customModel = model !== "" && !selectedModel;
+  const usesVenice = access.mode === "credits" || (access.mode === "api-key" && provider === "venice");
+  const setupCall = veniceSetupCallLink(agentName.trim() || null);
+  const availableCredits = creditsAvailableMicroUsd(access, balance);
+  const creditsLabel = availableCredits === null
+    ? balance.state === "loading" ? "Checking balance…" : "Balance unavailable"
+    : `${formatCredits(availableCredits)} available`;
 
   const chooseMode = (mode: LaunchModelAccess["mode"]) => {
     if (mode === access.mode) return;
@@ -117,54 +193,85 @@ export function ModelAccessControl({
     </div>
   ) : (
     <div className={styles.field}>
-      <label htmlFor={`${id}-model`}>Model</label>
+      <div className={styles.modelHeading}>
+        <label htmlFor={`${id}-model`}>Model</label>
+        {modelBadges.length > 0 ? (
+          <span id={`${id}-model-badges`} className={styles.modelBadges}>
+            {modelBadges.map(badge => <small key={badge} className={styles.badge}>{badge}</small>)}
+          </span>
+        ) : null}
+      </div>
       <select
         id={`${id}-model`}
+        className={styles.modelSelect}
+        aria-describedby={modelBadges.length > 0 ? `${id}-model-badges` : undefined}
         value={customModel ? "__custom" : model}
         disabled={disabled}
         onChange={event => onChange({ model: event.target.value === "__custom" ? access.model : event.target.value })}
       >
-        {models.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+        {models.map(choice => <option key={choice.value} value={choice.value}>{modelOptionLabel(choice, choice === selectedModel)}</option>)}
         {customModel ? <option value="__custom">{model} (entered under Advanced)</option> : null}
       </select>
       <details className={styles.advanced} open={customModel || undefined}>
         <summary>Advanced</summary>
-        <label htmlFor={`${id}-model-id`}>Model ID</label>
-        <input
-          id={`${id}-model-id`}
-          value={access.model}
-          disabled={disabled}
-          maxLength={128}
-          autoCapitalize="none"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="done"
-          placeholder={models[0]?.value ?? "model-id"}
-          onChange={event => onChange({ model: event.target.value.trim() })}
-        />
-        <small>Leave it empty to use the model chosen above.</small>
+        <div className={styles.field}>
+          <label htmlFor={`${id}-model-id`}>Model ID</label>
+          <input
+            id={`${id}-model-id`}
+            aria-describedby={`${id}-model-id-help`}
+            value={access.model}
+            disabled={disabled}
+            maxLength={128}
+            autoCapitalize="none"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            placeholder={models[0]?.value ?? "model-id"}
+            onChange={event => onChange({ model: event.target.value.trim() })}
+          />
+          <small id={`${id}-model-id-help`}>Leave it empty to use the model chosen above.</small>
+        </div>
       </details>
     </div>
   );
 
   return (
     <div className={styles.control}>
-      <div className={styles.options} role="group" aria-label="Model access">
+      <p id={`${id}-question`} className={styles.question}>{AI_CONNECTION_QUESTION}</p>
+      <div className={styles.connections} role="group" aria-label="Model access" aria-describedby={`${id}-question`}>
         {options.map(option => {
           const selected = access.mode === option.mode;
+          const Icon = CONNECTION_ICONS[option.mode];
+          const optionId = `${id}-${option.mode}`;
+          const showBalance = option.mode === "credits" && (!option.unavailable || option.offerAddCredit);
           return (
-            <div key={option.mode} className={styles.option}>
+            <div key={option.mode} className={styles.connection}>
               <button
                 type="button"
+                className={styles.connectionButton}
                 aria-pressed={selected}
+                aria-labelledby={optionId}
+                aria-describedby={showBalance ? `${optionId}-detail ${optionId}-balance` : `${optionId}-detail`}
                 // The chosen option is never shown pressed but disabled; the
                 // problem line below says what to change.
                 disabled={disabled || (Boolean(option.unavailable) && !selected)}
                 onClick={() => chooseMode(option.mode)}
               >
-                <strong>{option.title}</strong>
-                <small>{option.unavailable ?? option.detail}</small>
+                <span className={styles.connectionIcon}><Icon size={17} aria-hidden="true" /></span>
+                <span className={styles.connectionCopy}>
+                  <span className={styles.connectionHeading}>
+                    <strong id={optionId}>{option.title}</strong>
+                    {showBalance ? <span id={`${optionId}-balance`} className={styles.badge}>{creditsLabel}</span> : null}
+                  </span>
+                  <small id={`${optionId}-detail`}>
+                    {option.offerAddCredit ? "Powered by Venice. " : null}
+                    {option.unavailable ?? option.detail}
+                  </small>
+                </span>
+                <span className={styles.selection} aria-hidden="true">
+                  {selected ? <Check size={12} strokeWidth={2.5} /> : null}
+                </span>
               </button>
               {option.offerAddCredit ? (
                 <button type="button" className={styles.inlineAction} disabled={disabled} onClick={onAddCredit}>
@@ -245,6 +352,19 @@ export function ModelAccessControl({
                 onChange={event => onPastedKeyChange(event.target.value)}
               />
               <small>Sent only to {name}&apos;s computer. It isn&apos;t kept in this browser.</small>
+              {provider === "venice" ? (
+                <small>
+                  No key yet? <a href={VENICE_API_KEYS_URL} target="_blank" rel="noopener noreferrer">Create one in your Venice settings</a>, then paste it here.
+                </small>
+              ) : null}
+              {provider === "venice" && keyCheck.state !== "idle" ? (
+                <small aria-live="polite">
+                  {keyCheck.state === "checking" ? "Checking your key…"
+                    : keyCheck.state === "ok" ? "Key works."
+                    : keyCheck.state === "invalid" ? "Venice doesn't accept this key. Check it and try again."
+                    : "Couldn't reach Venice to check this key. You can still launch."}
+                </small>
+              ) : null}
               <label className={styles.checkbox}>
                 <input
                   type="checkbox"
@@ -299,14 +419,28 @@ export function ModelAccessControl({
           ) : null}
           {profileId === "aeon" ? (
             <p className={styles.note}>Aeon adds the credits to its model settings when you connect GitHub. You can change this choice there.</p>
-          ) : profileId === "openclaw" || profileId === "agent-zero" ? (
-            <p className={styles.note}>Hivra sets {name} up with Venice models paid from your credits. You can change its provider later in its own settings.</p>
+          ) : profileId === "openclaw" || profileId === "agent-zero" || profileId === "openbot" || profileId === "hermes-computer" ? (
+            <p className={styles.note}>You can change its provider later in its own settings.</p>
           ) : null}
           {modelPicker}
+          {modelPicker ? <p className={styles.note}>Venice says models marked Private don&apos;t retain your prompts.</p> : null}
         </div>
       ) : null}
 
       {problem ? <p className={styles.problem} role="status">{problem}</p> : null}
+
+      {usesVenice ? (
+        <p className={styles.note}>
+          Want a hand connecting Venice?{" "}
+          <a
+            href={setupCall.href}
+            data-cta="launch-venice-setup-call"
+            {...(setupCall.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          >
+            Book a setup call
+          </a>
+        </p>
+      ) : null}
     </div>
   );
 }

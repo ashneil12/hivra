@@ -1,7 +1,11 @@
 import { NextRequest, after } from "next/server";
+import { stopDeletedUserInstances } from "@/lib/recovery/stop-deleted-user-instances";
+
+export const maxDuration = 300;
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { verifyClerkWebhookSignature } from "@/lib/email/clerk-webhook-signature";
+import { pickVerifiedEmail } from "@/lib/email/clerk-verified-email";
 import {
   type ClerkAnnouncementUser,
   syncClerkUserToAnnouncementAudience,
@@ -40,10 +44,8 @@ function pickWelcomeRecipient(user: ClerkAnnouncementUser): {
   email: string;
   firstName: string | null;
 } | null {
-  const addresses = user.email_addresses ?? [];
-  const primary = addresses.find((address) => address.id === user.primary_email_address_id);
-  const verified = addresses.find((address) => address.verification?.status === "verified");
-  const email = primary?.email_address || verified?.email_address || addresses[0]?.email_address;
+  // Welcome only a Clerk-verified address; an unverified one may not belong to the user.
+  const email = pickVerifiedEmail(user);
   if (!email) return null;
   return {
     email: email.trim().toLowerCase(),
@@ -90,6 +92,22 @@ export async function POST(req: NextRequest) {
     return apiError("Invalid JSON body", 400, {
       failureType: "clerk_webhook_invalid_json",
     });
+  }
+
+  if (event.type === "user.deleted") {
+    const userId = event.data?.id;
+    if (typeof userId !== "string" || !/^user_[a-zA-Z0-9]+$/.test(userId)) {
+      return apiError("Invalid deleted user identity", 400);
+    }
+    try {
+      const result = await stopDeletedUserInstances(userId);
+      return apiSuccess({ received: true, ...result });
+    } catch {
+      log.error("Deleted account runtime shutdown incomplete", new Error("Shutdown not confirmed"), {
+        source: "clerk-webhook", failureType: "deleted_user_runtime_shutdown_incomplete", userId,
+      });
+      return apiError("Account runtime shutdown is incomplete; retry delivery", 503);
+    }
   }
 
   if (event.type !== "user.created" && event.type !== "user.updated") {

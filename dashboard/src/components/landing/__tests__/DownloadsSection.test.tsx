@@ -8,22 +8,60 @@ test("the unpublished macOS app has no download URL and the browser route remain
   const button = screen.getByRole("button", { name: "Download for macOS Coming soon" });
   expect(button).toBeDisabled();
   expect(button).toHaveAccessibleDescription("Public download coming soon.");
-  expect(screen.queryByRole("link", { name: "Download for macOS" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Download for Mac" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open Hivra in your browser" })).toHaveAttribute("href", "/dashboard");
 });
 
-test("no Windows desktop app is advertised, because none exists", () => {
+test("Windows and Linux are visible as pending desktop apps", () => {
   render(<DownloadsSection />);
-  expect(screen.queryByText(/Windows/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Download for Windows Coming soon" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Download for Linux Coming soon" })).toBeDisabled();
 });
 
 test("a published macOS release is linked with its label", () => {
   render(<DownloadsSection downloads={{
     macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "1.0.0 · Apple silicon" },
+    windows: { status: "pending", href: null },
+    linux: { status: "pending", href: null },
   }} />);
-  const mac = screen.getByRole("link", { name: "Download for macOS" });
+  const mac = screen.getByRole("link", { name: "Download for Mac" });
   expect(mac).toHaveAttribute("href", "https://releases.example.test/Hivra-macOS.dmg");
   expect(mac).toHaveAttribute("target", "_blank");
   expect(mac).toHaveAttribute("rel", "noopener noreferrer");
   expect(mac).toHaveAccessibleDescription("1.0.0 · Apple silicon");
+});
+
+test("published Windows and dual-format Linux releases render all installer links", () => {
+  render(<DownloadsSection downloads={{
+    macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+    windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows 10 and 11 (64-bit)" },
+    linux: {
+      status: "published",
+      href: "https://releases.example.test/Hivra.AppImage",
+      actionLabel: "Download AppImage",
+      label: "64-bit Linux (AppImage and .deb)",
+      alternates: [{ label: "Download .deb (Ubuntu / Debian)", href: "https://releases.example.test/Hivra.deb" }],
+    },
+  }} />);
+  expect(screen.getByRole("link", { name: "Download for Windows" })).toHaveAttribute("href", "https://releases.example.test/Hivra-setup.exe");
+  expect(screen.getByRole("link", { name: "Download AppImage" })).toHaveAttribute("href", "https://releases.example.test/Hivra.AppImage");
+  expect(screen.getByRole("link", { name: "Download .deb (Ubuntu / Debian)" })).toHaveAttribute("href", "https://releases.example.test/Hivra.deb");
+});
+
+test("floats the detected published OS first with a recommendation label and skips pending platforms", () => {
+  const view = render(<DownloadsSection detectedPlatform="windows" downloads={{
+    macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+    windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows" },
+    linux: { status: "pending", href: null },
+  }} />);
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["For Windows", "For macOS", "For Linux"]);
+  expect(screen.getByText("Recommended for this computer")).toBeInTheDocument();
+
+  view.rerender(<DownloadsSection detectedPlatform="linux" downloads={{
+    macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "macOS" },
+    windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "Windows" },
+    linux: { status: "pending", href: null },
+  }} />);
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["For macOS", "For Windows", "For Linux"]);
+  expect(screen.queryByText("Recommended for this computer")).not.toBeInTheDocument();
 });

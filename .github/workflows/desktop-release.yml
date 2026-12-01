@@ -1,0 +1,377 @@
+name: Desktop release
+
+# Builds, smoke-tests, and optionally publishes Hivra for Windows and Linux
+# (apps/desktop/HivraDesktop, Tauri) to GitHub Releases and their Tauri updater
+# feeds (windows-updates and linux-updates).
+#
+# Tag pushes (desktop-v*, windows-v*, linux-v*) publish automatically. Manual
+# workflow_dispatch runs default to a dry-run (publish=false) that uploads
+# release artifacts for inspection without mutating GitHub Releases.
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+      - 'windows-v*'
+      - 'linux-v*'
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'Platforms to build'
+        type: choice
+        options:
+          - both
+          - windows
+          - linux
+        default: both
+      publish:
+        description: 'Publish to GitHub Releases and updater feeds (false = dry-run artifacts only)'
+        type: boolean
+        default: false
+      connection:
+        description: 'Website the build opens (blank = https://hivra.cloud/dashboard)'
+        type: string
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark published GitHub Releases as pre-release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: >-
+      (github.event_name == 'push' && (startsWith(github.ref_name, 'desktop-v') || startsWith(github.ref_name, 'windows-v'))) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'both' || inputs.platforms == 'windows'))
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/desktop/HivraDesktop/src-tauri
+    env:
+      CARGO_TERM_COLOR: always
+      HIVRA_DESKTOP_CONNECTION: ${{ inputs.connection }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Verify release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_args=()
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag_args=(--tag "${{ github.ref_name }}")
+          fi
+          version=$(node ../scripts/generate-updater-manifest.mjs check-version \
+            --tauri-conf tauri.conf.json \
+            --cargo-toml Cargo.toml \
+            "${tag_args[@]}")
+          echo "HIVRA_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Verified HivraDesktop version: $version"
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Release helper tests
+        run: node --test ../scripts/generate-updater-manifest.test.mjs
+      - name: Build Windows installer
+        shell: bash
+        env:
+          HIVRA_UPDATER_PUBKEY: ${{ vars.HIVRA_UPDATER_PUBKEY || secrets.HIVRA_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          HIVRA_WINDOWS_SIGN_COMMAND: ${{ secrets.HIVRA_WINDOWS_SIGN_COMMAND }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HIVRA_DESKTOP_CONNECTION" ]; then unset HIVRA_DESKTOP_CONNECTION; fi
+
+          config_args=()
+          if [ -n "${HIVRA_UPDATER_PUBKEY:-}" ] || [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            if [ -z "${HIVRA_UPDATER_PUBKEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+              echo "Both HIVRA_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY must be configured together." >&2
+              exit 1
+            fi
+            updater_conf="$RUNNER_TEMP/tauri.updater.conf.json"
+            node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.HIVRA_UPDATER_PUBKEY.trim() } } }));' "$updater_conf"
+            config_args+=(--config "$updater_conf")
+            echo "UPDATER_SIGNED=true" >> "$GITHUB_ENV"
+          else
+            unset HIVRA_UPDATER_PUBKEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            echo "UPDATER_SIGNED=false" >> "$GITHUB_ENV"
+          fi
+
+          if [ -n "${HIVRA_WINDOWS_SIGN_COMMAND:-}" ]; then
+            sign_conf="$RUNNER_TEMP/tauri.windows-sign.conf.json"
+            node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify({ bundle: { windows: { signCommand: process.env.HIVRA_WINDOWS_SIGN_COMMAND } } }));' "$sign_conf"
+            config_args+=(--config "$sign_conf")
+            echo "WINDOWS_SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "WINDOWS_SIGNED=false" >> "$GITHUB_ENV"
+          fi
+
+          npx --yes @tauri-apps/cli@2.12.4 build --bundles nsis "${config_args[@]}"
+      - name: Smoke-test the installed shell
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $installer) { throw "Windows installer was not produced" }
+          $installDir = Join-Path $env:RUNNER_TEMP "hivra-installed"
+          if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList "/S", "/D=$installDir" -PassThru -NoNewWindow
+          if (-not $install.WaitForExit(120000)) {
+            $install.Kill($true)
+            throw "Windows installer did not finish within 120 seconds"
+          }
+          if ($install.ExitCode -ne 0) { throw "Windows installer failed with exit code $($install.ExitCode)" }
+          $application = Get-ChildItem $installDir -Filter "*.exe" -Recurse |
+            Where-Object { $_.Name -notmatch '^uninstall' } |
+            Select-Object -First 1
+          if (-not $application) { throw "Installed Hivra executable was not found" }
+          $process = Start-Process -FilePath $application.FullName -PassThru
+          Start-Sleep -Seconds 10
+          $process.Refresh()
+          if ($process.HasExited) { throw "Hivra exited during startup with code $($process.ExitCode)" }
+          $command = (Get-ItemProperty -Path "HKCU:\Software\Classes\hivra\shell\open\command" -ErrorAction Stop).'(default)'
+          if (-not $command.ToLowerInvariant().Contains($application.FullName.ToLowerInvariant()) -or -not $command.Contains('"%1"')) {
+            throw "hivra:// registration does not pass the URL to the installed app: $command"
+          }
+          Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+      - name: Stage Windows release assets and updater manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="target/release/release-assets"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cp target/release/bundle/nsis/*-setup.exe "$out/"
+          if [ "$UPDATER_SIGNED" = "true" ]; then
+            cp target/release/bundle/nsis/*-setup.exe.sig "$out/"
+            node ../scripts/generate-updater-manifest.mjs manifest \
+              --platform windows \
+              --version "$HIVRA_VERSION" \
+              --tag "windows-v$HIVRA_VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
+              --bundle-dir target/release/bundle \
+              --notes "Hivra for Windows $HIVRA_VERSION" \
+              --out "$out/latest.json"
+          fi
+          (cd "$out" && sha256sum *-setup.exe > SHA256SUMS.txt)
+          ls -la "$out"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hivra-windows-release
+          path: apps/desktop/HivraDesktop/src-tauri/target/release/release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish Windows GitHub Release and updater feed
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="windows-v$HIVRA_VERSION"
+          out="target/release/release-assets"
+          signing_note="Signed with Authenticode."
+          if [ "$WINDOWS_SIGNED" != "true" ]; then
+            signing_note="Unsigned installer: Windows SmartScreen may show a warning until code signing is configured."
+          fi
+          notes="Hivra for Windows ${HIVRA_VERSION}. Download the *-setup.exe installer to install for your current user. ${signing_note}"
+
+          prerelease_args=()
+          if [ "${{ inputs.prerelease }}" = "true" ]; then
+            prerelease_args+=(--prerelease)
+          fi
+
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --latest=false "${prerelease_args[@]}" \
+              --title "Hivra for Windows $HIVRA_VERSION" \
+              --notes "$notes"
+          fi
+
+          assets=("$out"/*-setup.exe "$out/SHA256SUMS.txt")
+          if [ "$UPDATER_SIGNED" = "true" ]; then
+            assets+=("$out"/*-setup.exe.sig)
+          fi
+          gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
+          if [ "$UPDATER_SIGNED" = "true" ]; then
+            if ! gh release view windows-updates --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create windows-updates --repo "$GITHUB_REPOSITORY" --latest=false \
+                --title "Hivra for Windows update feed" \
+                --notes "Tauri updater feed for Hivra for Windows. Download installers from the latest windows-v release."
+            fi
+            gh release upload windows-updates "$out/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+
+  linux:
+    if: >-
+      (github.event_name == 'push' && (startsWith(github.ref_name, 'desktop-v') || startsWith(github.ref_name, 'linux-v'))) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'both' || inputs.platforms == 'linux'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/desktop/HivraDesktop/src-tauri
+    env:
+      CARGO_TERM_COLOR: always
+      HIVRA_DESKTOP_CONNECTION: ${{ inputs.connection }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libxdo-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf xdg-utils libfuse2 xvfb x11-apps xdotool imagemagick dbus-x11
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Verify release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_args=()
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag_args=(--tag "${{ github.ref_name }}")
+          fi
+          version=$(node ../scripts/generate-updater-manifest.mjs check-version \
+            --tauri-conf tauri.conf.json \
+            --cargo-toml Cargo.toml \
+            "${tag_args[@]}")
+          echo "HIVRA_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Verified HivraDesktop version: $version"
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Release helper tests
+        run: node --test ../scripts/generate-updater-manifest.test.mjs
+      - name: Build Linux packages
+        shell: bash
+        env:
+          HIVRA_UPDATER_PUBKEY: ${{ vars.HIVRA_UPDATER_PUBKEY || secrets.HIVRA_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HIVRA_DESKTOP_CONNECTION" ]; then unset HIVRA_DESKTOP_CONNECTION; fi
+
+          config_args=()
+          if [ -n "${HIVRA_UPDATER_PUBKEY:-}" ] || [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            if [ -z "${HIVRA_UPDATER_PUBKEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+              echo "Both HIVRA_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY must be configured together." >&2
+              exit 1
+            fi
+            updater_conf="$RUNNER_TEMP/tauri.updater.conf.json"
+            node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.HIVRA_UPDATER_PUBKEY.trim() } } }));' "$updater_conf"
+            config_args+=(--config "$updater_conf")
+            echo "UPDATER_SIGNED=true" >> "$GITHUB_ENV"
+          else
+            unset HIVRA_UPDATER_PUBKEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            echo "UPDATER_SIGNED=false" >> "$GITHUB_ENV"
+          fi
+
+          npx --yes @tauri-apps/cli@2.12.4 build --bundles deb,appimage "${config_args[@]}"
+      - name: Verify the Debian desktop integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/release/smoke/deb-inspect
+          cp target/release/bundle/deb/*.deb target/release/smoke/deb-inspect/hivra.deb
+          cd target/release/smoke/deb-inspect
+          ar x hivra.deb
+          tar -xzf control.tar.gz
+          tar -xzf data.tar.gz
+          grep -q '^Depends:.*xdg-utils' control
+          grep -q '^Exec=hivra-desktop %U$' usr/share/applications/Hivra.desktop
+          grep -q '^MimeType=x-scheme-handler/hivra;$' usr/share/applications/Hivra.desktop
+      - name: Smoke-test the packaged native shells
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x target/release/bundle/appimage/Hivra_*_amd64.AppImage
+          ../scripts/smoke-linux.sh target/release/bundle/appimage/Hivra_*_amd64.AppImage target/release/smoke/appimage runtime-handler
+          sudo apt-get install -y ./target/release/bundle/deb/Hivra_*_amd64.deb
+          ../scripts/smoke-linux.sh /usr/bin/hivra-desktop target/release/smoke/deb
+      - name: Stage Linux release assets and updater manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="target/release/release-assets"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cp target/release/bundle/appimage/*.AppImage "$out/"
+          cp target/release/bundle/deb/*.deb "$out/"
+          if [ "$UPDATER_SIGNED" = "true" ]; then
+            cp target/release/bundle/appimage/*.AppImage.sig "$out/"
+            if compgen -G "target/release/bundle/deb/*.deb.sig" >/dev/null; then
+              cp target/release/bundle/deb/*.deb.sig "$out/"
+            fi
+            node ../scripts/generate-updater-manifest.mjs manifest \
+              --platform linux \
+              --version "$HIVRA_VERSION" \
+              --tag "linux-v$HIVRA_VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
+              --bundle-dir target/release/bundle \
+              --notes "Hivra for Linux $HIVRA_VERSION" \
+              --out "$out/latest.json"
+          fi
+          (cd "$out" && sha256sum *.AppImage *.deb > SHA256SUMS.txt)
+          ls -la "$out"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hivra-linux-release
+          path: apps/desktop/HivraDesktop/src-tauri/target/release/release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish Linux GitHub Release and updater feed
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="linux-v$HIVRA_VERSION"
+          out="target/release/release-assets"
+          notes="Hivra for Linux ${HIVRA_VERSION} (x86_64). Use the .AppImage on any Linux distribution, or install the .deb package on Ubuntu and Debian."
+
+          prerelease_args=()
+          if [ "${{ inputs.prerelease }}" = "true" ]; then
+            prerelease_args+=(--prerelease)
+          fi
+
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --latest=false "${prerelease_args[@]}" \
+              --title "Hivra for Linux $HIVRA_VERSION" \
+              --notes "$notes"
+          fi
+
+          shopt -s nullglob
+          assets=("$out"/*.AppImage "$out"/*.deb "$out/SHA256SUMS.txt")
+          if [ "$UPDATER_SIGNED" = "true" ]; then
+            assets+=("$out"/*.sig)
+          fi
+          gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
+          if [ "$UPDATER_SIGNED" = "true" ]; then
+            if ! gh release view linux-updates --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create linux-updates --repo "$GITHUB_REPOSITORY" --latest=false \
+                --title "Hivra for Linux update feed" \
+                --notes "Tauri updater feed for Hivra for Linux. Download packages from the latest linux-v release."
+            fi
+            gh release upload linux-updates "$out/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
+          fi

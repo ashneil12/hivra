@@ -27,6 +27,20 @@ that resource (another origin such as an expired guest transport, or another
 dashboard page). A Windows computer's `open=fast` link only picks the transport
 when its tab first opens or returns, so choosing it again keeps the live desktop.
 
+Every web view in the app adds `HivraMac/<version>` to its user agent. The
+dashboard reads that token as "inside the app": it never assumes analytics
+consent there, and Home does not reopen the last resource on its own. Only the
+web views the native workspace wraps (the connection browser and resource tabs,
+including popped-out resources) also get the workspace marker, and only there
+does the dashboard leave out its sidebar, phone header, bottom bar and
+environment banner; Settings then shows account and sign-out in the page.
+URL-based separate windows and web pop-ups get the token but not the marker, so
+they keep the dashboard's own navigation. A later desktop shell (none exists
+yet; it would send `HivraDesktop/<version>`) follows the same rule: the
+user-agent token alone never hides web navigation, and a shell that injects the
+marker must provide navigation and account/sign-out itself. Both signals are
+presentation only and grant no bridge or other capability.
+
 ## Build and open
 
 Requirements: macOS 14 or newer and Xcode with the Swift toolchain installed.
@@ -36,11 +50,70 @@ cd apps/macos/HivraMac
 ./scripts/build-app.sh
 ```
 
-Open `dist/Hivra.app`. The build also creates `dist/Hivra-Mac-Alpha.zip`.
-The alpha is ad-hoc signed for local use. Set `HIVRA_MAC_CODESIGN_IDENTITY` to a
-stable Apple signing identity when testing Keychain persistence across rebuilds;
-ad-hoc builds may require the local operator sign-in again after a binary change.
-Public distribution still requires Developer ID signing and notarization.
+Open `dist/Hivra.app`. This internal build is ad-hoc signed, built for this
+Mac's architecture, shows developer connections (Local Hivra, Canary, Custom)
+and has no updater. Set `HIVRA_MAC_CODESIGN_IDENTITY` to a stable Apple signing
+identity when testing Keychain persistence across rebuilds.
+
+### Public builds
+
+```bash
+HIVRA_MAC_CHANNEL=release \
+HIVRA_MAC_CODESIGN_IDENTITY="Developer ID Application: …" \
+HIVRA_MAC_NOTARY_PROFILE=hivra-notary \
+HIVRA_SPARKLE_PUBLIC_KEY=… \
+./scripts/build-app.sh
+./scripts/publish-release.sh   # only once the release is approved
+```
+
+A release build is universal (Apple silicon and Intel), shows only the Hivra
+connection, is signed with the Developer ID identity under the hardened runtime,
+notarised and stapled, and packed as `dist/Hivra.dmg` plus the update archive
+`dist/Hivra-<version>.zip`. `HIVRA_MAC_NOTARY_PROFILE` names credentials saved
+with `xcrun notarytool store-credentials`. The Sparkle EdDSA key pair is made
+once with Sparkle's `generate_keys --account hivra` (the private key stays in the
+Mac's Keychain, under its own account so no other app's update key can sign
+Hivra updates); the public key goes in `HIVRA_SPARKLE_PUBLIC_KEY`, and
+`publish-release.sh` signs with that account (`HIVRA_SPARKLE_KEY_ACCOUNT`).
+
+`publish-release.sh` uploads the DMG and update archive to the GitHub release
+`mac-v<version>` and the signed `appcast.xml` to the `mac-updates` release,
+which is the feed (`SUFeedURL`) installed copies check. The website links the
+versioned installer from the public desktop downloads catalog where
+`HIVRA_DESKTOP_BROWSER_SIGNIN` enables browser sign-in.
+
+### Updates
+
+Sparkle checks the feed in the background and offers new versions; **Check for
+Updates…** is in the Hivra menu. Builds without a feed address and public key
+(every internal build) have no updater at all.
+
+### Signing in
+
+Google and other sign-in providers refuse to run inside an app's web view, so
+when the Hivra connection lands on the website's sign-in page and the website
+has `HIVRA_DESKTOP_BROWSER_SIGNIN` on, the app shows its own welcome screen
+instead: **Get started free** or **I already have an account** opens the
+person's browser at `/desktop/sign-in`, and after they sign in there the browser
+sends them back through `hivra://auth/callback`. The app trades that one-time
+code, together with a secret verifier only it holds, for a single-use ticket and
+finishes the sign-in in its own web view. **Sign in with email in this window
+instead** keeps the embedded page. Websites without the switch keep the
+embedded page as before. The server side is
+`dashboard/src/lib/desktop/browser-sign-in.ts`.
+
+## Look
+
+The native views follow Hivra Glass (`docs/brand/HIVRA-GLASS.md`), the design
+language shared with the website and MonoCode Hub: one ink over one base,
+frosted panels over a soft haze, hairline strokes, system fonts and rounded
+corners. The tokens and shared controls are in `HivraDesign.swift`. The window
+uses the system's own translucency and, on macOS 26, Liquid Glass for panels
+(materials on earlier versions). Hivra red appears only in the mark and for
+errors and destructive actions; status uses green, amber and red; focus rings
+are system blue. Loading and waiting show a dotted thinking orb
+(`HivraThinkingOrb`, a port of the website's), which holds still under Reduce
+Motion.
 
 ## Workspaces and controls
 
@@ -74,6 +147,7 @@ its resource views. Tabs and pop-outs are not restored across app exits.
 **Open in Separate Window** on a page that is not a resource (Launch, Activity,
 Account) opens an ordinary web window for that address: it has no native
 workspace metadata or desktop hand-off, and only HTTP(S) addresses are restored.
+Public builds only open these separate windows on the Hivra origin.
 Terminal connections and desktop controllers keep their existing session/lease
 rules. Focus mode hides the sidebar and resource tab strip.
 
@@ -82,7 +156,7 @@ rules. Focus mode hides the sidebar and resource tab strip.
 | Option Command O | Open selected resource in a separate window |
 | Shift Command N | New workspace window |
 | Command K | Find and switch resource |
-| Command 1 / 2 / 3 / 4 / 5 | Home / Computers / Agents / Capacity / Activity |
+| Command 1 / 2 / 3 / 4 | Home / Computers / Agents / Activity |
 | Command N | Launch |
 | Shift Command W | Close the selected resource tab |
 | Shift Command F | Toggle focus mode |
@@ -91,9 +165,10 @@ rules. Focus mode hides the sidebar and resource tab strip.
 | Command [ / ] | Back / Forward within a web pane |
 | Command , | App settings |
 
-App settings contains Appearance, Connections, and Local Hivra. System, Dark,
-and Light control the native shell's appearance. Embedded runtime interfaces
-retain their own theme controls.
+App settings contains Appearance. In internal builds, **Show developer
+connections** under Appearance → Advanced also enables Connections and Local
+Hivra. System, Dark, and Light control the native shell's appearance. Embedded
+runtime interfaces retain their own theme controls.
 
 ## Web pages, popups, links and downloads
 
@@ -155,6 +230,8 @@ web view; release builds do not.
 
 ## Connections
 
+- **Hivra** opens `https://hivra.cloud/dashboard`. It is the first connection and
+  the only one a public build shows.
 - **Local Hivra** opens `http://127.0.0.1:3000/dashboard`. Local runtime controls
   expose checkout selection, setup, start, stop, and the actual launcher output.
   Setup credentials are passed to the self-host launcher through its environment,
@@ -165,6 +242,9 @@ web view; release builds do not.
 - **Custom** accepts another HTTP or HTTPS Hivra control-plane address.
 
 Profiles persist on the Mac. Local and hosted origins keep their own web cookies.
+Public builds use the built-in Hivra profile even if an earlier install saved
+a developer connection. They leave saved developer profiles and their selection
+untouched for internal builds. Sign in to Hivra separately if needed.
 The native workspace never starts a local runtime or creates capacity merely
 because its connection is selected.
 

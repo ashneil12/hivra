@@ -12,7 +12,11 @@ import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane"
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import { deleteBoxTunnel } from "@/lib/services/cloudflare-tunnel";
-import { prepareHivraTailscaleForDelete } from "@/lib/hivra/tailscale-private-access";
+import {
+  hivraPrivateAccessAuthority,
+  prepareHivraTailscaleForDelete,
+  type HivraPrivateAccessAgentRow,
+} from "@/lib/hivra/tailscale-private-access";
 import {
   checkHivraAgentRecoveryAuthority,
   resolveHivraAgentExecutionContext,
@@ -28,6 +32,7 @@ import {
   claimHivraAgentOperationRecovery,
   persistHivraAgentProvisionIdentity,
   releaseHivraAgentOperation,
+  requestHivraAgentDelete,
 } from "@/lib/hivra/agent-operation-store";
 import {
   resolveProxmoxTargetConfiguration,
@@ -41,6 +46,11 @@ import {
 } from "@/lib/remote-computers/desktop-prepare-operation";
 
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
+
+const mockMarkAgentAwake = jest.fn();
+jest.mock("@/lib/hivra/sleep-aware", () => ({
+  markAgentAwake: (...args: unknown[]) => mockMarkAgentAwake(...args),
+}));
 
 jest.mock("@/lib/hivra/agent-events", () => ({
   logHivraAgentEvent: jest.fn().mockResolvedValue(undefined),
@@ -59,6 +69,7 @@ jest.mock("@/lib/services/cloudflare-tunnel", () => ({
 }));
 
 jest.mock("@/lib/hivra/tailscale-private-access", () => ({
+  ...jest.requireActual("@/lib/hivra/tailscale-private-access"),
   prepareHivraTailscaleForDelete: jest.fn(),
 }));
 
@@ -89,6 +100,7 @@ jest.mock("@/lib/hivra/agent-operation-store", () => ({
   claimHivraAgentOperationRecovery: jest.fn(),
   persistHivraAgentProvisionIdentity: jest.fn(),
   releaseHivraAgentOperation: jest.fn(),
+  requestHivraAgentDelete: jest.fn(),
 }));
 
 jest.mock("@/lib/remote-computers/desktop-prepare-operation", () => ({
@@ -186,6 +198,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
   const mockedReleaseOperation = releaseHivraAgentOperation as jest.MockedFunction<
     typeof releaseHivraAgentOperation
   >;
+  const mockedRequestDelete = requestHivraAgentDelete as jest.MockedFunction<
+    typeof requestHivraAgentDelete
+  >;
   const mockedCompleteDelete = completeHivraAgentDelete as jest.MockedFunction<
     typeof completeHivraAgentDelete
   >;
@@ -197,22 +212,28 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
   >;
   const realFetch = global.fetch;
   let updates: RecordedUpdate[];
+  let singleResultFactory: ((filters: Array<[string, unknown]>) => Record<string, unknown> | null) | null;
 
   function installSupabase(
     rows: Array<Record<string, unknown>>,
-    opts: { updateMatches?: boolean } = {},
+    opts: {
+      updateMatches?: boolean;
+      privateAccess?: { data: { authority: unknown } | null; error: { message: string } | null };
+    } = {},
   ) {
     // Guarded updates (.eq("status","provisioning")) report the rows they
     // actually flipped via .select(). updateMatches=false simulates losing the
     // race to a concurrent poll: the update lands on zero rows.
     const updateMatches = opts.updateMatches !== false;
     updates = [];
-    mockedFrom.mockImplementation(() => {
+    mockedFrom.mockImplementation((table) => {
       const filters: Array<[string, unknown]> = [];
       let updateFields: Record<string, unknown> | null = null;
       let candidateLimit = Infinity;
       let excludesFolderRecovery = false;
+      let excludesOmarchyRefresh = false;
       let excludesDesktopPrepare = false;
+      let requiresOperationId = false;
       const chain: Record<string, unknown> = {};
       const self = () => chain;
       chain.select = jest.fn(self);
@@ -222,8 +243,12 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       });
       chain.not = jest.fn((col: string, op: string, val: unknown) => {
         if (col === "operation_kind") {
-          expect([op, val]).toEqual(["in", "(desktop_prepare,agent_attach,agent_access_change,agent_detach)"]);
+          expect([op, val]).toEqual(["in", "(desktop_prepare,agent_attach,agent_access_change,agent_detach,sleep,wake)"]);
           excludesDesktopPrepare = true;
+          return chain;
+        }
+        if (col === "operation_id" && op === "is" && val === null) {
+          requiresOperationId = true;
           return chain;
         }
         filters.push([`${col}:${op}`, val]);
@@ -234,6 +259,7 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       chain.order = jest.fn(self);
       chain.or = jest.fn((filter: string) => {
         if (filter === "computer_profile.is.null,computer_profile.eq.ubuntu-desktop") return chain;
+        if (filter === "operation_payload->>stage.is.null,operation_payload->>stage.neq.prepared_omarchy_refresh") { excludesOmarchyRefresh = true; return chain; }
         expect(filter).toBe("operation_kind.neq.restore,operation_payload->>folderRecoveryId.is.null");
         excludesFolderRecovery = true;
         return chain;
@@ -246,6 +272,13 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       chain.update = jest.fn((fields: Record<string, unknown>) => {
         updateFields = fields;
         return chain;
+      });
+      chain.single = jest.fn(() =>
+        Promise.resolve({ data: singleResultFactory ? singleResultFactory(filters) : null, error: null }));
+      chain.maybeSingle = jest.fn(async () => {
+        expect(table).toBe("hivra_private_access_connections");
+        expect(filters).toEqual([["agent_id", rows[0].id], ["user_id", rows[0].user_id]]);
+        return opts.privateAccess ?? { data: null, error: null };
       });
       chain.then = (resolve: (v: unknown) => unknown) => {
         if (updateFields) {
@@ -262,11 +295,19 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
             && row.type === "linux-desktop" && (row.computer_profile ?? "ubuntu-desktop") === "ubuntu-desktop");
           return resolve({ data: prepareRows.slice(0, candidateLimit), error: null });
         }
-        const eligible = excludesDesktopPrepare ? rows.filter(row => !["desktop_prepare", "agent_attach", "agent_access_change", "agent_detach"]
-          .includes(String(row.operation_kind))) : rows;
+        if (filters.some(([col, val]) => col === "operation_id" && val === null)) {
+          // The orphaned delete-intent pass: no lease, still marked for deletion.
+          const orphanRows = rows.filter(row => row.operation_id == null
+            && row.desired_state === "deleted" && row.status !== "deleted");
+          return resolve({ data: orphanRows.slice(0, candidateLimit), error: null });
+        }
+        const eligible = (requiresOperationId ? rows.filter(row => row.operation_id != null) : rows)
+          .filter(row => !excludesDesktopPrepare || !["desktop_prepare", "agent_attach", "agent_access_change", "agent_detach"]
+            .includes(String(row.operation_kind)));
         const candidates = excludesFolderRecovery ? eligible.filter((row) => row.operation_kind !== "restore"
           || (row.operation_payload as Record<string, unknown> | null)?.folderRecoveryId == null) : eligible;
-        return resolve({ data: candidates.slice(0, candidateLimit), error: null });
+        const refreshFiltered = excludesOmarchyRefresh ? candidates.filter(row => (row.operation_payload as Record<string, unknown> | null)?.stage !== "prepared_omarchy_refresh") : candidates;
+        return resolve({ data: refreshFiltered.slice(0, candidateLimit), error: null });
       };
       return chain;
     });
@@ -274,6 +315,7 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    singleResultFactory = null;
     mockedResolveTarget.mockReturnValue({ id: "fixturenode21", env: {} } as ReturnType<
       typeof resolveProxmoxTargetConfiguration
     >);
@@ -303,6 +345,7 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     mockedPersistIdentity.mockResolvedValue(true);
     mockedClaimRecovery.mockResolvedValue(true);
     mockedReleaseOperation.mockResolvedValue(true);
+    mockedRequestDelete.mockResolvedValue("pending");
     mockedCompleteDelete.mockResolvedValue(true);
     mockedPreparePrivateAccess.mockResolvedValue({ ok: true, disposition: "guest_logged_out" });
     mockedReconcileWallet.mockReset().mockResolvedValue({ status: "skipped" });
@@ -313,12 +356,25 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     expect(STUCK_PROVISIONING_THRESHOLD_MS).toBe(10 * 60 * 1000);
   });
 
+  it("excludes prepared Omarchy refreshes before the candidate cap so they cannot enter legacy recovery", async () => {
+    installSupabase([...Array.from({length:12}, (_,i) => buildStuckRow({id:`refresh-${i}`,computer_profile:"omarchy",operation_payload:{stage:"prepared_omarchy_refresh"}})), buildStuckRow()]);
+    mockedClaimRecovery.mockResolvedValue(false);
+    const summary=await runRecoverStuckHivraProvisioningSweep();
+    expect(summary.scanned).toBe(1);expect(summary.results[0].agentId).toBe(AGENT_ID);
+    const query=mockedFrom.mock.results[0].value;
+    expect(query.or).toHaveBeenCalledWith("operation_payload->>stage.is.null,operation_payload->>stage.neq.prepared_omarchy_refresh");
+    expect(query.or.mock.invocationCallOrder.at(-1)).toBeLessThan(query.limit.mock.invocationCallOrder[0]);
+  });
+
   it("includes target-bound rows so owner-scoped portable recovery can reconcile them", async () => {
     installSupabase([]);
 
     await runRecoverStuckHivraProvisioningSweep();
 
-    expect(mockedFrom.mock.results.some((result) => result.value?.is?.mock?.calls?.length > 0)).toBe(false);
+    // Only the stale-lease query must stay .is-free so null provider fields
+    // still reach owner-scoped recovery; the orphaned-delete pass below it
+    // legitimately uses .is("operation_id", null).
+    expect(mockedFrom.mock.results[0].value?.is?.mock?.calls?.length ?? 0).toBe(0);
     const query = mockedFrom.mock.results[0].value;
     expect(query.select).toHaveBeenCalledWith(expect.stringContaining("operation_id"));
     expect(query.select).toHaveBeenCalledWith(expect.stringContaining("allocation_operation_id"));
@@ -601,6 +657,43 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     }));
   });
 
+  it("puts a napping or hibernated agent's sleep record back to awake when its stale stop converges", async () => {
+    mockMarkAgentAwake.mockResolvedValue(true);
+    installSupabase([buildStuckRow({
+      status: "running",
+      desired_state: "stopped",
+      operation_kind: "stop",
+      sleep_state: "napping",
+      allocation_operation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    })]);
+    mockedRunScript.mockResolvedValue({
+      ok: true,
+      stdout: ["HIVRA_RECOVERY_VM exists", "HIVRA_RECOVERY_VM_STATUS stopped", "HIVRA_RECOVERY_VM_CONFIG 2 2 4096",
+        "HIVRA_RECOVERY_OWNERSHIP match", "HIVRA_RECOVERY_OPERATION_RECEIPT missing", ""].join("\n"),
+      stderr: "",
+    } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+    await runRecoverStuckHivraProvisioningSweep();
+    expect(mockMarkAgentAwake).toHaveBeenCalledWith(AGENT_ID);
+  });
+
+  it("leaves the sleep record alone when a stale stop found the computer still running", async () => {
+    installSupabase([buildStuckRow({
+      status: "running",
+      desired_state: "stopped",
+      operation_kind: "stop",
+      sleep_state: "napping",
+      allocation_operation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    })]);
+    mockedRunScript.mockResolvedValue({
+      ok: true,
+      stdout: ["HIVRA_RECOVERY_VM exists", "HIVRA_RECOVERY_VM_STATUS running", "HIVRA_RECOVERY_VM_CONFIG 2 2 4096",
+        "HIVRA_RECOVERY_OWNERSHIP match", "HIVRA_RECOVERY_OPERATION_RECEIPT missing", ""].join("\n"),
+      stderr: "",
+    } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+    await runRecoverStuckHivraProvisioningSweep();
+    expect(mockMarkAgentAwake).not.toHaveBeenCalled();
+  });
+
   // An attached agent's steps (design 5.5) hold the computer's lease until the
   // attach worker records their own receipt; this sweep never touches them.
   it.each(["folder", "desktop_prepare", "agent_attach", "agent_access_change", "agent_detach"])("does not let twelve old %s journals starve an unrelated recoverable lifecycle operation", async kind => {
@@ -682,6 +775,28 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     expect(mockedReleaseOperation).not.toHaveBeenCalled();
   });
 
+  it("does not persist or delete a warm launch without the exact post-retag receipt", async () => {
+    const generation = "11111111-1111-4111-8111-111111111111";
+    installSupabase([buildStuckRow({
+      type: "hermes", managed_provisioner_channel: "canary", vmid: null, ip: null,
+      allocation_operation_id: null, desired_state: "deleted",
+      operation_payload: { stage: "hermes_standby_allocation", hermes_standby_generation: generation },
+    })]);
+    mockedRunScript.mockResolvedValue({ ok: false, stdout: "", stderr: "warm receipt missing" });
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary).toMatchObject({ scanned: 1, skipped: 1 });
+    const probe = mockedRunScript.mock.calls[0][0];
+    expect(probe).toContain(".warm-claimed");
+    expect(probe).toContain(`generation=${generation}`);
+    expect(probe).toContain(`hivra-bind-${"b".repeat(32)}`);
+    expect(probe).not.toContain(".selected");
+    expect(spawnSync("bash", ["-n"], { input: probe }).status).toBe(0);
+    expect(mockedPersistIdentity).not.toHaveBeenCalled();
+    expect(mockedCompleteDelete).not.toHaveBeenCalled();
+  });
+
   it("retries and completes a stale delete only after provider and storage absence are verified", async () => {
     installSupabase([buildStuckRow({
       status: "stopped",
@@ -703,6 +818,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       expect.any(Object),
       expect.any(Object),
     );
+    const cleanup = mockedRunScript.mock.calls[0][0];
+    expect(cleanup).toContain("operation-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.selected");
+    expect(cleanup).not.toContain("operation-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.selected");
     expect(mockedCompleteDelete).toHaveBeenCalledWith(expect.objectContaining({
       operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     }));
@@ -710,6 +828,72 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       expect.objectContaining({ id: AGENT_ID, operation_kind: "delete", computer_substrate: "proxmox-kvm" }),
       expect.objectContaining({ infrastructureBindingTagEnforced: true }),
     );
+  });
+
+  it.each([
+    { connection: "absent", receipt: true, triesRelease: true, cancelled: 1, checksLogout: false },
+    { connection: "absent", receipt: false, triesRelease: true, cancelled: 0, checksLogout: false },
+    { connection: "mismatched", receipt: true, triesRelease: true, cancelled: 1, checksLogout: false },
+    { connection: "matching", receipt: true, triesRelease: false, cancelled: 0, checksLogout: true },
+    { connection: "unverified", receipt: true, triesRelease: false, cancelled: 0, checksLogout: false },
+  ])("handles stale prepared delete with $connection private-access authority and release receipt=$receipt", async ({
+    connection, receipt, triesRelease, cancelled, checksLogout,
+  }) => {
+    const prior = { ...process.env };
+    process.env.HIVRA_MANAGED_PROVISIONER_CHANNEL = "canary";
+    process.env.HIVRA_CANARY_PREPARED_COMPUTERS_JSON = JSON.stringify({
+      windows: { host: "node-b", node: "node-b", vmid: 2098, ip: "10.240.20.98", claim: "00000000-0000-4000-8000-000000001005" },
+    });
+    process.env.PROXMOX_NODE_B_SSH_HOST = "198.51.100.11";
+    process.env.PROXMOX_NODE_B_SSH_USER = "root";
+    try {
+      (resolveProxmoxTargetConfiguration as jest.Mock).mockReturnValue({ env: { SLOT: "node-b" } });
+      const row = buildStuckRow({
+        type: "linux-desktop", computer_profile: "windows", managed_provisioner_channel: "canary",
+        proxmox_host: "node-b", vmid: 2098, ip: "10.240.20.98",
+        status: "stopped", desired_state: "deleted", operation_kind: "delete", allocation_operation_id: null,
+      });
+      const authority = hivraPrivateAccessAuthority(row as HivraPrivateAccessAgentRow);
+      installSupabase([row], {
+        privateAccess: {
+          data: connection === "matching" ? { authority } : connection === "mismatched" ? {
+            authority: { ...authority, vmid: 2099 },
+          } : null,
+          error: connection === "unverified" ? { message: "Database unavailable" } : null,
+        },
+      });
+      mockedRunScript.mockResolvedValue({
+        ok: true, stdout: receipt ? "HIVRA_PREPARED_BINDING_RELEASED\n" : "", stderr: "",
+      } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+      mockedPreparePrivateAccess.mockResolvedValue({
+        ok: false, disposition: "unconfirmed", failureCode: "binding_unavailable",
+      });
+
+      const summary = await runRecoverStuckHivraProvisioningSweep();
+
+      expect(summary).toMatchObject({ cancelled, skipped: 1 - cancelled });
+      const scripts = mockedRunScript.mock.calls.map(([script]) => script);
+      expect(scripts.some((script) => script.includes("HIVRA_PREPARED_BINDING_RELEASED"))).toBe(triesRelease);
+      expect(scripts.some((script) => script.includes("qm destroy"))).toBe(false);
+      expect(mockedCompleteDelete).toHaveBeenCalledTimes(cancelled);
+      expect(mockedPreparePrivateAccess).toHaveBeenCalledTimes(Number(checksLogout));
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in prior)) delete process.env[key];
+      Object.assign(process.env, prior);
+    }
+  });
+
+  it("keeps a stale prepared delete whose slot is not configured here", async () => {
+    installSupabase([buildStuckRow({
+      type: "linux-desktop", computer_profile: "windows", proxmox_host: "node-b", vmid: 2098, ip: "10.240.20.98",
+      status: "stopped", desired_state: "deleted", operation_kind: "delete", allocation_operation_id: null,
+    })]);
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary).toMatchObject({ skipped: 1 });
+    expect(mockedRunScript.mock.calls.some(([script]) => script.includes("qm destroy"))).toBe(false);
+    expect(mockedCompleteDelete).not.toHaveBeenCalled();
   });
 
   it("retains a stale delete when exact-bound private-access logout is unconfirmed", async () => {
@@ -732,6 +916,64 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       expect.any(Object),
     );
     expect(mockedCompleteDelete).not.toHaveBeenCalled();
+  });
+
+  it("re-claims and finishes a delete whose intent survived its provider lease", async () => {
+    const orphanRow = buildStuckRow({
+      status: "stopped",
+      desired_state: "deleted",
+      operation_id: null,
+      operation_kind: null,
+      operation_started_at: null,
+      operation_payload: null,
+      allocation_operation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    });
+    installSupabase([orphanRow]);
+    let reclaimOperationId: string | null = null;
+    mockedRequestDelete.mockImplementation(({ operationId }) => {
+      reclaimOperationId = operationId;
+      return Promise.resolve("claimed");
+    });
+    singleResultFactory = () => ({
+      ...orphanRow,
+      operation_id: reclaimOperationId,
+      operation_kind: "delete",
+      operation_started_at: "2026-11-15T19:12:00Z",
+      desired_state: "deleted",
+    });
+    mockedRunScript.mockResolvedValue({
+      ok: true,
+      stdout: "HIVRA_RECOVERED_DELETE_OK 1093\n",
+      stderr: "",
+    } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary).toMatchObject({ cancelled: 1 });
+    expect(mockedRequestDelete).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "user_42",
+      agentId: AGENT_ID,
+    }));
+    expect(mockedClaimRecovery).not.toHaveBeenCalled();
+    expect(mockedCompleteDelete).toHaveBeenCalledWith(expect.objectContaining({
+      operationId: reclaimOperationId,
+    }));
+  });
+
+  it("ignores a lease-free row that carries no delete intent", async () => {
+    installSupabase([buildStuckRow({
+      status: "stopped",
+      desired_state: "running",
+      operation_id: null,
+      operation_kind: null,
+      operation_started_at: null,
+      operation_payload: null,
+    })]);
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary).toMatchObject({ scanned: 0 });
+    expect(mockedRequestDelete).not.toHaveBeenCalled();
   });
 
   it("recovers a provider coordinate from the exact persistent operation intent before probing it", async () => {
@@ -889,6 +1131,120 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     }));
   });
 
+  it("consumes the one-shot bearer when tunnel healthz recovery adopts it", async () => {
+    installSupabase([buildStuckRow()]);
+    mockedRunScript
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: `HIVRA_RECOVERY_VM exists\nHIVRA_RECOVERY_OWNERSHIP match\nHIVRA_RECOVERY_SECRET ${"d".repeat(64)}\n`,
+        stderr: "",
+      } as Awaited<ReturnType<typeof runProxmoxHostScript>>)
+      .mockResolvedValue({ ok: true, stdout: "", stderr: "" } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary.results[0]).toMatchObject({ action: "recovered_via_tunnel" });
+    expect(mockedCompleteRunning).toHaveBeenCalledWith(expect.objectContaining({ apiToken: "d".repeat(64) }));
+    expect(mockedRunScript.mock.calls.some(([script]) =>
+      String(script).includes("rm -f -- '/var/lib/hivra/provision-results/1093.secret'"),
+    )).toBe(true);
+  });
+
+  it("keeps the one-shot bearer on disk when the tunnel recovery flip is superseded", async () => {
+    installSupabase([buildStuckRow()]);
+    mockedRunScript.mockResolvedValueOnce({
+      ok: true,
+      stdout: `HIVRA_RECOVERY_VM exists\nHIVRA_RECOVERY_OWNERSHIP match\nHIVRA_RECOVERY_SECRET ${"d".repeat(64)}\n`,
+      stderr: "",
+    } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
+    mockedCompleteRunning.mockResolvedValueOnce(false);
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary.results[0]).toMatchObject({ action: "skipped" });
+    expect(mockedRunScript.mock.calls.some(([script]) =>
+      String(script).includes("rm -f -- '/var/lib/hivra/provision-results/1093.secret'"),
+    )).toBe(false);
+  });
+
+  it("past the hard deadline, cleans up an owned VM that never produced a result and marks error", async () => {
+    installSupabase([buildStuckRow()]);
+    mockedRunScript
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: [
+          "HIVRA_RECOVERY_VM exists",
+          "HIVRA_RECOVERY_VM_STATUS running",
+          "HIVRA_RECOVERY_VM_CONFIG 2 2 4096",
+          "HIVRA_RECOVERY_OWNERSHIP match",
+          "HIVRA_RECOVERY_OPERATION_RECEIPT missing",
+          "",
+        ].join("\n"),
+        stderr: "",
+      } as Awaited<ReturnType<typeof runProxmoxHostScript>>)
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: "HIVRA_CANCELLED_PROVISION_CLEANED 1093\n",
+        stderr: "",
+      } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+
+    const summary = await runRecoverStuckHivraProvisioningSweep({ now: new Date("2026-06-07T10:54:00Z") });
+
+    expect(summary).toMatchObject({ markedError: 1, skipped: 0 });
+    expect(mockedRunScript).toHaveBeenCalledTimes(2);
+    expect(mockedReleaseOperation).toHaveBeenCalledWith(expect.objectContaining({
+      operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      markError: true,
+      error: expect.stringContaining("did not finish setting up in time"),
+    }));
+    expect(deleteBoxTunnel).toHaveBeenCalled();
+  });
+
+  it("past the hard deadline, leaves a VM without exact ownership evidence alone", async () => {
+    installSupabase([buildStuckRow({ allocation_operation_id: null })]);
+    mockedRunScript.mockResolvedValueOnce({
+      ok: true,
+      stdout: [
+        "HIVRA_RECOVERY_VM exists",
+        "HIVRA_RECOVERY_VM_STATUS running",
+        "HIVRA_RECOVERY_VM_CONFIG 2 2 4096",
+        "HIVRA_RECOVERY_OWNERSHIP match",
+        "HIVRA_RECOVERY_OPERATION_RECEIPT missing",
+        "",
+      ].join("\n"),
+      stderr: "",
+    } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+
+    const summary = await runRecoverStuckHivraProvisioningSweep({ now: new Date("2026-06-07T12:00:00Z") });
+
+    expect(summary).toMatchObject({ markedError: 0, skipped: 1 });
+    expect(mockedRunScript).toHaveBeenCalledTimes(1);
+    expect(mockedReleaseOperation).not.toHaveBeenCalled();
+  });
+
+  it("never applies the hard deadline to a runtime update or restart on an old computer", async () => {
+    installSupabase([buildStuckRow({ operation_kind: "restart" })]);
+    mockedRunScript.mockResolvedValueOnce({
+      ok: true,
+      stdout: [
+        "HIVRA_RECOVERY_VM exists",
+        "HIVRA_RECOVERY_VM_STATUS running",
+        "HIVRA_RECOVERY_VM_CONFIG 2 2 4096",
+        "HIVRA_RECOVERY_OWNERSHIP match",
+        "HIVRA_RECOVERY_OPERATION_RECEIPT missing",
+        "",
+      ].join("\n"),
+      stderr: "",
+    } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
+
+    await runRecoverStuckHivraProvisioningSweep({ now: new Date("2026-06-08T12:00:00Z") });
+
+    expect(mockedReleaseOperation).not.toHaveBeenCalledWith(expect.objectContaining({ markError: true }));
+    expect(mockedRunScript).toHaveBeenCalledTimes(1);
+  });
+
   it("skips (no update) when the host probe fails — transient, retried next sweep", async () => {
     installSupabase([buildStuckRow()]);
     mockedRunScript.mockResolvedValue({
@@ -920,7 +1276,7 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
         stderr: "",
       } as Awaited<ReturnType<typeof runProxmoxHostScript>>);
 
-    const summary = await runRecoverStuckHivraProvisioningSweep();
+    const summary = await runRecoverStuckHivraProvisioningSweep({ now: new Date("2026-06-07T10:38:17Z") });
 
     expect(summary).toMatchObject({ markedError: 0, recovered: 0, cancelled: 0, skipped: 1 });
     expect(summary.results[0].reason).toContain("no terminal provision result");
@@ -1027,6 +1383,8 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     // Zero rows matched the provisioning-guarded update — the row was flipped
     // (possibly to running) under us, so its tunnel belongs to a live box.
     expect(deleteBoxTunnel).not.toHaveBeenCalled();
+    // A superseded row is not failed: no terminal event or error log for it.
+    expect(mockedLogEvent).not.toHaveBeenCalledWith(expect.objectContaining({ event: "failed" }));
   });
 
   it("trusts a live tunnel over a stale ready:false marker", async () => {
@@ -1176,6 +1534,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     expect(summary).toMatchObject({ cancelled: 1, skipped: 0 });
     const cleanupScript = mockedRunScript.mock.calls[0][0];
     expect(cleanupScript).toContain("/run/lock/hivra-allocation.lock");
+    expect(cleanupScript).toContain("hivra-vm-$VMID.backup.lock");
+    expect(cleanupScript.indexOf("flock -n 7")).toBeLessThan(cleanupScript.indexOf("flock -w 60 8"));
+    expect(cleanupScript.indexOf("qm listsnapshot")).toBeLessThan(cleanupScript.indexOf("qm stop"));
     expect(cleanupScript).toContain(`hivra-bind-${"b".repeat(32)}`);
     expect(cleanupScript).toContain("hivra-op-aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa");
     expect(cleanupScript).toContain("VM volumes remain after cancellation");
@@ -1219,6 +1580,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     const cleanupScript = mockedRunScript.mock.calls[0][0];
     expect(cleanupScript).toContain("ALLOW_MANAGED_LEGACY=1");
     expect(cleanupScript).toContain("/run/lock/hivra-allocation.lock");
+    expect(cleanupScript).toContain("hivra-vm-$VMID.backup.lock");
+    expect(cleanupScript.indexOf("flock -n 7")).toBeLessThan(cleanupScript.indexOf("flock -w 60 8"));
+    expect(cleanupScript.indexOf("qm listsnapshot")).toBeLessThan(cleanupScript.indexOf("qm stop"));
     expect(cleanupScript).toContain("for PROC in /proc/[0-9]*");
     expect(cleanupScript).toContain("legacy provision process $PID did not stop");
     expect(cleanupScript).toContain("VM volumes remain after delete reconciliation");

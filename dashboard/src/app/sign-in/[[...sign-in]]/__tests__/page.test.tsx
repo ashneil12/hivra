@@ -6,6 +6,12 @@ import SignInPage from "../page";
 
 const mockSignIn = jest.fn();
 
+jest.mock("next/headers", () => ({
+  headers: async () => ({
+    get: (name: string) => (name === "host" ? "hivra.cloud" : null),
+  }),
+}));
+
 jest.mock("@clerk/nextjs", () => ({
   SignIn: (props: Record<string, unknown>) => {
     mockSignIn(props);
@@ -124,6 +130,82 @@ describe("SignInPage", () => {
     });
   });
 
+  it("passes the complete Venice Claim return path to Clerk", async () => {
+    const returnPath = "/dashboard/launch?agent=hermes&inference=venice&ref=venice&code=VENICE";
+    render(await SignInPage({ searchParams: Promise.resolve({ redirect_url: returnPath }) }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      forceRedirectUrl: returnPath,
+      fallbackRedirectUrl: returnPath,
+      signUpUrl: `/sign-up?redirect_url=${encodeURIComponent(returnPath)}`,
+    });
+  });
+
+  it("does not force a return URL over Clerk's hosted Venice redirect", async () => {
+    const redirectUrl = "https://canary.example.test/dashboard/launch?agent=hermes&inference=venice&ref=venice&code=VENICE";
+    render(await SignInPage({ searchParams: Promise.resolve({ redirect_url: redirectUrl }) }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({ fallbackRedirectUrl: "/dashboard" });
+    expect(mockSignIn.mock.calls[0][0]).not.toHaveProperty("forceRedirectUrl");
+  });
+
+  it("preserves a same-origin Clerk redirect_url into signUpUrl so new visitors keep their chosen agent", async () => {
+    const returnPath = "/dashboard/launch?kind=agent&start=1&profile=codex";
+    render(await SignInPage({
+      searchParams: Promise.resolve({ redirect_url: `https://hivra.cloud${returnPath}` }),
+    }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      forceRedirectUrl: returnPath,
+      fallbackRedirectUrl: returnPath,
+      signUpUrl: `/sign-up?redirect_url=${encodeURIComponent(returnPath)}`,
+    });
+  });
+
+  it("rejects cross-origin absolute redirect_url values", async () => {
+    render(await SignInPage({
+      searchParams: Promise.resolve({ redirect_url: "https://attacker.example/dashboard/launch" }),
+    }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      fallbackRedirectUrl: "/dashboard",
+      signUpUrl: "/sign-up",
+    });
+    expect(mockSignIn.mock.calls[0][0]).not.toHaveProperty("forceRedirectUrl");
+  });
+
+  it.each([
+    ["a backslash after the leading slash", "/\\attacker.example"],
+    ["an encoded backslash", "/%5Cattacker.example"],
+    ["a literal tab after the leading slash", "/\t/attacker.example"],
+    ["an encoded tab", "/%09/attacker.example"],
+    ["an encoded newline", "/%0A/attacker.example"],
+    ["an encoded protocol-relative prefix", "/%2F%2Fattacker.example"],
+    ["a dot segment before a protocol-relative prefix", "/.//attacker.example"],
+    ["an encoded dot segment before a protocol-relative prefix", "/%2e//attacker.example"],
+    ["a double-dot segment before a protocol-relative prefix", "/..//attacker.example"],
+    ["a double-dot segment after a dashboard path", "/dashboard/..//attacker.example"],
+  ])("does not send sign-in to a redirect using %s", async (_label, redirectUrl) => {
+    process.env.HIVRA_AUTH_MODE = "local";
+    render(await SignInPage({ searchParams: Promise.resolve({ redirect_url: redirectUrl }) }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      fallbackRedirectUrl: "/dashboard",
+    });
+    expect(mockSignIn.mock.calls[0][0]).not.toHaveProperty("forceRedirectUrl");
+  });
+
+  it("keeps a wake return target through sign in", async () => {
+    render(await SignInPage({
+      searchParams: Promise.resolve({ redirect_url: "/wake/33333333-3333-4333-8333-333333333333" }),
+    }));
+
+    expect(mockSignIn.mock.calls[0][0]).toMatchObject({
+      forceRedirectUrl: "/wake/33333333-3333-4333-8333-333333333333",
+      fallbackRedirectUrl: "/wake/33333333-3333-4333-8333-333333333333",
+    });
+  });
+
   it("rejects external redirect targets", async () => {
     process.env.HIVRA_AUTH_MODE = "local";
     const page = await SignInPage({
@@ -148,6 +230,25 @@ describe("SignInPage", () => {
       rootBox: "w-full",
       cardBox: "w-full max-w-full",
     });
+  });
+
+  it("themes the Clerk card from tokens, so it stays legible in dark mode", async () => {
+    render(await SignInPage({ searchParams: Promise.resolve({}) }));
+    const { elements, variables } = mockSignIn.mock.calls[0][0].appearance;
+    expect(variables).toMatchObject({
+      colorBackground: "var(--hg-glass-strong)",
+      colorForeground: "var(--hg-text)",
+      colorPrimaryForeground: "var(--hg-on-accent)",
+    });
+    expect(variables).not.toHaveProperty("colorText");
+    expect(JSON.stringify(elements)).not.toMatch(/bg-white|text-white|bg-black/);
+    expect(elements.formButtonPrimary).toMatch(/text-\[var\(--hg-on-accent\)\].*text-center flex justify-center/);
+  });
+
+  it("marks the funnel bar as web chrome that a desktop app replaces", async () => {
+    render(await SignInPage({ searchParams: Promise.resolve({}) }));
+    const bar = screen.getByRole("link", { name: "Hivra home" }).closest("header");
+    expect(bar).toHaveAttribute("data-web-chrome");
   });
 
 });

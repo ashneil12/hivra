@@ -612,6 +612,11 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     expect(script).toContain("ip link show vmbr1");
     expect(script).toContain("missing private bridge vmbr1");
     expect(script).toContain('qm clone "$TEMPLATE_ID" "$VMID" --name "$VM_NAME" --full 0');
+    // A fresh launch skips cloud-init's first-boot apt upgrade, before the VM
+    // boots, and tolerates hosts too old to know the option.
+    const ciupgradeIdx = script.indexOf('qm set "$VMID" --ciupgrade 0 >/dev/null 2>&1 || true');
+    expect(ciupgradeIdx).toBeGreaterThan(-1);
+    expect(ciupgradeIdx).toBeLessThan(script.indexOf('qm start "$VMID"'));
     expect(script).toContain("DISK_SIZE_GB='30'");
     expect(script).toContain('qm resize "$VMID" scsi0 "${DISK_SIZE_GB}G"');
     expect(script).toContain('qm set "$VMID" --scsi0 "$SCSI0_DISK,discard=on,aio=threads"');
@@ -1488,7 +1493,9 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     // The proactive lock wait runs before the first apt-get update so we
     // don't burn a failed attempt on the obvious first-boot race.
     expect(bootstrap.indexOf("wait_for_apt_locks\nrun_apt_get update -qq")).toBeGreaterThan(-1);
-    expect(bootstrap).toContain("curl -fsSL https://get.docker.com | sh");
+    expect(bootstrap).toContain("curl -fsSLo /tmp/gd.sh https://get.docker.com");
+    expect(bootstrap).toContain("sh /tmp/gd.sh");
+    expect(bootstrap).not.toContain("curl -fsSL https://get.docker.com | sh");
     expect(bootstrap).toContain("qemu-guest-agent");
     expect(bootstrap).toContain("hermes_ensure_time_sync()");
     expect(bootstrap).toContain("/var/log/hermes-time-sync.log");
@@ -1497,7 +1504,7 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     expect(bootstrap).toContain("run_apt_get install -y --no-install-recommends systemd-timesyncd");
     expect(bootstrap).toContain("hwclock --systohc --utc");
     expect(bootstrap.indexOf("hermes_ensure_time_sync")).toBeLessThan(
-      bootstrap.indexOf("curl -fsSL https://get.docker.com | sh")
+      bootstrap.indexOf("curl -fsSLo /tmp/gd.sh https://get.docker.com")
     );
     expect(bootstrap).toContain("/etc/docker/daemon.json");
     expect(bootstrap).toContain('"max-size": "20m"');
@@ -2151,6 +2158,104 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     });
   });
 
+  it("keeps the instance suffix in long VM names used for discovery", async () => {
+    const instanceName = "a".repeat(55);
+    const runHostScript = jest.fn().mockResolvedValue({
+      ok: true, stdout: "HERMES_PROXMOX_DISCOVERY missing", stderr: "",
+    });
+    await discoverProxmoxInfrastructureForInstance({
+      instanceId: "00000000-0000-4000-8000-000000001042",
+      instanceName,
+    }, {
+      env: {
+        PROXMOX_SSH_HOST: "203.0.113.10",
+        PROXMOX_SSH_KEY_PATH: "/fixture/proxmox-key",
+        PROXMOX_PUBLIC_IP: "203.0.113.10",
+      },
+      runHostScript,
+    });
+    expect(runHostScript).toHaveBeenCalledTimes(1);
+    expect(runHostScript.mock.calls[0][0]).toContain(`VM_NAME='hermes-${"a".repeat(31)}-00000000'`);
+  });
+
+  it("probes the legacy 48-char VM name for 32-char instance names, gated on ownership", async () => {
+    // Regression (cr709): the pre-hermesVmName provisioner sanitized the whole
+    // `hermes-<name>-<id8>` string and cut it at 48 chars, so a 32-char name
+    // kept ALL 32 chars plus the suffix. Discovery keyed only on the new
+    // 47-char name returned null for those VMs even though the row's VM was
+    // still on the host.
+    const instanceId = "00000000-0000-4000-8000-000000001042";
+    const runHostScript = jest.fn().mockResolvedValue({
+      ok: true, stdout: "HERMES_PROXMOX_DISCOVERY missing", stderr: "",
+    });
+    await discoverProxmoxInfrastructureForInstance({
+      instanceId,
+      instanceName: "a".repeat(32),
+    }, {
+      env: {
+        PROXMOX_SSH_HOST: "203.0.113.10",
+        PROXMOX_SSH_KEY_PATH: "/fixture/proxmox-key",
+        PROXMOX_PUBLIC_IP: "203.0.113.10",
+      },
+      runHostScript,
+    });
+    expect(runHostScript).toHaveBeenCalledTimes(1);
+    const script = runHostScript.mock.calls[0][0] as string;
+    expect(script).toContain(`VM_NAME='hermes-${"a".repeat(31)}-00000000'`);
+    expect(script).toContain(`LEGACY_VM_NAME='hermes-${"a".repeat(32)}-00000000'`);
+    // The legacy hit is adopted only after the VM's configured name re-proves
+    // the instance identity (-<id8> or the full UUID) — never on the `qm list`
+    // name match alone, because a suffix-truncated legacy name can collide
+    // across instances.
+    expect(script).toContain('qm config "$LEGACY_VMID"');
+    expect(script).toContain(`*-${instanceId.slice(0, 8)}|*${instanceId}*`);
+    expect(script).toContain("HERMES_PROXMOX_DISCOVERY unverified");
+  });
+
+  it("does not add a legacy probe when both provisioners produce the same VM name", async () => {
+    const runHostScript = jest.fn().mockResolvedValue({
+      ok: true, stdout: "HERMES_PROXMOX_DISCOVERY missing", stderr: "",
+    });
+    await discoverProxmoxInfrastructureForInstance({
+      instanceId: "00000000-0000-4000-8000-000000001042",
+      instanceName: "MY_FIRST_AGENT",
+    }, {
+      env: {
+        PROXMOX_SSH_HOST: "203.0.113.10",
+        PROXMOX_SSH_KEY_PATH: "/fixture/proxmox-key",
+        PROXMOX_PUBLIC_IP: "203.0.113.10",
+      },
+      runHostScript,
+    });
+    const script = runHostScript.mock.calls[0][0] as string;
+    expect(script).not.toContain("LEGACY_VM_NAME");
+    expect(script).not.toContain("LEGACY_VMID");
+  });
+
+  it("adopts a legacy-named VM only after the configured name proves ownership", () => {
+    const instanceId = "00000000-0000-4000-8000-000000001042";
+    const script = buildProxmoxInfrastructureDiscoveryScript({
+      vmName: `hermes-${"a".repeat(31)}-00000000`,
+      legacyVmName: `hermes-${"a".repeat(32)}-00000000`,
+      expectedInstanceId: instanceId,
+    });
+    // New-name probe runs first; the legacy probe only runs when it missed.
+    expect(script.indexOf('VM_NAME=')).toBeLessThan(script.indexOf("LEGACY_VM_NAME="));
+    expect(script.indexOf("LEGACY_VM_NAME=")).toBeLessThan(script.indexOf("LEGACY_VMID="));
+    // The ownership predicate is the same one buildProxmoxVmOwnedByInstanceCheck
+    // uses for lifecycle scripts.
+    expect(script).toContain(`*-${instanceId.slice(0, 8)}|*${instanceId}*`);
+  });
+
+  it("refuses a legacy probe when the instance id is not a UUID", () => {
+    const script = buildProxmoxInfrastructureDiscoveryScript({
+      vmName: "hermes-x",
+      legacyVmName: "hermes-xy",
+      expectedInstanceId: "not-a-uuid",
+    });
+    expect(script).not.toContain("LEGACY_VM_NAME");
+  });
+
   it("recovers infrastructure with the right node slug when PROXMOX_NODE is unset and only HERMES_PROXMOX_TARGET points at the host", async () => {
     // Fixture Customer A / Fixture Customer B incident regression (2026-05-07): production sets
     // HERMES_PROXMOX_TARGET="fixturenodea" but leaves PROXMOX_NODE unset. The
@@ -2686,7 +2791,7 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     const script = buildProxmoxDormantArchiveScript({
       vmid: 610,
       archiveDir: "/mnt/hermes-dormant",
-      instanceId: "inst_610",
+      instanceId: "00000000-0000-4000-8000-000000000610",
     });
 
     expect(script).toContain("vzdump \"$VMID\"");
@@ -3255,10 +3360,10 @@ esac
   });
 
   it("buildProxmoxResizeScript clamps balloonFloorMb to [64, memoryMb]", () => {
-    const tooLow = buildProxmoxResizeScript({ expectedInstanceId: TEST_INSTANCE_ID, vmid: 1, cores: 1, memoryMb: 2048, balloonFloorMb: 8 });
+    const tooLow = buildProxmoxResizeScript({ expectedInstanceId: TEST_INSTANCE_ID, vmid: 201, cores: 1, memoryMb: 2048, balloonFloorMb: 8 });
     expect(tooLow).toContain("BALLOON_FLOOR_MB='64'");
 
-    const tooHigh = buildProxmoxResizeScript({ expectedInstanceId: TEST_INSTANCE_ID, vmid: 1, cores: 1, memoryMb: 2048, balloonFloorMb: 9999 });
+    const tooHigh = buildProxmoxResizeScript({ expectedInstanceId: TEST_INSTANCE_ID, vmid: 201, cores: 1, memoryMb: 2048, balloonFloorMb: 9999 });
     expect(tooHigh).toContain("BALLOON_FLOOR_MB='2048'");
   });
 
@@ -3828,8 +3933,9 @@ esac
           // Safe prod fallback: the webui builder reads HERMES_BROWSER_SIDECAR_IMAGE
           // from process.env; absent there, it must NOT leak the canary package into
           // prod provisioning.
-          expect(decodedDeploy).toContain("ghcr.io/ashneil12/hermes-browser-sidecar:stable");
-          expect(decodedDeploy).not.toContain("hermes-browser-sidecar-canary");
+          expect(decodedDeploy).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61");
+          // The old -canary package may appear only in the image prune list.
+          expect(decodedDeploy).not.toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar-canary");
           // The sidecar's live browser view is served same-origin via /vnc/* →
           // the sidecar's noVNC on :6080 (VNC-password gated), replacing the old
           // forward_auth :8789 signed-URL handoff.

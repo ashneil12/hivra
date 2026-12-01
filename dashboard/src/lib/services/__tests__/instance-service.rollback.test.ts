@@ -49,14 +49,20 @@ function createEmptyProxmoxHostsRegistry(): () => unknown {
   });
 }
 
-jest.mock("@/lib/supabase", () => ({
-  supabaseAdmin: {
-    from: jest.fn(),
-    storage: {
-      from: jest.fn(),
+jest.mock("@/lib/supabase", () => {
+  const from = jest.fn();
+  return {
+    supabaseAdmin: {
+      from,
+      rpc: jest.fn(async (name: string, args: { p_row: Record<string, unknown> }) => {
+        if (name !== "insert_hermes_instance") throw new Error(`Unexpected RPC: ${name}`);
+        // Preserve the table fixture's explicit read/insert/update sequence.
+        return from("hermes_instances").insert(args.p_row).select().single();
+      }),
+      storage: { from: jest.fn() },
     },
-  },
-}));
+  };
+});
 
 jest.mock("@/lib/crypto", () => ({
   encryptApiKey: jest.fn((value: string) => `enc:${value}`),
@@ -1263,7 +1269,9 @@ describe("InstanceService.createInstance rollback handling", () => {
     };
     const siblingCapacityQuery = {
       select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockResolvedValue({ data: [] }),
+      eq: jest.fn().mockReturnValue({
+        not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+      }),
     };
     const resourceUsageQuery = {
       select: jest.fn().mockReturnThis(),
@@ -1388,7 +1396,9 @@ describe("InstanceService.createInstance rollback handling", () => {
     };
     const siblingCapacityQuery = {
       select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockResolvedValue({ data: [] }),
+      eq: jest.fn().mockReturnValue({
+        not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+      }),
     };
     const resourceUsageQuery = {
       select: jest.fn().mockReturnThis(),
@@ -1521,7 +1531,9 @@ describe("InstanceService.createInstance rollback handling", () => {
     };
     const siblingCapacityQuery = {
       select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockResolvedValue({ data: [] }),
+      eq: jest.fn().mockReturnValue({
+        not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+      }),
     };
     const insertQuery = {
       insert: jest.fn().mockReturnThis(),
@@ -2233,6 +2245,10 @@ describe("InstanceService.createInstance rollback handling", () => {
       update: jest.fn().mockReturnThis(),
       eq: updateEq,
     };
+    // After the rollback deletes the server, the creation-receipt pointer is cleared.
+    const receiptClearEq = jest.fn().mockResolvedValue({ error: null });
+    const receiptClearUpdate = jest.fn().mockReturnValue({ eq: receiptClearEq });
+    const receiptClearQuery = { update: receiptClearUpdate };
 
     let hermesInstancesCall = 0;
     const proxmoxHostsRegistry = createEmptyProxmoxHostsRegistry();
@@ -2245,6 +2261,7 @@ describe("InstanceService.createInstance rollback handling", () => {
         if (hermesInstancesCall === 2) return resourceUsageQuery;
         if (hermesInstancesCall === 3) return insertQuery;
         if (hermesInstancesCall === 4) return updateQuery;
+        if (hermesInstancesCall === 5) return receiptClearQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
       throw new Error(`Unexpected table lookup: ${tableName}`);
@@ -2267,6 +2284,11 @@ describe("InstanceService.createInstance rollback handling", () => {
     // Server got rolled back — passes the freshly-created serverId, not 0.
     expect(deleteHetznerServer).toHaveBeenCalledWith(314159);
     expect(deleteHetznerServer).toHaveBeenCalledTimes(1);
+    // The row must not keep pointing at the server that was just deleted (F090).
+    expect(receiptClearUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ hetzner_server_id: null })
+    );
+    expect(receiptClearEq).toHaveBeenCalledWith("id", "inst_orphan_hz");
 
     expect(result).toEqual(
       expect.objectContaining({

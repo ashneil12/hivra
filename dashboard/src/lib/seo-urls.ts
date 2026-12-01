@@ -1,10 +1,15 @@
 import type { MetadataRoute } from "next";
-import { BLOG_ARTICLES_LIST } from "@/lib/blog-data";
+import { getPublicBlogArticles, type BlogArticle } from "@/lib/blog-data";
 import { AGENT_PAGES_LAST_MODIFIED, AGENT_SEO_SLUGS } from "@/lib/hivra/agent-seo-catalog";
+import { getPublicAgentProfiles, PUBLIC_AGENT_PROFILES_LAST_MODIFIED } from "@/lib/hivra/public-agent-profiles";
 import { dayToDate, PAGE_LAST_MODIFIED, TOOL_PAGE_LAST_MODIFIED } from "@/lib/seo-lastmod";
 import { TOOL_ENTRIES } from "@/lib/tools/tool-catalog";
 import { HOST_COMPARISON_SLUGS } from "@/lib/compare/host-comparisons";
 import { COMPETITOR_FACTS_CHECKED } from "@/lib/compare/competitor-facts";
+import { PRODUCT_COMPARISON_SLUGS } from "@/lib/compare/product-comparisons";
+import { PRODUCT_FACTS_CHECKED } from "@/lib/compare/products/checked";
+import { HOSTED_COMPETITORS, hostedComparisonPath } from "@/lib/compare/hosted-competitors";
+import { DOCS, docsLastModified } from "@/lib/docs/registry";
 
 // SCRIPTURE_ANCHOR: seo-paths | Jeremiah 6:16 | Verse: Stand in the ways and see, and ask for the old paths.
 export const SITE_URL = "https://hivra.cloud";
@@ -28,14 +33,15 @@ function cutoverPage(day: string | Date): Date {
 }
 
 /** The newest real date among the blog articles: what changed on the index. */
-function newestArticleDate(): Date {
-  return BLOG_ARTICLES_LIST.reduce((newest, article) => {
+function newestArticleDate(articles: BlogArticle[]): Date {
+  return articles.reduce((newest, article) => {
     const date = new Date(article.lastModified || article.publishedDate);
     return date.getTime() > newest.getTime() ? date : newest;
   }, new Date(0));
 }
 
 export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean } = {}): MetadataRoute.Sitemap {
+  const articles = getPublicBlogArticles();
   // Core public pages. The changelog RSS feed is deliberately not listed: a
   // feed is not a page, and it is discovered from /changelog.
   const corePages: MetadataRoute.Sitemap = [
@@ -48,7 +54,7 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
     {
       // The index changes when an article does.
       url: `${SITE_URL}/blog`,
-      lastModified: cutoverPage(newestArticleDate()),
+      lastModified: cutoverPage(newestArticleDate(articles)),
       changeFrequency: "weekly",
       priority: 0.9,
     },
@@ -57,6 +63,12 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       lastModified: cutoverPage(PAGE_LAST_MODIFIED.featuresHub),
       changeFrequency: "weekly",
       priority: 0.9,
+    },
+    {
+      url: `${SITE_URL}/sandboxes`,
+      lastModified: dayToDate(PAGE_LAST_MODIFIED.sandboxes),
+      changeFrequency: "monthly",
+      priority: 0.7,
     },
     {
       url: `${SITE_URL}/compare`,
@@ -81,6 +93,14 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       priority: 0.6,
     },
     {
+      // The ecosystem map: what is available now, next, later and still research.
+      // Always listed: the page itself renders without any token content.
+      url: `${SITE_URL}/ecosystem`,
+      lastModified: dayToDate(PAGE_LAST_MODIFIED.ecosystem),
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
+    {
       // Public roadmap page.
       url: `${SITE_URL}/roadmap`,
       lastModified: dayToDate(PAGE_LAST_MODIFIED.roadmap),
@@ -93,6 +113,13 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       lastModified: dayToDate(PAGE_LAST_MODIFIED.changelog),
       changeFrequency: "weekly",
       priority: 0.7,
+    },
+    {
+      // This week's merges and stuck pull requests.
+      url: `${SITE_URL}/week`,
+      lastModified: dayToDate(PAGE_LAST_MODIFIED.week),
+      changeFrequency: "weekly",
+      priority: 0.6,
     },
     {
       // Live platform-health page (public, signed-out accessible).
@@ -121,6 +148,20 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       lastModified: dayToDate(PAGE_LAST_MODIFIED.security),
       changeFrequency: "monthly",
       priority: 0.3,
+    },
+    {
+      // The Venice landing page: launch a Venice agent with no server setup.
+      url: `${SITE_URL}/venice`,
+      lastModified: dayToDate(PAGE_LAST_MODIFIED.venice),
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
+    {
+      // Set up Hivra by pasting one line into a coding agent.
+      url: `${SITE_URL}/setup`,
+      lastModified: dayToDate(PAGE_LAST_MODIFIED.setup),
+      changeFrequency: "monthly",
+      priority: 0.6,
     },
     {
       url: `${SITE_URL}/privacy`,
@@ -163,6 +204,12 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
   ];
 
   const comparePages: MetadataRoute.Sitemap = [
+    ...HOSTED_COMPETITORS.map((provider) => ({
+      url: `${SITE_URL}${hostedComparisonPath(provider.slug)}`,
+      lastModified: cutoverPage(provider.checked),
+      changeFrequency: "monthly" as const,
+      priority: 0.75,
+    })),
     ...compareSlugs.map((slug) => ({
       url: `${SITE_URL}/compare/${slug}`,
       lastModified: cutoverPage(PAGE_LAST_MODIFIED.compareDetail),
@@ -170,10 +217,24 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       priority: 0.75,
     })),
     // The host comparisons carry the date their competitor numbers were read
-    // (lib/compare/competitor-facts.ts), so a refreshed check moves them.
+    // (lib/compare/competitor-facts.ts), so a refreshed check moves them, or the
+    // day their text last changed (PAGE_LAST_MODIFIED.compareDetail) when that is
+    // later. Both are YYYY-MM-DD, so the later one is the greater string.
     ...HOST_COMPARISON_SLUGS.map((slug) => ({
       url: `${SITE_URL}/compare/${slug}`,
-      lastModified: cutoverPage(COMPETITOR_FACTS_CHECKED),
+      lastModified: cutoverPage(
+        COMPETITOR_FACTS_CHECKED > PAGE_LAST_MODIFIED.compareDetail ? COMPETITOR_FACTS_CHECKED : PAGE_LAST_MODIFIED.compareDetail,
+      ),
+      changeFrequency: "monthly" as const,
+      priority: 0.75,
+    })),
+    // The agent product and sandbox comparisons carry the day their vendor figures were
+    // collected (lib/compare/products/checked.ts), or the day their text last changed when that is later.
+    ...PRODUCT_COMPARISON_SLUGS.map((slug) => ({
+      url: `${SITE_URL}/compare/${slug}`,
+      lastModified: cutoverPage(
+        PRODUCT_FACTS_CHECKED > PAGE_LAST_MODIFIED.compareDetail ? PRODUCT_FACTS_CHECKED : PAGE_LAST_MODIFIED.compareDetail,
+      ),
       changeFrequency: "monthly" as const,
       priority: 0.75,
     })),
@@ -181,7 +242,7 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
 
   // Blog articles: pulled live from the article registry. Each carries its own
   // real lastModified (or its publish date), so none is tied to a release.
-  const blogPages: MetadataRoute.Sitemap = BLOG_ARTICLES_LIST.map((article) => ({
+  const blogPages: MetadataRoute.Sitemap = articles.map((article) => ({
     url: `${SITE_URL}/blog/${article.slug}`,
     lastModified: new Date(article.lastModified || article.publishedDate),
     changeFrequency: "monthly" as const,
@@ -196,7 +257,7 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
 
   const agentPagesLastModified = cutoverPage(AGENT_PAGES_LAST_MODIFIED);
   const agentPages: MetadataRoute.Sitemap = [
-    { url: `${SITE_URL}/agents`, lastModified: agentPagesLastModified, changeFrequency: "weekly", priority: 0.9 },
+    { url: `${SITE_URL}/agents`, lastModified: cutoverPage(PAGE_LAST_MODIFIED.agentsHub), changeFrequency: "weekly", priority: 0.9 },
     ...AGENT_SEO_SLUGS.map((slug) => ({
       url: `${SITE_URL}/agents/${slug}`,
       lastModified: agentPagesLastModified,
@@ -215,7 +276,24 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       changeFrequency: "monthly" as const,
       priority: 0.8,
     })),
+    ...getPublicAgentProfiles().map(({ slug }) => ({
+      url: `${SITE_URL}/agents/${slug}`,
+      lastModified: dayToDate(PUBLIC_AGENT_PROFILES_LAST_MODIFIED),
+      changeFrequency: "weekly" as const,
+      priority: 0.8,
+    })),
   ];
 
-  return [...corePages, ...pricingPage, ...agentPages, ...toolPages, ...featurePages, ...comparePages, ...blogPages];
+  // Docs: each page carries the day it was last checked against the product.
+  const docPages: MetadataRoute.Sitemap = [
+    { url: `${SITE_URL}/docs`, lastModified: dayToDate(docsLastModified()), changeFrequency: "weekly", priority: 0.85 },
+    ...Object.values(DOCS).map((doc) => ({
+      url: `${SITE_URL}/docs/${doc.slug}`,
+      lastModified: dayToDate(doc.lastReviewed),
+      changeFrequency: "monthly" as const,
+      priority: 0.8,
+    })),
+  ];
+
+  return [...corePages, ...pricingPage, ...agentPages, ...docPages, ...toolPages, ...featurePages, ...comparePages, ...blogPages];
 }

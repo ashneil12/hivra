@@ -105,6 +105,11 @@ export const LAPTOP_POST_SLUG_VARIANTS = [
 ] as const;
 
 const nextConfig: NextConfig = {
+  // Next discards test diagnostics only after checking those files. Keep them
+  // in the full npm typecheck, not in the production build's compiler graph.
+  typescript: {
+    tsconfigPath: process.env.NODE_ENV === "production" ? "tsconfig.build.json" : "tsconfig.json",
+  },
   env: {
     NEXT_PUBLIC_BUILD_GENERATED_AT: buildGeneratedAt,
     NEXT_PUBLIC_HIVRA_AUTH_MODE: selfHostAuthEnabled ? "local" : "hosted",
@@ -116,6 +121,20 @@ const nextConfig: NextConfig = {
   htmlLimitedBots: htmlLimitedBotsWithAiCrawlers(HTML_LIMITED_BOT_UA_RE),
   compress: false, // Disable built-in gzip — it buffers entire responses, defeating SSE streaming
   crossOrigin: "anonymous",
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
+  experimental: {
+    optimizePackageImports: [
+      "framer-motion",
+      "lucide-react",
+      "viem",
+      "nostr-tools",
+      "posthog-js",
+      "react-syntax-highlighter",
+      "@clerk/nextjs",
+    ],
+  },
   allowedDevOrigins: [localLiveAuthHost, `*.${localLiveAuthHost}`],
   productionBrowserSourceMaps: true, // Upload to PostHog after builds so minified client errors resolve to source.
   serverExternalPackages: ["ssh2", "ws"],
@@ -177,6 +196,27 @@ const nextConfig: NextConfig = {
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
+    // A My cloud runtime update sends this release's runtime files to the computer.
+    "/api/hivra/agents/*/action": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
+    // Bundle sync uploads every allowlisted file to the host, the dotfile
+    // included: the operator route, the convergence cron, and the operator
+    // desktop prepare (it syncs the Canary bundle first). Without these,
+    // tracing ships a partial bundle with no dotfile and every sync fails.
+    "/api/ops/hivra/remote-desktop-guest": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
+    "/api/ops/hivra/provisioner-bundle": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
+    "/api/cron/sync-managed-provisioner-bundles": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
     // The attach worker sends the pinned staging and lifecycle programs.
     "/api/cron/progress-agent-attachments": [
       "./provisioner/**/*",
@@ -189,6 +229,10 @@ const nextConfig: NextConfig = {
     "/enroll/script": ["./bootstrap/server-enroll.sh"],
     "/enroll/script.sha256": ["./bootstrap/server-enroll.sh"],
     "/api/infrastructure/server-enrollments": ["./bootstrap/server-enroll.sh"],
+    // The home connector's installer carries the connector's own three files.
+    "/api/infrastructure/home-connector/install": ["./bootstrap/home-connector/*"],
+    // The local bridge's installer carries the bridge program and the connector module it imports.
+    "/api/hivra/bridge/install": ["./bootstrap/local-bridge/*"],
     // The four documents the token geo-policy applies to are not public files:
     // each handler reads its full and token-free copy, staged by
     // scripts/stage-litepaper.mjs, and picks one by the viewer's country
@@ -220,6 +264,7 @@ const nextConfig: NextConfig = {
             "/",
             "/blog/:path*",
             "/features/:path*",
+            "/sandboxes",
             "/compare/:path*",
             "/agents/:path*",
             "/tools/:path*",
@@ -255,12 +300,21 @@ const nextConfig: NextConfig = {
       { source: "/roadmap/HermesOS_Roadmap_2026.pdf", destination: "/roadmap", permanent: true },
       // Keep the static document's relative assets under /docs/litepaper/.
       // trailingSlash:false normalizes the directory URL before this redirect.
+      { source: "/litepaper", destination: "/docs/litepaper/index.html", permanent: false },
       { source: "/docs/litepaper", destination: "/docs/litepaper/index.html", permanent: false },
     ];
   },
   async rewrites() {
     return {
       afterFiles: [
+      // Matrix push gateway (channel wake). The push gateway API fixes this
+      // path, and app router folders that start with "_" are private, so it
+      // is rewritten to the route. The route is dark (404) unless channel wake
+      // is configured.
+      {
+        source: "/_matrix/push/v1/notify",
+        destination: "/api/webhooks/channel-wake/matrix",
+      },
       // UK Dental DBR GTM landing page lives on a separate Vercel project
       // (clearweb.one/dental). Proxy /dental through the dashboard origin so
       // hivra.cloud/dental returns HTTP 200 instead of 404 — marketing/outreach
@@ -350,7 +404,7 @@ const nextConfig: NextConfig = {
           //   style-src — Next.js / framer-motion inject inline styles.
           //   img-src — avatars, mux thumbnails, posthog assets, generic
           //     https + data: + blob: for user-uploaded images.
-          //   media-src — Mux video player.
+          //   media-src — Mux and the Hivra public media store.
           //   font-src — self-hosted fonts only; data: covers font preloads.
           //   connect-src — every host the app fetches/posts/streams to:
           //     Clerk (auth), Stripe (billing), Supabase (DB + storage),
@@ -366,7 +420,11 @@ const nextConfig: NextConfig = {
           //     turnstile, Mux player iframe.
           //   frame-ancestors 'self' — preserves the X-Frame-Options
           //     SAMEORIGIN behaviour.
-          //   form-action 'self' — POSTs target only the dashboard.
+          //   form-action — 'self' plus the box gateway origins: the agent
+          //     page POSTs hidden bootstrap forms to /auth/bootstrap on the
+          //     same per-instance hostnames frame-src allows (prod CSP reports
+          //     show form-action violations on /dashboard/agent/* for live
+          //     boxes; report-only today, broken the day this enforces).
           //   base-uri 'self' — block <base href="..."> injection.
           {
             key: "Content-Security-Policy-Report-Only",
@@ -381,7 +439,7 @@ const nextConfig: NextConfig = {
               `script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://js.stripe.com https://*.stripe.com https://*.clerk.accounts.dev https://clerk.hivra.cloud https://cdn.jsdelivr.net https://www.googletagmanager.com https://challenges.cloudflare.com https://fpjscdn.net https://fpnpmcdn.net${posthogProxyCsp}`,
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https:",
-              "media-src 'self' blob: https://stream.mux.com https://*.mux.com",
+              "media-src 'self' blob: https://stream.mux.com https://*.mux.com https://ejzonwoikxinlk0x.public.blob.vercel-storage.com",
               "font-src 'self' data:",
               // Hivra rebrand (2026-06): Clerk's Frontend API moved to the
               // custom domain clerk.hivra.cloud — client bootstrap XHRs
@@ -404,7 +462,7 @@ const nextConfig: NextConfig = {
               "frame-src 'self' https://js.stripe.com https://*.stripe.com https://*.clerk.accounts.dev https://clerk.hivra.cloud https://challenges.cloudflare.com https://stream.mux.com https://*.hermesos.cloud https://*.agents.hermesos.cloud https://*.hivra.cloud https://*.agents.hivra.cloud https://*.sslip.io",
               "worker-src 'self' blob:",
               "frame-ancestors 'self'",
-              "form-action 'self'",
+              "form-action 'self' https://*.hermesos.cloud https://*.agents.hermesos.cloud https://*.hivra.cloud https://*.agents.hivra.cloud https://*.sslip.io",
               "base-uri 'self'",
               // Receiver for CSP violations — the 2026-04-30 debug session
               // had a 6-hour stretch where Chrome was CSP-blocking the SW's
@@ -428,6 +486,18 @@ const nextConfig: NextConfig = {
       {
         source: "/roofing.html",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      {
+        source: "/fonts/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/images/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/brand/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       // After the document rule so this path keeps its own enforced policy.
       clerkAssetHeaders,

@@ -96,13 +96,11 @@ test("adopts only a live owned dashboard process", () => {
 test("existing self-hosted installations rebuild on the Hivra product surface", () => {
   assert.deepEqual(withRequiredSelfHostedDefaults({
     HIVRA_AUTH_MODE: "legacy",
-    NEXT_PUBLIC_HIVRA_AGENTS: "0",
     NEXT_PUBLIC_POSTHOG_KEY: "stale-key",
     POSTHOG_DISABLED: "0",
     PRESERVED_VALUE: "yes",
   }), {
     HIVRA_AUTH_MODE: "local",
-    NEXT_PUBLIC_HIVRA_AGENTS: "1",
     NEXT_PUBLIC_POSTHOG_KEY: "",
     POSTHOG_DISABLED: "1",
     PRESERVED_VALUE: "yes",
@@ -264,6 +262,24 @@ test("actual restore wiring retains identity after partial startup and failed te
   });
   assert.equal(cleanupAttempted, true);
   assert.match(await readFile(path.join(allocatedState, "database-runtime.json"), "utf8"), /hivra-0123456789/);
+});
+
+test("failed operator setup does not start the local database", async () => {
+  const source = await readFile(new URL("./hivra-self-host.mjs", import.meta.url), "utf8");
+  const start = source.indexOf("async function initialize(");
+  const end = source.indexOf("async function start(", start);
+  const missingIdentity = new Error("Operator email required");
+  const initialize = vm.runInNewContext(`(${source.slice(start, end)})`, {
+    path,
+    ensureDoctor() {},
+    resolveStateDirectory: () => "/tmp/hivra-test-state",
+    existsSync: () => false,
+    line() {},
+    collectOperatorIdentity: async () => { throw missingIdentity; },
+    startSupabase: async () => assert.fail("must not start Docker services before validating operator identity"),
+  });
+
+  await assert.rejects(initialize({}), error => error === missingIdentity);
 });
 
 test("failed setup build does not commit a partial installation", async () => {

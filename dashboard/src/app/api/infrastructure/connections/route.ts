@@ -6,6 +6,7 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { FREE_PLAN_CLOSED_CODE, FREE_PLAN_CLOSED_MESSAGE, accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import {
   enforceAuthenticatedRouteRateLimit,
   RATE_LIMIT_PRESETS,
@@ -17,7 +18,6 @@ import {
   HetznerCloudTokenCheckError,
 } from "@/lib/infrastructure/hetzner-cloud";
 import { connectDigitalOcean, ManagedSessionError } from "@/lib/hivra/do-managed-sessions";
-import { isHivraApiAllowed } from "@/lib/hivra/hivra-flag";
 import {
   createInfrastructureConnection,
   InfrastructureConnectionStoreError,
@@ -150,6 +150,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (await accountNeedsPlanForFree(userId)) {
+      return noStore(apiError(FREE_PLAN_CLOSED_MESSAGE, 403, undefined, { code: FREE_PLAN_CLOSED_CODE }));
+    }
+
     if (parsed.data.provider === "hetzner-cloud") {
       const result = await connectHetznerCloudProject({
         userId,
@@ -160,10 +164,6 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.provider === "digitalocean") {
-      // DigitalOcean sessions are Hivra agents, which are canary-only.
-      if (!isHivraApiAllowed(request.headers.get("host"))) {
-        return noStore(apiError("DigitalOcean Managed Agents is not available here yet.", 404));
-      }
       const result = await connectDigitalOcean(userId, {
         name: parsed.data.name,
         apiToken: parsed.data.credentials.apiToken,

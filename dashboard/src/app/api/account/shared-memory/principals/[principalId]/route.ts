@@ -6,7 +6,6 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import { AgentNetworkError, transitionPrincipal } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -22,9 +21,6 @@ export async function PATCH(
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
     if (!isSameOriginMutationRequest(req)) return apiError("Forbidden", 403);
-    if (!isAgentNetworkEnabled()) {
-      return apiError("Shared Memory is not enabled on this deployment.", 403);
-    }
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { principalId } = await context.params;

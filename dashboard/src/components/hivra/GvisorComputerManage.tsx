@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Play, Square, TerminalSquare } from "lucide-react";
+import { AlertTriangle, Loader2, Play, RefreshCw, Square, TerminalSquare } from "lucide-react";
 import type { HivraAgent } from "@/lib/hivra/agent-api";
 import { gvisorIsolationDisclosure } from "@/lib/hivra/gvisor-computer-contract";
 import { COMPUTER_PLACEMENT_LABEL, computerPlacementFor } from "@/lib/agent-computers/agent-surfaces";
@@ -14,10 +14,11 @@ import { ManageDangerZone } from "./manage/ManageDangerZone";
 import { ManageDetails, ManageHistory, ManageNotAvailable } from "./manage/ManageAdvancedParts";
 
 type Observation = { state: "running" | "stopped" | "absent"; cpu?: number; memoryMb?: number; adapterVersion?: string;
+  tierState?: "eligible" | "checkpointing" | "sleeping" | "moved" | "retiring";
   isolationClass?: "application-kernel"; isolationDriver?: "gvisor-runsc"; outerHostBoundary?: "operator-owned-host";
   reservationEqualsMaximum?: true; publicPorts?: never[] };
 
-const box: React.CSSProperties = { border: "1px solid var(--etched-border)", background: "rgba(255,255,255,0.035)", padding: 18,
+const box: React.CSSProperties = { border: "1px solid var(--hg-stroke)", borderRadius: 14, background: "var(--hg-glass)", backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", boxShadow: "var(--hg-glass-edge), var(--hg-shadow-sm)", padding: 18,
   display: "grid", gap: 14, marginBottom: 20 };
 const button: React.CSSProperties = { border: "1px solid var(--etched-border)", background: "transparent", color: "var(--ink-black)",
   padding: "9px 14px", minHeight: 40, display: "inline-flex", gap: 7, alignItems: "center", fontSize: 11, fontWeight: 700 };
@@ -26,25 +27,27 @@ const control: React.CSSProperties = { width: "100%", boxSizing: "border-box", p
   borderRadius: 0, background: "var(--bg-surface)", color: "var(--ink-black)" };
 // A double tap on Destroy must not also land on the confirm button.
 const CONFIRM_ARM_MS = 600;
-const label: React.CSSProperties = { fontFamily: "var(--font-mono), monospace", fontSize: 10, fontWeight: 700,
+const label: React.CSSProperties = { fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700,
   textTransform: "uppercase", letterSpacing: "0.16em", color: "var(--text-muted)", marginBottom: 10 };
-const errorStyle: React.CSSProperties = { display: "flex", gap: 8, alignItems: "flex-start", border: "1px solid #c0392b",
-  background: "rgba(192,57,43,0.08)", color: "#e06c5a", fontSize: 12.5, padding: "9px 13px", fontFamily: "var(--font-mono), monospace",
+const errorStyle: React.CSSProperties = { display: "flex", gap: 8, alignItems: "flex-start", border: "1px solid var(--hg-bad)",
+  background: "color-mix(in srgb, var(--hg-bad) 8%, transparent)", color: "var(--hg-bad)", fontSize: 12.5, padding: "9px 13px", fontFamily: "var(--font-mono)",
   lineHeight: 1.5, overflowWrap: "anywhere" };
 
-type Slot = "header" | "computer" | "terminal" | "resources" | "danger";
-const SLOT_SECTION: Record<Slot, ManageSectionId | null> = { header: null, computer: "overview", terminal: "command", resources: "resources", danger: "advanced" };
-const ACTION_SLOT: Record<"start" | "stop" | "resize" | "delete" | "rename", Slot> = { start: "computer", stop: "computer", resize: "resources", delete: "danger", rename: "header" };
+type Slot = "header" | "computer" | "terminal" | "resources" | "danger" | "updates";
+const SLOT_SECTION: Record<Slot, ManageSectionId | null> = { header: null, computer: "overview", terminal: "command", resources: "resources", danger: "advanced", updates: "updates" };
+const ACTION_SLOT: Record<"start" | "stop" | "resize" | "delete" | "rename" | "update_runtime", Slot> = { start: "computer", stop: "computer", resize: "resources", delete: "danger", rename: "header", update_runtime: "updates" };
 const FALLBACK_SECTIONS: ManageSectionId[] = ["overview", "resources", "command", "advanced"];
-type Busy = "start" | "stop" | "resize" | "delete" | "rename" | "exec";
+type Busy = "start" | "stop" | "resize" | "delete" | "rename" | "exec" | "update_runtime" | "tier-sleep";
 // What an action is doing, shown in the section that started it and, while
 // another section is open, as a banner that opens it. A rename shows in the header.
 const PROGRESS: Record<Exclude<Busy, "rename">, { section: ManageSectionId; message: string }> = {
   start: { section: "overview", message: "Starting this sandbox…" },
   stop: { section: "overview", message: "Stopping this sandbox…" },
+  "tier-sleep": { section: "overview", message: "Verifying this workspace in shared storage…" },
   resize: { section: "resources", message: "Applying the new limits…" },
   exec: { section: "command", message: "Running the command…" },
   delete: { section: "advanced", message: "Deleting this sandbox…" },
+  update_runtime: { section: "updates", message: "Updating this sandbox…" },
 };
 
 // Shown under the control that failed and scrolled into view, so it never covers a field.
@@ -95,7 +98,9 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => { setCpu(agent.cpu); setRam(agent.ram); }, [agent.cpu, agent.ram]);
 
-  const mutate = async (action: "start" | "stop" | "resize" | "delete") => {
+  const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const mutate = async (action: "start" | "stop" | "resize" | "delete" | "update_runtime") => {
+    setConfirmUpdate(false);
     setBusy(action); setError(null);
     try {
       await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/action`, { method: "POST",
@@ -122,8 +127,22 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
       const argv = ["/bin/sh", "-lc", command.trim()];
       const data = await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor/exec`, { method: "POST", body: JSON.stringify({ argv }) });
       setCommandResult(data.result as typeof commandResult);
+      if (observation?.tierState === "sleeping") await refresh();
     } catch (cause) { setError({ slot: "terminal", message: cause instanceof Error ? cause.message : "Command failed." }); }
     finally { setBusy(null); }
+  };
+
+  const tierSleep = async () => {
+    setBusy("tier-sleep"); setError(null);
+    try {
+      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor`, {
+        method: "POST", body: JSON.stringify({ action: "sleep" }),
+      });
+      await refresh();
+    } catch (cause) {
+      await refresh();
+      setError({ slot: "computer", message: cause instanceof Error ? cause.message : "Workspace checkpoint failed." });
+    } finally { setBusy(null); }
   };
 
   const errorSection = error ? SLOT_SECTION[error.slot] : null;
@@ -133,6 +152,12 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
     ? <ManageNotice kind="status" message={progress.message} section={progress.section} onOpen={openAndFocus} /> : null;
   const dirty = cpu !== agent.cpu || ram !== agent.ram;
   const state = observation?.state ?? agent.status;
+  const tierEnrolled = observation?.tierState !== undefined && observation.tierState !== "eligible";
+  const canSleep = observation?.tierState === "eligible" || observation?.tierState === "checkpointing";
+  const sleeping = observation?.tierState === "sleeping";
+  const statusLabel = sleeping ? "Sleeping in shared storage"
+    : observation?.tierState === "checkpointing" ? "Checkpointing workspace"
+      : observation?.tierState === "retiring" ? "Removing pilot sandbox" : state;
 
   return (
     <ManageLayout
@@ -146,8 +171,8 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
           eyebrow="Computer settings"
           name={agent.name}
           status={state === "absent" ? "error" : state}
-          statusLabel={state}
-          subtitle={`Linux Sandbox · ${placement}`}
+          statusLabel={statusLabel}
+          subtitle={`${agent.gvisor_claude_terminal_image ? "Claude Code (sandbox)" : "Linux Sandbox"} · ${placement}`}
           renaming={busy === "rename"}
           disabled={Boolean(busy)}
           onRename={(name) => void rename(name)}
@@ -158,17 +183,30 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
       <ManagePanel id="overview" selected={selected}>
         <div style={label}>Computer</div>
         <section style={box}>
-          <span>{state} · {agent.cpu} CPU · {agent.ram} GB</span>
+          <span>{statusLabel} · {agent.cpu} CPU · {agent.ram} GB</span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {observation?.state === "stopped" ? <button style={button} disabled={Boolean(busy)} onClick={() => void mutate("start")}><Play size={14} />Start</button>
-              : <button style={button} disabled={Boolean(busy) || observation?.state !== "running"} onClick={() => void mutate("stop")}><Square size={14} />Stop</button>}
+            {canSleep && <button style={button} disabled={Boolean(busy)} onClick={() => void tierSleep()}>
+              {observation?.tierState === "checkpointing" ? "Verify checkpoint again" : "Sleep to shared storage"}
+            </button>}
+            {!tierEnrolled && (observation?.state === "stopped" ? <button style={button} disabled={Boolean(busy)} onClick={() => void mutate("start")}><Play size={14} />Start</button>
+              : <button style={button} disabled={Boolean(busy) || observation?.state !== "running"} onClick={() => void mutate("stop")}><Square size={14} />Stop</button>)}
             <button style={button} disabled={Boolean(busy)} onClick={() => void refresh()}>Refresh</button>
             {progressIn("overview")}
           </div>
           {errorFor("computer")}
         </section>
 
-        <ComputerAgentSlot />
+        {agent.gvisor_claude_terminal_image ? (
+          <section style={box}>
+            <strong>Claude Code</strong>
+            <span>Open the agent in a new tab. Claude Code handles Claude sign-in inside this sandbox.</span>
+            <form method="post" action={`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor/terminal`} target="_blank" rel="noopener">
+              <button type="submit" style={button} disabled={state !== "running" || Boolean(busy)}>
+                <TerminalSquare size={14} /> Open Claude Code
+              </button>
+            </form>
+          </section>
+        ) : <ComputerAgentSlot />}
 
         <div style={label}>Isolation</div>
         <section style={box}>
@@ -185,20 +223,46 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
             {[0.5, 1, 2, 4, 8].map(value => <option key={value} value={value}>{value} CPU</option>)}</select></label>
           <label style={field}>Memory limit<select aria-label="Memory limit" value={ram} onChange={event => setRam(Number(event.target.value))} style={{ ...control, minHeight: 44 }}>
             {[1, 2, 4, 8, 16].map(value => <option key={value} value={value}>{value} GB</option>)}</select></label>
-          <button style={button} disabled={Boolean(busy) || !dirty} onClick={() => void mutate("resize")}>Apply limits</button>
+          <button style={button} disabled={Boolean(busy) || tierEnrolled || !dirty} onClick={() => void mutate("resize")}>Apply limits</button>
           {progressIn("resources")}
           {errorFor("resources")}
         </section>
       </ManagePanel>
 
+      {!agent.gvisor_claude_terminal_image && (manage?.selfUpdate || manage?.connectionServiceUpdate) ? (
+        <ManagePanel id="updates" selected={selected}>
+          <section style={box} data-testid="manage-self-update">
+            {manage.selfUpdate?.lines.map(line => <span key={line}>{line}</span>)}
+            {manage.connectionServiceUpdate ? (
+              confirmUpdate ? (
+                <div role="group" aria-label="Confirm sandbox update" style={{ display: "grid", gap: 10 }}>
+                  <span>Updating stops anything running in this sandbox and starts it again on the current image. Files in /workspace stay.</span>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                    <button style={button} disabled={Boolean(busy)} onClick={() => void mutate("update_runtime")}><RefreshCw size={14} />Update</button>
+                    <button style={button} onClick={() => setConfirmUpdate(false)}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div><button style={button} disabled={Boolean(busy) || manage.connectionServiceUpdate.state !== "available"}
+                  onClick={() => setConfirmUpdate(true)}><RefreshCw size={14} />Update sandbox</button></div>
+              )
+            ) : null}
+            {manage.connectionServiceUpdate && manage.connectionServiceUpdate.state !== "available" && "reason" in manage.connectionServiceUpdate
+              ? <small>{manage.connectionServiceUpdate.reason}</small> : null}
+            {progressIn("updates")}
+            {errorFor("updates")}
+          </section>
+        </ManagePanel>
+      ) : null}
+
       <ManagePanel id="command" selected={selected}>
         <section style={box}>
           <label style={field}>Command<textarea aria-label="Terminal command" value={command} onChange={event => setCommand(event.target.value)}
             autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            rows={5} maxLength={4096} style={{ ...control, fontFamily: "var(--font-mono), monospace" }} /></label>
+            rows={5} maxLength={4096} style={{ ...control, fontFamily: "var(--font-mono)" }} /></label>
           <small>Python 3.13 and a POSIX shell are available. Commands run as a non-root user in the private persistent /workspace directory, with a 60-second limit and bounded output.</small>
-          <button style={button} disabled={Boolean(busy) || observation?.state !== "running" || !command.trim()} onClick={() => void execute()}>
-            <TerminalSquare size={14} />Run in /workspace</button>
+          <button style={button} disabled={Boolean(busy) || (!sleeping && observation?.state !== "running") || !command.trim()} onClick={() => void execute()}>
+            <TerminalSquare size={14} />{sleeping ? "Wake and run in /workspace" : "Run in /workspace"}</button>
           {progressIn("command")}
           {errorFor("terminal")}
           {commandResult ? <div><div>Exit {commandResult.exitCode}</div><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 260, overflow: "auto" }}>{commandResult.stdout}{commandResult.stderr}</pre></div> : null}

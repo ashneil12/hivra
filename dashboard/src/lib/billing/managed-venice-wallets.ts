@@ -1,6 +1,7 @@
 import { requireDb } from "@/lib/billing/db-utils";
 import { supabaseAdmin } from "@/lib/supabase";
 import { appendManagedVeniceFinancialEvent } from "./managed-venice-financial-events";
+import { agentSpendCapErrorFromDb } from "@/lib/billing/managed-venice-agent-spend-caps";
 
 // SCRIPTURE_ANCHOR: venice-wallet | Proverbs 3:9 | Verse: Honor Yahweh with your substance, with the first fruits of all your increase.
 export type ManagedVeniceWalletType = "hermesos" | "card";
@@ -154,14 +155,15 @@ async function selectUserRows<T>(
   db: SupabaseLike,
   tableName: string,
   userId: string,
-  opts?: { status?: string }
+  opts?: { status?: string; columns?: string }
 ): Promise<T[]> {
   // Push a status filter into the query when the caller only needs one status.
   // This table grows ~1 row per inference and is never pruned, so an
   // all-status `.eq(user_id)` read is O(lifetime-requests) on the hottest
   // (authorize/settle) path. Filtering to status='active' engages the existing
   // (user_id, status) partial indexes and reads ~the active rows only.
-  let query = table(db, tableName).select("*").eq("user_id", userId);
+  // `columns` narrows the payload for callers that need one field.
+  let query = table(db, tableName).select(opts?.columns ?? "*").eq("user_id", userId);
   if (opts?.status) {
     query = query.eq("status", opts.status);
   }
@@ -219,26 +221,49 @@ async function loadReservation(
   return (data as ReservationRow | null) ?? null;
 }
 
+async function loadWalletAccountRow(
+  db: SupabaseLike,
+  userId: string
+): Promise<WalletAccountRow | null> {
+  const { data, error } = await table(db, "managed_venice_wallet_accounts")
+    .select("id, user_id, default_payment_wallet")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message || "Failed to load managed Venice wallet account");
+  }
+
+  return (data as WalletAccountRow | null) ?? null;
+}
+
 export async function ensureManagedVeniceWalletAccount(
   userId: string,
   db: SupabaseLike | null | undefined = supabaseAdmin
 ) {
   requireUserId(userId);
   const client = requireDb(db);
-  const now = new Date().toISOString();
-  const { data, error } = await table(client, "managed_venice_wallet_accounts")
-    .upsert(
-      { user_id: userId, updated_at: now },
-      { onConflict: "user_id" }
-    )
-    .select("id, user_id, default_payment_wallet")
-    .single();
-
-  if (error || !data) {
-    throw new Error(error?.message || "Failed to ensure managed Venice wallet account");
+  // Read first: this runs on every balance read (inference path), so it must
+  // not write the account row each time, which churned its updated_at.
+  let row = await loadWalletAccountRow(client, userId);
+  if (!row) {
+    // First read for this user: create the row. ignoreDuplicates leaves a row
+    // a concurrent first read inserted in the meantime, and the re-read below
+    // returns whichever row won.
+    const { error } = await table(client, "managed_venice_wallet_accounts").upsert(
+      { user_id: userId, updated_at: new Date().toISOString() },
+      { onConflict: "user_id", ignoreDuplicates: true }
+    );
+    if (error) {
+      throw new Error(error.message || "Failed to ensure managed Venice wallet account");
+    }
+    row = await loadWalletAccountRow(client, userId);
   }
 
-  const row = data as WalletAccountRow;
+  if (!row) {
+    throw new Error("Failed to ensure managed Venice wallet account");
+  }
+
   return {
     id: row.id,
     userId: row.user_id,
@@ -248,17 +273,43 @@ export async function ensureManagedVeniceWalletAccount(
 
 export async function getManagedVeniceWalletSummary(
   userId: string,
-  db: SupabaseLike | null | undefined = supabaseAdmin
+  db: SupabaseLike | null | undefined = supabaseAdmin,
+  existingWalletAccountId?: string,
 ) {
   requireUserId(userId);
   const client = requireDb(db);
-  await ensureManagedVeniceWalletAccount(userId, client);
+  if (existingWalletAccountId) {
+    if ((await loadWalletAccountRow(client, userId))?.id !== existingWalletAccountId) {
+      throw new ManagedVeniceInsufficientBalanceError();
+    }
+  } else {
+    await ensureManagedVeniceWalletAccount(userId, client);
+  }
+  return readManagedVeniceWalletSummary(userId, client);
+}
 
+export async function getExistingFundedManagedVeniceCardWallet(
+  userId: string,
+  db: SupabaseLike | null | undefined = supabaseAdmin,
+): Promise<string | null> {
+  requireUserId(userId);
+  const client = requireDb(db);
+  const account = await loadWalletAccountRow(client, userId);
+  if (!account) return null;
+  const { card } = await readManagedVeniceWalletSummary(userId, client);
+  return card.availableMicroUsd > 0 ? account.id : null;
+}
+
+async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLike) {
   const [lots, cardEntries, reservations] = await Promise.all([
     // Only active lots/reservations feed the balance math below; the card
     // ledger is a running sum so it must NOT be status-filtered.
     selectUserRows<TokenLotRow>(client, "managed_venice_token_lots", userId, { status: "active" }),
-    selectUserRows<CardLedgerRow>(client, "managed_venice_card_ledger_entries", userId),
+    // Only the amount is summed below. Summing in SQL would avoid reading the
+    // whole lifetime ledger, but needs a migration (not written here).
+    selectUserRows<CardLedgerRow>(client, "managed_venice_card_ledger_entries", userId, {
+      columns: "amount_micro_usd",
+    }),
     selectUserRows<ReservationRow>(client, "managed_venice_reservations", userId, { status: "active" }),
   ]);
 
@@ -301,10 +352,18 @@ export async function getManagedVeniceWalletSummary(
   };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function holdProxyKeyId(metadata: Record<string, unknown> | undefined): string | null {
+  const id = metadata?.proxyKeyId;
+  return typeof id === "string" && UUID_RE.test(id) ? id : null;
+}
+
 export async function createManagedVeniceReservation(
   params: {
     userId: string;
     walletType: ManagedVeniceWalletType;
+    existingWalletAccountId?: string;
     amountMicroUsd: number;
     referenceId: string;
     estimatedCostMicroUsd?: number;
@@ -344,7 +403,7 @@ export async function createManagedVeniceReservation(
     };
   }
 
-  const summary = await getManagedVeniceWalletSummary(params.userId, client);
+  const summary = await getManagedVeniceWalletSummary(params.userId, client, params.existingWalletAccountId);
   const wallet = params.walletType === "hermesos" ? summary.hermesos : summary.card;
   const balance: ManagedVeniceWalletBalance = {
     totalValueMicroUsd: wallet.totalValueMicroUsd,
@@ -359,14 +418,14 @@ export async function createManagedVeniceReservation(
     throw new ManagedVeniceInsufficientBalanceError(undefined, balance);
   }
 
-  const account = await ensureManagedVeniceWalletAccount(params.userId, client);
+  const accountId = params.existingWalletAccountId ?? (await ensureManagedVeniceWalletAccount(params.userId, client)).id;
   // A plain insert, so the balance guard trigger always runs and a reference
   // already in use (by anyone) fails instead of overwriting that hold. An
   // upsert on reference_id updated the existing row, skipping the guard
   // (security review 2026-09, #167 second review).
   const { data, error } = await table(client, "managed_venice_reservations")
     .insert({
-      account_id: account.id,
+      account_id: accountId,
       user_id: params.userId,
       wallet_type: params.walletType,
       status: "active",
@@ -379,6 +438,9 @@ export async function createManagedVeniceReservation(
       endpoint: params.endpoint ?? "/api/v1/chat/completions",
       expires_at: params.expiresAt || null,
       metadata: params.metadata || {},
+      // The key the hold belongs to, as a column, so the per-agent daily limit
+      // guard counts it with an index.
+      proxy_key_id: holdProxyKeyId(params.metadata),
       updated_at: new Date().toISOString(),
     })
     .select("id, status, reserved_micro_usd")
@@ -388,6 +450,8 @@ export async function createManagedVeniceReservation(
     if (isInsufficientBalanceDbError(error)) {
       throw new ManagedVeniceInsufficientBalanceError();
     }
+    const capError = agentSpendCapErrorFromDb(error, holdProxyKeyId(params.metadata));
+    if (capError) throw capError;
     throw new Error(error?.message || "Failed to create managed Venice reservation");
   }
 
@@ -483,6 +547,7 @@ export async function debitManagedVeniceWallet(
   params: {
     userId: string;
     walletType: ManagedVeniceWalletType;
+    existingWalletAccountId?: string;
     amountMicroUsd: number;
     referenceId: string;
   },
@@ -494,6 +559,9 @@ export async function debitManagedVeniceWallet(
     throw new Error("Managed Venice debit reference ID is required");
   }
   const client = requireDb(db);
+  if (params.existingWalletAccountId && (await loadWalletAccountRow(client, params.userId))?.id !== params.existingWalletAccountId) {
+    throw new ManagedVeniceInsufficientBalanceError();
+  }
   // A debit with no hold behind it (chat overage, multimodal backlog). A card
   // debit still leaves every active card hold covered.
   await callWalletFunction(client, "debit_managed_venice_wallet", {
@@ -502,7 +570,7 @@ export async function debitManagedVeniceWallet(
     p_amount_micro_usd: params.amountMicroUsd,
     p_reference_id: params.referenceId,
   });
-  return getManagedVeniceWalletSummary(params.userId, client);
+  return getManagedVeniceWalletSummary(params.userId, client, params.existingWalletAccountId);
 }
 
 export async function grantManagedVeniceCardTopUpCredit(

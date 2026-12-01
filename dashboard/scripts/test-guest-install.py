@@ -38,6 +38,96 @@ def traced_launch(**overrides):
 
 
 class LaunchContract(unittest.TestCase):
+    def test_prepared_runtime_is_scoped_to_the_matching_kvm_profile(self):
+        for value, flag in (
+            (launch(agentKind="agent-zero", preparedRuntime="agent-zero", tunnelToken=None), "HIVRA_AGENT_ZERO_BAKED"),
+            (launch(agentKind="claude", preparedRuntime="bux-dependencies", tunnelToken=None), "HIVRA_BUX_DEPENDENCIES_BAKED"),
+            (traced_launch(agentKind="codex", preparedRuntime="bux-dependencies", tunnelToken=None), "HIVRA_BUX_DEPENDENCIES_BAKED"),
+        ):
+            with self.subTest(kind=value["agentKind"], version=value["version"]):
+                parsed = guest.parse_launch(json.dumps(value).encode())
+                with patch.object(guest, "DIE_REASON", Mock()), patch.object(guest, "configure_access"), \
+                        patch.object(guest, "install_activity_reporter"), patch.object(guest.subprocess, "run") as run:
+                    guest.install_agent(parsed, SOURCE.parent)
+                self.assertEqual(run.call_args.kwargs["env"][flag], "1")
+            for overrides in ({"agentKind": "openclaw"}, {"wantBrowser": True}, {"wantBrowser": None},
+                              {"computerSubstrate": "provider-vm"}, {"preparedRuntime": "ubuntu-qga"}):
+                with self.subTest(overrides=overrides), self.assertRaisesRegex(guest.InstallError, "invalid guest launch"):
+                    guest.parse_launch(json.dumps({**value, **overrides}).encode())
+
+    def test_baked_hermes_is_opt_in_and_only_for_proxmox_hermes(self):
+        stock = launch(agentKind="hermes")
+        baked = {**stock, "hermesBaked": True}
+        for value in (stock, baked):
+            self.assertEqual(guest.parse_launch(json.dumps(value).encode()), value)
+        for overrides in ({"hermesBaked": False}, {"hermesBaked": 1}, {"hermesBaked": "true"},
+                          {"agentKind": "codex"}, {"computerSubstrate": "provider-vm"}, {"wantBrowser": True},
+                          {"version": 4}):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(guest.InstallError, "invalid guest launch"):
+                guest.parse_launch(json.dumps({**baked, **overrides}).encode())
+
+    def test_only_baked_hermes_passes_the_guest_opt_in_to_bootstrap(self):
+        for fields, expected in (({}, None), ({"hermesBaked": True}, "1")):
+            value = launch(agentKind="hermes", tunnelToken=None, **fields)
+            parsed = guest.parse_launch(json.dumps(value).encode())
+            with patch.object(guest, "DIE_REASON", Mock()), patch.object(guest, "configure_access"), \
+                    patch.object(guest.subprocess, "run") as run:
+                guest.install_agent(parsed, SOURCE.parent)
+            self.assertEqual(run.call_args.kwargs["env"].get("HIVRA_HERMES_BAKED"), expected)
+
+    def test_baked_hermes_launch_fails_closed_on_missing_or_inconsistent_artifacts(self):
+        script = SOURCE.with_name("provision-claude-code-box.sh").read_text()
+        functions = script[script.index("read_hermes_version() {"):script.index("# The pinned Google Chrome")]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "marker.json"
+            ttyd = root / "ttyd"
+            ttyd.touch(mode=0o755)
+            dist = root / ".hermes/hermes-agent/apps/desktop/dist-webapp"
+            dist.mkdir(parents=True)
+            (dist / "index.html").write_text("fixture")
+            (dist / "hermes-build.json").write_text("{}")
+            pin = {"schema": 1, "kind": "official-hermes", "baseImageSha256": "0" * 64,
+                   "hermesInstallerSha256": "1" * 64, "hermesCommit": "2" * 40, "hermesVersion": "0.23.4"}
+            functions = functions.replace("/etc/hivra/hermes-bake.json", str(marker)).replace("/usr/local/bin/ttyd", str(ttyd))
+            functions = functions.replace("file.st_uid != 0", f"file.st_uid != {os.getuid()}")
+            harness = '''set -euo pipefail
+AGENT_HOME=$1 AGENT_USER=bux NODE_VERSION=22.23.2 CLOUDFLARED_VERSION=2026.8.2
+die() { echo "$*" >&2; exit 1; }
+timeout() { shift; "$@"; }
+sudo() {
+  case "$4" in
+    git) printf '%s\\n' "$FIXTURE_HEAD" ;;
+    env) printf 'Hermes Agent v%s (fixture)\\n' "$FIXTURE_VERSION" ;;
+    *) return 1 ;;
+  esac
+}
+node() { echo v22.23.2; }
+npm() { return 0; }
+cloudflared() { echo "cloudflared version 2026.8.2"; }
+gh() { return 0; }
+'''
+
+            def check(head="2" * 40, version="0.23.4"):
+                return subprocess.run(["/bin/bash", "--noprofile", "--norc", "-s", "--", directory],
+                    input=harness + functions + "\nverify_hermes_bake\n", text=True, capture_output=True, timeout=3,
+                    env={"PATH": "/usr/bin:/bin", "FIXTURE_HEAD": head, "FIXTURE_VERSION": version})
+
+            self.assertIn("missing or invalid", check().stderr)
+            marker.write_text(json.dumps(pin))
+            self.assertEqual(check().returncode, 0)
+            self.assertIn("checkout differs", check(head="3" * 40).stderr)
+            self.assertIn("version differs", check(version="0.23.3").stderr)
+            marker.chmod(0o666)
+            self.assertIn("missing or invalid", check().stderr)
+            marker.chmod(0o644)
+            duplicate = json.dumps(pin).replace('"schema": 1', '"schema": 1, "schema": 1')
+            marker.write_text(duplicate)
+            self.assertIn("missing or invalid", check().stderr)
+            marker.write_text(json.dumps(pin))
+            (dist / "index.html").unlink()
+            self.assertIn("Webapp is missing", check().stderr)
+
     def test_linux_desktop_requires_the_complete_v3_computer_contract(self):
         value = launch(version=3, agentKind="linux-desktop", wantBrowser=None, modelKey="", modelBaseUrl="", model="",
                        publicOrigin="https://computer.example.test", computerId="11111111-1111-4111-8111-111111111111",
@@ -56,6 +146,38 @@ class LaunchContract(unittest.TestCase):
         for candidate in invalid:
             with self.subTest(candidate=candidate), self.assertRaisesRegex(guest.InstallError, "^invalid guest launch document$"):
                 guest.parse_launch(json.dumps(candidate).encode())
+
+    def test_linux_server_takes_the_same_strict_v3_document_on_proxmox_only(self):
+        value = launch(version=3, agentKind="linux-server", wantBrowser=None, modelKey="", modelBaseUrl="", model="",
+                       publicOrigin="https://computer.example.test", computerId="11111111-1111-4111-8111-111111111111",
+                       controlOrigin="https://canary.example.test")
+        self.assertEqual(guest.parse_launch(json.dumps(value).encode()), value)
+        invalid = [
+            {**value, "version": 1},
+            {**value, "version": 4},
+            {**value, "agentKind": "linux-servers"},
+            {**value, "agentKind": "linux"},
+            {key: item for key, item in value.items() if key != "computerId"},
+            {key: item for key, item in value.items() if key != "controlOrigin"},
+            {key: item for key, item in value.items() if key != "publicOrigin"},
+            {**value, "wantBrowser": False},
+            {**value, "modelKey": "synthetic"},
+            {**value, "computerSubstrate": "provider-vm"},
+            {**value, "computerSubstrate": "provider-vm", "tunnelToken": None, "accessHostname": "203-0-113-10.sslip.io",
+             "publicOrigin": "https://203-0-113-10.sslip.io"},
+            {**value, "tunnelToken": None},
+            {**value, "computerId": "not-a-uuid"},
+            {**value, "controlOrigin": "http://canary.example.test"},
+            {**value, "publicOrigin": "https://computer.example.test/"},
+            {**value, "activityTelemetry": telemetry()},
+        ]
+        for candidate in invalid:
+            with self.subTest(candidate=candidate), self.assertRaisesRegex(guest.InstallError, "^invalid guest launch document$"):
+                guest.parse_launch(json.dumps(candidate).encode())
+        # The provider-VM desktop composition never admits the server kind.
+        provider = {**value, "computerSubstrate": "provider-vm"}
+        with self.assertRaisesRegex(guest.InstallError, "^invalid guest launch document$"):
+            guest.parse_launch(json.dumps(provider).encode(), provider_desktop=True)
 
     def test_native_v2_requires_fixed_origin_and_explicit_supported_custody(self):
         value = launch(version=2, agentKind="deepseek-harness", computerSubstrate="provider-vm",
@@ -76,6 +198,78 @@ class LaunchContract(unittest.TestCase):
         for candidate in invalid:
             with self.subTest(candidate=candidate), self.assertRaisesRegex(guest.InstallError, "^invalid guest launch document$"):
                 guest.parse_launch(json.dumps(candidate).encode())
+
+    def test_native_v2_takes_launch_time_model_settings_all_or_none(self):
+        none = launch(version=2, agentKind="deepseek-harness", computerSubstrate="proxmox-kvm",
+                      publicOrigin="https://native.example.test", modelKey="", modelBaseUrl="", model="")
+        model = {"modelKey": "fixture-key-fixture-key", "modelBaseUrl": "https://models.example.test/api/managed-venice/v1",
+                 "model": "deepseek-v4-1-flash"}
+        value = {**none, **model}
+        self.assertEqual(guest.parse_launch(json.dumps(value).encode()), value)
+        for base in ("https://models.example.test", "https://models.example.test/", "https://a.b.models.example.test/v1/"):
+            accepted = {**value, "modelBaseUrl": base}
+            self.assertEqual(guest.parse_launch(json.dumps(accepted).encode()), accepted)
+        for name in ("a/b:c.d-e_f", "x" * 128):
+            accepted = {**value, "model": name}
+            self.assertEqual(guest.parse_launch(json.dumps(accepted).encode()), accepted)
+        invalid = []
+        # Partial sets, in every combination.
+        for present in ((), ("modelKey",), ("modelBaseUrl",), ("model",), ("modelKey", "modelBaseUrl"),
+                        ("modelKey", "model"), ("modelBaseUrl", "model")):
+            if present and len(present) < 3:
+                invalid.append({**none, **{key: model[key] for key in present}})
+        invalid += [{**value, "modelKey": bad} for bad in ("short", "k" * 7, "k" * 8193, "with space-in-key", "tab\tkey-value", "non-ascii-k\u00e9y")]
+        invalid += [{**value, "modelBaseUrl": bad} for bad in (
+            "http://models.example.test/v1", "models.example.test/v1", "HTTPS://models.example.test/v1",
+            "https://Models.example.test/v1", "https://user@models.example.test/v1", "https://user:pw@models.example.test/v1",
+            "https://models.example.test:8443/v1", "https://models.example.test:443", "https://models.example.test/v1?x=1",
+            "https://models.example.test/v1#frag", "https://models.example.test?x=1", "https://models.example.test#f",
+            "https://models.example.test//v1", "https://models.example.test/v1//x", "https://models.example.test/../v1",
+            "https://models.example.test/v1/./x", "https://models.example.test/a b", "https://models.example.test/%2e%2e/v1",
+            "https://models.example.test/v1;x", "https://models.example.test/v1\\x", "https://models..example.test/v1",
+            "https://-models.example.test/v1", "https://xn--models.example.test/v1", "https://127.0.0.1/v1",
+            "https://localhost/v1", "https://models.example.test/v1\n", "https://models.example.test/" + "a" * 2048)]
+        invalid += [{**value, "model": bad} for bad in ("", "has space", "semi;colon", "q\"uote", "x" * 129, "model\n", "caf\u00e9")]
+        for candidate in invalid:
+            with self.subTest(candidate={key: candidate[key] for key in ("modelBaseUrl", "model")} if len(candidate["modelKey"]) < 100 else "key"), \
+                 self.assertRaisesRegex(guest.InstallError, "^invalid guest launch document$") as caught:
+                guest.parse_launch(json.dumps(candidate).encode())
+            self.assertNotIn(candidate["modelKey"] or "-", str(caught.exception))
+        # Only the DeepSeek native document takes these; every other shape still refuses a key it cannot use.
+        for kind in ("linux-desktop", "linux-server"):
+            computer = launch(version=3, agentKind=kind, wantBrowser=None, **model, publicOrigin="https://native.example.test",
+                              computerId="11111111-1111-4111-8111-111111111111", controlOrigin="https://hivra.example.test")
+            with self.assertRaisesRegex(guest.InstallError, "^invalid guest launch document$"):
+                guest.parse_launch(json.dumps(computer).encode())
+
+    def test_native_v2_environment_for_the_shared_base_never_carries_the_model(self):
+        # The shared bootstrap has no use for the native model settings; only the
+        # owned seed consumes them, over stdin.
+        value = launch(version=2, agentKind="deepseek-harness", computerSubstrate="proxmox-kvm",
+                       publicOrigin="https://native.example.test", modelKey="fixture-key-fixture-key",
+                       modelBaseUrl="https://models.example.test/v1", model="deepseek-v4-1-flash")
+        module = Mock()
+        seen = {}
+
+        def install(launch_value, source, bootstrap):
+            self.assertEqual(launch_value["modelKey"], value["modelKey"])
+            with patch.object(guest.subprocess, "run") as command:
+                bootstrap()
+            seen.update(command.call_args.kwargs["env"])
+        module.install.side_effect = install
+        module.owner.stop_owned = Mock()
+        info = Mock(st_mode=0o100644, st_uid=0, st_nlink=1)
+        with patch.object(guest, "check_directory"), patch.object(guest, "check_named_tunnel"), \
+             patch.object(guest, "check_effective_tunnel"), patch.object(guest, "configure_named_tunnel"), \
+             patch.object(guest.stat, "S_ISREG", return_value=True), patch.object(guest.Path, "lstat", return_value=info), \
+             patch.object(guest.Path, "resolve", lambda self: self), \
+             patch.object(guest.importlib.util, "module_from_spec", return_value=module), \
+             patch.object(guest.importlib.util, "spec_from_file_location", return_value=Mock()), \
+             patch.object(guest.subprocess, "run"), patch.object(guest.Path, "read_text", return_value="2026.11.10.5\n"):
+            guest.install_agent(value, Path("/owned-bundle"))
+        self.assertEqual({name: seen[name] for name in ("HIVRA_MODEL_KEY", "HIVRA_MODEL_BASE_URL", "HIVRA_HERMES_MODEL")},
+                         {"HIVRA_MODEL_KEY": "", "HIVRA_MODEL_BASE_URL": "", "HIVRA_HERMES_MODEL": ""})
+        self.assertEqual(seen["HIVRA_NATIVE_PREPARE_ONLY"], "1")
 
     def test_native_v2_accepts_proxmox_only_with_named_https_authority(self):
         value = launch(version=2, agentKind="deepseek-harness", computerSubstrate="proxmox-kvm",
@@ -146,7 +340,7 @@ class LaunchContract(unittest.TestCase):
             with self.subTest(kind=kind):
                 value = traced_launch(agentKind=kind)
                 self.assertEqual(guest.parse_launch(json.dumps(value).encode()), value)
-        invalid = [traced_launch(agentKind=kind) for kind in ("aeon", "openclaw", "agent-zero", "deepseek-harness", "linux-desktop")]
+        invalid = [traced_launch(agentKind=kind) for kind in ("aeon", "openclaw", "agent-zero", "deepseek-harness", "linux-desktop", "linux-server")]
         invalid += [traced_launch(computerSubstrate="provider-vm"),
                     launch(version=4),
                     launch(activityTelemetry=telemetry()),
@@ -564,8 +758,37 @@ class DirectAccessFiles(TunnelFiles):
     def test_pristine_guest_precheck_does_not_require_not_yet_installed_caddy(self):
         with patch.object(guest.os, "access", return_value=False) as executable:
             self.assertEqual(guest.check_direct_access("203-0-113-10.sslip.io", self.uid),
-                             guest.direct_config("203-0-113-10.sslip.io"))
+                             (guest.direct_config("203-0-113-10.sslip.io"), False))
             executable.assert_not_called()
+
+    def test_legacy_direct_access_configuration_is_migrated_atomically(self):
+        hostname = "203-0-113-10.sslip.io"
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_bytes(guest.legacy_direct_config(hostname))
+        self.config.chmod(0o644)
+        self.direct_unit.parent.mkdir(parents=True, exist_ok=True)
+        self.direct_unit.write_bytes(guest.DIRECT_UNIT)
+        self.direct_unit.chmod(0o644)
+        calls = []
+        def service(arguments, capture=False):
+            calls.append(arguments)
+            properties = (b"FragmentPath=" + os.fsencode(self.direct_unit) + b"\nDropInPaths=\nLoadState=loaded\n"
+                          if self.direct_unit.exists() else b"FragmentPath=\nDropInPaths=\nLoadState=not-found\n")
+            return SimpleNamespace(stdout=properties)
+        with patch.object(guest, "service", side_effect=service), patch.object(guest.os, "access", return_value=True):
+            self.assertEqual(guest.check_direct_access(hostname, self.uid),
+                             (guest.direct_config(hostname), True))
+            guest.configure_direct_access(hostname, self.uid)
+        self.assertEqual(self.config.read_bytes(), guest.direct_config(hostname))
+        self.assertIn(("restart", "hivra-direct-access.service"), calls)
+        self.assertEqual(list(self.root.rglob(".hivra-install-*")), [])
+        # A second run is a no-op: nothing left to migrate.
+        self.assertEqual(guest.check_direct_access(hostname, self.uid),
+                         (guest.direct_config(hostname), False))
+        # And unrelated foreign content still demands explicit repair.
+        self.config.write_bytes(hostname.encode() + b" {\n\treverse_proxy 127.0.0.1:9999\n}\n")
+        with self.assertRaisesRegex(guest.InstallError, "differs"):
+            guest.check_direct_access(hostname, self.uid)
 
     def test_direct_configuration_is_exact_and_does_not_shadow_custom_units(self):
         calls = []

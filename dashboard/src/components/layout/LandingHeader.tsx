@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useMediaQuery } from "@/lib/client/media-query";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Menu, X } from "lucide-react";
 import { HivraMark } from "@/components/branding/HivraMark";
@@ -21,6 +22,8 @@ interface LandingHeaderProps {
   isSignedIn?: boolean;
   /** Show the litepaper links (HIVRA_NEW_TOKEN_SURFACES, decided on the server). */
   tokenSurfaces?: boolean;
+  /** Show the Download link when at least one desktop installer is published. */
+  showDownloadLink?: boolean;
 }
 
 const CLERK_CLIENT_UAT = "__client_uat";
@@ -41,7 +44,7 @@ function readClerkSessionHint(): boolean {
 const subscribeToNothing = () => () => {};
 
 /** An explicit route-resolved value wins; otherwise read the cookie hint after hydration. */
-export function useSignedInHint(isSignedIn?: boolean): boolean {
+function useSignedInHint(isSignedIn?: boolean): boolean {
   const hint = useSyncExternalStore(subscribeToNothing, readClerkSessionHint, () => false);
   return isSignedIn ?? hint;
 }
@@ -49,14 +52,6 @@ export function useSignedInHint(isSignedIn?: boolean): boolean {
 /** Matches the phone header breakpoint in public-site.module.css. */
 const PHONE_MENU_QUERY = "(max-width: 680px)";
 
-function subscribeToPhoneMenu(onChange: () => void) {
-  if (typeof window.matchMedia !== "function") return () => {};
-  const query = window.matchMedia(PHONE_MENU_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-const readPhoneMenu = () => typeof window.matchMedia === "function" && window.matchMedia(PHONE_MENU_QUERY).matches;
 
 /** Public error pages: signed-in visitors go to the dashboard instead of the homepage. */
 export function HomeOrDashboardLink({ className, style }: { className?: string; style?: CSSProperties }) {
@@ -72,17 +67,19 @@ export function HomeOrDashboardLink({ className, style }: { className?: string; 
  */
 export function FunnelHeader({ trailing, homeHref }: { trailing?: ReactNode; homeHref?: string }) {
   const brand = <><HivraMark size={28} /><span>Hivra</span></>;
+  // A desktop app already shows the brand and owns the way home, so there the
+  // bar is web chrome. Tools such as the language switcher stay usable.
   return (
-    <header className={styles.funnelBar}>
+    <header className={styles.funnelBar} data-web-chrome={trailing ? undefined : ""}>
       {homeHref
-        ? <Link href={homeHref} aria-label="Hivra home" className={styles.brand}>{brand}</Link>
-        : <span className={styles.brand}>{brand}</span>}
+        ? <Link href={homeHref} aria-label="Hivra home" className={styles.brand} data-web-chrome>{brand}</Link>
+        : <span className={styles.brand} data-web-chrome>{brand}</span>}
       {trailing ? <div className={styles.funnelTools}>{trailing}</div> : null}
     </header>
   );
 }
 
-export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurfaces = false }: LandingHeaderProps = {}) {
+export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurfaces = false, showDownloadLink = false }: LandingHeaderProps = {}) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -91,11 +88,13 @@ export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurface
   const { copy } = useLocale();
   const isSignedIn = useSignedInHint(isSignedInProp);
   // Phones get the account row first; the tablet dialog keeps it at the bottom.
-  const phoneMenu = useSyncExternalStore(subscribeToPhoneMenu, readPhoneMenu, () => false);
+  const phoneMenu = useMediaQuery(PHONE_MENU_QUERY);
   const links = [
-    { label: "Agents", href: "/#agents" },
+    { label: "Agents", href: "/agents" },
     { label: "Computers", href: "/#computers" },
-    { label: copy.nav.pricing, href: "/#pricing" },
+    { label: copy.nav.pricing, href: "/pricing" },
+    ...(showDownloadLink ? [{ label: "Download", href: "/download" }] : []),
+    { label: "Docs", href: "/docs" },
     { label: "Blog", href: "/blog" },
     { label: "Ecosystem", href: "/ecosystem" },
     ...(tokenSurfaces ? [{ label: "Litepaper", href: LITEPAPER_HREF }] : []),
@@ -124,8 +123,8 @@ export default function LandingHeader({ isSignedIn: isSignedInProp, tokenSurface
 
   const accountLinks = (mobile = false) => (
     <div className={mobile ? [styles.mobileAccount, phoneMenu && styles.mobileAccountTop].filter(Boolean).join(" ") : styles.accountLinks}>
-      {!isSignedIn && <Link href="/sign-in" className={styles.loginLink} onClick={() => setMenuOpen(false)}>{copy.nav.login}</Link>}
-      <Link href={isSignedIn ? "/dashboard" : PUBLIC_START_HREF} className={styles.headerCta} onClick={() => setMenuOpen(false)}>
+      {!isSignedIn && <Link href="/sign-in" className={styles.loginLink} data-cta="header-login" onClick={() => setMenuOpen(false)}>{copy.nav.login}</Link>}
+      <Link href={isSignedIn ? "/dashboard" : PUBLIC_START_HREF} className={styles.headerCta} data-cta="header-register" onClick={() => setMenuOpen(false)}>
         {isSignedIn ? copy.nav.openDashboard : copy.nav.register}<ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
       </Link>
     </div>

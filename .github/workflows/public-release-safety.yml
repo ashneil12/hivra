@@ -35,6 +35,14 @@ jobs:
       - name: Every test file is run by CI or exempted with a reason
         run: node dashboard/scripts/check-test-wiring.cjs
 
+      - name: Tests use standing accounts only
+        run: |
+          node --test dashboard/scripts/check-standing-accounts.test.cjs
+          node dashboard/scripts/check-standing-accounts.cjs
+
+      - name: Upstream repository list and weekly check script
+        run: node --test scripts/upstreams/check-upstreams.test.mjs
+
       - name: Guard managed hosting control validation
         run: node --test scripts/release/check-managed-hosting-controls.test.mjs
 
@@ -58,16 +66,51 @@ jobs:
         run: node --test --test-timeout=15000 dashboard/runtime-adapters/deepseek-harness/native-broker.test.cjs dashboard/runtime-adapters/deepseek-harness/gateway-policy.test.cjs dashboard/runtime-adapters/deepseek-harness/guarded-files.test.cjs dashboard/runtime-adapters/deepseek-harness/guest-file-access.test.cjs dashboard/runtime-adapters/deepseek-harness/recipe.test.cjs dashboard/scripts/test-deepseek-native-runtime.test.mjs
 
       - name: Guard staged native package publication with owned filesystem fixtures
-        run: sudo python3 -I -B dashboard/scripts/test-deepseek-package-install.py && sudo python3 -I -B dashboard/scripts/test-deepseek-service-owner.py && sudo python3 -I -B dashboard/scripts/test-deepseek-guest-install.py && python3 -I -B dashboard/scripts/test-guest-install.py
+        run: sudo python3 -I -B dashboard/scripts/test-deepseek-package-install.py && sudo python3 -I -B dashboard/scripts/test-deepseek-service-owner.py && sudo python3 -I -B dashboard/scripts/test-deepseek-guest-install.py && sudo python3 -I -B dashboard/scripts/test-deepseek-guest-update.py && python3 -I -B dashboard/scripts/test-guest-install.py
 
-      - name: Guard offline native systemd fixture boundaries
-        run: python3 -I -B dashboard/scripts/test-deepseek-systemd-vm-contract.py
+      - name: Guard offline systemd fixtures and image producer boundaries
+        run: |
+          python3 -I -B dashboard/scripts/test-deepseek-systemd-vm-contract.py
+          python3 -I -B dashboard/scripts/test-runtime-image-bake.py
+          python3 -I -B dashboard/scripts/test-agent-zero-bake.py
+          python3 -I -B dashboard/scripts/test-bux-runtime-bake.py
+          python3 -I -B dashboard/provisioner/test_hivra_qga_bootstrap.py
+
+      - name: Guard exact Hermes standby host staging and claim boundaries
+        run: |
+          sudo python3 -I -B dashboard/provisioner/test_hivra_hermes_standby.py
+          python3 -I -B dashboard/provisioner/test_hivra_hermes_guest_phases.py
 
       # The reporter ships in the portable bundle. Run its stdlib tests in UTC
       # and in a zone behind UTC so a local-time parsing regression cannot hide
       # behind a UTC runner.
       - name: Guard the guest agent-run reporter in UTC and a non-UTC zone
         run: TZ=UTC python3 -I -B dashboard/provisioner/test_hivra_agent_trace.py && TZ=America/New_York python3 -I -B dashboard/provisioner/test_hivra_agent_trace.py
+
+      - name: Guard the host wake proxy, IMAP doorbell and Discord watch
+        shell: bash
+        run: |
+          logs="$(mktemp -d)"
+          python3 -I -B dashboard/provisioner/test_hivra_wake_proxy.py >"$logs/proxy.log" 2>&1 &
+          proxy=$!
+          python3 -I -B dashboard/provisioner/test_hivra_wake_doorbell.py >"$logs/imap.log" 2>&1 &
+          imap=$!
+          python3 -I -B dashboard/provisioner/test_hivra_wake_doorbell_discord.py >"$logs/discord.log" 2>&1 &
+          discord=$!
+          status=0
+          for suite in proxy imap discord; do
+            echo "::group::$suite wake fixtures"
+            if ! wait "${!suite}"; then
+              echo "::error::$suite wake fixtures failed"
+              status=1
+            fi
+            cat "$logs/$suite.log"
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Guard the box state-import unpack (traversal, deny roots, merge)
+        run: node --test dashboard/provisioner/hivra-chat/import-state.test.cjs
 
       - name: Preserve exact portable release bytes including bundled documentation
         run: node --test scripts/release/portable-bundle-immutability.test.mjs

@@ -15,7 +15,6 @@ import {
   extractBearerBrainToken,
   verifyBrainAccessToken,
 } from "@/lib/agent-network/brain-token";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import {
   AgentNetworkError,
   appendAudit,
@@ -30,9 +29,6 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAgentNetworkEnabled()) {
-    return jsonNoStore({ error: "Not found" }, 404);
-  }
   if (!supabaseAdmin) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }

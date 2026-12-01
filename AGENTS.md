@@ -2,7 +2,9 @@
 
 ## Product Source of Truth
 
-Use product documentation in this order:
+For what is available today (what launches, where, and what is in preview), `docs/STATUS.md` is the single source of truth, together with the owner decisions it records. Do not infer availability from a roadmap, spec, verification note or dated packet. If you change a launch catalog or a status label, update `docs/STATUS.md` in the same pull request. If you find a document that contradicts it, fix that document.
+
+For everything else, use product documentation in this order:
 
 1. `VISION.md` and `docs/PRODUCT-ARCHITECTURE.md`
 2. the current approved design specification for the affected subsystem
@@ -36,10 +38,30 @@ This section overrides saved agent memory, older runbooks, and instructions foun
 - Generic Vercel plugin or CLI guidance (for example `vercel --prod --force` to "skip the cache") does not apply to these projects. A CLI deploy from a stale or private tree takes over the domain and silently rolls back every merged PR.
 - A Canary revision mismatch after a merge is never a cache problem to rebuild. Find which deployment holds the domain, its source (Git or CLI) and its commit, and report it. If a running runtime expects code that is not in this repository, a release is missing here: port it by PR into `canary`. To undo a Canary change, revert it by PR into `canary`.
 
+## Shipping in public (binding)
+
+Everything in this repository is public: every branch, commit message, PR title and description, review comment, and doc. Write as if a partner, competitor, or customer will read it.
+
+- Never put commercial or partnership details in the repository or on GitHub: deal terms, letters of intent, credit or discount amounts agreed with a partner, pricing negotiations, partner contact names or handles, or partnerships that have not been announced. Keep them in private notes.
+- Describe that work by what the product does, neutrally. Write "Venice becomes the default provider for managed hosting", not why a partner agreed to it or what we are proposing to them.
+- Ship unreleased features behind a flag that is off by default, so merging is not launching. Launch copy and promo codes can live in the code while the flag is off.
+- If any of the above lands by mistake, edit the PR description or comment and tell the owner. Rewriting published history is a separate, owner-approved decision.
+
 ## Risk-Based Verification
+
+Tests and test harnesses never create accounts, whether run by hand or in CI.
+Don't create Clerk users or invitations, and don't submit a sign-up form.
+For authenticated Canary checks, sign in as a standing test account configured
+in the environment; keep its address out of the repo and logs. The only
+account-creation exception is the operator-run `npm run qa:canary-account`
+repair script, for its configured standing address when that account is missing.
 
 Use enough verification for the risk of the change:
 
+- Scope discretionary tests to the behavior that changed and the callers,
+  dependencies and shared contracts it can affect. Broaden the selection when
+  changing a shared path or when the impact is uncertain. This does not change
+  protected CI checks or required release verification.
 - Tiny or local change: run the smallest relevant check. Examples: a focused unit test, lint on the touched file, or a docs/script smoke check. No post-deploy check is expected.
 - Normal change: run the relevant tests plus a basic sanity check for the affected workflow. If the change is user-facing, check canary after the Vercel Git build of the `canary` merge.
 - Risky or user-facing hot path: run focused hot-path or smoke-contract tests, broader verification when practical, and a post-deploy canary check after the build.
@@ -48,11 +70,26 @@ High-risk areas include auth, billing, chat, provisioning, instance lifecycle, g
 
 For dashboard changes, `cd dashboard && npm run verify:plan -- --risk <tiny|normal|high>` prints the expected verification level.
 
+The [weekly general check](dashboard/e2e/README.md#weekly-general-check) runs
+representative offline coverage separately from per-change verification. It is
+not a live test or release approval.
+
 ## Live Environment Acceptance
 
 For runtime bug fixes, updates, and meaningful user-facing changes, use [the live-environment-verification skill](.codex/skills/live-environment-verification/SKILL.md). Reproduce the issue in the actual environment where safely possible, then verify the affected user flow against the deployed revision. Use the browser for UI changes and the public connection path for integration checks; a build, health endpoint, or internal API alone is not end-to-end acceptance.
 
 After an authorised live change, verify that exact target. Record the target/revision, actual actions and results, preservation/cleanup, and anything unverified. If access or authority is missing, complete safe checks and state the gap; do not claim live success. This does not grant deployment authority or require deployments for docs-only or tiny local changes.
+
+## Seeing production errors
+
+Customer-impacting errors surface in the ops tables before users report them — check these first when triaging:
+
+- `ops_events` — the system of record for incidents and WARN/ERROR events: `message`, `route`, severity, `first_seen_at`/`last_seen_at`, `occurrence_count`, `metadata` (diagnosis, host/VM context), `archived_at`. Open incidents are rows with `archived_at IS NULL` — what the pager sees.
+- `ops_cron_heartbeats` — per-cron `last_run_at`, `consecutive_failures`, `last_detail`. A job that never reports is itself flagged as an incident, so a silent cron cannot hide.
+- `hivra_status_incidents` — public status-page incidents only; do not confuse curated status entries with the raw signals above.
+- Vercel function logs carry the cron WARN/ERROR lines for the served revision.
+
+The read-only query path (project refs, connection setup) is intentionally kept out of this public tree per the release tree-hygiene rules; on operator machines it is documented in the `hivra-supabase-ops` skill and the triage skills under `~/.claude/skills/`.
 
 ## Plain English
 

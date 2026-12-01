@@ -4,7 +4,6 @@ export const revalidate = 0;
 
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import { consumeBrainNonce } from "@/lib/agent-network/brain-store";
 import {
   BRAIN_TOKEN_AUDIENCE,
@@ -24,9 +23,6 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAgentNetworkEnabled()) {
-    return jsonNoStore({ error: "Not found" }, 404);
-  }
   if (!supabaseAdmin) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }

@@ -27,9 +27,6 @@ const mockCreateGbrainHttpBrainAdapter = jest.fn();
 
 let mockFromHandler: (table: string) => unknown;
 
-jest.mock("@/lib/agent-network/flag", () => ({
-  isAgentNetworkEnabled: () => mockIsAgentNetworkEnabled(),
-}));
 
 jest.mock("@/lib/agent-network/brain-store", () => ({
   issueBrainNonce: (...args: unknown[]) => mockIssueBrainNonce(...args),
@@ -108,7 +105,6 @@ describe("Agent-Network Brain Gateway routes", () => {
     jest.clearAllMocks();
     process.env.HIVRA_BRAIN_TOKEN_KEY = TEST_BRAIN_TOKEN_KEY;
     delete process.env.HIVRA_GBRAIN_BEARER_TOKEN;
-    mockIsAgentNetworkEnabled.mockReturnValue(true);
     mockCreateSupabaseAuthzStore.mockReturnValue({ getContext: jest.fn() });
     mockCreateHivraPostgresBrainAdapter.mockReturnValue({ backend: "hivra_pg" });
     mockCreateGbrainHttpBrainAdapter.mockReturnValue({ backend: "gbrain" });
@@ -119,22 +115,6 @@ describe("Agent-Network Brain Gateway routes", () => {
     else process.env.HIVRA_BRAIN_TOKEN_KEY = originalBrainKey;
     if (originalGbrainToken === undefined) delete process.env.HIVRA_GBRAIN_BEARER_TOKEN;
     else process.env.HIVRA_GBRAIN_BEARER_TOKEN = originalGbrainToken;
-  });
-
-  describe("feature flag gate", () => {
-    it("returns 404 on all gateway routes when agent network is disabled", async () => {
-      mockIsAgentNetworkEnabled.mockReturnValue(false);
-
-      const r1 = await challengePOST(jsonRequest("https://canary.hivra.cloud/api/agent-network/brain/challenge", { orgId: ORG_ID, principalId: PRINCIPAL_ID }));
-      const r2 = await tokenPOST(jsonRequest("https://canary.hivra.cloud/api/agent-network/brain/token", { orgId: ORG_ID, principalId: PRINCIPAL_ID, nonce: "n".repeat(32), signature: "s" }));
-      const r3 = await joinPOST(jsonRequest("https://canary.hivra.cloud/api/agent-network/brain/join", { orgId: ORG_ID, principalId: PRINCIPAL_ID, publicKey: "k", nonce: "n".repeat(32), signature: "s" }));
-      const r4 = await mcpPOST(jsonRequest("https://canary.hivra.cloud/api/agent-network/brain/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }));
-
-      expect(r1.status).toBe(404);
-      expect(r2.status).toBe(404);
-      expect(r3.status).toBe(404);
-      expect(r4.status).toBe(404);
-    });
   });
 
   describe("POST /api/agent-network/brain/challenge", () => {

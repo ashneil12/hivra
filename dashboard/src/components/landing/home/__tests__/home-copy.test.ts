@@ -1,21 +1,19 @@
 /** @jest-environment node */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import {
   AGENTS_SECTION,
+  AGENTS_STAT,
   CLOSING,
   COMPUTERS,
-  FIT,
-  FOUNDER,
-  GUARANTEE_LINE,
+  FAQ_TITLE,
   HERO,
   HOMEPAGE_FAQ,
   HOME_AGENTS,
-  HOW,
-  OPEN_SOURCE,
   PRICING,
-  REACH,
+  SEPARATE,
+  STEPS,
   STICKY,
+  homepageFaq,
+  publicLaunchHref,
 } from "../content";
 import { findBannedClaims } from "@/lib/tools/copy-rules";
 import {
@@ -24,15 +22,13 @@ import {
   LARGER_PLAN_PRICE,
   LARGER_PLAN_SIZE,
   MONEY_BACK_GUARANTEE,
+  PLAN_DISPLAY,
 } from "@/lib/blog/plan-facts";
-import { CLI_RUN_LIFETIME, SERVER_SIDE_AGENTS_KEEP_WORKING, falseCliRunClaims } from "@/lib/blog/runtime-facts";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
-import { unqualifiedKeepRunningClaims } from "@/lib/hivra/agent-seo-catalog";
 
-const REPO_ROOT = path.resolve(__dirname, "../../../../../..");
-const litepaper = readFileSync(path.join(REPO_ROOT, "LITEPAPER.md"), "utf8");
-/** The litepaper as a reader sees it: no Markdown emphasis markers. */
-const litepaperText = litepaper.replace(/\*\*/g, "").replace(/(^|\s)\*([^*\n]+)\*/g, "$1$2");
+// The homepage wording is Ash's final copy of 12 Nov 2026, used word for word.
+// These tests pin the facts it states and the implementation notes that came
+// with it, so a later edit can't drift from either without a failing test.
 
 /** Every string the homepage shows, however deeply it is nested. */
 function strings(value: unknown): string[] {
@@ -42,104 +38,133 @@ function strings(value: unknown): string[] {
   return [];
 }
 
-// Ash treats Windows and Omarchy computers as live (2026-09-28), so the shared
-// rule that keeps "Windows" off other public pages does not apply here.
-const HOMEPAGE_ALLOWED = /Windows computers are not generally available/;
+const isLink = (text: string) => text.startsWith("/") || text.startsWith("#") || text.startsWith("https://");
+const isBarePrice = (text: string) => /^\$\d+\.\d{2}$/.test(text);
 
-// Links and the literal `git clone` command are not claims: the "clones" rule
-// is about computer cloning, which is not shipped, not about cloning a repo.
-const VISIBLE_COPY = [HERO, REACH, FIT, AGENTS_SECTION, HOME_AGENTS, COMPUTERS, HOW, OPEN_SOURCE, PRICING, FOUNDER, HOMEPAGE_FAQ, CLOSING, STICKY, GUARANTEE_LINE]
+const VISIBLE_COPY = [HERO, SEPARATE, AGENTS_STAT, AGENTS_SECTION, HOME_AGENTS, COMPUTERS, STEPS, PRICING, HOMEPAGE_FAQ, FAQ_TITLE, CLOSING, STICKY]
   .flatMap(strings)
-  .filter(text => !text.startsWith("/") && !text.startsWith("https://") && text !== OPEN_SOURCE.clone);
+  .filter(text => !isLink(text) && !isBarePrice(text));
 
 describe("homepage copy", () => {
   it("makes none of the claims public pages are barred from making", () => {
-    const hits = VISIBLE_COPY.flatMap(text => {
-      return findBannedClaims(text)
-        .filter(hit => !HOMEPAGE_ALLOWED.test(hit.why))
-        .map(hit => `${hit.match} in "${text}": ${hit.why}`);
-    });
+    const hits = VISIBLE_COPY.flatMap(text => findBannedClaims(text).map(hit => `${hit.match} in "${text}": ${hit.why}`));
     expect(hits).toEqual([]);
-    expect(VISIBLE_COPY.flatMap(falseCliRunClaims)).toEqual([]);
   });
 
-  // F-17. The hero once said "It keeps working when you close your laptop".
-  // Only a run started in tmux, or a Claude Code run sent through Telegram, is
-  // certain to keep going on every computer (lib/blog/runtime-facts.ts), so the
-  // first screen says what holds everywhere: a paid computer stays on.
-  it("promises only that a paid computer stays on when the laptop closes, never that work keeps going", () => {
-    expect(HERO.subhead).toContain("On a paid plan it stays on when you close your laptop");
-    // The REACH and FOUNDER lines are the litepaper's own words about agents in
-    // general. OPEN_SOURCE is left out because "keep going without us" there
-    // is about the reader continuing the project, not an agent's run.
-    const ownWords = [HERO, AGENTS_SECTION, HOME_AGENTS, COMPUTERS, HOW, PRICING, HOMEPAGE_FAQ, CLOSING, STICKY, GUARANTEE_LINE].flatMap(strings);
-    expect(ownWords.flatMap(text => unqualifiedKeepRunningClaims(text))).toEqual([]);
+  it("holds no dash, no placeholder in brackets and no American spelling", () => {
+    expect(VISIBLE_COPY.filter(text => /[–—]/.test(text))).toEqual([]);
+    expect(VISIBLE_COPY.filter(text => /[[\]]/.test(text))).toEqual([]);
+    expect(VISIBLE_COPY.filter(text => /\b(?:favorite|favor|color|center|organization|optimize|license|behavior)\b/i.test(text))).toEqual([]);
   });
 
-  // The guard that scans the homepage must flag the exact sentence it replaced,
-  // so a repeat of the old wording fails here and not in review.
-  it("flags the retired hero sentence", () => {
-    const retired =
-      "Hivra gives each one a private computer in the cloud. It keeps working when you close your laptop, and you decide what it can reach.";
-    expect(unqualifiedKeepRunningClaims(retired)).toEqual([
-      "It keeps working when you close your laptop, and you decide what it can reach.",
-    ]);
+  it("leads with the agent's own computer", () => {
+    expect(`${HERO.titleLead} ${HERO.titleWord} ${HERO.titleTail}`).toBe("Give your AI agent a computer of its own.");
+    expect(HERO.proof).toEqual(["Isolated cloud computer per agent", "Bring your own AI key or login", "Hivra Cloud or your own server"]);
+    expect(HERO.secondaryHref).toBe("#how");
+    expect(`${SEPARATE.title} ${SEPARATE.titleTail}`).toBe("Your agent needs a real machine. It doesn't need yours.");
   });
 
-  // F-15. No page states how long setting up a server takes.
-  it("states no invented time for renting and setting up a server", () => {
-    const rentAServer = HOMEPAGE_FAQ.find(({ q }) => q === "Why not just rent a server?");
-    expect(rentAServer?.a).toMatch(/set it up and keep it running yourself/);
-    expect(VISIBLE_COPY.filter(text => /\b(?:weekend|afternoon)\b|\b(?:an|one|\d+) hours?\b/i.test(text))).toEqual([]);
+  // Implementation note 11: agents keep their own interfaces.
+  it("never flattens every agent into a chat", () => {
+    expect(VISIBLE_COPY.filter(text => /just talk to it|then you just|chat with it/i.test(text))).toEqual([]);
   });
 
-  it("labels nothing as a preview and names no licence", () => {
-    expect(VISIBLE_COPY.filter(text => /preview|Apache/i.test(text))).toEqual([]);
-    expect(COMPUTERS.body).toContain("Windows");
+  // Implementation note 1.
+  it("puts Hermes first with the Recommended badge, and links every agent to Launch and its canonical guide page", () => {
+    expect(HOME_AGENTS.map(agent => agent.id)).toEqual(["hermes", "claude-code", "codex", "openclaw", "agent-zero"]);
+    expect(HOME_AGENTS.filter(agent => agent.badge).map(agent => [agent.id, agent.badge])).toEqual([["hermes", "Recommended"]]);
+    expect(VISIBLE_COPY.filter(text => /Start here/.test(text))).toEqual([]);
+    for (const agent of HOME_AGENTS) {
+      expect(agent.href).toBe(buildLaunchHref({ start: true, profile: agent.id }));
+      expect(agent.detailsHref).toBe(`/agents/${agent.id}`);
+    }
   });
 
-  it("states the prices and sizes checkout sells, with the guarantee", () => {
-    expect(PRICING.cloud.price).toBe(ENTRY_PLAN_PRICE);
-    expect(PRICING.cloud.size).toBe(ENTRY_PLAN_SIZE);
-    expect(PRICING.cloud.more).toBe(`Need more room? ${LARGER_PLAN_PRICE} a month for ${LARGER_PLAN_SIZE}.`);
+  it("routes signed-out visitors through /sign-up with redirect_url and signed-in visitors straight to Launch", () => {
+    const target = "/dashboard/launch?kind=agent&start=1&profile=codex";
+    expect(publicLaunchHref(target, false)).toBe(`/sign-up?redirect_url=${encodeURIComponent(target)}`);
+    expect(publicLaunchHref(target, true)).toBe(target);
+  });
+
+  // Implementation note 2: a promised login always carries the provider's terms.
+  it("adds the provider's terms wherever an account sign-in is promised", () => {
+    const logins = VISIBLE_COPY.filter(text => /\bsign in with\b/i.test(text));
+    expect(logins.length).toBeGreaterThan(0);
+    for (const text of logins) expect(text).toMatch(/subject to (?:the|that) provider's terms/);
+  });
+
+  // Implementation note 9.
+  it("states the guarantee in exactly the shared wording wherever it appears", () => {
+    expect(MONEY_BACK_GUARANTEE).toBe("7-day money-back guarantee on card payments");
+    const mentions = VISIBLE_COPY.filter(text => /money-back/i.test(text));
+    expect(mentions.length).toBeGreaterThanOrEqual(2);
+    for (const text of mentions) expect(text).toContain(MONEY_BACK_GUARANTEE);
+    expect(VISIBLE_COPY.filter(text => /seven-day|\btrial\b|no card|free plan|\/yr|per year/i.test(text))).toEqual([]);
+  });
+
+  // Implementation note 6: a free account never includes free compute.
+  it("never says the free account comes with free computing", () => {
+    expect(VISIBLE_COPY.filter(text => /^Free to start\b|free hosting|free compute|free computer/i.test(text))).toEqual([]);
+    expect(PRICING.free.tagline).toBe("No Hivra hosting charge");
+    expect(PRICING.free.body).toContain("You provide and maintain the server. Hivra doesn't charge you for hosting it.");
+    const isFree = HOMEPAGE_FAQ.find(({ q }) => q === "Is Hivra free?");
+    expect(isFree?.a).toContain("Paid Hivra Cloud plans start");
+    expect(isFree?.a).toContain("You'll still be responsible for the cost and maintenance of that infrastructure.");
+  });
+
+  // Implementation note 5.
+  it("never says a separate computer makes an agent completely secure", () => {
+    const security = HOMEPAGE_FAQ.find(({ q }) => q === "Is my agent completely isolated and secure?");
+    expect(security?.a).toContain("no environment can guarantee complete security");
+    expect(VISIBLE_COPY.filter(text => /perfectly safe|completely safe|fully secure|100% secure/i.test(text))).toEqual([]);
+  });
+
+  // Implementation notes 7 and 8.
+  it("does not advertise a finished open-source release or the starter credit", () => {
+    const openSource = HOMEPAGE_FAQ.find(({ q }) => q === "Is Hivra open source?");
+    expect(openSource?.a).toContain("will be provided when the release is ready");
+    expect(VISIBLE_COPY.filter(text => /starter credit|\$2\b/i.test(text))).toEqual([]);
+  });
+
+  it("states the prices and sizes checkout sells", () => {
+    expect(PRICING.cloud.name).toBe(PLAN_DISPLAY.entry);
+    expect(PRICING.larger.name).toBe(PLAN_DISPLAY.larger);
+    expect([PRICING.cloud.price, PRICING.cloud.size]).toEqual([ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE]);
+    expect([PRICING.larger.price, PRICING.larger.size]).toEqual([LARGER_PLAN_PRICE, LARGER_PLAN_SIZE]);
+    expect(PRICING.cloud.tagline).toBe(`Managed hosting | From ${ENTRY_PLAN_PRICE}/month`);
     expect(PRICING.cloud.href).toBe("/get-started?plan=operator");
-    expect(PRICING.cloud.moreHref).toBe("/get-started?plan=fleet");
-    expect(GUARANTEE_LINE).toBe(`${MONEY_BACK_GUARANTEE}.`);
-    expect(CLOSING.body).toContain(MONEY_BACK_GUARANTEE);
-    expect(STICKY.note).toBe(`From ${ENTRY_PLAN_PRICE} a month`);
+    expect(PRICING.larger.href).toBe("/pricing");
+    expect(PRICING.free.href).toBe("/sign-up");
+    expect(STICKY.note).toBe(`Hivra Cloud from ${ENTRY_PLAN_PRICE}/month`);
   });
 
-  it("answers the keep-running question with the verified runtime facts, word for word", () => {
-    const answer = HOMEPAGE_FAQ.find(({ q }) => q === "What happens when I close my laptop?");
-    expect(answer?.a).toBe(`${CLI_RUN_LIFETIME} ${SERVER_SIDE_AGENTS_KEEP_WORKING}`);
-    // The illustration and step copy only promise tmux runs keep going.
-    expect(HOW.steps[0].body).toContain("A run you start in tmux keeps going.");
+  it("gives choosing where the agent runs its own step", () => {
+    expect(STEPS.steps.map(step => step.title)).toEqual(["Choose your agent", "Connect its AI", "Choose where it runs", "Launch and get to work"]);
   });
 
-  it("quotes the approved litepaper exactly", () => {
-    const quoted = [
-      ...REACH.bodyA,
-      REACH.kicker,
-      REACH.bodyB,
-      ...REACH.states.map(state => state.caption),
-      REACH.shareCaption,
-      REACH.note,
-      ...FOUNDER.lines,
-    ];
-    for (const line of quoted) expect(litepaperText).toContain(line);
-    expect(litepaperText).toContain(`${REACH.titleB} ${REACH.bodyB}`);
+  it("answers these questions in order and explains holder access only when shown", () => {
+    expect(FAQ_TITLE).toBe("Frequently asked questions");
+    expect(HOMEPAGE_FAQ.map(({ q }) => q)).toEqual([
+      "Is Hivra free?",
+      "Do I need my own server?",
+      "Do I need an API key?",
+      "Will my agent keep running if I close my laptop?",
+      "Is my agent completely isolated and secure?",
+      "Can I use my own Claude or ChatGPT subscription?",
+      "Is Hivra open source?",
+    ]);
+    expect(homepageFaq(true).find(({ q }) => q === "Is Hivra free?")?.a).toMatch(/qualified token holders.*without a subscription, subject to capacity/);
+    expect(homepageFaq(false).find(({ q }) => q === "Is Hivra free?")?.a).not.toMatch(/token holders/);
+    expect(VISIBLE_COPY.filter(text => /\$HIVRA|airdrop|snapshot|litepaper|tokenomics|launchpad|bankr|\btokens?\b/i.test(text))).toEqual([]);
   });
 
-  it("compares Hivra with the litepaper's own table, cell for cell", () => {
-    const table = litepaper.split("\n").filter(line => line.startsWith("|"));
-    const [header, , ...rows] = table.map(line => line.split("|").slice(1, -1).map(cell => cell.trim()));
-    expect(header.slice(1)).toEqual([...FIT.columns]);
-    expect(rows.map(([label, ...cells]) => ({ label, cells }))).toEqual(FIT.rows.map(row => ({ label: row.label, cells: [...row.cells] })));
-    for (const line of [FIT.lead, FIT.verdict, FIT.note, `${FIT.title} ${FIT.titleTail}`]) expect(litepaperText).toContain(line);
+  it("ends on the closing ask with both ways to start", () => {
+    expect(CLOSING.title).toBe("Your agent doesn't need to run on your computer.");
+    expect(CLOSING.paragraphs).toContain(`Launch on Hivra Cloud from ${ENTRY_PLAN_PRICE}/month, with a ${MONEY_BACK_GUARANTEE}.`);
+    expect(CLOSING.secondaryHref).toBe("/sign-up");
   });
 
-  it("sends each agent card to Launch with that agent chosen", () => {
-    expect(HOME_AGENTS.map(agent => agent.id)).toEqual(["claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"]);
-    for (const agent of HOME_AGENTS) expect(agent.href).toBe(buildLaunchHref({ start: true, profile: agent.id }));
+  it("points the buttons at the destinations that exist", () => {
+    expect(COMPUTERS.href).toBe("/dashboard/launch?kind=computer&start=1&profile=ubuntu-desktop");
   });
 });

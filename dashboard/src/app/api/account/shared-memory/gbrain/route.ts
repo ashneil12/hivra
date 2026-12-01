@@ -16,7 +16,6 @@ import {
   getOrgBrainConfig,
   setOrgBrainBackend,
 } from "@/lib/agent-network/brain-store";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
@@ -65,9 +64,6 @@ export async function POST(req: NextRequest) {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
     if (!isSameOriginMutationRequest(req)) return apiError("Forbidden", 403);
-    if (!isAgentNetworkEnabled()) {
-      return apiError("Shared Memory is not enabled on this deployment.", 403);
-    }
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const isSelfHosted = isLocalAuthMode();

@@ -37,6 +37,22 @@ const previousRecovery = () => {
 const encodedRequest = (script: string) => JSON.parse(Buffer.from(script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
 
 describe("staged private native provider controller", () => {
+  it.each([
+    ["2026.11.29.3", "63cfa6ad17a8986571c256585bd78f0ea3419247178e4f14938b94bf0b227bc6", "883ba7bcb3ed603687a4b08a11edfc40a72ad2adeedd94f203649d8d0e26e3b8"],
+    ["2026.11.29.2", "03e5dafec33febccf7578fab0026918f8ddd6e72d901cb31711a141df3da2f5b", "8a0028f08dd9213d885988cbe6b0ac1c5d0395b1e5d8f92c496b4a6ae7684c90"],
+    ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", "47c67e884c2d48c7c8fb5ce0b240df2b1730c8f60b4c6060f897474b165cb085"],
+    ["2026.11.28.1", "0b8a869f7690b010cf92033f8947ee625f311883677f9e8a63690e4733511b50", "3e6f9d451d2f62e22ccfb71caf98621acc371860f7e2398e7b0d4bc14c72e832"],
+    ["2026.11.28.2", "dd1edf73e6bb8d5344ac8ef8e385e8cdbdb0efccdd32760ae99a9cdf502e0b27", "e2e2e50840f78364472900c1ac606c719e7d3936d04c8551fd46c3098645cb9c"],
+  ])("keeps %s recovery on its sealed worker", (provisionerVersion, bundleSha256, workerSha256) => {
+    const request = recovery();
+    const bundle = { ...request.identity.bundle, provisionerVersion, bundleSha256 };
+    const prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle });
+    expect(buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock).script)
+      .toContain(workerSha256);
+    expect(() => parseProviderNativeWorkerIdentity({ ...prior, bundle: { ...bundle,
+      bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
+  });
+
   it("keeps .06.3 recovery on its sealed worker after prepared-image release", () => {
     const request = recovery(), prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
       provisionerVersion: "2026.09.06.3", bundleSha256: "5ea99797e6a1f7b105d1af07c191585c386df5590bd65a3389f045a41466dbef" } });

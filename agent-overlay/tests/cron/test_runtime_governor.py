@@ -43,6 +43,8 @@ class _Governor:
 
 
 def _run_job(monkeypatch, tmp_path, governor, configure_agent):
+    from tests.cron.conftest import owner_execution_runner
+
     monkeypatch.setattr("gateway.runtime_governor.get_runtime_governor", lambda: governor)
     monkeypatch.setenv("HERMES_RUNTIME_GOVERNOR_HEARTBEAT_SECONDS", "0.05")
     resolved = {
@@ -58,6 +60,7 @@ def _run_job(monkeypatch, tmp_path, governor, configure_agent):
          patch("hermes_cli.env_loader.reset_secret_source_cache"), \
          patch("hermes_state_registry.acquire", return_value=MagicMock()), \
          patch("hermes_cli.runtime_provider.resolve_runtime_provider", return_value=resolved), \
+         patch("cron.scheduler_authority.run_canonical_job", owner_execution_runner()), \
          patch("run_agent.AIAgent") as agent_cls:
         agent = agent_cls.return_value
         agent.session_id = "cron_job-1_20260101_000000"

@@ -9,12 +9,15 @@
 
 import type { AgentLlmInput, CreateAgentInput } from "@/lib/hivra/agent-api";
 import type { AgentDeploymentDestination } from "@/lib/hivra/agent-placement";
+import type { GitHubDeploySpec } from "@/lib/hivra/github-deploy";
+import { getCatalogAppManifest, type UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests";
 import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
 import { buildWelcomeAgentSettings } from "@/lib/welcome-deploy";
 
 type Wallet = "card" | "hermesos";
 
-/** Claude Code and native Codex: the runtime's own sign-in after it opens.
+/** Claude Code and native Codex: the runtime's own sign-in after it opens, or
+ * for Claude Code, Hivra credits through Hivra's Anthropic-to-Venice route.
  * Native Codex carries its stable receipt ID; Claude Code has none. */
 export function nativeCliAgentRequest(input: {
   type: "claude-code" | "codex";
@@ -24,24 +27,38 @@ export function nativeCliAgentRequest(input: {
   browser: boolean;
   deployment: AgentDeploymentDestination;
   launchRequestId?: string | null;
+  /** Claude Code on Hivra credits: the wallet that pays and the Claude model
+   * Venice serves. Null or absent keeps the runtime's own sign-in. */
+  credits?: { walletType: Wallet; model: string } | null;
 }): CreateAgentInput {
+  const credits = input.type === "claude-code" ? input.credits ?? null : null;
   return {
     type: input.type,
     name: input.name.trim(),
     cpu: input.cpu,
     ram: input.ram,
     browser: input.browser,
+    ...(credits
+      ? {
+          managedVenice: true,
+          llm: { provider: "venice", mode: "managed", model: credits.model, walletType: credits.walletType },
+        }
+      : {}),
     deployment: input.deployment,
     ...(input.launchRequestId ? { launchRequestId: input.launchRequestId } : {}),
   };
 }
 
-/** OpenClaw, Agent Zero and Aeon. Hivra credits set `managedVenice`; OpenClaw
+/** OpenClaw, Agent Zero, OpenBot, Nuphos (no Hivra model: it signs in to the
+ * owner's own Claude account inside Nuphos), Aeon, DeepSeek Harness and Hermes (as a Hivra
+ * computer). Hivra credits set `managedVenice`; OpenClaw
  * and Agent Zero have no connect step, so their credit key is minted at launch
  * from a managed Venice selection. Aeon sets its credits up when GitHub is
- * connected. */
+ * connected. DeepSeek Harness and Hermes get a model at launch, so they send
+ * the `llm` block they are given (credits or the owner's Venice key); Hermes
+ * set up inside itself sends none. */
 export function dashboardAgentRequest(input: {
-  type: "openclaw" | "agent-zero" | "aeon";
+  type: "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "hermes" | "github-app" | UniversalCatalogAppId;
   name: string;
   cpu: number;
   ram: number;
@@ -49,19 +66,33 @@ export function dashboardAgentRequest(input: {
   /** The wallet Hivra credits bill, or null to set up a model inside the agent. */
   credits: { walletType: Wallet } | null;
   deployment: AgentDeploymentDestination;
+  /** DeepSeek Harness and Hermes: their model access, when they have one. */
+  llm?: AgentLlmInput;
+  /** Confirmed BYO GitHub container spec when type === "github-app". */
+  githubDeploySpec?: GitHubDeploySpec;
 }): CreateAgentInput {
-  const llm: AgentLlmInput | undefined = (input.type === "openclaw" || input.type === "agent-zero") && input.credits
-    ? { provider: "venice", mode: "managed", walletType: input.credits.walletType }
-    : undefined;
+  const catalogManifest = getCatalogAppManifest(input.type);
+  const autoVenice = input.type === "openclaw"
+    || input.type === "agent-zero"
+    || input.type === "openbot"
+    || Boolean(catalogManifest?.managedVenice);
+  const llm: AgentLlmInput | undefined = input.type === "deepseek-harness" || input.type === "hermes"
+    ? input.llm
+    : autoVenice && input.credits
+      ? { provider: "venice", mode: "managed", walletType: input.credits.walletType }
+      : undefined;
+  const allowsManagedVenice = catalogManifest ? catalogManifest.managedVenice : (input.type !== "nuphos" && input.type !== "github-app");
   return {
     type: input.type,
     name: input.name.trim(),
     cpu: input.cpu,
     ram: input.ram,
     browser: input.browser,
-    managedVenice: Boolean(input.credits),
+    // Nuphos, GitHub BYO apps and non-AI catalog apps never use Hivra models.
+    managedVenice: allowsManagedVenice && Boolean(input.credits),
     ...(llm ? { llm } : {}),
     deployment: input.deployment,
+    ...(input.githubDeploySpec ? { githubDeploySpec: input.githubDeploySpec } : {}),
   };
 }
 

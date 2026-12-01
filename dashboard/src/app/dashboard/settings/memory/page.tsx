@@ -14,7 +14,6 @@ import { ArrowLeft } from "lucide-react";
 import { DashboardPageShell } from "@/components/layout/DashboardPageShell";
 import { AccountMemoryEditor } from "@/components/dashboard/AccountMemoryEditor";
 import { SharedMemorySettingsPanel } from "@/components/dashboard/SharedMemorySettingsPanel";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import styles from "../Settings.module.css";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +21,7 @@ export const dynamic = "force-dynamic";
 export default async function AccountMemoryPage() {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in");
-  const sharedMemoryEnabled = isAgentNetworkEnabled();
+  const sharedMemoryEnabled = true;
 
   return (
     <DashboardPageShell maxWidth={824} padding="clamp(1rem, 3vw, 2rem)" topPadding="clamp(1rem, 3vw, 2rem)">

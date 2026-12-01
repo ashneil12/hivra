@@ -6,7 +6,6 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { grantPersonalAgentOrgWrite } from "@/lib/agent-network/brain-consent";
 import { consumeBrainNonce, getOrgBrainConfig } from "@/lib/agent-network/brain-store";
-import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
 import {
   AgentNetworkError,
   registerPrincipalKey,
@@ -23,9 +22,6 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAgentNetworkEnabled()) {
-    return jsonNoStore({ error: "Not found" }, 404);
-  }
   if (!supabaseAdmin) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }

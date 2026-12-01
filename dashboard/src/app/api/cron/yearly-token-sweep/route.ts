@@ -26,18 +26,16 @@ import { NextRequest } from "next/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { verifyBearerHeader } from "@/lib/bearer-auth";
+import { recordCronHeartbeat } from "@/lib/cron-heartbeat";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   flagYearlyPaymentsInManagedVeniceReviews,
   reconcilePendingYearlyTokenQuotes,
 } from "@/lib/billing/yearly-token-settlement";
+import { createYearlyFinalizedTransferReader } from "@/lib/billing/yearly-finalized-transfer-reader";
 import { sweepPendingYearlyTokenSubscriptions } from "@/lib/billing/yearly-sweep";
 
-// Each open quote costs a handful of Base RPC calls (block search, one
-// eth_getLogs per 2,000 blocks); each RPC call times out after 10 s and is
-// retried. Stop starting new quotes well before the platform limit so the
-// sweep pass always runs; leftovers are picked up next tick.
 export const maxDuration = 300;
 const RECONCILE_BUDGET_MS = 120_000;
 
@@ -67,6 +65,7 @@ export async function GET(req: NextRequest) {
 
   const url = new URL(req.url);
   const now = new Date();
+  const deadlineMs = now.getTime() + RECONCILE_BUDGET_MS;
 
   // ─── Pass 1: bind payments to quotes ────────────────────────────────
   let reconciliation;
@@ -75,7 +74,8 @@ export async function GET(req: NextRequest) {
       db: supabaseAdmin,
       limit: parseLimit(url, 25, 100),
       now,
-      deadlineMs: now.getTime() + RECONCILE_BUDGET_MS,
+      deadlineMs,
+      finalizedReader: createYearlyFinalizedTransferReader({ deadlineMs }),
     });
   } catch (error) {
     log.error("yearly-token-sweep failed to load reconcilable quotes", error, {
@@ -83,6 +83,13 @@ export async function GET(req: NextRequest) {
       route: "/api/cron/yearly-token-sweep",
       method: "GET",
       failureType: "yearly_token_sweep_quotes_load_failed",
+    });
+    // The run threw — record the failure on the heartbeat so cron_unhealthy
+    // sees it now instead of after the staleness window. Auth failures return
+    // above and never reach this branch.
+    await recordCronHeartbeat("yearly-token-sweep", {
+      ok: false,
+      detail: `exception: ${error instanceof Error ? error.name : typeof error}`,
     });
     return apiError("Failed to load yearly quotes", 500);
   }
@@ -117,8 +124,43 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "yearly_token_sweep_pending_load_failed",
     });
+    // Same honest-heartbeat rule as the reconcile pass above.
+    await recordCronHeartbeat("yearly-token-sweep", {
+      ok: false,
+      detail: `exception: ${error instanceof Error ? error.name : typeof error}`,
+    });
     return apiError("Failed to load pending sweeps", 500);
   }
+
+  // Honest heartbeat: reconciliation/manual-review/sweep failures are real
+  // money awaiting credit or operator action — a run that logged them is not
+  // ok. A treasury-config gap (treasuryNotConfigured) parks payments unswept
+  // without producing a per-row failure, so it must fail the run too.
+  const heartbeatFailed =
+    reconciliation.failed > 0 ||
+    reconciliation.manualReview > 0 ||
+    sweep.failed > 0 ||
+    (sweep.needsOperator ?? 0) > 0 ||
+    (sweep.treasuryNotConfigured ?? 0) > 0 ||
+    "error" in veniceReviewConflicts;
+  await recordCronHeartbeat(
+    "yearly-token-sweep",
+    heartbeatFailed
+      ? {
+          ok: false,
+          detail:
+            `recon_failed=${reconciliation.failed} manual_review=${reconciliation.manualReview} ` +
+            `sweep_failed=${sweep.failed} needs_operator=${sweep.needsOperator ?? 0} ` +
+            `treasury_not_configured=${sweep.treasuryNotConfigured ?? 0} ` +
+            `venice_cross_check=${"error" in veniceReviewConflicts ? "error" : "ok"}`,
+        }
+      : reconciliation.deferred > 0 || (reconciliation.checkpointedBlocks ?? 0) > 0
+        ? {
+            ok: true,
+            detail: `recon_deferred=${reconciliation.deferred} rpc_deferred=${reconciliation.rpcDeferred ?? 0} checkpointed_blocks=${reconciliation.checkpointedBlocks ?? 0}`,
+          }
+        : undefined,
+  );
 
   return apiSuccess({
     ranAt: now.toISOString(),

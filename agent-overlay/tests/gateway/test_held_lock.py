@@ -68,12 +68,14 @@ def test_unvalidated_pid_preserves_active_runtime_lock(
         finally:
             status._release_file_lock(handle)
 
-    # After release these same files really are stale. Read-only callers
-    # retain them, while the default cleanup still removes both records.
+    # After release the stale PID record is cleaned up by default (retained
+    # for read-only callers), while upstream v0.23.5 keeps the gateway.lock
+    # inode on disk so concurrent lock contenders never race onto a deleted inode.
     assert not status.is_gateway_runtime_lock_active(lock_path)
     assert status.get_running_pid(lookup_path, cleanup_stale=False) is None
     assert pid_path.exists()
     assert lock_path.exists()
     assert status.get_running_pid(lookup_path) is None
     assert not pid_path.exists()
-    assert not lock_path.exists()
+    assert lock_path.exists()
+    assert not status.is_gateway_runtime_lock_active(lock_path)

@@ -1,4 +1,23 @@
 import type { AgentWalletBalance, AgentWalletCardData } from "@/app/dashboard/wallet/agent-wallet-data";
+import { HOLDER_TIER_TERMS } from "@/lib/billing/holder-tier-terms";
+import { displayTokenUnit, tokenUnitForKey } from "@/lib/billing/token-plan-prices";
+import { getActiveHivraToken, type PlatformTokenKey } from "@/lib/billing/token-registry";
+import {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+} from "@/lib/format-shared";
+export {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+};
 
 /**
  * Pure formatters, validators and payload readers for the wallet dashboard.
@@ -6,10 +25,8 @@ import type { AgentWalletBalance, AgentWalletCardData } from "@/app/dashboard/wa
  * Extracted verbatim from wallet/page.tsx so the page focuses on rendering and
  * these can be unit-tested without a DOM. No React, no side effects.
  */
-export function interpolateCopy(template: string, values: Record<string, string>) {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? `{${key}}`);
-}
 export interface EligibilityTierState {
+  tokenKey?: PlatformTokenKey | null;
   currentlyEligible: boolean;
   qualifyingQuantity: string | null;
   qualifyingQuantityDisplay: string | null;
@@ -21,6 +38,7 @@ export interface EligibilityTierState {
 }
 export interface EligibilityPayload {
   tokenSymbol: string;
+  tokenAddress?: string | null;
   tokenDecimals: number;
   balance: {
     balanceRaw: string;
@@ -39,10 +57,12 @@ export interface EligibilityPayload {
     priceUsd?: string;
     /** ISO timestamp of when `priceUsd` was sampled. */
     priceFetchedAt?: string;
-    /** Active threshold epoch — "launch" while the launch promo runs, then "standard". */
+    /** Threshold epoch; current reads are always "standard" while historical rows can carry launch codes. */
     epoch?: "launch" | "standard";
   };
   tiers: { pro: EligibilityTierState; power: EligibilityTierState };
+  /** The account's token access. newTiersAvailable is false while new $HIVRA tiers are off. */
+  tokenAccess?: { paymentToken?: PlatformTokenKey; newTiersAvailable?: boolean };
   /**
    * Venice compute boost: hold ≥ thresholdUsd of VVV to add cpuBonus vCPU /
    * ramBonusMb RAM per instance on top of a PAID tier. Optional so older API
@@ -64,6 +84,16 @@ export interface EligibilityPayload {
     countsStakedVvv?: boolean;
   };
 }
+/** The eligibility API's payment token is also its first new-qualification token.
+ * Its top-level symbol describes the balance, which may still be in a pre-conversion asset.
+ */
+export function newQuoteUnit(eligibility: EligibilityPayload | null): string | null {
+  const key = eligibility?.tokenAccess?.paymentToken;
+  if (key) return tokenUnitForKey(key);
+  // Older responses predate per-account token access.
+  return eligibility?.tokenSymbol ? displayTokenUnit(eligibility.tokenSymbol) : null;
+}
+
 export function shorten(address: string | null | undefined): string {
   if (!address) return '—';
   if (address.length <= 14) return address;
@@ -115,30 +145,6 @@ export function agentBaseEthBalance(card: AgentWalletCardData): AgentWalletBalan
   return card.balances.find((balance) => balance.tokenSymbol === 'ETH') ?? (
     card.balance?.tokenSymbol === 'ETH' ? card.balance : null
   );
-}
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-export function apiPayloadError(payload: Record<string, unknown> | null, fallback: string) {
-  return typeof payload?.error === 'string' ? payload.error : fallback;
-}
-export function apiSuccessData(payload: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (payload?.success !== true || !isRecord(payload.data)) return null;
-  return payload.data;
-}
-export function readWalletAccounts(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
-}
-export function readChallengeData(value: Record<string, unknown> | null) {
-  if (!value || typeof value.challengeId !== 'string' || typeof value.message !== 'string') {
-    return null;
-  }
-
-  return {
-    challengeId: value.challengeId,
-    message: value.message,
-  };
 }
 export interface DepositQuotePayload {
   id: string;
@@ -199,14 +205,14 @@ export function formatTokensWithCommas(digitString: string): string {
 }
 /**
  * If the user has an active (non-expired) deposit-quote lock, return its
- * comma-formatted token amount so the eligibility row can display the
+ * comma-formatted token amount with its unit so the eligibility row can display the
  * locked number instead of the live threshold. Returns null when no lock
  * exists or the lock has expired — the live threshold then takes over.
  */
 export function lockedThresholdFor(quote: DepositQuotePayload | null): string | null {
   if (!quote) return null;
   if (Date.parse(quote.expiresAt) <= Date.now()) return null;
-  return formatTokensWithCommas(quote.tokensRequiredDisplay);
+  return `${formatTokensWithCommas(quote.tokensRequiredDisplay)} ${displayTokenUnit(quote.tokenSymbol, quote.tokenAddress)}`;
 }
 export function walletAddressFromEligibility(eligibility: EligibilityPayload | null): string | null {
   return eligibility?.balance?.normalizedWalletAddress ?? eligibility?.balance?.walletAddress ?? null;
@@ -244,7 +250,6 @@ export function activeQuoteForTier(
   if (Date.parse(quote.expiresAt) <= Date.now()) return null;
   return quote;
 }
-export const LAUNCH_PROMO_END = new Date('2026-05-30T23:59:59Z');
 export function formatDaysRemaining(target: Date, fromMs: number): string {
   const diffMs = target.getTime() - fromMs;
   if (diffMs <= 0) return 'expired';
@@ -255,12 +260,11 @@ export function formatDaysRemaining(target: Date, fromMs: number): string {
   return `${hours}h ${minutes}m`;
 }
 /**
- * USD targets for the standard rate, used to compute "save $X vs
- * standard" badges when the active epoch is launch.
+ * USD targets for current Pro/Power holder qualification.
  */
 export const STANDARD_USD_CENTS: Record<'pro' | 'power', number> = {
-  pro: 14900,
-  power: 29900,
+  pro: HOLDER_TIER_TERMS.pro.usdCents,
+  power: HOLDER_TIER_TERMS.power.usdCents,
 };
 export function formatCountdown(msRemaining: number): string {
   if (msRemaining <= 0) return '0:00';
@@ -271,4 +275,31 @@ export function formatCountdown(msRemaining: number): string {
 }
 export function tierLabel(tier: 'pro' | 'power'): string {
   return tier === 'pro' ? 'Pro' : 'Power';
+}
+
+/**
+ * $HIVRA is shown in a wallet only when this build knows $HIVRA as live and
+ * the reported balance is for that exact contract. While $HIVRA is dormant
+ * this is always false, whatever a response carries.
+ */
+export function isLiveHivraTokenAddress(
+  tokenAddress: string | null | undefined,
+  now: Date = new Date()
+): boolean {
+  const hivra = getActiveHivraToken(now);
+  return Boolean(hivra && tokenAddress && tokenAddress.trim().toLowerCase() === hivra.address);
+}
+
+/** The lock wallet's $HIVRA balance to offer for withdrawal, or null. */
+export function lockWalletHivraToShow<T extends { tokenAddress: string; balanceDisplay: string }>(
+  value: T | null | undefined,
+  now: Date = new Date()
+): T | null {
+  if (!value || !isLiveHivraTokenAddress(value.tokenAddress, now)) return null;
+  return isNonZeroAmountDisplay(value.balanceDisplay) ? value : null;
+}
+
+/** An agent wallet's live $HIVRA balance, for the card headline, or null. */
+export function agentHivraBalance(card: AgentWalletCardData, now: Date = new Date()): AgentWalletBalance | null {
+  return card.balances.find((balance) => isLiveHivraTokenAddress(balance.tokenAddress, now)) ?? null;
 }

@@ -5,6 +5,8 @@
 // what Manage offers cannot drift from what the server will do. Pure and
 // isomorphic: no server imports, no I/O.
 
+import { UNIVERSAL_CATALOG_IDS } from "./catalog-manifests";
+
 /** The stored-row fields these predicates read. Values are untrusted. */
 export interface LifecycleSupportRow {
   type?: unknown;
@@ -32,8 +34,12 @@ export function doSessionActionFor(action: string): (typeof DO_SESSION_ACTIONS)[
     : null;
 }
 
-/** Linux Sandbox (gVisor): no restart, restore points or in-place update. */
-export const GVISOR_ACTIONS = ["start", "stop", "resize", "delete"] as const;
+/**
+ * Linux Sandbox (gVisor): no restart or restore points. update_runtime is
+ * the adapter's Update: the sandbox recreated on the pinned image, keeping
+ * /workspace.
+ */
+export const GVISOR_ACTIONS = ["start", "stop", "resize", "delete", "update_runtime"] as const;
 export type GvisorAction = (typeof GVISOR_ACTIONS)[number];
 
 export function isGvisorAction(action: string): action is GvisorAction {
@@ -77,7 +83,6 @@ export function isProxmoxAction(action: string): action is ProxmoxAction {
  * separate provider-resize flow instead.
  */
 export const PROVIDER_REFUSED_ACTIONS = {
-  update_runtime: "Runtime updates for allocated provider computers are not supported yet. Your computer and data are unchanged.",
   resize: "Resizing an allocated Hetzner computer is not supported yet. Its original size and data are retained.",
   snapshot: "Restore points for allocated provider computers are not supported yet. The original computer and data are unchanged.",
   restore: "Restore points for allocated provider computers are not supported yet. The original computer and data are unchanged.",
@@ -112,6 +117,20 @@ export function isWindowsOnMyServer(row: LifecycleSupportRow): boolean {
 /** Only exact "true" counts: legacy rows carry false or no value. */
 export function hasOwnershipBinding(row: LifecycleSupportRow): boolean {
   return row.infrastructure_binding_token_enforced === true;
+}
+
+/**
+ * An `error` row that still has its computer: it was fully set up at least once
+ * (`provisioned_at` is the first-ready stamp), has a provider identity, and no
+ * operation holds it. Start can bring it back. A launch that failed before the
+ * computer was ever ready, or whose half-built computer was cleaned up, has no
+ * such computer and is launched again instead.
+ */
+export function errorKeepsComputer(row: LifecycleSupportRow & { provisioned_at?: unknown }): boolean {
+  if (row.status !== "error") return false;
+  if (hasOperation(row)) return false;
+  if (typeof row.provisioned_at !== "string" || !row.provisioned_at) return false;
+  return Number.isSafeInteger(row.vmid) && Number(row.vmid) >= 100;
 }
 
 function hasOperation(row: LifecycleSupportRow): boolean {
@@ -177,20 +196,27 @@ export function folderRecoveryEligible(row: LifecycleSupportRow): boolean {
 
 // ── In-place connection-service update ─────────────────────────────────────
 
-export type RuntimeUpdateRefusal = "digitalocean" | "linux-sandbox" | "prepared" | "my-cloud" | "deepseek";
+export type RuntimeUpdateRefusal = "digitalocean" | "prepared" | "my-cloud";
+
+/**
+ * Agents on a My cloud computer whose runtime the provider lane updates
+ * (provider-runtime-update.ts). A My cloud desktop or DeepSeek computer is
+ * left out: its runtime probe is bound to the release it was installed from,
+ * so an in-place update would fail its next Start or Restart.
+ */
+export const PROVIDER_RUNTIME_UPDATE_TYPES = ["claude-code", "codex", "aeon", "openclaw", "agent-zero", "hermes", "openbot", "nuphos", ...UNIVERSAL_CATALOG_IDS] as const;
 
 /**
  * Why update_runtime is refused for this row, before any lease or host call,
  * or null when the route accepts it. The order is the route's: DigitalOcean
- * and gVisor branches first, then the DeepSeek refusal (a DeepSeek guest also
- * runs a native service the gateway-only updater cannot replace), then the
- * prepared and My cloud branches.
+ * first (a Linux Sandbox's update is its adapter's own), then the prepared
+ * and My cloud branches. A DeepSeek computer on Proxmox gets its own owned
+ * update in the guest (deepseek-harness/update-guest.py).
  */
 export function runtimeUpdateRefusal(row: LifecycleSupportRow): RuntimeUpdateRefusal | null {
   if (row.computer_substrate === "do-managed-session") return "digitalocean";
-  if (row.computer_substrate === "gvisor") return "linux-sandbox";
-  if (row.type === "deepseek-harness") return "deepseek";
   if (isPreparedProfile(row)) return "prepared";
-  if (row.computer_substrate === "provider-vm") return "my-cloud";
+  if (row.computer_substrate === "provider-vm"
+    && !(PROVIDER_RUNTIME_UPDATE_TYPES as readonly unknown[]).includes(row.type)) return "my-cloud";
   return null;
 }

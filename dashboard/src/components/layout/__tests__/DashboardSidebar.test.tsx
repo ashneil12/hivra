@@ -73,15 +73,93 @@ beforeEach(() => {
 });
 
 describe('DashboardSidebar', () => {
+  it('only offers the Mac installer when the server passes a download link', () => {
+    const view = render(<DashboardSidebar {...props} />);
+    expect(screen.queryByRole('link', { name: 'Download for Mac' })).not.toBeInTheDocument();
+    const href = 'https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg';
+    view.rerender(<DashboardSidebar {...props} macDownloadHref={href} />);
+    expect(screen.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', href);
+  });
+
+  it('links to /download for multi-platform desktop downloads and hides the link inside the desktop app', () => {
+    const desktopDownload = { href: '/download', label: 'Desktop app', shortLabel: 'Desktop', external: false };
+    const view = render(<DashboardSidebar {...props} desktopDownload={desktopDownload} />);
+    expect(screen.getByRole('link', { name: 'Desktop app' })).toHaveAttribute('href', '/download');
+    view.unmount();
+
+    const originalUa = window.navigator.userAgent;
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 HivraDesktop/0.1.0',
+    });
+    try {
+      render(<DashboardSidebar {...props} desktopDownload={desktopDownload} />);
+      expect(screen.queryByRole('link', { name: 'Desktop app' })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUa });
+    }
+  });
+
   it('starts expanded for a new preference and keeps work above secondary destinations', () => {
     render(<DashboardSidebar {...props} />);
     expect(screen.getByTitle('Collapse Sidebar')).toHaveAttribute('aria-expanded', 'true');
-    expect(within(screen.getByRole('navigation', { name: 'Primary' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'Computers', 'Agents', 'Capacity', 'Activity']);
+    expect(within(screen.getByRole('navigation', { name: 'Primary' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'Agents', 'Computers', 'Activity']);
     expect(screen.getByRole('link', { name: 'Applications' })).toHaveAttribute('href', '/dashboard/settings/applications');
     expect(screen.getByRole('link', { name: 'Help' })).toHaveAttribute('href', '/dashboard/settings/help');
     expect(screen.queryByText('Install Hivra')).not.toBeInTheDocument();
     expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument();
     expect(screen.queryByText('Discord')).not.toBeInTheDocument();
+  });
+
+  it('lists Servers in the Manage group after Billing, with its route unchanged', () => {
+    render(<DashboardSidebar {...props} />);
+    const manage = within(screen.getByRole('navigation', { name: 'Manage' })).getAllByRole('link');
+    expect(manage.map((link) => link.textContent)).toEqual(['Settings', 'Billing', 'Servers']);
+    expect(screen.getByRole('link', { name: 'Servers' })).toHaveAttribute('href', '/dashboard/infrastructure');
+  });
+
+  describe('Continue shortcut', () => {
+    const primaryLinks = () => within(screen.getByRole('navigation', { name: 'Primary' })).getAllByRole('link');
+
+    it('sits under Home and reopens the most recent resource on its last tab', () => {
+      recordVisit('x-same', 'chat', { now: 1 });
+      render(<DashboardSidebar {...props} />);
+      const link = screen.getByRole('link', { name: 'Continue Writer' });
+      expect(primaryLinks()[1]).toBe(link);
+      expect(link).toHaveTextContent('Writer');
+      expect(link).toHaveTextContent('Continue');
+      expect(link).toHaveAttribute('href', '/dashboard/agent/same?tab=chat');
+    });
+
+    it('uses the computer icon target for a computer', () => {
+      recordVisit('x-desktop', 'desktop', { now: 1 });
+      render(<DashboardSidebar {...props} />);
+      expect(screen.getByRole('link', { name: 'Continue My desktop' })).toHaveAttribute('href', '/dashboard/agent/desktop?tab=desktop');
+    });
+
+    it('is hidden when there are no recents', () => {
+      render(<DashboardSidebar {...props} />);
+      expect(screen.queryByRole('link', { name: /^Continue/ })).not.toBeInTheDocument();
+    });
+
+    it('is hidden while you are already on that resource, and returns after you leave', () => {
+      recordVisit('x-same', 'chat', { now: 1 });
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/same');
+      const view = render(<DashboardSidebar {...props} />);
+      expect(screen.queryByRole('link', { name: /^Continue/ })).not.toBeInTheDocument();
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/settings');
+      // A changed prop stands in for the route hook re-rendering the memoized sidebar.
+      view.rerender(<DashboardSidebar {...props} userName="Same user" />);
+      expect(screen.getByRole('link', { name: 'Continue Writer' })).toBeInTheDocument();
+    });
+
+    it('labels the collapsed rail', () => {
+      window.localStorage.setItem('hivra:dashboard:sidebar-expanded', 'false');
+      recordVisit('x-same', 'chat', { now: 1 });
+      const { container } = render(<DashboardSidebar {...props} />);
+      expect([...container.querySelectorAll('.railLabel')].map((label) => label.textContent)).toContain('Continue');
+      expect(screen.getByRole('link', { name: 'Continue Writer' })).toHaveAttribute('title', 'Continue Writer');
+    });
   });
 
   it('keeps one landing item as the shell rollout turns on', () => {
@@ -94,7 +172,7 @@ describe('DashboardSidebar', () => {
     try {
       render(<DashboardSidebar {...props} />);
       const primary = within(screen.getByRole('navigation', { name: 'Primary' })).getAllByRole('link');
-      expect(primary.map((link) => link.textContent)).toEqual(['Home', 'Computers', 'Agents', 'Capacity', 'Activity']);
+      expect(primary.map((link) => link.textContent)).toEqual(['Home', 'Agents', 'Computers', 'Activity']);
       expect(screen.queryByRole('link', { name: 'Chat' })).not.toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
     } finally {
@@ -155,7 +233,7 @@ describe('DashboardSidebar', () => {
 
   it('reports the attention count so the phone bar can badge More', () => {
     const onAttentionCountChange = jest.fn();
-    (useDashboardResources as jest.Mock).mockReturnValue({ resources: [{ ...resources[0], status: 'error' }, resources[2]], loading: false, errors: { hermes: null, hivra: null }, refresh });
+    (useDashboardResources as jest.Mock).mockReturnValue({ resources: [{ ...resources[0], status: 'error', attention: 'error' }, resources[2]], loading: false, errors: { hermes: null, hivra: null }, refresh });
     render(<DashboardSidebar {...props} onAttentionCountChange={onAttentionCountChange} />);
     expect(onAttentionCountChange).toHaveBeenLastCalledWith(1);
   });
@@ -179,8 +257,8 @@ describe('DashboardSidebar', () => {
     window.localStorage.setItem('hivra:dashboard:sidebar-expanded', 'false');
     const { container } = render(<DashboardSidebar {...props} />);
     const labels = [...container.querySelectorAll('.railLabel')].map((label) => label.textContent);
-    expect(labels).toEqual(['Search', 'Launch', 'Home', 'Computers', 'Agents', 'Capacity', 'Activity', 'Settings', 'Billing', 'Apps', 'Help']);
-    expect(screen.getByRole('link', { name: 'Capacity' })).toHaveAttribute('title', 'Capacity');
+    expect(labels).toEqual(['Search', 'Launch', 'Home', 'Agents', 'Computers', 'Activity', 'Settings', 'Billing', 'Servers', 'Apps', 'Help']);
+    expect(screen.getByRole('link', { name: 'Servers' })).toHaveAttribute('title', 'Servers');
     fireEvent.click(screen.getByTitle('Expand Sidebar'));
     expect(container.querySelector('.railLabel')).not.toBeInTheDocument();
   });
@@ -188,10 +266,10 @@ describe('DashboardSidebar', () => {
   it('shows attention only for current, actionable resource signals', () => {
     (useDashboardResources as jest.Mock).mockReturnValue({ resources: [{ ...resources[0], attention: 'approval' }, resources[2]], loading: false, errors: { hermes: null, hivra: null }, refresh });
     const view = render(<DashboardSidebar {...props} />);
-    expect(screen.getByRole('link', { name: '1 agents or computers need attention' })).toHaveAttribute('href', '/dashboard?runtimes=1&attention=1');
+    expect(screen.getByRole('link', { name: '1 agents or computers need you' })).toHaveAttribute('href', '/dashboard?runtimes=1&attention=1');
     (useDashboardResources as jest.Mock).mockReturnValue({ resources: [{ ...resources[0], attention: 'approval' }], loading: false, errors: { hermes: 'Unavailable', hivra: null }, refresh });
     view.rerender(<DashboardSidebar {...props} userName="Updated user" />);
-    expect(screen.queryByRole('link', { name: /need attention/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /need you/ })).not.toBeInTheDocument();
   });
 
   it('preserves both desktop choices through remount', () => {
@@ -300,42 +378,15 @@ describe('DashboardSidebar', () => {
     expect(input).toHaveAttribute('spellcheck', 'false');
   });
 
-  it.each([
-    ['/dashboard/agent/desktop', 'Computers', 'Agents'],
-    ['/dashboard/agent/same', 'Agents', 'Computers'],
-    ['/dashboard/instances/same/console', 'Agents', 'Computers'],
-  ])('selects the loaded resource section at %s', (pathname, active, inactive) => {
-    (usePathname as jest.Mock).mockReturnValue(pathname);
-    render(<DashboardSidebar {...props} />);
-    const primary = within(screen.getByRole('navigation', { name: 'Primary' }));
-    expect(primary.getByRole('link', { name: active })).toHaveAttribute('aria-current', 'page');
-    expect(primary.getByRole('link', { name: inactive })).not.toHaveAttribute('aria-current');
-  });
-
-  it.each([
-    ['/dashboard/agent/same', 'Computers'],
-    ['/dashboard/instances/same/console', 'Agents'],
-  ])('uses source-qualified routes when an agent and computer share an ID at %s', (pathname, active) => {
-    (usePathname as jest.Mock).mockReturnValue(pathname);
-    (useDashboardResources as jest.Mock).mockReturnValue({
-      resources: resources.map((item) => item.uid === 'x-same'
-        ? { ...item, kind: 'computer', href: '/dashboard/agent/same?tab=desktop' }
-        : item),
-      loading: true, errors: { hermes: null, hivra: null }, refresh,
-    });
-    render(<DashboardSidebar {...props} />);
-    const primary = within(screen.getByRole('navigation', { name: 'Primary' }));
-    expect(primary.getAllByRole('link', { current: 'page' })).toEqual([primary.getByRole('link', { name: active })]);
-  });
-
-  it.each([true, false])('does not guess the kind of an unresolved shared detail route when loading is %s', (loading) => {
-    (usePathname as jest.Mock).mockReturnValue('/dashboard/agent/unknown');
-    (useDashboardResources as jest.Mock).mockReturnValue({
-      resources, loading, errors: { hermes: null, hivra: loading ? null : 'Other agents and computers could not be refreshed.' }, refresh,
-    });
-    render(<DashboardSidebar {...props} />);
-    expect(within(screen.getByRole('navigation', { name: 'Primary' })).queryByRole('link', { current: 'page' })).not.toBeInTheDocument();
-  });
+  it.each(['/dashboard/agent/desktop', '/dashboard/agent/unknown', '/dashboard/instances/same/console'])(
+    'keeps Home selected inside a runtime at %s',
+    (pathname) => {
+      (usePathname as jest.Mock).mockReturnValue(pathname);
+      render(<DashboardSidebar {...props} />);
+      const primary = within(screen.getByRole('navigation', { name: 'Primary' }));
+      expect(primary.getAllByRole('link', { current: 'page' })).toEqual([primary.getByRole('link', { name: 'Home' })]);
+    },
+  );
 
   it.each(['metaKey', 'ctrlKey'])('opens keyboard search with %s and navigates the matched source', (modifier) => {
     render(<DashboardSidebar {...props} />);
@@ -460,13 +511,13 @@ describe('DashboardSidebar', () => {
     expect(screen.queryByRole('link', { name: /billing & access/i })).not.toBeInTheDocument();
   });
 
-  it.each(['zh-CN', 'es', 'ja'] as const)('names the Billing link in the viewer\'s language (%s)', (locale) => {
+  it.each(['zh-CN', 'es', 'ja'] as const)('names the Billing link in the viewer\'s language (%s)', async (locale) => {
     const expected = MARKETING_COPY[locale].dashboard.nav.billing;
     // A real translation, so a fixed English label cannot pass by accident.
     expect(expected).not.toBe(MARKETING_COPY.en.dashboard.nav.billing);
     render(<LocaleProvider initialLocale={locale}><DashboardSidebar {...props} /></LocaleProvider>);
     const manage = within(screen.getByRole('navigation', { name: 'Manage' }));
-    expect(manage.getByRole('link', { name: expected })).toHaveAttribute('href', '/dashboard/billing');
+    expect(await manage.findByRole('link', { name: expected })).toHaveAttribute('href', '/dashboard/billing');
     expect(manage.queryByRole('link', { name: 'Billing' })).not.toBeInTheDocument();
   });
 
