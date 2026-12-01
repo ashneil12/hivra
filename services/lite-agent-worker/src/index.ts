@@ -455,6 +455,31 @@ export interface WhatsappChannelConfig {
   verifyToken: string;
 }
 
+export interface DiscordChannelConfig {
+  webhookSecret: string;
+  botToken?: string;
+  channelId?: string;
+}
+
+export interface CustomWebhookConfig {
+  secret: string;
+  outboundUrl?: string;
+}
+
+export type ScheduleChannel = "web" | "telegram" | "discord" | "webhook";
+
+export interface ScheduleView {
+  id: string;
+  title: string;
+  prompt: string;
+  intervalMinutes: number;
+  channel: ScheduleChannel;
+  enabled: boolean;
+  nextRunAt: number;
+  lastRunAt: number | null;
+  createdAt: string;
+}
+
 export type TaskStatus = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
 
 export interface TaskView {
@@ -486,6 +511,8 @@ export interface AgentView {
   channels: {
     telegramConnected: boolean;
     whatsappConnected: boolean;
+    discordConnected: boolean;
+    webhookConnected: boolean;
   };
   fleet: FleetConfig | null;
   notes: Array<{ id: number; text: string; createdAt: string }>;
@@ -527,6 +554,12 @@ export class LiteAgent extends DurableObject<Env> {
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS fleet_usage (member_id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (member_id, day))`,
     );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, interval_minutes INTEGER NOT NULL, channel TEXT NOT NULL DEFAULT 'web', enabled INTEGER NOT NULL DEFAULT 1, next_run_at INTEGER NOT NULL, last_run_at INTEGER, created_at TEXT NOT NULL)`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS cron_runs (day TEXT PRIMARY KEY, count INTEGER NOT NULL)`,
+    );
   }
 
   private get(key: string): string | null {
@@ -565,6 +598,8 @@ export class LiteAgent extends DurableObject<Env> {
       channels: {
         telegramConnected: this.telegramConfig() !== null,
         whatsappConnected: this.whatsappConfig() !== null,
+        discordConnected: this.discordConfig() !== null,
+        webhookConnected: this.webhookConfig() !== null,
       },
       fleet: this.fleetConfig(),
       notes: this.sql
@@ -587,6 +622,8 @@ export class LiteAgent extends DurableObject<Env> {
       deleteNote?: number;
       telegram?: TelegramChannelConfig | null;
       whatsapp?: WhatsappChannelConfig | null;
+      discord?: DiscordChannelConfig | null;
+      webhook?: CustomWebhookConfig | null;
       fleet?: FleetConfig | null;
     },
   ): void {
@@ -596,6 +633,8 @@ export class LiteAgent extends DurableObject<Env> {
     if (patch.ownKey !== undefined) this.set("own_key", patch.ownKey ? JSON.stringify(patch.ownKey) : null);
     if (patch.telegram !== undefined) this.set("telegram_config", patch.telegram ? JSON.stringify(patch.telegram) : null);
     if (patch.whatsapp !== undefined) this.set("whatsapp_config", patch.whatsapp ? JSON.stringify(patch.whatsapp) : null);
+    if (patch.discord !== undefined) this.set("discord_config", patch.discord ? JSON.stringify(patch.discord) : null);
+    if (patch.webhook !== undefined) this.set("webhook_config", patch.webhook ? JSON.stringify(patch.webhook) : null);
     if (patch.fleet !== undefined) this.set("fleet_config", patch.fleet ? JSON.stringify(patch.fleet) : null);
     if (patch.deleteNote !== undefined) this.sql.exec(`DELETE FROM notes WHERE id = ?`, patch.deleteNote);
   }
@@ -625,6 +664,26 @@ export class LiteAgent extends DurableObject<Env> {
     if (!raw) return null;
     try {
       return JSON.parse(raw) as WhatsappChannelConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  private discordConfig(): DiscordChannelConfig | null {
+    const raw = this.get("discord_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as DiscordChannelConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  private webhookConfig(): CustomWebhookConfig | null {
+    const raw = this.get("webhook_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as CustomWebhookConfig;
     } catch {
       return null;
     }
@@ -1270,6 +1329,371 @@ export class LiteAgent extends DurableObject<Env> {
     }
     return { ok: true, bubblesSent: sent.reply.bubbles.length };
   }
+
+  // ── Scheduled check-ins / crons (Durable Object alarms) ────────────────────
+
+  private mapScheduleRow(row: {
+    id: string;
+    title: string;
+    prompt: string;
+    interval_minutes: number;
+    channel: string;
+    enabled: number;
+    next_run_at: number;
+    last_run_at: number | null;
+    created_at: string;
+  }): ScheduleView {
+    const channel: ScheduleChannel =
+      row.channel === "telegram" || row.channel === "discord" || row.channel === "webhook"
+        ? row.channel
+        : "web";
+    return {
+      id: row.id,
+      title: row.title,
+      prompt: row.prompt,
+      intervalMinutes: row.interval_minutes,
+      channel,
+      enabled: row.enabled === 1,
+      nextRunAt: row.next_run_at,
+      lastRunAt: row.last_run_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  private async rearmNextAlarm(): Promise<void> {
+    const next = this.sql
+      .exec<{ next_run_at: number }>(`SELECT MIN(next_run_at) AS next_run_at FROM schedules WHERE enabled = 1`)
+      .toArray()[0]?.next_run_at;
+    if (typeof next === "number" && Number.isFinite(next)) {
+      await this.ctx.storage.setAlarm(next);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  private cronRunsToday(day = utcDay()): number {
+    return this.sql.exec<{ count: number }>(`SELECT count FROM cron_runs WHERE day = ?`, day).toArray()[0]?.count ?? 0;
+  }
+
+  private recordCronRun(day = utcDay()): number {
+    this.sql.exec(
+      `INSERT INTO cron_runs (day, count) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1`,
+      day,
+    );
+    return this.cronRunsToday(day);
+  }
+
+  private storedDailyCronLimit(): number {
+    const raw = Number.parseInt(this.get("daily_cron_limit") ?? "", 10);
+    return Number.isFinite(raw) && raw >= 1 ? raw : 3;
+  }
+
+  listSchedules(owner: string, dailyCronLimit?: number): { schedules: ScheduleView[]; usedToday: number; dailyLimit: number } {
+    this.assertOwner(owner);
+    if (typeof dailyCronLimit === "number" && Number.isInteger(dailyCronLimit) && dailyCronLimit >= 1) {
+      this.set("daily_cron_limit", String(Math.min(100, dailyCronLimit)));
+    }
+    const rows = this.sql
+      .exec<{
+        id: string;
+        title: string;
+        prompt: string;
+        interval_minutes: number;
+        channel: string;
+        enabled: number;
+        next_run_at: number;
+        last_run_at: number | null;
+        created_at: string;
+      }>(`SELECT id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at FROM schedules ORDER BY created_at DESC`)
+      .toArray();
+    return {
+      schedules: rows.map((r) => this.mapScheduleRow(r)),
+      usedToday: this.cronRunsToday(),
+      dailyLimit: this.storedDailyCronLimit(),
+    };
+  }
+
+  async createSchedule(
+    owner: string,
+    input: { title: string; prompt: string; intervalMinutes: number; channel: ScheduleChannel; dailyCronLimit?: number },
+  ): Promise<ScheduleView> {
+    this.assertOwner(owner);
+    if (typeof input.dailyCronLimit === "number" && Number.isInteger(input.dailyCronLimit) && input.dailyCronLimit >= 1) {
+      this.set("daily_cron_limit", String(Math.min(100, input.dailyCronLimit)));
+    }
+    const existingCount = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM schedules`).one().n;
+    if (existingCount >= 25) throw new HttpError(409, "schedule_limit", { limit: 25 });
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const nextRunAt = now + input.intervalMinutes * 60_000;
+    const createdAt = new Date(now).toISOString();
+    this.sql.exec(
+      `INSERT INTO schedules (id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, NULL, ?)`,
+      id,
+      input.title,
+      input.prompt,
+      input.intervalMinutes,
+      input.channel,
+      nextRunAt,
+      createdAt,
+    );
+    await this.rearmNextAlarm();
+    return {
+      id,
+      title: input.title,
+      prompt: input.prompt,
+      intervalMinutes: input.intervalMinutes,
+      channel: input.channel,
+      enabled: true,
+      nextRunAt,
+      lastRunAt: null,
+      createdAt,
+    };
+  }
+
+  async updateSchedule(
+    owner: string,
+    scheduleId: string,
+    patch: { title?: string; prompt?: string; intervalMinutes?: number; channel?: ScheduleChannel; enabled?: boolean },
+  ): Promise<ScheduleView> {
+    this.assertOwner(owner);
+    const existing = this.sql
+      .exec<{
+        id: string;
+        title: string;
+        prompt: string;
+        interval_minutes: number;
+        channel: string;
+        enabled: number;
+        next_run_at: number;
+        last_run_at: number | null;
+        created_at: string;
+      }>(`SELECT id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at FROM schedules WHERE id = ?`, scheduleId)
+      .toArray()[0];
+    if (!existing) throw new HttpError(404, "schedule_not_found");
+    const title = patch.title ?? existing.title;
+    const prompt = patch.prompt ?? existing.prompt;
+    const intervalMinutes = patch.intervalMinutes ?? existing.interval_minutes;
+    const channel = patch.channel ?? existing.channel;
+    const enabled = patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled;
+    const nextRunAt =
+      patch.intervalMinutes !== undefined || (patch.enabled === true && existing.enabled === 0)
+        ? Date.now() + intervalMinutes * 60_000
+        : existing.next_run_at;
+    this.sql.exec(
+      `UPDATE schedules SET title = ?, prompt = ?, interval_minutes = ?, channel = ?, enabled = ?, next_run_at = ? WHERE id = ?`,
+      title,
+      prompt,
+      intervalMinutes,
+      channel,
+      enabled,
+      nextRunAt,
+      scheduleId,
+    );
+    await this.rearmNextAlarm();
+    return this.mapScheduleRow({
+      ...existing,
+      title,
+      prompt,
+      interval_minutes: intervalMinutes,
+      channel,
+      enabled,
+      next_run_at: nextRunAt,
+    });
+  }
+
+  async deleteSchedule(owner: string, scheduleId: string): Promise<void> {
+    this.assertOwner(owner);
+    this.sql.exec(`DELETE FROM schedules WHERE id = ?`, scheduleId);
+    await this.rearmNextAlarm();
+  }
+
+  private async deliverScheduledReply(channel: ScheduleChannel, title: string, bubbles: string[]): Promise<void> {
+    if (channel === "telegram") {
+      const tg = this.telegramConfig();
+      const chatId = tg?.allowedChatIds?.[0];
+      if (tg && chatId) {
+        for (const bubble of bubbles) {
+          await fetch(`https://api.telegram.org/bot${tg.botToken}/sendMessage`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
+    if (channel === "discord") {
+      const dc = this.discordConfig();
+      if (dc?.botToken && dc.channelId) {
+        await fetch(`https://discord.com/api/v10/channels/${dc.channelId}/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bot ${dc.botToken}` },
+          body: JSON.stringify({ content: bubbles.join("\n\n").slice(0, 1900) }),
+        }).catch(() => {});
+      }
+      return;
+    }
+    if (channel === "webhook") {
+      const wh = this.webhookConfig();
+      if (wh?.outboundUrl) {
+        await fetch(wh.outboundUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-hivra-webhook-secret": wh.secret },
+          body: JSON.stringify({ event: "schedule_run", title, bubbles, reply: bubbles.join("\n\n") }),
+        }).catch(() => {});
+      }
+    }
+  }
+
+  private async executeScheduleRow(
+    owner: string,
+    row: { id: string; title: string; prompt: string; interval_minutes: number; channel: string },
+    dailyMessages: number,
+    dailyCronLimit: number,
+  ): Promise<{ reply: MessageView; usedToday: number; dailyLimit: number }> {
+    const day = utcDay();
+    const used = this.cronRunsToday(day);
+    if (used >= dailyCronLimit) {
+      throw new HttpError(429, "cron_daily_limit", { used, limit: dailyCronLimit });
+    }
+    let sessionId = this.get("checkins_session_id");
+    if (!sessionId || this.sql.exec(`SELECT 1 FROM sessions WHERE id = ?`, sessionId).toArray().length === 0) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, "Daily check-ins", nowIso, nowIso);
+      this.set("checkins_session_id", sessionId);
+    }
+
+    const sent = await this.send(owner, sessionId, `[Check-in: ${row.title}]\n${row.prompt}`.slice(0, MAX_MESSAGE_CHARS), {
+      dailyMessages,
+    });
+    const usedToday = this.recordCronRun(day);
+    const now = Date.now();
+    this.sql.exec(
+      `UPDATE schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?`,
+      now,
+      now + row.interval_minutes * 60_000,
+      row.id,
+    );
+    const channel: ScheduleChannel =
+      row.channel === "telegram" || row.channel === "discord" || row.channel === "webhook" ? row.channel : "web";
+    await this.deliverScheduledReply(channel, row.title, sent.reply.bubbles);
+    return { reply: sent.reply, usedToday, dailyLimit: dailyCronLimit };
+  }
+
+  async runScheduleNow(
+    owner: string,
+    scheduleId: string,
+    dailyMessages: number,
+    dailyCronLimit?: number,
+  ): Promise<{ reply: MessageView; usedToday: number; dailyLimit: number }> {
+    this.assertOwner(owner);
+    if (typeof dailyCronLimit === "number" && Number.isInteger(dailyCronLimit) && dailyCronLimit >= 1) {
+      this.set("daily_cron_limit", String(Math.min(100, dailyCronLimit)));
+    }
+    const row = this.sql
+      .exec<{ id: string; title: string; prompt: string; interval_minutes: number; channel: string }>(
+        `SELECT id, title, prompt, interval_minutes, channel FROM schedules WHERE id = ?`,
+        scheduleId,
+      )
+      .toArray()[0];
+    if (!row) throw new HttpError(404, "schedule_not_found");
+    const result = await this.executeScheduleRow(owner, row, dailyMessages, this.storedDailyCronLimit());
+    await this.rearmNextAlarm();
+    return result;
+  }
+
+  override async alarm(): Promise<void> {
+    const owner = this.get("owner");
+    if (!owner) return;
+    const now = Date.now();
+    const dailyMessages = intSetting(this.env.LITE_DAILY_MESSAGES, 20, 0, 100_000);
+    const dailyCronLimit = this.storedDailyCronLimit();
+    const due = this.sql
+      .exec<{ id: string; title: string; prompt: string; interval_minutes: number; channel: string }>(
+        `SELECT id, title, prompt, interval_minutes, channel FROM schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC`,
+        now,
+      )
+      .toArray();
+    for (const row of due) {
+      try {
+        await this.executeScheduleRow(owner, row, dailyMessages, dailyCronLimit);
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "lite_schedule_alarm_skipped", scheduleId: row.id, error: String(error) }));
+        this.sql.exec(`UPDATE schedules SET next_run_at = ? WHERE id = ?`, Date.now() + row.interval_minutes * 60_000, row.id);
+      }
+    }
+    await this.rearmNextAlarm();
+  }
+
+  // ── Discord & custom webhooks ──────────────────────────────────────────────
+
+  async handleDiscordWebhook(
+    secretHeader: string,
+    payload: { type?: number; channel_id?: string; member?: { user?: { id?: string } }; user?: { id?: string }; data?: { options?: Array<{ value?: unknown }> }; content?: string },
+    dailyMessages: number,
+  ): Promise<Record<string, unknown>> {
+    const cfg = this.discordConfig();
+    if (!cfg || !secretHeader || !timingSafeEqualHex(cfg.webhookSecret, secretHeader)) {
+      throw new HttpError(401, "discord_unauthorized");
+    }
+    if (payload.type === 1) return { type: 1 };
+    const optionText = payload.data?.options?.find((o) => typeof o.value === "string")?.value;
+    const text = (typeof payload.content === "string" ? payload.content : typeof optionText === "string" ? optionText : "").trim();
+    if (!text) return { ok: true, ignored: true };
+    const owner = this.get("owner");
+    if (!owner) throw new HttpError(404, "agent_not_found");
+    const channelId = payload.channel_id || cfg.channelId || "dm";
+    const sessionKey = `discord:${channelId}`;
+    let sessionId = this.get(sessionKey);
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Discord ${channelId}`, nowIso, nowIso);
+      this.set(sessionKey, sessionId);
+    }
+    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), { dailyMessages });
+    if (cfg.botToken && payload.channel_id) {
+      await fetch(`https://discord.com/api/v10/channels/${payload.channel_id}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bot ${cfg.botToken}` },
+        body: JSON.stringify({ content: sent.reply.bubbles.join("\n\n").slice(0, 1900) }),
+      }).catch(() => {});
+    }
+    return {
+      ok: true,
+      type: 4,
+      data: { content: sent.reply.bubbles.join("\n\n").slice(0, 1900) },
+      bubbles: sent.reply.bubbles,
+      reply: sent.reply.content,
+    };
+  }
+
+  async handleCustomWebhook(
+    secretHeader: string,
+    payload: { message?: unknown; sender?: unknown },
+    dailyMessages: number,
+  ): Promise<{ ok: true; bubbles: string[]; reply: string }> {
+    const cfg = this.webhookConfig();
+    if (!cfg || !secretHeader || !timingSafeEqualHex(cfg.secret, secretHeader)) {
+      throw new HttpError(401, "webhook_unauthorized");
+    }
+    const text = cleanText(payload.message, MAX_MESSAGE_CHARS, "message");
+    const sender = typeof payload.sender === "string" && payload.sender.trim() ? payload.sender.trim().slice(0, 64) : "default";
+    const owner = this.get("owner");
+    if (!owner) throw new HttpError(404, "agent_not_found");
+    const sessionKey = `webhook:${sender}`;
+    let sessionId = this.get(sessionKey);
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Webhook ${sender}`, nowIso, nowIso);
+      this.set(sessionKey, sessionId);
+    }
+    const sent = await this.send(owner, sessionId, text, { dailyMessages });
+    return { ok: true, bubbles: sent.reply.bubbles, reply: sent.reply.content };
+  }
 }
 
 // ── HTTP surface (Hivra's server only) ──────────────────────────────────────
@@ -1386,6 +1810,42 @@ function parseFleetConfig(value: unknown): FleetConfig | null {
   return { enabled, memberDailyLimit: limit, allowedGroupIds: groups };
 }
 
+function parseDiscordConfig(value: unknown): DiscordChannelConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "discord_config_invalid");
+  const { webhookSecret, botToken, channelId } = value as Record<string, unknown>;
+  if (typeof webhookSecret !== "string" || webhookSecret.trim().length < 16 || webhookSecret.length > 256) {
+    throw new HttpError(400, "discord_webhook_secret_invalid");
+  }
+  return {
+    webhookSecret: webhookSecret.trim(),
+    ...(typeof botToken === "string" && botToken.trim() ? { botToken: botToken.trim() } : {}),
+    ...(typeof channelId === "string" && channelId.trim() ? { channelId: channelId.trim() } : {}),
+  };
+}
+
+function parseWebhookConfig(value: unknown): CustomWebhookConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "webhook_config_invalid");
+  const { secret, outboundUrl } = value as Record<string, unknown>;
+  if (typeof secret !== "string" || secret.trim().length < 16 || secret.length > 256) {
+    throw new HttpError(400, "webhook_secret_invalid");
+  }
+  if (outboundUrl !== undefined && outboundUrl !== null && outboundUrl !== "") {
+    if (typeof outboundUrl !== "string" || !isHttpsUrl(outboundUrl)) {
+      throw new HttpError(400, "webhook_outbound_url_invalid");
+    }
+    return { secret: secret.trim(), outboundUrl: outboundUrl.trim() };
+  }
+  return { secret: secret.trim() };
+}
+
+function parseScheduleChannel(value: unknown): ScheduleChannel {
+  if (value === undefined || value === null || value === "web") return "web";
+  if (value === "telegram" || value === "discord" || value === "webhook") return value;
+  throw new HttpError(400, "schedule_channel_invalid");
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/" || url.pathname === "/health") return json(200, { ok: true, service: "lite-agent" });
@@ -1425,6 +1885,32 @@ async function route(request: Request, env: Env): Promise<Response> {
       const sig = request.headers.get("x-hub-signature-256") ?? "";
       return json(200, await agent.handleWhatsappWebhook(sig, raw, dailyMessages));
     }
+    if (channel === "discord" && request.method === "POST") {
+      const raw = await request.text();
+      if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      } catch {
+        throw new HttpError(400, "invalid_json");
+      }
+      const secretHeader = request.headers.get("x-hivra-discord-secret") ?? "";
+      return json(200, await agent.handleDiscordWebhook(secretHeader, payload, dailyMessages));
+    }
+  }
+  if (webhookParts.length === 2 && webhookParts[0] === "webhook" && OBJECT_ID.test(webhookParts[1]) && request.method === "POST") {
+    const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(webhookParts[1]));
+    const dailyMessages = intSetting(env.LITE_DAILY_MESSAGES, 20, 0, 100_000);
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      throw new HttpError(400, "invalid_json");
+    }
+    const secretHeader = request.headers.get("x-hivra-webhook-secret") ?? "";
+    return json(200, await agent.handleCustomWebhook(secretHeader, payload, dailyMessages));
   }
 
   const length = Number(request.headers.get("content-length") ?? "0");
@@ -1508,6 +1994,8 @@ async function route(request: Request, env: Env): Promise<Response> {
         deleteNote?: number;
         telegram?: TelegramChannelConfig | null;
         whatsapp?: WhatsappChannelConfig | null;
+        discord?: DiscordChannelConfig | null;
+        webhook?: CustomWebhookConfig | null;
         fleet?: FleetConfig | null;
       } = {};
       if ("name" in input) patch.name = cleanText(input.name, MAX_NAME_CHARS, "name");
@@ -1515,6 +2003,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       if ("ownKey" in input) patch.ownKey = parseOwnKey(input.ownKey);
       if ("telegram" in input) patch.telegram = parseTelegramConfig(input.telegram);
       if ("whatsapp" in input) patch.whatsapp = parseWhatsappConfig(input.whatsapp);
+      if ("discord" in input) patch.discord = parseDiscordConfig(input.discord);
+      if ("webhook" in input) patch.webhook = parseWebhookConfig(input.webhook);
       if ("fleet" in input) patch.fleet = parseFleetConfig(input.fleet);
       if ("deleteNote" in input) {
         if (!Number.isInteger(input.deleteNote)) throw new HttpError(400, "delete_note_invalid");
@@ -1528,6 +2018,63 @@ async function route(request: Request, env: Env): Promise<Response> {
       await agent.destroy(owner);
       await account.removeAgent(agentId);
       return json(200, { deleted: true });
+    }
+  }
+
+  if (parts[3] === "schedules") {
+    const dailyCronLimit =
+      typeof input.dailyCronLimit === "number" && Number.isInteger(input.dailyCronLimit)
+        ? Math.min(100, Math.max(1, input.dailyCronLimit))
+        : url.searchParams.has("dailyCronLimit")
+          ? intSetting(url.searchParams.get("dailyCronLimit") ?? undefined, 3, 1, 100)
+          : undefined;
+    if (parts.length === 4 && method === "GET") {
+      return json(200, await agent.listSchedules(owner, dailyCronLimit));
+    }
+    if (parts.length === 4 && method === "POST") {
+      const title = cleanText(input.title, 80, "title");
+      const prompt = cleanText(input.prompt, 1000, "prompt");
+      const interval = Number(input.intervalMinutes);
+      if (!Number.isInteger(interval) || interval < 15 || interval > 10_080) {
+        throw new HttpError(400, "schedule_interval_invalid");
+      }
+      const channel = parseScheduleChannel(input.channel);
+      return json(
+        201,
+        {
+          schedule: await agent.createSchedule(owner, {
+            title,
+            prompt,
+            intervalMinutes: interval,
+            channel,
+            dailyCronLimit,
+          }),
+        },
+      );
+    }
+    const scheduleId = parts[4] ?? "";
+    if (!OBJECT_ID.test(scheduleId)) throw new HttpError(404, "schedule_not_found");
+    if (parts.length === 5 && method === "PATCH") {
+      const patch: { title?: string; prompt?: string; intervalMinutes?: number; channel?: ScheduleChannel; enabled?: boolean } = {};
+      if ("title" in input) patch.title = cleanText(input.title, 80, "title");
+      if ("prompt" in input) patch.prompt = cleanText(input.prompt, 1000, "prompt");
+      if ("intervalMinutes" in input) {
+        const interval = Number(input.intervalMinutes);
+        if (!Number.isInteger(interval) || interval < 15 || interval > 10_080) {
+          throw new HttpError(400, "schedule_interval_invalid");
+        }
+        patch.intervalMinutes = interval;
+      }
+      if ("channel" in input) patch.channel = parseScheduleChannel(input.channel);
+      if ("enabled" in input) patch.enabled = input.enabled === true;
+      return json(200, { schedule: await agent.updateSchedule(owner, scheduleId, patch) });
+    }
+    if (parts.length === 5 && method === "DELETE") {
+      await agent.deleteSchedule(owner, scheduleId);
+      return json(200, { deleted: true });
+    }
+    if (parts.length === 6 && parts[5] === "run" && method === "POST") {
+      return json(200, await agent.runScheduleNow(owner, scheduleId, limits.dailyMessages, dailyCronLimit));
     }
   }
 
