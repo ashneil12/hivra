@@ -1,0 +1,150 @@
+{
+  "slug": "mediabox-mcp",
+  "checkedAt": "2026-12-01T08:00:19.555Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "JuanCMPDev/mediabox-mcp is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "JuanCMPDev/mediabox-mcp",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/jellyfin:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/jellyfin:latest",
+        "digest": "sha256:1c60c32d1de1529cc58ea6c7879dd47f89d0d88082b085a66214243de3150b5c",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mediabox-mcp-ba33pe",
+        "hostPort": 3591,
+        "image": "lscr.io/linuxserver/jellyfin:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mediabox-mcp-ba33pe",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3591:8096",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mediabox-mcp-ba33pe-jellyfin:/config",
+          "-v",
+          "hivra-verify-mediabox-mcp-ba33pe-movies:/data/movies",
+          "-v",
+          "hivra-verify-mediabox-mcp-ba33pe-tv:/data/tv",
+          "-v",
+          "hivra-verify-mediabox-mcp-ba33pe-music:/data/music",
+          "-v",
+          "hivra-verify-mediabox-mcp-ba33pe-anime:/data/anime",
+          "lscr.io/linuxserver/jellyfin:latest"
+        ],
+        "pullStdout": "c3e338ed: Pull complete\n4cdbe1a44155: Pull complete\n2949d0d67280: Pull complete\n650917c703c5: Pull complete\nccf196052792: Pull complete\nc208f56d34d2: Pull complete\n05048edbd6cf: Pull complete\n6f3f97175cda: Verifying Checksum\n6f3f97175cda: Download complete\n6f3f97175cda: Pull complete\n198cbef6a387: Pull complete\nDigest: sha256:1c60c32d1de1529cc58ea6c7879dd47f89d0d88082b085a66214243de3150b5c\nStatus: Downloaded newer image for lscr.io/linuxserver/jellyfin:latest\nlscr.io/linuxserver/jellyfin:latest\n",
+        "runStdout": "43136ef8877e72404b53fa455ce2621800c5fef5eceac2bda13dd87874f6def1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "214.7MiB / 7.652GiB",
+        "memBytes": 225129267
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mediabox-mcp-ba33pe",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /web/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49244,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "web/"
+          },
+          {
+            "hop": 2,
+            "path": "/web/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/web/",
+        "bodyHead": "<!doctype html><html dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover\"><link rel=\"manifest\" href=\"manifest.json\"><meta name=\"format-detection\" content=\"telephone=no\"><meta name=\"msapplication-tap-highlight\" content=\"no\"><meta http-equiv=\"X-UA-Compatibility\" content=\"IE=Edge\"><",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/web/runtime.bundle.js?d66e3c0638b9381c83a7",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 214.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 225129267,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

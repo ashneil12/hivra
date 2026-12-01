@@ -1,0 +1,373 @@
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+
+export const GBRAIN_PINNED_VERSION = "v0.60.791.0";
+export const GBRAIN_CHANNEL = "stable";
+
+const ORG_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export class RunnerHttpError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.name = "RunnerHttpError";
+    this.status = status;
+  }
+}
+
+export function validateOrgId(orgId) {
+  if (typeof orgId !== "string" || !ORG_ID_PATTERN.test(orgId)) {
+    throw new RunnerHttpError(
+      "Invalid orgId: must match /^[a-zA-Z0-9_-]{1,64}$/",
+      400
+    );
+  }
+  return orgId;
+}
+
+function allocateLoopbackPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close(() => reject(new Error("Failed to allocate loopback port")));
+        return;
+      }
+      const { port } = addr;
+      srv.close((closeErr) => {
+        if (closeErr) reject(closeErr);
+        else resolve(port);
+      });
+    });
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function terminateChild(child, killGraceMs) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+
+    child.once("exit", finish);
+    child.once("error", finish);
+
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      finish();
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already exited
+      }
+      finish();
+    }, killGraceMs);
+    timer.unref?.();
+  });
+}
+
+export function createGbrainSupervisor(options = {}) {
+  const gbrainBin = options.gbrainBin || process.env.GBRAIN_BIN || "gbrain";
+  const dataRoot =
+    options.dataRoot || process.env.GBRAIN_DATA_ROOT || "/var/lib/hivra-gbrain";
+  const databaseUrl =
+    options.databaseUrl !== undefined
+      ? options.databaseUrl
+      : process.env.GBRAIN_DATABASE_URL || null;
+  const idleTimeoutMs =
+    typeof options.idleTimeoutMs === "number" && options.idleTimeoutMs > 0
+      ? options.idleTimeoutMs
+      : Number(process.env.GBRAIN_IDLE_TIMEOUT_MS || 5 * 60 * 1000);
+  const reaperIntervalMs =
+    typeof options.reaperIntervalMs === "number" && options.reaperIntervalMs > 0
+      ? options.reaperIntervalMs
+      : Math.min(Math.max(Math.floor(idleTimeoutMs / 2), 50), 30_000);
+  const startupTimeoutMs =
+    typeof options.startupTimeoutMs === "number" && options.startupTimeoutMs > 0
+      ? options.startupTimeoutMs
+      : 15_000;
+  const healthPollIntervalMs =
+    typeof options.healthPollIntervalMs === "number" &&
+    options.healthPollIntervalMs > 0
+      ? options.healthPollIntervalMs
+      : 40;
+  const killGraceMs =
+    typeof options.killGraceMs === "number" && options.killGraceMs > 0
+      ? options.killGraceMs
+      : 3_000;
+  const baseEnv = options.env || process.env;
+
+  /** @type {Map<string, { orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>} */
+  const workers = new Map();
+  /** @type {Map<string, Promise<{ orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>>} */
+  const inflightWakes = new Map();
+
+  let closed = false;
+
+  async function waitForHealth(port, child, deadlineMs) {
+    const url = `http://127.0.0.1:${port}/health`;
+    while (Date.now() < deadlineMs) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new RunnerHttpError(
+          `gbrain worker exited early (code=${child.exitCode}, signal=${child.signalCode})`,
+          503
+        );
+      }
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          signal: AbortSignal.timeout(1_000),
+        });
+        if (res.status === 200) {
+          return;
+        }
+      } catch {
+        // not ready yet
+      }
+      await sleep(healthPollIntervalMs);
+    }
+    throw new RunnerHttpError(
+      `Timed out waiting for gbrain health check on port ${port}`,
+      504
+    );
+  }
+
+  async function spawnWorker(orgId) {
+    const wakeStart = Date.now();
+    const port = await allocateLoopbackPort();
+    const orgHome = path.resolve(dataRoot, orgId);
+    const resolvedRoot = path.resolve(dataRoot);
+    if (
+      orgHome !== resolvedRoot &&
+      !orgHome.startsWith(`${resolvedRoot}${path.sep}`)
+    ) {
+      throw new RunnerHttpError("Invalid orgId path resolution", 400);
+    }
+
+    await fs.mkdir(orgHome, { recursive: true });
+
+    const token = crypto.randomBytes(32).toString("hex");
+    const childEnv = {
+      ...baseEnv,
+      GBRAIN_HOME: orgHome,
+      GBRAIN_ADMIN_BOOTSTRAP_TOKEN: token,
+      GBRAIN_DISABLE_UPDATE_CHECK: "1",
+      NO_UPDATE_NOTIFIER: "1",
+    };
+    if (databaseUrl) {
+      childEnv.GBRAIN_DATABASE_URL = databaseUrl;
+    }
+
+    const args = [
+      "serve",
+      "--http",
+      "--port",
+      String(port),
+      "--bind",
+      "127.0.0.1",
+      "--suppress-bootstrap-token",
+    ];
+
+    const child = spawn(gbrainBin, args, {
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let spawnErr = null;
+    child.once("error", (err) => {
+      spawnErr = err;
+    });
+
+    const worker = {
+      orgId,
+      port,
+      token,
+      child,
+      startedAt: Date.now(),
+      lastActivityAt: Date.now(),
+      wakeMs: 0,
+      sleeping: false,
+    };
+
+    child.once("exit", () => {
+      const current = workers.get(orgId);
+      if (current === worker) {
+        workers.delete(orgId);
+      }
+    });
+
+    try {
+      await waitForHealth(port, child, wakeStart + startupTimeoutMs);
+      if (spawnErr) {
+        throw spawnErr;
+      }
+      if (closed) {
+        await terminateChild(child, killGraceMs);
+        throw new RunnerHttpError("Supervisor is shutting down", 503);
+      }
+      worker.wakeMs = Date.now() - wakeStart;
+      worker.lastActivityAt = Date.now();
+      workers.set(orgId, worker);
+      return worker;
+    } catch (err) {
+      await terminateChild(child, killGraceMs);
+      if (err instanceof RunnerHttpError) throw err;
+      throw new RunnerHttpError(
+        `Failed to start gbrain worker for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
+        503
+      );
+    }
+  }
+
+  async function ensureRunning(orgId) {
+    validateOrgId(orgId);
+    if (closed) {
+      throw new RunnerHttpError("Supervisor is shutting down", 503);
+    }
+
+    const existing = workers.get(orgId);
+    if (
+      existing &&
+      !existing.sleeping &&
+      existing.child.exitCode === null &&
+      existing.child.signalCode === null
+    ) {
+      existing.lastActivityAt = Date.now();
+      return { worker: existing, coldStart: false, wakeMs: 0 };
+    }
+
+    let pending = inflightWakes.get(orgId);
+    if (!pending) {
+      pending = spawnWorker(orgId).finally(() => {
+        if (inflightWakes.get(orgId) === pending) {
+          inflightWakes.delete(orgId);
+        }
+      });
+      inflightWakes.set(orgId, pending);
+    }
+
+    const worker = await pending;
+    worker.lastActivityAt = Date.now();
+    return { worker, coldStart: true, wakeMs: worker.wakeMs };
+  }
+
+  async function proxyMcp(orgId, rpcBody) {
+    validateOrgId(orgId);
+    const { worker, coldStart, wakeMs } = await ensureRunning(orgId);
+
+    const payload =
+      typeof rpcBody === "string" ? rpcBody : JSON.stringify(rpcBody ?? {});
+
+    const res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${worker.token}`,
+      },
+      body: payload,
+    });
+
+    worker.lastActivityAt = Date.now();
+
+    const contentType = res.headers.get("content-type") || "";
+    const text = await res.text();
+    let parsedBody = text;
+    if (contentType.includes("application/json") || text.startsWith("{") || text.startsWith("[")) {
+      try {
+        parsedBody = JSON.parse(text);
+      } catch {
+        parsedBody = text;
+      }
+    }
+
+    return {
+      status: res.status,
+      body: parsedBody,
+      wakeMs,
+      coldStart,
+    };
+  }
+
+  async function sleepOrg(orgId) {
+    validateOrgId(orgId);
+    const worker = workers.get(orgId);
+    if (!worker) {
+      return { orgId, slept: false };
+    }
+    worker.sleeping = true;
+    workers.delete(orgId);
+    await terminateChild(worker.child, killGraceMs);
+    return { orgId, slept: true };
+  }
+
+  function listStatus() {
+    const now = Date.now();
+    const items = [];
+    for (const worker of workers.values()) {
+      if (worker.sleeping || worker.child.exitCode !== null) continue;
+      items.push({
+        orgId: worker.orgId,
+        port: worker.port,
+        pid: worker.child.pid ?? null,
+        startedAt: new Date(worker.startedAt).toISOString(),
+        lastActivityAt: new Date(worker.lastActivityAt).toISOString(),
+        idleMs: Math.max(0, now - worker.lastActivityAt),
+        wakeMs: worker.wakeMs,
+      });
+    }
+    return items;
+  }
+
+  const reaperTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [orgId, worker] of workers.entries()) {
+      if (!worker.sleeping && now - worker.lastActivityAt >= idleTimeoutMs) {
+        void sleepOrg(orgId).catch(() => {});
+      }
+    }
+  }, reaperIntervalMs);
+  reaperTimer.unref?.();
+
+  async function shutdownAll() {
+    closed = true;
+    clearInterval(reaperTimer);
+    if (inflightWakes.size > 0) {
+      await Promise.allSettled([...inflightWakes.values()]);
+    }
+    const activeIds = [...workers.keys()];
+    await Promise.allSettled(activeIds.map((id) => sleepOrg(id)));
+  }
+
+  return {
+    pinnedVersion: GBRAIN_PINNED_VERSION,
+    channel: GBRAIN_CHANNEL,
+    ensureRunning,
+    proxyMcp,
+    sleepOrg,
+    listStatus,
+    shutdownAll,
+  };
+}

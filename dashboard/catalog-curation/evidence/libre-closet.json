@@ -1,0 +1,136 @@
+{
+  "slug": "libre-closet",
+  "checkedAt": "2026-12-01T04:48:28.629Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Lazztech/Libre-Closet is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Lazztech/Libre-Closet",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lazztech/libre-closet:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lazztech/libre-closet:latest",
+        "digest": "sha256:65d1e30cab596ad2b1c4a163a7c8bde61cc7e39d724e302730f8dfdf3ef955ae",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-libre-closet-nfa2rf",
+        "hostPort": 3433,
+        "image": "ghcr.io/lazztech/libre-closet:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-libre-closet-nfa2rf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3433:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-libre-closet-nfa2rf-librecloset-data:/app/data",
+          "ghcr.io/lazztech/libre-closet:latest"
+        ],
+        "pullStdout": "6ceb4f: Pull complete\n043691fed1c5: Pull complete\n9c09ee86a5f5: Pull complete\nf4708844a173: Pull complete\ne7e11c18966a: Verifying Checksum\ne7e11c18966a: Download complete\ne7e11c18966a: Pull complete\nea9502f78dcd: Pull complete\nfe1b5d07bc75: Pull complete\nbb1f7bf963f3: Pull complete\n41ffd3957ebe: Pull complete\nDigest: sha256:65d1e30cab596ad2b1c4a163a7c8bde61cc7e39d724e302730f8dfdf3ef955ae\nStatus: Downloaded newer image for ghcr.io/lazztech/libre-closet:latest\nghcr.io/lazztech/libre-closet:latest\n",
+        "runStdout": "4713d60eff6cf75b925a95446531fb85c3a2662d7d5ae2d4fe7218556cbc5ab4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "200MiB / 7.652GiB",
+        "memBytes": 209715200
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-libre-closet-nfa2rf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49603,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"viewport-fit=cover, width=device-width, initial-scale=1.0\"\n    />\n    <meta name=\"description\" content=\"Self-hosted wardrobe organizer. Catalog clothes with photos, build outfits, and install as an offline PWA. Free and open-source. No subscription, no ads.\" />\n    <link rel=\"canon",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/modules/htmx.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"viewport-fit=cover, width=device-width, initial-scale=1.0\"\n    />\n    <meta name=\"description\" content=\"Self-hosted wardrobe organizer. Catalog clothes with photos, build outfits, an"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 200.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 209715200,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "lan-sheriff",
+  "checkedAt": "2026-12-01T08:47:31.529Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "291-Group/LAN-Sheriff is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "291-Group/LAN-Sheriff",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/291-group/lan-sheriff:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/291-group/lan-sheriff:latest",
+        "digest": "sha256:cc57222ebed91ba0e8ffd316133fc64ce095c31ade2efca4e6d81331254ce143",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-lan-sheriff-g5dx07",
+        "hostPort": 3819,
+        "image": "ghcr.io/291-group/lan-sheriff:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lan-sheriff-g5dx07",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3819:2911",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lan-sheriff-g5dx07-lan-sheriff-data:/data",
+          "ghcr.io/291-group/lan-sheriff:latest"
+        ],
+        "pullStdout": "ksum\n3c49681a8efa: Download complete\nacd43e9bebc3: Verifying Checksum\nacd43e9bebc3: Download complete\ne7e10d37d8de: Download complete\n4baa199252f8: Verifying Checksum\n4baa199252f8: Download complete\nacd43e9bebc3: Pull complete\n3c49681a8efa: Pull complete\n4baa199252f8: Pull complete\ne7e10d37d8de: Pull complete\nDigest: sha256:cc57222ebed91ba0e8ffd316133fc64ce095c31ade2efca4e6d81331254ce143\nStatus: Downloaded newer image for ghcr.io/291-group/lan-sheriff:latest\nghcr.io/291-group/lan-sheriff:latest\n",
+        "runStdout": "36a7d2a301edd83db48636066dde8966917dce9a17e5a438c9dbd203bababd9b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "57.11MiB / 7.652GiB",
+        "memBytes": 59884175
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lan-sheriff-g5dx07",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58263,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <!-- Both, not one. This said \"dark\" while the default theme is light, so the\n         browser painted a dark canvas and dark form controls on the first frame\n         and then flipped, which is the flash the script below exists to stop.\n  ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DTRvnCHI.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <!-- Both, not one. This said \"dark\" while the default theme is light, so the\n         browser painted a dark canvas and dark form controls "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 57.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 59884175,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

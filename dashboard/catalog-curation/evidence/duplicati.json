@@ -1,0 +1,140 @@
+{
+  "slug": "duplicati",
+  "checkedAt": "2026-12-01T04:16:09.593Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-duplicati is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-duplicati",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/duplicati:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/duplicati:latest",
+        "digest": "sha256:d22ddc91ec77c5b044213046e7182dc6810fbd2c3176da8de9d99aaeb6429d48",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-duplicati-wyipql",
+        "hostPort": 3356,
+        "image": "lscr.io/linuxserver/duplicati:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-duplicati-wyipql",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3356:8200",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-duplicati-wyipql-config:/config",
+          "-v",
+          "hivra-verify-duplicati-wyipql-backups:/backups",
+          "-v",
+          "hivra-verify-duplicati-wyipql-source:/source",
+          "lscr.io/linuxserver/duplicati:latest"
+        ],
+        "pullStdout": "ull complete\na74dc5775442: Pull complete\n6bc864fa6e29: Pull complete\n2bfcee5b7b92: Verifying Checksum\n2bfcee5b7b92: Download complete\n5f5fe0c9bfa6: Pull complete\n97672dd4ac58: Pull complete\n47744c502552: Verifying Checksum\n47744c502552: Download complete\n47744c502552: Pull complete\n2bfcee5b7b92: Pull complete\nDigest: sha256:d22ddc91ec77c5b044213046e7182dc6810fbd2c3176da8de9d99aaeb6429d48\nStatus: Downloaded newer image for lscr.io/linuxserver/duplicati:latest\nlscr.io/linuxserver/duplicati:latest\n",
+        "runStdout": "44ebd8dc11360090c2d5e1f492e481fd21151e1b3e8e9892702263383ff08998",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "73.08MiB / 7.652GiB",
+        "memBytes": 76629934
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-duplicati-wyipql",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55948,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\">\n<html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n<meta http-equiv=\"X-UA-Compatible\" content=\"IE=9\" />\n<title>Backup</title>\n\n<script type=\"text/javascript\">\n    function parseCookies(){\n\n        var cookiestrings = document.cookie.split('; ');\n        var cookies = {};\n\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/oem/root/index/oem.js?v=<redacted-ip>",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 73.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 76629934,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,147 @@
+{
+  "slug": "homehub",
+  "checkedAt": "2026-12-01T04:26:20.060Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "surajverma/homehub is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "surajverma/homehub",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/surajverma/homehub:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/surajverma/homehub:latest",
+        "digest": "sha256:c16dc026f72509dfa8ceb7c754c7963dde9cea9ee2c11bc0058ebd9647a3af01",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-homehub-qzjv7t",
+        "hostPort": 3392,
+        "image": "ghcr.io/surajverma/homehub:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-homehub-qzjv7t",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3392:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-homehub-qzjv7t-uploads:/app/uploads",
+          "-v",
+          "hivra-verify-homehub-qzjv7t-media:/app/media",
+          "-v",
+          "hivra-verify-homehub-qzjv7t-pdfs:/app/pdfs",
+          "-v",
+          "hivra-verify-homehub-qzjv7t-data:/app/data",
+          "-v",
+          "hivra-verify-homehub-qzjv7t-config-yml:/app/config.yml",
+          "ghcr.io/surajverma/homehub:latest"
+        ],
+        "pullStdout": " complete\nf22327abdce4: Verifying Checksum\nf22327abdce4: Download complete\n0d1a22d2056f: Verifying Checksum\n0d1a22d2056f: Download complete\nd156dc28e7ca: Verifying Checksum\nd156dc28e7ca: Download complete\nd156dc28e7ca: Pull complete\ndb7decf6a9f5: Pull complete\nf22327abdce4: Pull complete\n0d1a22d2056f: Pull complete\nDigest: sha256:c16dc026f72509dfa8ceb7c754c7963dde9cea9ee2c11bc0058ebd9647a3af01\nStatus: Downloaded newer image for ghcr.io/surajverma/homehub:latest\nghcr.io/surajverma/homehub:latest\n",
+        "runStdout": "ef165956721670407c6372a9c7d0f47e276978845d24f39fb60f055ec9de0b94",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "84.88MiB / 7.652GiB",
+        "memBytes": 89003131
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-homehub-qzjv7t",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 403",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53441,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>My Home Hub - HomeHub</title>\n    <link rel=\"stylesheet\" href=\"/static/output.css?v=1794330260\">\n    <link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css\" crossorigin=\"anonymous\" referrerpolicy=\"no",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/base/i18n.js?v=1794330052",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/notice",
+          "status": 403,
+          "location": null,
+          "bodyHead": "This request came from another website and was blocked."
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/\">/</a>. If not, click the link.\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 84.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 89003131,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

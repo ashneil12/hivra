@@ -1,0 +1,136 @@
+{
+  "slug": "shellylanman",
+  "checkedAt": "2026-12-01T07:54:50.966Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wimmme/shellylanman is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "wimmme/shellylanman",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wimmme/shellylanman:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wimmme/shellylanman:latest",
+        "digest": "sha256:ea85a894aa5a61577b02340584f15a02e652545d4e2922e919d23157b123b40b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-shellylanman-jeb6jg",
+        "hostPort": 3545,
+        "image": "ghcr.io/wimmme/shellylanman:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-shellylanman-jeb6jg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3545:3082",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-shellylanman-jeb6jg-data:/data",
+          "ghcr.io/wimmme/shellylanman:latest"
+        ],
+        "pullStdout": "ayer\n269d3cb194ab: Pulling fs layer\n821f90acd04c: Verifying Checksum\n821f90acd04c: Download complete\n269d3cb194ab: Verifying Checksum\n269d3cb194ab: Download complete\nb90627b8f429: Verifying Checksum\nb90627b8f429: Download complete\nb90627b8f429: Pull complete\n821f90acd04c: Pull complete\n269d3cb194ab: Pull complete\nDigest: sha256:ea85a894aa5a61577b02340584f15a02e652545d4e2922e919d23157b123b40b\nStatus: Downloaded newer image for ghcr.io/wimmme/shellylanman:latest\nghcr.io/wimmme/shellylanman:latest\n",
+        "runStdout": "bb4de49d0a518c9f907097d3ab1d8db51f63ecb9071cbb22800f65551cfb33b7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.582MiB / 7.652GiB",
+        "memBytes": 3755999
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-shellylanman-jeb6jg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58583,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"color-scheme\" content=\"dark light\">\n  <meta name=\"csp-nonce\" content=\"NGTeLlv01Be+xZDV+cAB8A==\">\n  <title>ShellyLanMan</title>\n  <link rel=\"icon\" href=\"favicon-32.png\" type=\"image/png\" sizes=\"32x32\">\n  <link rel=\"apple-touch-icon\" h",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/preflight.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3755999,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

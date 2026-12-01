@@ -1,0 +1,146 @@
+{
+  "slug": "cronmaster",
+  "checkedAt": "2026-12-01T04:12:58.623Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fccview/cronmaster is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "fccview/cronmaster",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fccview/cronmaster:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fccview/cronmaster:latest",
+        "digest": "sha256:8172fd8370c63f5e26bff5acab77f6c132c85c1890db2964c351499ce1c01321",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-cronmaster-n5lbnl",
+        "hostPort": 3312,
+        "image": "ghcr.io/fccview/cronmaster:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cronmaster-n5lbnl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3312:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cronmaster-n5lbnl-scripts:/app/scripts",
+          "-v",
+          "hivra-verify-cronmaster-n5lbnl-data:/app/data",
+          "-v",
+          "hivra-verify-cronmaster-n5lbnl-snippets:/app/snippets",
+          "ghcr.io/fccview/cronmaster:latest"
+        ],
+        "pullStdout": "lete\n3e52994cb01f: Pull complete\n71ac7088e836: Pull complete\nf9461298b10e: Pull complete\n4a8c2602e992: Pull complete\n3b4d42780ff2: Pull complete\ne142eb7bef34: Pull complete\n2395870f3860: Download complete\n2395870f3860: Pull complete\n0bfc98453c71: Pull complete\n0a5dec272183: Pull complete\n538879042679: Pull complete\nDigest: sha256:8172fd8370c63f5e26bff5acab77f6c132c85c1890db2964c351499ce1c01321\nStatus: Downloaded newer image for ghcr.io/fccview/cronmaster:latest\nghcr.io/fccview/cronmaster:latest\n",
+        "runStdout": "022dd9a8e2b57dfd2f8b15c8220feb5cf40ec139f08e0e27a39e7ff38e29d4ae",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "62.98MiB / 7.652GiB",
+        "memBytes": 66039316
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cronmaster-n5lbnl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51736,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-webtui-theme=\"catppuccin-latte\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/203jm7y7-j49p.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/1x6obpmlu1_c2.js\"/><script ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/1-nqmp1rl8kqt.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-webtui-theme=\"catppuccin-latte\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/203jm7y7-j49p.css\" data-precedence=\"next\"/><link "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 63.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 66039316,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,142 @@
+{
+  "slug": "nora",
+  "checkedAt": "2026-12-01T08:36:18.573Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "getnora-io/nora is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "getnora-io/nora",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/getnora-io/nora:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/getnora-io/nora:latest",
+        "digest": "sha256:84c2e4a9db7d52c5ce6d1b051707b5a57776445fbd4af33f1280d2498cb4c962",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nora-vyv6vn",
+        "hostPort": 3772,
+        "image": "ghcr.io/getnora-io/nora:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nora-vyv6vn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3772:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nora-vyv6vn-nora-data:/data",
+          "ghcr.io/getnora-io/nora:latest"
+        ],
+        "pullStdout": ": Verifying Checksum\n2dd7199cff98: Download complete\n2dd7199cff98: Pull complete\n1498e6200d72: Verifying Checksum\n1498e6200d72: Download complete\n4c645973c70c: Pull complete\nacefeb76beb8: Pull complete\n80ab51f889e7: Verifying Checksum\n80ab51f889e7: Download complete\n80ab51f889e7: Pull complete\n1498e6200d72: Pull complete\nDigest: sha256:84c2e4a9db7d52c5ce6d1b051707b5a57776445fbd4af33f1280d2498cb4c962\nStatus: Downloaded newer image for ghcr.io/getnora-io/nora:latest\nghcr.io/getnora-io/nora:latest\n",
+        "runStdout": "854db185f6aae67471a5226c00055e6d0f34ccc8f82058867c8a81d0d725f2ec",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "6.801MiB / 7.652GiB",
+        "memBytes": 7131365
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nora-vyv6vn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /ui/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60572,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/ui/"
+          },
+          {
+            "hop": 2,
+            "path": "/ui/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/ui/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Dashboard - Nora</title>\n    <link rel=\"stylesheet\" href=\"/ui/static/tailwind.css\">\n    <script src=\"/ui/static/htmx.min.js\"></script>\n    <style>\n        [x-cloak] { display: none !important; }\n        .sidebar-open { overflow: hidden; }\n    </st",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/ui/static/htmx.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 6.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7131365,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

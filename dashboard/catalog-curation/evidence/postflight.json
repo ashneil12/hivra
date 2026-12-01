@@ -1,0 +1,135 @@
+{
+  "slug": "postflight",
+  "checkedAt": "2026-12-01T07:25:07.135Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Okhr/postflight is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Okhr/postflight",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/okhr/postflight-api:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/okhr/postflight-api:latest",
+        "digest": "sha256:f72ade0c28288eea3894188d4123c79c22e80f23a89e3168649c9d9d8bee8dc3",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-postflight-k4sijg",
+        "hostPort": 3724,
+        "image": "ghcr.io/okhr/postflight-api:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-postflight-k4sijg",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3724:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-postflight-k4sijg-data:/data",
+          "ghcr.io/okhr/postflight-api:latest"
+        ],
+        "pullStdout": "23c6c5d2e3: Verifying Checksum\n7123c6c5d2e3: Download complete\n7123c6c5d2e3: Pull complete\n887517786d69: Pull complete\n3299435a13fa: Pull complete\n106fd398e013: Pull complete\n7a7690dadcc6: Pull complete\n3774b6827af8: Pull complete\nee8c55852fc1: Pull complete\nbe324e73728e: Pull complete\n62828f3e49db: Pull complete\nDigest: sha256:f72ade0c28288eea3894188d4123c79c22e80f23a89e3168649c9d9d8bee8dc3\nStatus: Downloaded newer image for ghcr.io/okhr/postflight-api:latest\nghcr.io/okhr/postflight-api:latest\n",
+        "runStdout": "5cfb3f3a7ae38dab8c80c5fdf89912f90a25f6f776cd92b4dfef939c647cc861",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "78.45MiB / 7.652GiB",
+        "memBytes": 82260787
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-postflight-k4sijg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57209,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"fr\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>PostFlight</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-5OdmhgA3.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-BKTNk",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-5OdmhgA3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 78.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 82260787,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

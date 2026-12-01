@@ -1,0 +1,138 @@
+{
+  "slug": "polka",
+  "checkedAt": "2026-12-01T05:51:17.240Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "vestigiumincaligne/polka is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "vestigiumincaligne/polka",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vestigiumincaligne/polka:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vestigiumincaligne/polka:latest",
+        "digest": "sha256:89cdd17c5abbd8e98b2fa38d1a7bf64d20a1c07d940c32e4557c067cf4dc918e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-polka-nuk1p4",
+        "hostPort": 3507,
+        "image": "ghcr.io/vestigiumincaligne/polka:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-polka-nuk1p4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3507:12791",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-polka-nuk1p4-polka-data:/data",
+          "-v",
+          "hivra-verify-polka-nuk1p4-books:/books",
+          "ghcr.io/vestigiumincaligne/polka:latest"
+        ],
+        "pullStdout": "0bbf484: Pulling fs layer\n56c4b7177f02: Verifying Checksum\n56c4b7177f02: Download complete\n2dd7199cff98: Verifying Checksum\n2dd7199cff98: Download complete\n2dd7199cff98: Pull complete\n56c4b7177f02: Pull complete\n9c2ed0bbf484: Verifying Checksum\n9c2ed0bbf484: Download complete\n9c2ed0bbf484: Pull complete\nDigest: sha256:89cdd17c5abbd8e98b2fa38d1a7bf64d20a1c07d940c32e4557c067cf4dc918e\nStatus: Downloaded newer image for ghcr.io/vestigiumincaligne/polka:latest\nghcr.io/vestigiumincaligne/polka:latest\n",
+        "runStdout": "dad32b561d6434da1570e399fe28bcccaecb46f3fc14a2f826a9ee149dcb0f5d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "75.51MiB / 7.652GiB",
+        "memBytes": 79177974
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-polka-nuk1p4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51046,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"ru\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <link rel=\"icon\" type=\"image/png\" href=\"/icons/favicon.png\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n  <meta name=\"theme-color\" content=\"#f6f4ee\" />\n  <link rel=\"manifest\" href=\"/manifest.webmanifest\" />\n  <link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\" />\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CzbLMxUB.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"ru\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <link rel=\"icon\" type=\"image/png\" href=\"/icons/favicon.png\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n  <meta name=\"theme-color\" content=\"#f6f4ee\" />\n  <link rel=\"manifest\" h"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 75.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 79177974,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

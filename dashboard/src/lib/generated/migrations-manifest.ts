@@ -567,6 +567,9 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261129083700", name: "provider_release_admission_2026_11_29_3" },
   { version: "20261130220000", name: "perf_hot_path_indexes" },
   { version: "20261130230000", name: "provider_release_admission_2026_11_30_1" },
+  { version: "20261201100000", name: "shared_memory_tier_a" },
+  { version: "20261201110000", name: "shared_memory_workflows_and_apps" },
   { version: "20261201164000", name: "cloud_holder_tiers" },
   { version: "20261201170000", name: "command_holder_tier_and_box_caps" },
+  { version: "20261201170000", name: "shared_memory_episodes_hybrid_review" },
 ];

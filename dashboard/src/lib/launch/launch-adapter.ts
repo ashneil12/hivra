@@ -91,6 +91,8 @@ export type LaunchSubmitOptions = {
   digitalOceanTarget?: DigitalOceanDeploymentTargetDto | null;
   /** The connected server a self-managed launch runs on, as Launch last read it. */
   selfManagedTarget?: DeploymentTargetDto | null;
+  /** When explicitly true, excludes this agent from Shared Memory auto-join. */
+  sharedMemoryOptOut?: boolean;
 };
 
 /** A correctable rejection that also offers a next step. */
@@ -228,6 +230,15 @@ async function submitWithReceiptOnce(
  * applies the template's identity and skills under the fields sent here. */
 function withTemplate<T extends CreateAgentInput>(input: T, draft: LaunchDraft): T {
   return draft.template ? { ...input, templateId: draft.template.id } : input;
+}
+
+/** Attaches `sharedMemoryOptOut: true` only when the owner explicitly opted
+ * this agent out at launch, leaving all other payloads untouched. */
+function withSharedMemoryOptOut<T extends object>(
+  input: T,
+  options: LaunchSubmitOptions,
+): T {
+  return options.sharedMemoryOptOut === true ? { ...input, sharedMemoryOptOut: true } : input;
 }
 
 /** A draft's model choice; drafts from before it existed sign in natively. */
@@ -369,7 +380,7 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
       baseUrl: access.baseUrl,
     };
   }
-  const body = hermesInstanceRequest({
+  const body = withSharedMemoryOptOut(hermesInstanceRequest({
     name: draft.name,
     model,
     // Sent only when the owner confirmed it for this launch.
@@ -377,7 +388,7 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
     fingerprintRequestId: await getFingerprintRequestId(),
     cpu: draft.resources.cpu,
     ramGb: draft.resources.ram,
-  });
+  }), options);
   options.onObserved?.({ kind: "sent", at: Date.now() });
   let response: Response;
   let payload: Record<string, unknown> | null;
@@ -446,13 +457,13 @@ async function submitCodex(draft: LaunchDraft, deployment: AgentDeploymentDestin
     launchRequestId: draft.launchRequestId,
   };
   if (access.mode === "native") {
-    return submitWithReceipt(withTemplate({ type: "codex", ...shared }, draft), options);
+    return submitWithReceipt(withSharedMemoryOptOut(withTemplate({ type: "codex", ...shared }, draft), options), options);
   }
   const model = effectiveModel("codex", access);
   const llm = access.mode === "credits"
     ? { mode: "managed" as const, model, walletType: creditsWallet(access, options.balance ?? { state: "unknown" }) }
     : { mode: "byok" as const, model, ...(await launchKey(draft, options)) };
-  return submitWithReceipt(withTemplate(codexModelRequest({ ...shared, llm }), draft), options);
+  return submitWithReceipt(withSharedMemoryOptOut(withTemplate(codexModelRequest({ ...shared, llm }), draft), options), options);
 }
 
 /** The key a DigitalOcean launch sends: the saved Vault key the owner
@@ -709,7 +720,7 @@ export async function submitLaunchDraft(
   }
   if (profileId === "claude-code") {
     const claudeAccess = accessOf(draft);
-    return submitObserved(withTemplate(nativeCliAgentRequest({
+    return submitObserved(withSharedMemoryOptOut(withTemplate(nativeCliAgentRequest({
       type: "claude-code",
       name: draft.name.trim(),
       cpu: draft.resources.cpu,
@@ -722,7 +733,7 @@ export async function submitLaunchDraft(
             model: effectiveModel("claude-code", claudeAccess),
           }
         : null,
-    }), draft), draft, options);
+    }), draft), options), draft, options);
   }
   if (profileId === "github-app") {
     const githubDraft = draft.githubDeploy;
@@ -761,7 +772,7 @@ export async function submitLaunchDraft(
   const credits = access.mode === "credits"
     ? { walletType: creditsWallet(access, options.balance ?? { state: "unknown" }) }
     : null;
-  return submitObserved(withTemplate(dashboardAgentRequest({
+  return submitObserved(withSharedMemoryOptOut(withTemplate(dashboardAgentRequest({
     type: profileId,
     name: draft.name.trim(),
     cpu: draft.resources.cpu,
@@ -769,7 +780,7 @@ export async function submitLaunchDraft(
     browser: profileId === "openclaw" && draft.browser,
     credits,
     deployment,
-  }), draft), draft, options);
+  }), draft), options), draft, options);
 }
 
 /** Looks, without sending anything, for the computer a launch whose answer

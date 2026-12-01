@@ -3,7 +3,7 @@ import { ArrowRight, Cloud, Download, KeyRound, Monitor } from "lucide-react";
 import AgentsDeployedStat from "@/components/landing/AgentsDeployedStat";
 import type { HeroDesktopDownload } from "@/lib/desktop/detect-platform";
 import type { AgentsDeployedSnapshot } from "./agents-deployed-format";
-import { AGENT_LAUNCH_HREF, HERO } from "./content";
+import { AGENT_LAUNCH_HREF, HERO, publicLaunchHref } from "./content";
 import HeroScene from "./HeroScene";
 import styles from "./home.module.css";
 import { glossify } from "@/components/gloss/glossify";
@@ -24,9 +24,11 @@ const PROOF_ICONS = [Monitor, KeyRound, Cloud];
 export default function Hero({
   agentsDeployed,
   desktopDownload,
+  isSignedIn = false,
 }: {
   agentsDeployed?: AgentsDeployedSnapshot | null;
   desktopDownload?: HeroDesktopDownload | null;
+  isSignedIn?: boolean;
 }) {
   return (
     <section className={styles.hero} aria-labelledby="home-title">
@@ -39,7 +41,7 @@ export default function Hero({
           </h1>
           <p className={styles.heroSubhead}>{glossify(HERO.subhead)}</p>
           <div className={styles.heroActions}>
-            <Link id="hero-primary-cta" href={AGENT_LAUNCH_HREF} className={styles.primaryCta} data-cta="hero-primary">
+            <Link id="hero-primary-cta" href={publicLaunchHref(AGENT_LAUNCH_HREF, isSignedIn)} className={styles.primaryCta} data-cta="hero-primary">
               <span>{HERO.primary}</span>
               <ArrowRight size={18} aria-hidden="true" />
             </Link>

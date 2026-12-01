@@ -1,0 +1,137 @@
+{
+  "slug": "libreseerr",
+  "checkedAt": "2026-12-01T05:35:23.678Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zamnzim/Libreseerr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "zamnzim/Libreseerr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zamnzim/libreseerr:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/zamnzim/libreseerr:latest",
+        "digest": "sha256:820134e44279c964ddf54090ab45b444a28e7f562256baaadf20fffaf36911f3",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-libreseerr-6sg0sx",
+        "hostPort": 3483,
+        "image": "ghcr.io/zamnzim/libreseerr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-libreseerr-6sg0sx",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3483:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-libreseerr-6sg0sx-libreseerr-data:/app/data",
+          "ghcr.io/zamnzim/libreseerr:latest"
+        ],
+        "pullStdout": "27e: Verifying Checksum\ncf8cadd9227e: Download complete\n4d873bcef452: Pull complete\n3fc9d9ab5045: Pull complete\n1d2bc3020286: Pull complete\n6e9286873e4c: Pull complete\n65dbdc63acca: Verifying Checksum\n65dbdc63acca: Download complete\ncf8cadd9227e: Pull complete\n65dbdc63acca: Pull complete\n8ded1da7abed: Pull complete\nDigest: sha256:820134e44279c964ddf54090ab45b444a28e7f562256baaadf20fffaf36911f3\nStatus: Downloaded newer image for ghcr.io/zamnzim/libreseerr:latest\nghcr.io/zamnzim/libreseerr:latest\n",
+        "runStdout": "2dbb158ef919c51b11d5a98456d7c8fcddfd41f321d87e80cb543f6cee9f7beb",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "109.7MiB / 7.652GiB",
+        "memBytes": 115028787
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-libreseerr-6sg0sx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61964,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Libreseerr - Login</title>\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/static/favicon.ico\">\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n    <link href=\"https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&dis",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 109.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 115028787,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

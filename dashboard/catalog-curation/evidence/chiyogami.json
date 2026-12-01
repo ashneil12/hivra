@@ -1,0 +1,136 @@
+{
+  "slug": "chiyogami",
+  "checkedAt": "2026-12-01T04:12:10.599Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rhee876527/chiyogami is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "rhee876527/chiyogami",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rhee876527/chiyogami:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rhee876527/chiyogami:latest",
+        "digest": "sha256:82464a436387d1f759a99f380008bc7f50aa2dcef158b330b8c084b4e44893ce",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-chiyogami-rwqtgx",
+        "hostPort": 3331,
+        "image": "ghcr.io/rhee876527/chiyogami:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chiyogami-rwqtgx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3331:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chiyogami-rwqtgx-pastes:/pastes",
+          "ghcr.io/rhee876527/chiyogami:latest"
+        ],
+        "pullStdout": "plete\ndb3d377b561f: Pull complete\n8a3dc0c4e194: Verifying Checksum\n8a3dc0c4e194: Download complete\n8a3dc0c4e194: Pull complete\nb75640796153: Verifying Checksum\nb75640796153: Download complete\nb75640796153: Pull complete\n9192eac398a1: Verifying Checksum\n9192eac398a1: Download complete\n9192eac398a1: Pull complete\nDigest: sha256:82464a436387d1f759a99f380008bc7f50aa2dcef158b330b8c084b4e44893ce\nStatus: Downloaded newer image for ghcr.io/rhee876527/chiyogami:latest\nghcr.io/rhee876527/chiyogami:latest\n",
+        "runStdout": "9dedd6511da01f4d49233c4a22447a8d711c48ee5c5f63f425db97dd4e9a75b0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "3.473MiB / 7.652GiB",
+        "memBytes": 3641704
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chiyogami-rwqtgx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50532,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Chiyogami</title>\n    <meta name=\"description\" content=\"Chiyogami pastebin lets you create, share, and manage text and code snippets.\">\n    <link rel=\"stylesheet\" href=\"/output.css\">\n</head>\n<body>\n    <noscript>\n        <p>JavaScript is disabled.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/plugin.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"message\":\"Invalid credentials\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3641704,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

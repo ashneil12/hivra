@@ -1,0 +1,138 @@
+{
+  "slug": "deluge",
+  "checkedAt": "2026-12-01T04:15:52.069Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-deluge is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-deluge",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/deluge:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/deluge:latest",
+        "digest": "sha256:52314116ba684ae5cdcbd380758be2a5f7cc866b4235f44ba7af8ff7c35c42b7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-deluge-hsbtar",
+        "hostPort": 3278,
+        "image": "lscr.io/linuxserver/deluge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-deluge-hsbtar",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3278:8112",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-deluge-hsbtar-config:/config",
+          "-v",
+          "hivra-verify-deluge-hsbtar-downloads:/downloads",
+          "lscr.io/linuxserver/deluge:latest"
+        ],
+        "pullStdout": "fying Checksum\nee8d26e49f46: Download complete\n01b657ae73b7: Verifying Checksum\n01b657ae73b7: Download complete\n987ceeb22422: Verifying Checksum\n987ceeb22422: Download complete\n01b657ae73b7: Pull complete\nfbad35ea2524: Pull complete\n260a9f54bd27: Pull complete\nee8d26e49f46: Pull complete\n987ceeb22422: Pull complete\nDigest: sha256:52314116ba684ae5cdcbd380758be2a5f7cc866b4235f44ba7af8ff7c35c42b7\nStatus: Downloaded newer image for lscr.io/linuxserver/deluge:latest\nlscr.io/linuxserver/deluge:latest\n",
+        "runStdout": "f192f341754216784ca93fdeb0cdb84e0f34dcf2c88f41cbdbf8f9510d92bc16",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "83.5MiB / 7.652GiB",
+        "memBytes": 87556096
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-deluge-hsbtar",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55717,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n    <head>\n        <title>Deluge WebUI 2.2.0</title>\n\n        <link rel=\"icon\" sizes=\"16x16\" type=\"image/png\"\n            href=\"/icons/deluge.png\"/>\n        <link rel=\"icon\" sizes=\"32x32\" type=\"image/png\"\n            href=\"/icons/deluge-32.png\"/>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/gettext.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "\n<html>\n  <head><title>404 - No Such Resource</title></head>\n  <body>\n    <h1>No Such Resource</h1>\n    <p>Sorry. No luck finding that resource.</p>\n  </body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 83.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 87556096,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

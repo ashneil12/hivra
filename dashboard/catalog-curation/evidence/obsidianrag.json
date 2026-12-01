@@ -1,0 +1,132 @@
+{
+  "slug": "obsidianrag",
+  "checkedAt": "2026-12-01T05:14:56.386Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Vasallo94/ObsidianRAG is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Vasallo94/ObsidianRAG",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vasallo94/obsidianrag-backend:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/vasallo94/obsidianrag-backend:latest",
+        "digest": "sha256:2dc481d16f6120a4cc2ab85318cff19dd573331bef68e1a6bc792be46a73bac4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-obsidianrag-fnb7nd",
+        "hostPort": 3439,
+        "image": "ghcr.io/vasallo94/obsidianrag-backend:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-obsidianrag-fnb7nd",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3439:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-obsidianrag-fnb7nd-hf-cache:/home/appuser/.cache/huggingface",
+          "ghcr.io/vasallo94/obsidianrag-backend:latest"
+        ],
+        "pullStdout": "e\n2dc99d2d0a39: Download complete\n2dc99d2d0a39: Pull complete\n05e0eee5572e: Pull complete\n4a8b589fabef: Pull complete\nbdb76311318c: Pull complete\n0e7341dc4e17: Verifying Checksum\n0e7341dc4e17: Download complete\n0e7341dc4e17: Pull complete\nb94e45f1b79f: Pull complete\n0ed52c1105d6: Pull complete\nDigest: sha256:2dc481d16f6120a4cc2ab85318cff19dd573331bef68e1a6bc792be46a73bac4\nStatus: Downloaded newer image for ghcr.io/vasallo94/obsidianrag-backend:latest\nghcr.io/vasallo94/obsidianrag-backend:latest\n",
+        "runStdout": "3a598da38133d7387d5137f8700fbcdc8eccceb2dce187777211b27dcc97d848",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "97.79MiB / 7.652GiB",
+        "memBytes": 102540247
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-obsidianrag-fnb7nd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51764,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"message\":\"Welcome to ObsidianRAG API\",\"api_version\":4,\"version\":\"4.0.1\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 97.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 102540247,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

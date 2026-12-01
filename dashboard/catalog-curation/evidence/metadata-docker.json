@@ -1,0 +1,142 @@
+{
+  "slug": "metadata-docker",
+  "checkedAt": "2026-12-01T07:24:16.021Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Jonny-Ponny/metadata-docker is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Jonny-Ponny/metadata-docker",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jonny-ponny/metadata-docker:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jonny-ponny/metadata-docker:latest",
+        "digest": "sha256:607cf2ba8aeb1c2d4d9fb094abd4ffe585aac261843b1b14e62704d1ff630ff9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-metadata-docker-asplfe",
+        "hostPort": 3719,
+        "image": "ghcr.io/jonny-ponny/metadata-docker:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-metadata-docker-asplfe",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3719:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-metadata-docker-asplfe-music:/music",
+          "-v",
+          "hivra-verify-metadata-docker-asplfe-logs:/logs",
+          "-v",
+          "hivra-verify-metadata-docker-asplfe-addons:/app/addons",
+          "ghcr.io/jonny-ponny/metadata-docker:latest"
+        ],
+        "pullStdout": "0072: Pull complete\n7099a4c223ef: Verifying Checksum\n7099a4c223ef: Download complete\n7099a4c223ef: Pull complete\n9382b0bca869: Verifying Checksum\n9382b0bca869: Download complete\n9382b0bca869: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nDigest: sha256:607cf2ba8aeb1c2d4d9fb094abd4ffe585aac261843b1b14e62704d1ff630ff9\nStatus: Downloaded newer image for ghcr.io/jonny-ponny/metadata-docker:latest\nghcr.io/jonny-ponny/metadata-docker:latest\n",
+        "runStdout": "031fd7367b210b35cbcddf3af6a3040b4e75b5022c0b79d6ef576697240ab7cc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "44.34MiB / 7.652GiB",
+        "memBytes": 46493860
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-metadata-docker-asplfe",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55373,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/icon-DrmbC2cU.svg\" />\n    <link rel=\"alternate icon\" type=\"image/png\" href=\"/assets/icon-B6-XSDup.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>metadata</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-Byfj1",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Byfj1PPx.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 44.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 46493860,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

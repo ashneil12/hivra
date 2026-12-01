@@ -13,6 +13,7 @@ import { ArrowLeft } from "lucide-react";
 
 import { DashboardPageShell } from "@/components/layout/DashboardPageShell";
 import { AccountMemoryEditor } from "@/components/dashboard/AccountMemoryEditor";
+import { SharedMemorySettingsPanel } from "@/components/dashboard/SharedMemorySettingsPanel";
 import styles from "../Settings.module.css";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,7 @@ export const dynamic = "force-dynamic";
 export default async function AccountMemoryPage() {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in");
+  const sharedMemoryEnabled = true;
 
   return (
     <DashboardPageShell maxWidth={824} padding="clamp(1rem, 3vw, 2rem)" topPadding="clamp(1rem, 3vw, 2rem)">
@@ -36,7 +38,23 @@ export default async function AccountMemoryPage() {
           </p>
         </header>
 
-        <AccountMemoryEditor />
+        <div className={styles.sections}>
+          <section className={styles.group} aria-labelledby="warm-start-memory-heading">
+            <h2 id="warm-start-memory-heading" className={styles.groupHeading}>
+              Warm-start notes (USER.md)
+            </h2>
+            <AccountMemoryEditor />
+          </section>
+
+          {sharedMemoryEnabled ? (
+            <section className={styles.group} aria-labelledby="live-shared-memory-heading">
+              <h2 id="live-shared-memory-heading" className={styles.groupHeading}>
+                Live Shared Memory
+              </h2>
+              <SharedMemorySettingsPanel />
+            </section>
+          ) : null}
+        </div>
       </div>
     </DashboardPageShell>
   );

@@ -1,0 +1,134 @@
+{
+  "slug": "dockscope",
+  "checkedAt": "2026-12-01T05:18:49.939Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ManuelR-T/dockscope is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ManuelR-T/dockscope",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/manuelr-t/dockscope:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/manuelr-t/dockscope:latest",
+        "digest": "sha256:b3cc589d3361aa62c1b7055685b8f7f53c4211ebaa238e55cfe9410bc46e9ae5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-dockscope-f5eokb",
+        "hostPort": 3452,
+        "image": "ghcr.io/manuelr-t/dockscope:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dockscope-f5eokb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3452:4681",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dockscope-f5eokb-dockscope-data:/data",
+          "ghcr.io/manuelr-t/dockscope:latest"
+        ],
+        "pullStdout": "1aa332: Download complete\nd04f5937d8c9: Verifying Checksum\nd04f5937d8c9: Download complete\n6680b19ad074: Pull complete\nd4a23e25aa71: Pull complete\ne2f4a003057d: Pull complete\nedeaf819e4d1: Pull complete\n0fa4ce6f5d01: Pull complete\nf70120b7b29a: Pull complete\n195b891aa332: Pull complete\nd04f5937d8c9: Pull complete\nDigest: sha256:b3cc589d3361aa62c1b7055685b8f7f53c4211ebaa238e55cfe9410bc46e9ae5\nStatus: Downloaded newer image for ghcr.io/manuelr-t/dockscope:latest\nghcr.io/manuelr-t/dockscope:latest\n",
+        "runStdout": "d4aab9f2a54f47738c1a3951a19b3705ed2dd01e17d6f59cd35fdac87574dc03",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "42.86MiB / 7.652GiB",
+        "memBytes": 44941967
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dockscope-f5eokb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56544,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>DockScope</title>\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n    <link href=\"https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,300;",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BaHwGXDU.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 42.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 44941967,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

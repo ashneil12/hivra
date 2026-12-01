@@ -1,0 +1,137 @@
+{
+  "slug": "nut-webgui",
+  "checkedAt": "2026-12-01T04:47:25.508Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SuperioOne/nut_webgui is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "SuperioOne/nut_webgui",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/superioone/nut_webgui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/superioone/nut_webgui:latest",
+        "digest": "sha256:b5ba23f05c47c79091c7390fa6c62bb55f57a5e0967fab88724dd8c1510bebb3",
+        "platforms": [
+          "linux/amd64",
+          "linux/riscv64",
+          "linux/arm/v7",
+          "linux/arm/v6",
+          "linux/arm64/v8"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-nut-webgui-7lslu1",
+        "hostPort": 3434,
+        "image": "ghcr.io/superioone/nut_webgui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nut-webgui-7lslu1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3434:9000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nut-webgui-7lslu1-data:/data",
+          "ghcr.io/superioone/nut_webgui:latest"
+        ],
+        "pullStdout": "latest: Pulling from superioone/nut_webgui\nc8739f5ea4b1: Pulling fs layer\ncf0e166c16ac: Pulling fs layer\nc8739f5ea4b1: Verifying Checksum\nc8739f5ea4b1: Download complete\ncf0e166c16ac: Verifying Checksum\ncf0e166c16ac: Download complete\nc8739f5ea4b1: Pull complete\ncf0e166c16ac: Pull complete\nDigest: sha256:b5ba23f05c47c79091c7390fa6c62bb55f57a5e0967fab88724dd8c1510bebb3\nStatus: Downloaded newer image for ghcr.io/superioone/nut_webgui:latest\nghcr.io/superioone/nut_webgui:latest\n",
+        "runStdout": "3a4423fc04450c4079bb98838b1b2ed51eaf3592ab1c80e8b696a09d228d0837",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "13.18MiB / 7.652GiB",
+        "memBytes": 13820232
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nut-webgui-7lslu1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64625,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" >\n  <head>\n    <title>NUT Web - Home</title>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <script>\n      \"use strict\";\n      var p=document.documentElement.getAttribute(\"data-theme\");\n      var o=window.matchMedia(\"(prefers-color-scheme: dark)\");\n      var t=localStorage.getItem(\"app_theme\")||p||(o&&o.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/index.js?h=07cba012",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" >\n  <head>\n    <title>NUT Web - Not Found</title>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <script>\n      \"use strict\";\n      var p=document.documentElement.getAttribute(\"data-theme\");\n      var o=wi"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13820232,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

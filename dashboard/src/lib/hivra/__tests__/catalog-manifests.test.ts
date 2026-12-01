@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AGENTS, ALL_AGENTS, getAgent, hostingDisclaimer, resizeFloor } from "@/lib/hivra/agent-catalog";
+import { GITHUB_APP_HOST_PORT } from "@/lib/hivra/github-deploy";
 import {
   buildCatalogAppLaunchSpec,
   CATALOG_APP_PORT_MAX,
@@ -49,6 +50,7 @@ describe("universal catalog manifests", () => {
     for (const port of ports) {
       expect(port).toBeGreaterThanOrEqual(CATALOG_APP_PORT_MIN);
       expect(port).toBeLessThanOrEqual(CATALOG_APP_PORT_MAX);
+      expect(port).not.toBe(GITHUB_APP_HOST_PORT);
     }
   });
 

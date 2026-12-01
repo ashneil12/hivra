@@ -1,0 +1,136 @@
+{
+  "slug": "nexdeck",
+  "checkedAt": "2026-12-01T05:46:08.389Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexdeck is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexdeck",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexdeck:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexdeck:latest",
+        "digest": "sha256:72cf8e446059b7d9a1d1782cf3db5bf0a083515a775d029d9b4d614f5a41c516",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-nexdeck-qcjhtg",
+        "hostPort": 3491,
+        "image": "ghcr.io/derkezorm/nexdeck:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexdeck-qcjhtg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3491:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexdeck-qcjhtg-data:/data",
+          "ghcr.io/derkezorm/nexdeck:latest"
+        ],
+        "pullStdout": "e: Download complete\n708c7e67db78: Verifying Checksum\n708c7e67db78: Download complete\nf8938141aae8: Verifying Checksum\nf8938141aae8: Download complete\nf87192fffc56: Pull complete\n66e6e4979c00: Pull complete\na29791bdd9a6: Pull complete\n8286072e561e: Pull complete\n708c7e67db78: Pull complete\nf8938141aae8: Pull complete\nDigest: sha256:72cf8e446059b7d9a1d1782cf3db5bf0a083515a775d029d9b4d614f5a41c516\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexdeck:latest\nghcr.io/derkezorm/nexdeck:latest\n",
+        "runStdout": "dc36fe1d62e21eacc3b4a86ce6d752a7af61d7654e125ddf26c941303880b227",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "136.8MiB / 7.652GiB",
+        "memBytes": 143445197
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexdeck-qcjhtg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60937,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#0a0d12\" media=\"(prefers-color-scheme: dark)\" />\n    <meta name=\"theme-color\" content=\"#eef1f5\" media=\"(prefers-color-scheme: light)\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CUVQraha.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 136.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 143445197,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

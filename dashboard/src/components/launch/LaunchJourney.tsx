@@ -62,7 +62,11 @@ import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
 import { getCatalogAppManifest, isCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests";
-import { describeGitHubRuntimeImages, isGithubDeployEnabled } from "@/lib/hivra/github-deploy";
+import {
+  describeGitHubRuntimeImages,
+  isGithubDeployEnabled,
+  parseGitHubRepoUrl,
+} from "@/lib/hivra/github-deploy";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import {
   HERMES_NAME_MAX_LENGTH,
@@ -805,6 +809,12 @@ export function LaunchJourney(
   const [observation, setObservation] = useState<LaunchObservation | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
+  // Shared Memory (Canary): best-effort check for personal auto-join default or inline opt-in.
+  const [sharedMemoryAutoJoin, setSharedMemoryAutoJoin] = useState(false);
+  const [sharedMemoryEnabled, setSharedMemoryEnabled] = useState(true);
+  const [sharedMemoryCanOptIn, setSharedMemoryCanOptIn] = useState(false);
+  const [sharedMemoryOptingIn, setSharedMemoryOptingIn] = useState(false);
+  const [sharedMemoryOptInError, setSharedMemoryOptInError] = useState<string | null>(null);
   // The prepared desktop computer (Omarchy) is offered only where this
   // deployment holds a slot it can claim. The page reads that from the same
   // server configuration the claim route uses, so the tile cannot appear where
@@ -822,7 +832,12 @@ export function LaunchJourney(
   // filters over the tiles, and a page for each one before Review.
   const catalogOn = isLaunchCatalogEnabled();
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>(NO_CATALOG_FILTER);
+  const [catalogVisibleLimit, setCatalogVisibleLimit] = useState(48);
   const [aboutId, setAboutId] = useState<LaunchProfileId | null>(null);
+  const catalogFilterKey = JSON.stringify(catalogFilter);
+  useEffect(() => {
+    setCatalogVisibleLimit(48);
+  }, [catalogFilterKey]);
   // Agent types by how many people use each, most first. Empty until it is read, and where nothing is known.
   const [useOrder, setUseOrder] = useState<readonly string[]>([]);
   const activeStage = resumeChoice ? "resume" : draft?.stage;
@@ -840,6 +855,7 @@ export function LaunchJourney(
   const targetValues = searchParams?.getAll("targetId") ?? [];
   const targetValuesKey = targetValues.join("\u0000");
   const requestedKindParam = searchParams?.get("kind") ?? null;
+  const githubParam = parseGitHubRepoUrl(searchParams?.get("github") ?? "")?.normalizedUrl ?? null;
   // `agent=` is the short deep-link spelling of `profile=` (Venice links).
   const requestedProfileParam = searchParams?.get("profile") ?? parseAgentParam(searchParams?.get("agent"));
   const inferenceParam = parseVeniceInference(searchParams?.get("inference"));
@@ -1261,6 +1277,64 @@ export function LaunchJourney(
       .catch(() => { /* No saved keys to offer; pasting still works. */ });
     return () => { active = false; };
   }, []);
+
+  // Best-effort check for account Shared Memory opt-in (agents only, never bare computers).
+  const isAgentLaunch = draft?.resourceKind === "agent";
+  useEffect(() => {
+    if (!isAgentLaunch) return;
+    let active = true;
+    fetch("/api/account/shared-memory", { cache: "no-store", credentials: "same-origin" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((body: {
+        success?: boolean;
+        data?: {
+          enabled?: boolean;
+          optedIn?: boolean;
+          config?: { autoJoinPersonalDefault?: boolean } | null;
+        };
+      } | null) => {
+        if (!active) return;
+        const featureEnabled = body?.success === true && body.data?.enabled === true;
+        const autoJoin = Boolean(
+          featureEnabled
+            && body?.data?.optedIn === true
+            && body?.data?.config?.autoJoinPersonalDefault === true,
+        );
+        if (autoJoin) {
+          setSharedMemoryAutoJoin(true);
+          setSharedMemoryCanOptIn(false);
+        } else if (featureEnabled && body?.data?.optedIn === false) {
+          setSharedMemoryCanOptIn(true);
+        }
+      })
+      .catch(() => { /* Silent if offline or unmocked. */ });
+    return () => { active = false; };
+  }, [isAgentLaunch]);
+
+  const handleInlineSharedMemoryOptIn = async () => {
+    setSharedMemoryOptingIn(true);
+    setSharedMemoryOptInError(null);
+    try {
+      const response = await fetch("/api/account/shared-memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "opt_in", autoJoinPersonalDefault: true }),
+      });
+      const body = await response.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      if (!response.ok || !body?.success) {
+        setSharedMemoryOptInError(body?.error || "Could not enable Shared Memory.");
+        return;
+      }
+      setSharedMemoryCanOptIn(false);
+      setSharedMemoryAutoJoin(true);
+      setSharedMemoryEnabled(true);
+    } catch {
+      setSharedMemoryOptInError("Could not enable Shared Memory.");
+    } finally {
+      setSharedMemoryOptingIn(false);
+    }
+  };
 
   // Until the owner chooses, every agent that can use Hivra credits (Venice)
   // starts on them, even at $0, where the choice offers to add credit. An
@@ -1746,6 +1820,7 @@ export function LaunchJourney(
     autoNameRef.current = existingNames ? null : { launchRequestId: fresh.launchRequestId, name };
     setWhereExpanded(false);
     setCustomizeOpen(false);
+    setSharedMemoryEnabled(true);
     setSizeExpanded(false);
     // A DigitalOcean team stays chosen across agents it runs, and the team a
     // DigitalOcean card handed over is chosen for the first one.
@@ -1927,6 +2002,7 @@ export function LaunchJourney(
     clearLaunchDraft(storageOwner);
     writeLaunchDraft(next, storageOwner);
     setRestoredDestinationFor(null);
+    setSharedMemoryEnabled(true);
     setSizeExpanded(false);
     destination.setMode("hivra-managed");
     setDraft(next);
@@ -2103,6 +2179,9 @@ export function LaunchJourney(
         resumingUncertain,
         digitalOceanTarget,
         selfManagedTarget: destination.selectedTarget,
+        ...(submitting.resourceKind === "agent" && sharedMemoryAutoJoin && !sharedMemoryEnabled
+          ? { sharedMemoryOptOut: true }
+          : {}),
         onKeySaved: (vaultKeyId, saved) => {
           savedKeyId = vaultKeyId;
           setSavedKeys(keys => [...keys.filter(key => key.provider !== saved.provider), saved]);
@@ -2284,6 +2363,10 @@ export function LaunchJourney(
     })
     : [];
   const otherAgentTiles = shownAgentTiles.filter(tile => !starterTiles.some(starter => starter.id === tile.id));
+  const pagedOtherAgentTiles = catalogOn && otherAgentTiles.length > catalogVisibleLimit
+    ? otherAgentTiles.slice(0, catalogVisibleLimit)
+    : otherAgentTiles;
+  const remainingOtherAgentTiles = otherAgentTiles.length - pagedOtherAgentTiles.length;
   const agentSection = shownAgentTiles.length === 0 ? null : (
     <section key="agents" className={styles.chooseSection} aria-labelledby="launch-agents-heading">
       <div className={styles.chooseHeading}>
@@ -2297,7 +2380,19 @@ export function LaunchJourney(
           {otherAgentTiles.length > 0 ? <h3 className={styles.chooseSubheading}>More agents</h3> : null}
         </>
       ) : null}
-      {otherAgentTiles.length > 0 ? <div className={styles.tileGrid}>{otherAgentTiles.map(renderTile)}</div> : null}
+      {pagedOtherAgentTiles.length > 0 ? <div className={styles.tileGrid}>{pagedOtherAgentTiles.map(renderTile)}</div> : null}
+      {remainingOtherAgentTiles > 0 ? (
+        <div style={{ marginTop: "1rem", display: "flex", justifyContent: "center" }}>
+          <button
+            type="button"
+            className="action-button"
+            onClick={() => setCatalogVisibleLimit((prev) => prev + 48)}
+            style={{ padding: "10px 20px", fontSize: 12 }}
+          >
+            Show more ({remainingOtherAgentTiles} more)
+          </button>
+        </div>
+      ) : null}
       {selfHosted || catalogFiltered ? null : <AttachEntryLink className={styles.attachEntry} />}
     </section>
   );
@@ -2586,7 +2681,7 @@ export function LaunchJourney(
             />
           ) : null}
           {isGithubDeployEnabled() ? (
-            <GitHubDeployPanel onSelectGitHubDeploy={chooseGitHubDeploy} />
+            <GitHubDeployPanel initialRepoUrl={githubParam} onSelectGitHubDeploy={chooseGitHubDeploy} />
           ) : null}
           {requestedKindParam === "computer" ? [computerSection, agentSection] : [agentSection, computerSection]}
           {catalogFiltered && !agentSection && !computerSection ? (
@@ -2660,7 +2755,9 @@ export function LaunchJourney(
                         {describeGitHubRuntimeImages(draft.githubDeploy.runtime).join(", ")} · License:{" "}
                         {draft.githubDeploy.licenseSpdx && draft.githubDeploy.licenseSpdx !== "NOASSERTION"
                           ? draft.githubDeploy.licenseSpdx
-                          : "Custom / Source-available"}
+                          : draft.githubDeploy.licenseName && draft.githubDeploy.licenseName.toLowerCase() !== "other"
+                            ? draft.githubDeploy.licenseName
+                            : "Custom / Source-available"}
                       </small>
                     </span>
                     <button
@@ -2931,6 +3028,45 @@ export function LaunchJourney(
             </div>
           </section>
           <dl className={styles.review} aria-label="Cost">
+            {draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryAutoJoin ? (
+              <div>
+                <dt>Shared Memory</dt>
+                <dd>
+                  <label className={styles.browserChoice}>
+                    <input
+                      type="checkbox"
+                      checked={sharedMemoryEnabled}
+                      onChange={event => setSharedMemoryEnabled(event.target.checked)}
+                    />
+                    <span>
+                      <strong>Connect to Shared Memory (uncheck to keep this agent isolated)</strong>
+                    </span>
+                  </label>
+                </dd>
+              </div>
+            ) : draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryCanOptIn ? (
+              <div>
+                <dt>Shared Memory</dt>
+                <dd style={{ display: "grid", gap: "0.5rem" }}>
+                  <span>
+                    Enable Shared Memory across all your agents (stores shared notes on Hivra Cloud — inspect, export, or erase anytime)
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={styles.secondaryAction}
+                      disabled={sharedMemoryOptingIn}
+                      onClick={() => void handleInlineSharedMemoryOptIn()}
+                    >
+                      {sharedMemoryOptingIn ? "Enabling…" : "Enable Shared Memory"}
+                    </button>
+                    {sharedMemoryOptInError ? (
+                      <small role="alert">{sharedMemoryOptInError}</small>
+                    ) : null}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
             <div><dt>Cost</dt><dd>{digitalOceanLane
               ? <>DigitalOcean bills this sandbox per second while it runs, to your team.{digitalOceanBalance.balance && digitalOceanBalance.balance.state !== "unreadable"
                 ? <small>Prepaid balance {formatDigitalOceanBalance(digitalOceanBalance.balance.balance)}</small> : null}</>

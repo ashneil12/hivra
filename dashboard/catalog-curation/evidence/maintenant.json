@@ -1,0 +1,138 @@
+{
+  "slug": "maintenant",
+  "checkedAt": "2026-12-01T03:08:01.688Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kOlapsis/maintenant is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kOlapsis/maintenant",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kolapsis/maintenant:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kolapsis/maintenant:latest",
+        "digest": "sha256:a5b63be2e77cb0d2d0014197387caa84c81d3f3f7adfe57bdcb66e8891a2689c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-maintenant-dla9xp",
+        "hostPort": 3310,
+        "image": "ghcr.io/kolapsis/maintenant:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-maintenant-dla9xp",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3310:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-maintenant-dla9xp-proc:/host/proc",
+          "-v",
+          "hivra-verify-maintenant-dla9xp-os-release:/host/etc/os-release",
+          "-v",
+          "hivra-verify-maintenant-dla9xp-maintenant-data:/data",
+          "ghcr.io/kolapsis/maintenant:latest"
+        ],
+        "pullStdout": "omplete\n26089ff12bb1: Verifying Checksum\n26089ff12bb1: Download complete\n26089ff12bb1: Pull complete\n7027df6e931e: Pull complete\n3d9b5a1c9902: Verifying Checksum\n3d9b5a1c9902: Download complete\nb834d3e30eb2: Verifying Checksum\nb834d3e30eb2: Download complete\nb834d3e30eb2: Pull complete\n3d9b5a1c9902: Pull complete\nDigest: sha256:a5b63be2e77cb0d2d0014197387caa84c81d3f3f7adfe57bdcb66e8891a2689c\nStatus: Downloaded newer image for ghcr.io/kolapsis/maintenant:latest\nghcr.io/kolapsis/maintenant:latest\n",
+        "runStdout": "be5be54a742a9a25eff8667a3bde277d7f6b6ca3e5fc2a341192461255e9cacf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "17.92MiB / 7.652GiB",
+        "memBytes": 18790482
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-maintenant-dla9xp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49442,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"fr\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">\n    <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"100x100\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>maintenant</title>\n    <link rel=\"manifest\" href=\"/manifest.webmanifest\" crossorigin=\"use-credentials\">\n    <meta name=\"them",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DIjDalhM.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"fr\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">\n    <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"100x100\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>maintenant</title>\n    <"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 18790482,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

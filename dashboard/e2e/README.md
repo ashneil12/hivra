@@ -115,7 +115,7 @@ notes.
 **Sign in by hand:** open `https://canary.hermesos.cloud/sign-in`, enter the
 address, press Continue and type `424242`. No mail is sent.
 
-**Sign in from Playwright:** set `CANARY_QA_EMAIL` and run any authed project.
+**Sign in from Playwright:** set `CANARY_QA_EMAIL` or save the address once in an owner-only (`0600`) local state file outside the repository at `~/.local/state/hivra-canary-qa/qa-account-email` (or `CANARY_QA_EMAIL_FILE`), then run any authed project.
 `global-setup.ts` signs in through the real sign-in page and writes
 `e2e/.auth/qa-user.json`, which the `authed`, `vrt` and `journey` projects
 already load. A spec that needs its own context can call
@@ -123,7 +123,10 @@ already load. A spec that needs its own context can call
 `e2e/canary-qa/auth.ts`. Neither needs a Clerk secret.
 
 ```bash
-CANARY_QA_EMAIL=… npx playwright test --project=authed
+# One-time local operator setup (outside git, mode 0600):
+install -d -m 700 ~/.local/state/hivra-canary-qa
+# Put only the standing +clerk_test address in ~/.local/state/hivra-canary-qa/qa-account-email (chmod 600).
+npx playwright test --project=authed
 ```
 
 **Repair it:** `npm run qa:canary-account` creates the Clerk user if it is

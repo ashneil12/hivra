@@ -1,0 +1,136 @@
+{
+  "slug": "monido",
+  "checkedAt": "2026-12-01T07:57:01.852Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "stanislav-petryashov/monido is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "stanislav-petryashov/monido",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stanislav-petryashov/monido:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stanislav-petryashov/monido:latest",
+        "digest": "sha256:e215fb5f03431d6efdeaedd5b6179faeefa59f553f7d5b10f4ece1c25b904e7e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-monido-3rhicf",
+        "hostPort": 3562,
+        "image": "ghcr.io/stanislav-petryashov/monido:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-monido-3rhicf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3562:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-monido-3rhicf-data:/data",
+          "ghcr.io/stanislav-petryashov/monido:latest"
+        ],
+        "pullStdout": "60e: Pull complete\n99412228dfd5: Pull complete\n8720ca196fe4: Pull complete\nb0860c990b8d: Pull complete\n25a9be70d87b: Pull complete\n21e9f4a8ef91: Pull complete\n9d24f9e5f412: Pull complete\n619755362496: Pull complete\n49f4455bd6b9: Pull complete\nffb86bc5906d: Pull complete\n9d2d4b3458a0: Pull complete\nDigest: sha256:e215fb5f03431d6efdeaedd5b6179faeefa59f553f7d5b10f4ece1c25b904e7e\nStatus: Downloaded newer image for ghcr.io/stanislav-petryashov/monido:latest\nghcr.io/stanislav-petryashov/monido:latest\n",
+        "runStdout": "d4b20c470709b32e82f33cdef9ef6eed2a589e2f6744a061abbfdda1d09a66f9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "40.89MiB / 7.652GiB",
+        "memBytes": 42876273
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-monido-3rhicf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61161,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <!-- Install as an app (PWA, no service worker: nothing is cached offline); the colours are the --bg tokens o",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 40.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 42876273,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

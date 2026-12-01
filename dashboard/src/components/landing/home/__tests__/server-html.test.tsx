@@ -1,11 +1,12 @@
 /** @jest-environment node */
 import { renderToStaticMarkup } from "react-dom/server";
 import Hero from "../Hero";
+import Separate from "../Separate";
 import Pricing from "../Pricing";
 import Faq from "../Faq";
 import Steps from "../Steps";
 import { HomeMotion } from "../motion";
-import { HOMEPAGE_FAQ, PRICING, STEPS, homepageFaq } from "../content";
+import { HOMEPAGE_FAQ, PRICING, SEPARATE, STEPS, homepageFaq } from "../content";
 import { findBannedClaims } from "@/lib/tools/copy-rules";
 
 /** What a reader sees: tags removed, entities decoded. */
@@ -20,7 +21,7 @@ test("the hero copy and call to action ship visible, before any script runs", ()
   expect(readable(copy)).toContain("Give your");
   expect(copy).toContain("Launch an agent");
   expect(copy).toContain("See how Hivra works");
-  expect(readable(copy)).toContain("Run Claude Code, Codex, Hermes and other AI agents on computers separate from your own.");
+  expect(readable(copy)).toContain("Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop.");
   // Only the illustration may start hidden and animate in; the words never do.
   expect(copy.length).toBeGreaterThan(0);
   expect(copy).not.toMatch(HIDDEN);
@@ -39,14 +40,28 @@ test("the live count shows in the hero only when the page has one, with its date
   expect(markup.slice(0, markup.indexOf("Full stats"))).not.toMatch(HIDDEN);
 });
 
+test("the laptop vs Hivra comparison ships complete and visible in server HTML", () => {
+  const markup = renderToStaticMarkup(<Separate />);
+  const text = readable(markup);
+  expect(text).toContain(SEPARATE.comparison.laptop.label);
+  expect(text).toContain(SEPARATE.comparison.hivra.label);
+  for (const item of [...SEPARATE.comparison.laptop.items, ...SEPARATE.comparison.hivra.items]) {
+    expect(text).toContain(item);
+  }
+  expect(markup).not.toMatch(HIDDEN);
+});
+
 test("pricing ships three offers complete and visible in server HTML", () => {
   const markup = renderToStaticMarkup(<Pricing />);
   expect(markup.match(/<article\b/g)).toHaveLength(3);
   const text = readable(markup);
-  for (const expected of ["Your own server", "No Hivra hosting charge", "Hivra Cloud", "$9.99", "2 vCPU and 4 GB of RAM", "More room", "$19.99", "4 vCPU and 8 GB of RAM", "Compare plans", "Connect your server"]) {
+  for (const expected of ["Managed", "Your own server", "No Hivra hosting charge", "Hivra Cloud", "$9.99", "2 vCPU and 4 GB of RAM", "More room", "$19.99", "4 vCPU and 8 GB of RAM", "Compare plans", "Connect your server"]) {
     expect(text).toContain(expected);
   }
-  for (const href of ["/get-started?plan=operator", "/sign-up", "/pricing"]) expect(markup).toContain(`href="${href}"`);
+  for (const item of [...PRICING.cloud.features, ...PRICING.larger.features, ...PRICING.free.features]) {
+    expect(text).toContain(item);
+  }
+  for (const href of ["/get-started?plan=operator", "/get-started?plan=fleet", "/sign-up", "/pricing", "/tools/ai-agent-hosting-cost-calculator"]) expect(markup).toContain(`href="${href}"`);
   expect(markup).toContain('id="hosting"');
   expect(markup).toContain('id="own-server"');
   expect(markup).not.toMatch(HIDDEN);
@@ -57,10 +72,10 @@ test("pricing ships three offers complete and visible in server HTML", () => {
   expect(text).not.toContain("Start here");
 });
 
-test("every answer is in the server HTML, all closed so the list stays short", () => {
+test("every answer is in the server HTML, with the first objection open by default", () => {
   const markup = renderToStaticMarkup(<Faq />);
   expect(markup.match(/<details\b/g)).toHaveLength(HOMEPAGE_FAQ.length);
-  expect(markup.match(/<details[^>]*\bopen\b/g)).toBeNull();
+  expect(markup.match(/<details[^>]*\bopen\b/g)).toHaveLength(1);
   for (const { a } of HOMEPAGE_FAQ) for (const paragraph of a.split("\n\n")) expect(readable(markup)).toContain(paragraph);
 });
 
@@ -73,13 +88,15 @@ test("no answer mentions a token, whichever list the page hands in", () => {
   expect(readable(renderToStaticMarkup(<Faq items={homepageFaq(true)} />))).not.toContain("Token-related access");
 });
 
-test("the four steps ship complete and visible in server HTML", () => {
+test("the four steps ship complete and visible in server HTML with conversion CTAs", () => {
   const markup = renderToStaticMarkup(<Steps />);
   expect(markup.match(/<li\b/g)).toHaveLength(4);
   for (const step of STEPS.steps) {
     expect(readable(markup)).toContain(step.title);
     expect(readable(markup)).toContain(step.body);
   }
+  expect(markup).toContain("Launch an agent");
+  expect(markup).toContain('href="#pricing"');
   expect(markup).not.toMatch(HIDDEN);
 });
 

@@ -1,0 +1,134 @@
+{
+  "slug": "email-signature-generator",
+  "checkedAt": "2026-12-01T03:16:30.112Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "clarkemedia/email-signature-generator is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "clarkemedia/email-signature-generator",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/clarkemedia/email-signature-generator:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/clarkemedia/email-signature-generator:latest",
+        "digest": "sha256:26b2bc4f10ae6a2267454f8f1b7c812a873299f012376fcaed75c904ee91574d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-email-signature-generator-33kj3c",
+        "hostPort": 3354,
+        "image": "ghcr.io/clarkemedia/email-signature-generator:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-email-signature-generator-33kj3c",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3354:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-email-signature-generator-33kj3c-data:/data",
+          "ghcr.io/clarkemedia/email-signature-generator:latest"
+        ],
+        "pullStdout": "ksum\nd79eb09c06c2: Download complete\na66599c1d6e1: Verifying Checksum\na66599c1d6e1: Download complete\n1efec2485f45: Verifying Checksum\n1efec2485f45: Download complete\n1efec2485f45: Pull complete\n729ece11d142: Pull complete\nd79eb09c06c2: Pull complete\na66599c1d6e1: Pull complete\nDigest: sha256:26b2bc4f10ae6a2267454f8f1b7c812a873299f012376fcaed75c904ee91574d\nStatus: Downloaded newer image for ghcr.io/clarkemedia/email-signature-generator:latest\nghcr.io/clarkemedia/email-signature-generator:latest\n",
+        "runStdout": "f860815ccd7bc956a02842c70266ee3055bb9b9ea3e56a9e0adcaa0f14e3a06b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.31MiB / 7.652GiB",
+        "memBytes": 12907971
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-email-signature-generator-33kj3c",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64850,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Free Email Signature Generator | No Sign-Up, Open Source</title>\n  <meta name=\"description\" content=\"Create a professional HTML email signature in seconds. Fully customizable with live preview, logo upload, custom colours and fonts. Free, open-source, n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.6</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12907971,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

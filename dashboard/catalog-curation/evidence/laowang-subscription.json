@@ -1,0 +1,136 @@
+{
+  "slug": "laowang-subscription",
+  "checkedAt": "2026-12-01T05:48:45.969Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tony-wang1990/laowang-subscription is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "tony-wang1990/laowang-subscription",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tony-wang1990/laowang-subscription:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tony-wang1990/laowang-subscription:main",
+        "digest": "sha256:c0d0fdca9f4ac256bfebbc60d4ef87a2681a80cb29fa720b5d1fc92148284d75",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-laowang-subscription-qo4k6z",
+        "hostPort": 3501,
+        "image": "ghcr.io/tony-wang1990/laowang-subscription:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-laowang-subscription-qo4k6z",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3501:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-laowang-subscription-qo4k6z-database:/app/database",
+          "ghcr.io/tony-wang1990/laowang-subscription:main"
+        ],
+        "pullStdout": "complete\n8f963a2bbd53: Pull complete\n78dea6468cd9: Pull complete\n6260d7010302: Pull complete\nd9f51832298d: Pull complete\n85cf49ba21a5: Pull complete\n2ff890ebedf1: Pull complete\nb49c7ff71ff7: Pull complete\na33e95dcf1e1: Pull complete\n67609bb80294: Pull complete\n4591290a42c8: Pull complete\nDigest: sha256:c0d0fdca9f4ac256bfebbc60d4ef87a2681a80cb29fa720b5d1fc92148284d75\nStatus: Downloaded newer image for ghcr.io/tony-wang1990/laowang-subscription:main\nghcr.io/tony-wang1990/laowang-subscription:main\n",
+        "runStdout": "13a88e8cd2e07581bc67aaf78eb38c04e4126681154329c5d32ca5bd61e6b450",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "25.77MiB / 7.652GiB",
+        "memBytes": 27021804
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-laowang-subscription-qo4k6z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64061,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n\n<head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/pwa-icon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>LaoWang Subscription - 订阅管理系统</title>\n\n    <!-- PWA Meta Tags -->\n    <meta name=\"theme-color\" content=\"#667eea\" />\n    <meta name=\"description\" content=\"私有化订阅到期提醒服务 - 域名、VP",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CTnSNKL1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 25.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 27021804,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

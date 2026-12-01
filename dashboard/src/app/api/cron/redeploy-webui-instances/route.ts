@@ -34,6 +34,22 @@ import {
 } from "@/lib/services/live-update-initiator";
 import { loadBoxRelease } from "@/lib/hermes-releases/box";
 import { isRegistryMissingError } from "@/lib/hermes-releases/live-update";
+import { evaluateNoForkOffer, parseNoForkStatus } from "@/lib/hermes-releases/no-fork";
+import type { HermesRelease } from "@/lib/hermes-releases/policy";
+import { loadReleases } from "@/lib/hermes-releases/store";
+import { sshExec, type ProxmoxSshHostConfig } from "@/lib/hetzner/ssh";
+import {
+  buildNoForkMigrationLauncher,
+  buildNoForkMigrationScript,
+  NOFORK_OVERLAY_REPO,
+  NOFORK_STATUS_DIR,
+  NOFORK_UPSTREAM_ALIAS,
+} from "@/lib/services/no-fork-migration-builder";
+import {
+  getHermesGuestSshTarget,
+  getProxmoxHostRoutingConfigFromInfrastructure,
+  getProxmoxInfrastructure,
+} from "@/lib/services/proxmox-infrastructure";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isWebfreeBackend, WEBFREE_BACKENDS } from "@/lib/types/instance";
 
@@ -61,6 +77,7 @@ const INSTANCE_SELECT = [
   "ram_limit",
   "infrastructure_provider",
   "proxmox_vmid",
+  "release_channel",
 ].join(", ");
 
 type RedeployInstanceRow = InstanceRowForOrchestration & {
@@ -69,6 +86,7 @@ type RedeployInstanceRow = InstanceRowForOrchestration & {
   lifecycle_state?: string | null;
   infrastructure_provider?: string | null;
   proxmox_vmid?: number | null;
+  release_channel?: string | null;
 };
 
 type RedeployResult = {
@@ -87,6 +105,7 @@ type RedeployResult = {
   /** Deferrals in the box's current streak (the gate proceeds at its cap). */
   deferrals?: number;
   error?: InFlightDeferralReason | string;
+  detail?: string;
 };
 
 export const dynamic = "force-dynamic";
@@ -318,10 +337,186 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
   }
 }
 
+const NOFORK_REFUSAL_COOLDOWN_MS = 30 * 60 * 1000;
+type NoForkSweepMode = "launch" | "status" | "retry" | "cleanup";
+
+function parseNoForkSweepMode(body: unknown): NoForkSweepMode | null {
+  if (!body || typeof body !== "object" || !("mode" in body) || body.mode === undefined) {
+    return "launch";
+  }
+  const mode = (body as { mode?: unknown }).mode;
+  if (mode === "launch" || mode === "status" || mode === "retry" || mode === "cleanup") return mode;
+  return null;
+}
+
+async function runGuestDiskCleanup(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const safeId = instance.id.replace(/[^A-Za-z0-9_-]/g, "");
+  const cmd = [
+    'BEFORE_MB=$(df -Pm /var/lib/docker 2>/dev/null | awk "NR==2{print \\$4}")',
+    'docker container prune -f >/dev/null 2>&1 || true',
+    'docker builder prune -af >/dev/null 2>&1 || true',
+    'docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true',
+    'journalctl --vacuum-size=100M >/dev/null 2>&1 || true',
+    'apt-get clean >/dev/null 2>&1 || true',
+    'rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true',
+    `ls -1dt "/var/backups/hermes-nofork-${safeId}"/*/ 2>/dev/null | tail -n +2 | xargs -r rm -rf 2>/dev/null || true`,
+    'fstrim -a >/dev/null 2>&1 || true',
+    'AFTER_MB=$(df -Pm /var/lib/docker 2>/dev/null | awk "NR==2{print \\$4}")',
+    'echo "before_mb=${BEFORE_MB:-0} after_mb=${AFTER_MB:-0} freed_mb=$(( ${AFTER_MB:-0} - ${BEFORE_MB:-0} ))"',
+  ].join("; ");
+
+  const res = await sshExec(ipv4, cmd, { timeoutMs: 90_000, proxmoxHostConfig });
+  if (!res.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(res.stderr?.trim() || "Guest disk cleanup failed"),
+    };
+  }
+  const summary = res.stdout.trim().split("\n").pop() || "cleanup completed";
+  return { id: instance.id, name, success: true, detail: summary };
+}
+
+async function loadOverlayReleases(): Promise<HermesRelease[]> {
+  try {
+    return await loadReleases(supabaseAdmin!, NOFORK_OVERLAY_REPO);
+  } catch (err) {
+    if (!isRegistryMissingError(err)) {
+      log.warn("overlay release lookup failed; continuing without auto no-fork migration", {
+        source: SOURCE,
+        route: ROUTE,
+        failureType: "fleet_sync_overlay_release_lookup_failed",
+      });
+    }
+    return [];
+  }
+}
+
+async function tryAutoNoForkMigration(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+  overlayReleases: readonly HermesRelease[],
+  mode: NoForkSweepMode = "launch",
+): Promise<RedeployResult | null> {
+  if (overlayReleases.length === 0) return null;
+
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const offer = evaluateNoForkOffer(
+    {
+      id: instance.id,
+      status: instance.status ?? null,
+      backend: instance.backend ?? null,
+      release_channel: instance.release_channel ?? null,
+      config,
+    },
+    overlayReleases,
+  );
+  if (!offer.available || !offer.target) return null;
+
+  const name = instance.name ?? null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const read = await sshExec(
+    ipv4,
+    `cat ${NOFORK_STATUS_DIR(instance.id)}/status.json 2>/dev/null || true`,
+    { timeoutMs: 15_000, proxmoxHostConfig },
+  ).catch(() => null);
+  const progress = parseNoForkStatus(read?.ok ? read.stdout : null);
+
+  if (progress?.state === "done") {
+    const nextConfig = {
+      ...(config ?? {}),
+      webuiAgentImage: NOFORK_UPSTREAM_ALIAS,
+      agentSource: "upstream-overlay",
+    };
+    await supabaseAdmin!
+      .from("hermes_instances")
+      .update({ config: nextConfig, last_synced_at: new Date().toISOString() })
+      .eq("id", instance.id);
+    return skippedResult(instance.id, name, "Recorded completed upstream Hermes migration");
+  }
+
+  if (progress?.state === "running") {
+    return skippedResult(instance.id, name, "Upstream Hermes migration already in progress");
+  }
+
+  if (mode === "status") {
+    const detail = progress
+      ? `${progress.state}: ${redactSensitiveCommandOutput(progress.message || progress.phase)}`
+      : "not started";
+    return skippedResult(instance.id, name, `Upstream Hermes migration ${detail}`);
+  }
+
+  if ((progress?.state === "failed" || progress?.state === "rolled_back") && mode !== "retry") {
+    const detail = redactSensitiveCommandOutput(progress.message || "operator attention required");
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: `Upstream Hermes migration ${progress.state}: ${detail}`,
+    };
+  }
+
+  if (progress?.state === "refused" && mode !== "retry") {
+    const updatedAtMs = Date.parse(progress.updatedAt);
+    if (Number.isFinite(updatedAtMs) && Date.now() - updatedAtMs < NOFORK_REFUSAL_COOLDOWN_MS) {
+      const detail = redactSensitiveCommandOutput(progress.message || "preflight refused");
+      return skippedResult(instance.id, name, `Upstream Hermes migration refused: ${detail}`);
+    }
+  }
+
+  // Idle-gated launch only (never pass skipIdleGate): the guest script checks
+  // 45-minute idle, free disk, and container health before touching anything,
+  // and rolls back atomically on any verification failure.
+  const script = buildNoForkMigrationScript({
+    instanceId: instance.id,
+    overlayImage: offer.target.overlayImage,
+  });
+  const launch = await sshExec(
+    ipv4,
+    buildNoForkMigrationLauncher(script, instance.id),
+    { timeoutMs: 60_000, proxmoxHostConfig },
+  );
+  if (!launch.ok) {
+    const detail = redactSensitiveCommandOutput(
+      launch.stderr?.trim() || "Failed to launch upstream Hermes migration",
+    );
+    return { id: instance.id, name, success: false, error: detail };
+  }
+
+  return { id: instance.id, name, success: true, status: "redeploying" };
+}
+
 async function redeployOne(
   instance: RedeployInstanceRow,
   getGlobalSettings: (userId: string) => Promise<Record<string, unknown>>,
   initiator: LiveUpdateInitiator,
+  overlayReleases: readonly HermesRelease[] = [],
+  noForkMode: NoForkSweepMode = "launch",
 ): Promise<RedeployResult> {
   const name = instance.name ?? null;
 
@@ -409,6 +604,13 @@ async function redeployOne(
     return { id: instance.id, name, success: false, error: "Instance has no reachable IP" };
   }
 
+  if (noForkMode === "cleanup") {
+    return runGuestDiskCleanup(instance, ipv4);
+  }
+
+  const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases, noForkMode);
+  if (migrated) return migrated;
+
   const globalSettings = await getGlobalSettings(instance.user_id);
   const update = await applyLiveUpdate(instance, ipv4, globalSettings, supabaseAdmin!, {
     initiator,
@@ -494,6 +696,10 @@ export async function POST(req: NextRequest) {
   if (instanceIds.length > MAX_INSTANCE_IDS) {
     return apiError(`At most ${MAX_INSTANCE_IDS} instances can be redeployed at once`, 400);
   }
+  const noForkMode = parseNoForkSweepMode(body);
+  if (!noForkMode) {
+    return apiError("mode must be launch, status, retry, or cleanup", 400);
+  }
 
   const { data, error } = await supabaseAdmin
     .from("hermes_instances")
@@ -513,6 +719,7 @@ export async function POST(req: NextRequest) {
   const rowsById = new Map(
     ((data || []) as unknown as RedeployInstanceRow[]).map((row) => [row.id, row]),
   );
+  const overlayReleases = await loadOverlayReleases();
   const getGlobalSettings = createGlobalSettingsCache();
   const results: RedeployResult[] = [];
   // Same waves as the scheduled sweep: up to 10 serial redeploys (~30-90s each)
@@ -527,7 +734,7 @@ export async function POST(req: NextRequest) {
           return skippedResult(id, null, "Instance not found");
         }
         // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
-        return redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE);
+        return redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE, overlayReleases, noForkMode);
       }),
     );
     settled.forEach((outcome, index) => {
@@ -765,6 +972,7 @@ export async function GET(req: NextRequest) {
 
   // Process in concurrent waves so a fleet of ~100 VMs lands inside the
   // 300s maxDuration ceiling. Sequential would be ~100 × 60s = far over.
+  const overlayReleases = await loadOverlayReleases();
   const getGlobalSettings = createGlobalSettingsCache();
   const results: RedeployResult[] = [];
   for (let i = 0; i < rows.length; i += CONCURRENT_REDEPLOYS) {
@@ -778,7 +986,7 @@ export async function GET(req: NextRequest) {
     // or one that cannot confirm it is idle, is deferred (bounded by the
     // in-flight gate's cap) instead of recreated.
     const settled = await Promise.allSettled(
-      wave.map((row) => redeployOne(row, getGlobalSettings, systemLiveUpdate("fleet_sync")))
+      wave.map((row) => redeployOne(row, getGlobalSettings, systemLiveUpdate("fleet_sync"), overlayReleases))
     );
     settled.forEach((outcome, index) => {
       if (outcome.status === "fulfilled") {

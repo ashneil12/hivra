@@ -1,0 +1,124 @@
+{
+  "slug": "gamentic",
+  "checkedAt": "2026-12-01T06:03:36.824Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "hec-ovi/gamentic is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "hec-ovi/gamentic",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ggml-org/llama.cpp:server-vulkan linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ggml-org/llama.cpp:server-vulkan",
+        "digest": "sha256:d95adef96c407f05bb20532dc88ee1f8398c885aad396743d0cf1e612ed1edd8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gamentic-3fyw3s",
+        "hostPort": 3522,
+        "image": "ghcr.io/ggml-org/llama.cpp:server-vulkan",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gamentic-3fyw3s",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3522:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gamentic-3fyw3s-gguf:/models",
+          "ghcr.io/ggml-org/llama.cpp:server-vulkan"
+        ],
+        "pullStdout": "d92b5a6be: Download complete\n42621793c8a1: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nc19c62c67b1a: Verifying Checksum\nc19c62c67b1a: Download complete\nc19c62c67b1a: Pull complete\n80fd92b5a6be: Pull complete\n42621793c8a1: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:d95adef96c407f05bb20532dc88ee1f8398c885aad396743d0cf1e612ed1edd8\nStatus: Downloaded newer image for ghcr.io/ggml-org/llama.cpp:server-vulkan\nghcr.io/ggml-org/llama.cpp:server-vulkan\n",
+        "runStdout": "f210953aa1f58e0f3f2be85643eedfe86eb3adb6477ceedceaeb70f8590604a9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "70.15MiB / 7.652GiB",
+        "memBytes": 73557606
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gamentic-3fyw3s",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 200 /app/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50762,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/app/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"refresh\" content=\"5;url=/app/\"><title>Starting Gamentic</title><style>:root{color-scheme:light dark;--bg:#fafafa;--fg:#161616;--muted:#6b6b6b;--line:#e2e2e2;--accent:#6e56cf}@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#ededed;--muted:#9a9a9a;--",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":{\"message\":\"File Not Found\",\"type\":\"not_found_error\",\"code\":404}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 70.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 73557606,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

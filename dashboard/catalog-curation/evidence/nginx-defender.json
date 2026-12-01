@@ -1,0 +1,143 @@
+{
+  "slug": "nginx-defender",
+  "checkedAt": "2026-12-01T05:31:16.485Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Anipaleja/nginx-defender is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Anipaleja/nginx-defender",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/anipaleja/nginx-defender:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/anipaleja/nginx-defender:latest",
+        "digest": "sha256:ed8b3f8894ccac3a0854c42f89c741dea45a5062142eb6d695c41f028e0c0315",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-nginx-defender-qs2vct",
+        "hostPort": 3475,
+        "image": "ghcr.io/anipaleja/nginx-defender:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nginx-defender-qs2vct",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3475:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nginx-defender-qs2vct-nginx:/var/log/nginx",
+          "-v",
+          "hivra-verify-nginx-defender-qs2vct-config-yaml:/app/config.yaml",
+          "ghcr.io/anipaleja/nginx-defender:latest"
+        ],
+        "pullStdout": "um\na6327bd6dafa: Download complete\ne551079542ae: Verifying Checksum\ne551079542ae: Download complete\ne551079542ae: Pull complete\na6327bd6dafa: Pull complete\n757381aa739e: Pull complete\nd1dca1b055e5: Pull complete\ndaab0acb3201: Verifying Checksum\ndaab0acb3201: Download complete\ndaab0acb3201: Pull complete\nDigest: sha256:ed8b3f8894ccac3a0854c42f89c741dea45a5062142eb6d695c41f028e0c0315\nStatus: Downloaded newer image for ghcr.io/anipaleja/nginx-defender:latest\nghcr.io/anipaleja/nginx-defender:latest\n",
+        "runStdout": "1ab5f49a3560a8531831c03794144082220817682b9fcc3907e35cf14d4627ad",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "9.902MiB / 7.652GiB",
+        "memBytes": 10383000
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nginx-defender-qs2vct",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login; form POST -> 302",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57205,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>nginx-defender Login</title>\n    <style>\n        * {\n            box-sizing: border-box;\n        }\n        \n        body {\n            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;\n            background: linear-gradient(135deg, #6",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 302,
+          "location": "/login?error=csrf",
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10383000,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

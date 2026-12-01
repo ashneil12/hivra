@@ -331,6 +331,13 @@ export default async function OpsPage(props: {
             >
               Usage and margins
             </Link>
+            <Link
+              href="/dashboard/ops/catalog"
+              className="action-button"
+              style={{ padding: '10px 20px', fontSize: 10, letterSpacing: '0.1em', textDecoration: 'none' }}
+            >
+              Catalog health
+            </Link>
           </div>
         </div>
 

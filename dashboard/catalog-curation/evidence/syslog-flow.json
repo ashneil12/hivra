@@ -1,0 +1,136 @@
+{
+  "slug": "syslog-flow",
+  "checkedAt": "2026-12-01T07:33:03.619Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "inventor7777/syslog-flow is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "inventor7777/syslog-flow",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/inventor7777/syslog-flow:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/inventor7777/syslog-flow:latest",
+        "digest": "sha256:8a6eb1bb875da880f2fbec96b94f8f57bb160d88d4be7d2e590a8193198cbc0a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-syslog-flow-upixvc",
+        "hostPort": 3764,
+        "image": "ghcr.io/inventor7777/syslog-flow:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-syslog-flow-upixvc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3764:2200",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-syslog-flow-upixvc-logs:/logs",
+          "-v",
+          "hivra-verify-syslog-flow-upixvc-config:/config",
+          "-v",
+          "hivra-verify-syslog-flow-upixvc-rsyslog:/var/spool/rsyslog",
+          "ghcr.io/inventor7777/syslog-flow:latest"
+        ],
+        "pullStdout": "sum\n101e72a14f7f: Download complete\n101e72a14f7f: Pull complete\na469cface5f0: Pull complete\n79f83b350963: Verifying Checksum\n79f83b350963: Download complete\n79f83b350963: Pull complete\nec0ddd5d9d12: Download complete\nec0ddd5d9d12: Pull complete\n3fdb47669f60: Download complete\n3fdb47669f60: Pull complete\nDigest: sha256:8a6eb1bb875da880f2fbec96b94f8f57bb160d88d4be7d2e590a8193198cbc0a\nStatus: Downloaded newer image for ghcr.io/inventor7777/syslog-flow:latest\nghcr.io/inventor7777/syslog-flow:latest\n",
+        "runStdout": "331949a28ecfe571eab461653d737270c501087df057a96232afe5a527babab4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "4.797MiB / 7.652GiB",
+        "memBytes": 5030019
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-syslog-flow-upixvc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50774,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>syslog-flow</title>\n  <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">\n  <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">\n  <style>\n    :root {\n      color-scheme: light dark;\n      --bg: #ffffff;\n      --panel: #ffffff;\n      --panel-soft: #fb",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5030019,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

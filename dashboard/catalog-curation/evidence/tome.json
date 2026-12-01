@@ -1,0 +1,140 @@
+{
+  "slug": "tome",
+  "checkedAt": "2026-12-01T04:43:34.263Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bndct-devops/tome is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "bndct-devops/tome",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bndct-devops/tome:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bndct-devops/tome:latest",
+        "digest": "sha256:d91cfedd599ccc4b19a23beed628e56033345405166a2be1f6bfb8f3c04f265e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-tome-47riss",
+        "hostPort": 3427,
+        "image": "ghcr.io/bndct-devops/tome:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tome-47riss",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3427:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tome-47riss-data:/data",
+          "-v",
+          "hivra-verify-tome-47riss-books:/books",
+          "-v",
+          "hivra-verify-tome-47riss-bindery:/bindery",
+          "ghcr.io/bndct-devops/tome:latest"
+        ],
+        "pullStdout": "ecksum\n6ecce20042eb: Download complete\n6ecce20042eb: Pull complete\n57223ef310d1: Pull complete\n7860871b5521: Pull complete\nea0cbbd2b015: Pull complete\n3c080576b52a: Pull complete\nc759d8c4f1c3: Pull complete\n5b648a0feecd: Pull complete\n21c8d55f8009: Pull complete\n4060c1879442: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:d91cfedd599ccc4b19a23beed628e56033345405166a2be1f6bfb8f3c04f265e\nStatus: Downloaded newer image for ghcr.io/bndct-devops/tome:latest\nghcr.io/bndct-devops/tome:latest\n",
+        "runStdout": "62541e45c6a2a4321c28f330ca7c32f0bb7541c7ab0af6070538077c51ded84e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "102.3MiB / 7.652GiB",
+        "memBytes": 107269325
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tome-47riss",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59249,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"192x192\" href=\"/pwa-192x192.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"theme",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-MkGhR0Ar.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 102.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 107269325,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

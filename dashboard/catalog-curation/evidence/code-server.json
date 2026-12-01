@@ -1,75 +1,145 @@
 {
   "slug": "code-server",
-  "checkedAt": "2026-11-21T03:20:11.620Z",
-  "gitSha": "5ca0db1d36f88399cf10b8b1c1cacc6843ba811d",
+  "checkedAt": "2026-12-01T02:49:40.371Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
   "checks": [
     {
       "name": "license",
       "status": "pass",
-      "detail": "coder/code-server is MIT",
+      "detail": "linuxserver/docker-code-server is GPL-3.0",
       "evidence": {
         "archived": false,
-        "full_name": "coder/code-server",
-        "spdx_id": "MIT"
+        "full_name": "linuxserver/docker-code-server",
+        "spdx_id": "GPL-3.0"
       }
     },
     {
       "name": "image",
       "status": "pass",
-      "detail": "codercom/code-server:latest linux/amd64 + linux/arm64",
+      "detail": "lscr.io/linuxserver/code-server:latest linux/amd64 + linux/arm64",
       "evidence": {
-        "ref": "codercom/code-server:latest",
-        "digest": "sha256:fc708b18f6c613b5a9d00f1d1801e58376d3df9c5b5de77f5c02d67b711f99c9",
+        "ref": "lscr.io/linuxserver/code-server:latest",
+        "digest": "sha256:c92acedc80d6d313c55ec90940bd0075e12f0fb05c794707e047cd7d09bfeeb3",
         "platforms": [
           "linux/amd64",
-          "linux/arm64",
           "unknown/unknown",
+          "linux/arm64",
           "unknown/unknown"
         ]
       }
     },
     {
       "name": "boot",
-      "status": "fail",
-      "detail": "health /healthz never returned <400 (last status none)",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
       "evidence": {
-        "container": "hivra-verify-code-server-w4oxh7",
-        "hostPort": 52976,
-        "image": "codercom/code-server:latest",
+        "container": "hivra-verify-code-server-po3cxl",
+        "hostPort": 3365,
+        "image": "lscr.io/linuxserver/code-server:latest",
         "runArgs": [
           "run",
           "-d",
           "--name",
-          "hivra-verify-code-server-w4oxh7",
+          "hivra-verify-code-server-po3cxl",
           "--security-opt",
           "no-new-privileges",
           "-p",
-          "127.0.0.1:52976:8080",
+          "127.0.0.1:3365:8443",
           "--env-file",
           "<env-file>",
           "-v",
-          "hivra-verify-code-server-w4oxh7-config:/home/coder/.config",
-          "codercom/code-server:latest"
+          "hivra-verify-code-server-po3cxl-config:/config",
+          "lscr.io/linuxserver/code-server:latest"
         ],
-        "runStdout": "35006e71a28c9943c4e81509cb9162dc8154de4546168a1c7f11e0be1d036fe0",
+        "pullStdout": "complete\na74dc5775442: Pull complete\n6bc864fa6e29: Pull complete\n52155f618743: Verifying Checksum\n52155f618743: Download complete\n5f5fe0c9bfa6: Pull complete\n97672dd4ac58: Pull complete\ne5cadd1c712f: Verifying Checksum\ne5cadd1c712f: Download complete\ne5cadd1c712f: Pull complete\n52155f618743: Pull complete\nDigest: sha256:c92acedc80d6d313c55ec90940bd0075e12f0fb05c794707e047cd7d09bfeeb3\nStatus: Downloaded newer image for lscr.io/linuxserver/code-server:latest\nlscr.io/linuxserver/code-server:latest\n",
+        "runStdout": "f04bf26168ee346d865c02332dec94259bf5276ce1acfc441c0d92675e18f750",
         "health": {
-          "ok": false,
-          "status": null,
-          "seconds": 240.2,
-          "attempts": 120,
-          "error": "fetch failed"
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
         },
-        "logsTail": ""
+        "memUsage": "109.1MiB / 7.652GiB",
+        "memBytes": 114399642
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-code-server-po3cxl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63140,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "./login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no\"\n    />\n    <meta\n      http-equiv=\"Content-Security-Policy\"\n      content=\"style-src 'self'; script-src 'self' 'unsafe-inline'; manifest-src 'self'; img-src 'self' data:; font-src 'self' ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_static/src/browser/pages/global.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no\"\n    />\n    <meta\n      http-equiv=\"Content-Security-Policy\"\n      content=\"style-src 'self'; script-src 'self' 'unsafe-inline'; manifest-src 'self'; img-src 'self' data:; font-src 'self' "
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no\"\n    />\n    <meta\n      http-equiv=\"Content-Security-Policy\"\n      content=\"style-src 's"
+        }
       }
     },
     {
       "name": "floor",
-      "status": "skipped",
-      "detail": "no floor.ram in spec or no memory reading"
+      "status": "pass",
+      "detail": "idle memory 109.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 114399642,
+        "floorRamGb": 1
+      }
     }
   ],
-  "verdict": "fail",
-  "reasons": [
-    "boot: health /healthz never returned <400 (last status none)"
-  ]
+  "verdict": "pass",
+  "reasons": []
 }

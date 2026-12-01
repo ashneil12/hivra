@@ -1,0 +1,138 @@
+{
+  "slug": "gopds",
+  "checkedAt": "2026-12-01T07:11:42.045Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ab0oo/gopds is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ab0oo/gopds",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ab0oo/gopds:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ab0oo/gopds:latest",
+        "digest": "sha256:56977c9caabe3257a4e28f02722014118678c805f932ed7d4658c99ac420c03e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gopds-dnwswj",
+        "hostPort": 3675,
+        "image": "ghcr.io/ab0oo/gopds:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gopds-dnwswj",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3675:8880",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gopds-dnwswj-books:/app/books",
+          "-v",
+          "hivra-verify-gopds-dnwswj-gopds:/app/data",
+          "ghcr.io/ab0oo/gopds:latest"
+        ],
+        "pullStdout": "60e5: Download complete\nfee29762bfe8: Verifying Checksum\nfee29762bfe8: Download complete\n7b229517ed22: Verifying Checksum\n7b229517ed22: Download complete\n7b229517ed22: Pull complete\nfee29762bfe8: Pull complete\n778a377060e5: Pull complete\nd4ce6642f760: Verifying Checksum\nd4ce6642f760: Download complete\nd4ce6642f760: Pull complete\nDigest: sha256:56977c9caabe3257a4e28f02722014118678c805f932ed7d4658c99ac420c03e\nStatus: Downloaded newer image for ghcr.io/ab0oo/gopds:latest\nghcr.io/ab0oo/gopds:latest\n",
+        "runStdout": "d3fd6e5b724f954bd68593d4d03bfa0bfdba8a535668fe1cda38b89ae8a588ab",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.03MiB / 7.652GiB",
+        "memBytes": 12614369
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gopds-dnwswj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53466,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<!-- SPDX-License-Identifier: MIT -->\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>GoPDS Library</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n    <script src=\"app.js\" defer></script>\n</head>\n<body>\n    <div class=\"controls\">\n        <div class=\"controls-row\">\n            <input type=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12614369,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

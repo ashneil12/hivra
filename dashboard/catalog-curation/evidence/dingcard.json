@@ -1,0 +1,138 @@
+{
+  "slug": "dingcard",
+  "checkedAt": "2026-12-01T08:12:04.849Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lottshin/DingCard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lottshin/DingCard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lottshin/dingcard:0.61.1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lottshin/dingcard:0.61.1",
+        "digest": "sha256:bb17e9998d348cfdf73407c5b7d1b1ce302c530f9cd27ee7d33c2698f6659f73",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-dingcard-hxofcz",
+        "hostPort": 3633,
+        "image": "ghcr.io/lottshin/dingcard:0.61.1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dingcard-hxofcz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3633:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dingcard-hxofcz-db:/data",
+          "-v",
+          "hivra-verify-dingcard-hxofcz-uploads:/data/uploads",
+          "ghcr.io/lottshin/dingcard:0.61.1"
+        ],
+        "pullStdout": "ecksum\n99da49db50a1: Download complete\n99da49db50a1: Pull complete\n24acbe9f89a9: Pull complete\nae8ef1f72523: Pull complete\n193b70facca0: Pull complete\na08f3de8fbf9: Pull complete\na8dd6dbf46f7: Pull complete\n62d4b5e11085: Pull complete\nf396eedff635: Pull complete\nff7b07214112: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:bb17e9998d348cfdf73407c5b7d1b1ce302c530f9cd27ee7d33c2698f6659f73\nStatus: Downloaded newer image for ghcr.io/lottshin/dingcard:0.61.1\nghcr.io/lottshin/dingcard:0.61.1\n",
+        "runStdout": "117a512c4b7c977aa1219a13b815374537159fbf5e5c955c2d261690de34e03f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "101.8MiB / 7.652GiB",
+        "memBytes": 106745037
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dingcard-hxofcz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63352,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>叮卡</title>\n    <script>\n      // Apply the saved (or OS-preferred) theme before first paint, so the app\n      // never flashes the wrong background before the external CSS l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/main-7ZNCN2je.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Route POST:/login not found\",\"error\":\"Not Found\",\"statusCode\":404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 101.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 106745037,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

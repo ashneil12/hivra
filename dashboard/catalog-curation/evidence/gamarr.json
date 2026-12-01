@@ -1,0 +1,135 @@
+{
+  "slug": "gamarr",
+  "checkedAt": "2026-12-01T05:34:49.023Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "JeremiahM37/gamarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "JeremiahM37/gamarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jeremiahm37/gamarr:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/jeremiahm37/gamarr:latest",
+        "digest": "sha256:ba12a828e71020606e6ca571e4d58d1cc8c464c360a5093858cc1a96beac2009",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gamarr-p7w0a6",
+        "hostPort": 3479,
+        "image": "ghcr.io/jeremiahm37/gamarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gamarr-p7w0a6",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3479:5001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gamarr-p7w0a6-data:/data",
+          "ghcr.io/jeremiahm37/gamarr:latest"
+        ],
+        "pullStdout": " complete\nb5d3a1561ad0: Pull complete\nb7ec047d6a4a: Verifying Checksum\nb7ec047d6a4a: Download complete\n177f88f66ae8: Verifying Checksum\n177f88f66ae8: Download complete\nb7ec047d6a4a: Pull complete\n177f88f66ae8: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nDigest: sha256:ba12a828e71020606e6ca571e4d58d1cc8c464c360a5093858cc1a96beac2009\nStatus: Downloaded newer image for ghcr.io/jeremiahm37/gamarr:latest\nghcr.io/jeremiahm37/gamarr:latest\n",
+        "runStdout": "7fbf66e2d11079ba64d4fcfd58e865b2bcf3945c8c1ec10cd02be822a64524f7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "10.8MiB / 7.652GiB",
+        "memBytes": 11324621
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gamarr-p7w0a6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61208,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>Gamarr</title>\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/favicon.svg\">\n<link rel=\"stylesheet\" href=\"/static/css/app.css\">\n<!-- Tailwind Play runtime, vendored: UI works offline and CSP stays script-src 'self' -->\n<script src=\"/static/js",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/vendor/tailwind.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11324621,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "netmon",
+  "checkedAt": "2026-12-01T07:27:08.296Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "decoded-cipher/netmon is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "decoded-cipher/netmon",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/decoded-cipher/netmon:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/decoded-cipher/netmon:latest",
+        "digest": "sha256:e04a1f60799aba2483e669ce8c9e300e70f804ebf058d26c8bf113c11820afc4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-netmon-xs7vad",
+        "hostPort": 3740,
+        "image": "ghcr.io/decoded-cipher/netmon:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-netmon-xs7vad",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3740:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-netmon-xs7vad-netmon-data:/data",
+          "ghcr.io/decoded-cipher/netmon:latest"
+        ],
+        "pullStdout": "ete\n7d46ac86a55c: Pull complete\n10125d5e41ff: Verifying Checksum\n10125d5e41ff: Download complete\n10125d5e41ff: Pull complete\n2a5897d9263f: Verifying Checksum\n2a5897d9263f: Download complete\n2a5897d9263f: Pull complete\n5c8a5ecf9a3e: Verifying Checksum\n5c8a5ecf9a3e: Download complete\n5c8a5ecf9a3e: Pull complete\nDigest: sha256:e04a1f60799aba2483e669ce8c9e300e70f804ebf058d26c8bf113c11820afc4\nStatus: Downloaded newer image for ghcr.io/decoded-cipher/netmon:latest\nghcr.io/decoded-cipher/netmon:latest\n",
+        "runStdout": "c9ac2600d032d007299a02c9c1f220b5bad2d989758dbd864628180d2bcf2b9f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "8.492MiB / 7.652GiB",
+        "memBytes": 8904507
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-netmon-xs7vad",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59913,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>netmon · Home Network Monitor</title>\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link href=\"https://fonts.googleapis.com/css2?family=Inter",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CMPu3qkN.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8904507,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

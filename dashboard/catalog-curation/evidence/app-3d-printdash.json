@@ -1,0 +1,136 @@
+{
+  "slug": "app-3d-printdash",
+  "checkedAt": "2026-12-01T07:58:29.797Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Freaky-Jay-22/3d-printdash is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Freaky-Jay-22/3d-printdash",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/freaky-jay-22/printdash:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/freaky-jay-22/printdash:latest",
+        "digest": "sha256:0085527e09e4033ba98963847c5664946e8607d10f2757e8e75795d8046f0f1a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-app-3d-printdash-bprdqd",
+        "hostPort": 3572,
+        "image": "ghcr.io/freaky-jay-22/printdash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-app-3d-printdash-bprdqd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3572:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-app-3d-printdash-bprdqd-data:/data",
+          "ghcr.io/freaky-jay-22/printdash:latest"
+        ],
+        "pullStdout": "complete\n9875ce8c8c62: Verifying Checksum\n9875ce8c8c62: Download complete\n9875ce8c8c62: Pull complete\n68a4430b8121: Pull complete\n0057c8e1a903: Pull complete\nd5b6cf683794: Verifying Checksum\nd5b6cf683794: Download complete\nd5b6cf683794: Pull complete\n5cf986558192: Pull complete\n397b37bb51b7: Pull complete\nDigest: sha256:0085527e09e4033ba98963847c5664946e8607d10f2757e8e75795d8046f0f1a\nStatus: Downloaded newer image for ghcr.io/freaky-jay-22/printdash:latest\nghcr.io/freaky-jay-22/printdash:latest\n",
+        "runStdout": "da8a698aeda350d4dfc8225b6c247feea1bea006a18101c8f6f234885411a865",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "44.85MiB / 7.652GiB",
+        "memBytes": 47028634
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-app-3d-printdash-bprdqd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63280,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"color-scheme\" content=\"dark light\">\n  <title>3D-PrintDash</title>\n  <link rel=\"icon\" href=\"static/icon.png\" type=\"image/png\">\n  <link rel=\"stylesheet\" href=\"static/style.css?v=f004a748d3\">\n</head>\n<body>\n  <header class=\"topbar\">\n    <div class=\"bran",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/i18n.js?v=f004a748d3",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 44.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 47028634,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

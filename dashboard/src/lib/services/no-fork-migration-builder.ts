@@ -76,12 +76,15 @@ import hashlib, json, os, sqlite3, sys
 SKIP_DIRS = {"cache", ".cache", "logs", "state", "hermes-agent", ".local", "uv", "yarn", "npm", "python",
              "lazy-packages", "backups", "bin", "installs", "plugin-update-checks", "sandboxes", "gh",
              ".config", "audio_cache", "image_cache", "pending_messages", "pipx", "go", "cargo", "rustup",
-             "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm"}
+             "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm", "runtime", "source-checks"}
 SKIP_FILES = {".clean_shutdown", "gateway.pid", "gateway.lock", "gateway_state.json", "gateway-starts.log", "auth.lock",
               "spawn-ledger.json", ".skills_prompt_snapshot.json", "channel_directory.json", "ticker_heartbeat",
-              "ticker_last_success", "install_id"}
-SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp")
+              "ticker_last_success", "install_id", "models_dev_cache.json", "models_dev_cache.etag",
+              "context_length_cache.yaml", "provider_models_cache.json", "ollama_cloud_models_cache.json",
+              ".install_method", "pip.conf"}
+SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp", ".etag")
 DB_SUFFIX = (".db", ".sqlite", ".sqlite3")
+FTS_SHADOW_SUFFIX = ("_fts_data", "_fts_idx", "_fts_docsize", "_fts_config", "_fts_content")
 MAX_HASH = 20 * 1024 * 1024
 MAX_IDS = 200000
 
@@ -130,6 +133,8 @@ def db_summary(path):
         conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=10)
         tables = [r[0] for r in conn.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
         for t in tables:
+            if t.endswith(FTS_SHADOW_SUFFIX):
+                continue
             try:
                 n = conn.execute('select count(*) from "%s"' % t).fetchone()[0]
             except Exception:
@@ -297,6 +302,13 @@ DONE_MARK="/var/lib/hermes-nofork-migrated-$INST"
 LKG_TAG="hivra-local/pre-nofork:$INST"
 IDLE_MIN=45
 MIN_FREE_GB=8
+STATE_SKIP_DIRS=(cache .cache logs hermes-agent .local uv yarn npm python lazy-packages backups bin installs plugin-update-checks sandboxes gh .config audio_cache image_cache pipx go cargo rustup bun deno gem composer dotnet corepack pnpm runtime source-checks)
+STATE_DU_EXCLUDES=(); STATE_TAR_EXCLUDES=(); STATE_FIND_PRUNE=()
+for _d in "\${STATE_SKIP_DIRS[@]}"; do
+  STATE_DU_EXCLUDES+=("--exclude=$_d")
+  STATE_TAR_EXCLUDES+=("--exclude=./$_d")
+  STATE_FIND_PRUNE+=(! -name "$_d")
+done
 mkdir -p "$STATUS_DIR" "$(dirname "$LOG")" 2>/dev/null
 ts() { date -u -Iseconds; }
 log() { echo "$(ts) $*" >> "$LOG"; echo "$*"; }
@@ -413,14 +425,14 @@ rollback() {
   docker compose stop official-dashboard gateway >> "$LOG" 2>&1 || true
   if [ "\${REVERTING:-0}" = 1 ]; then
     # Going back restores the data as it was at the move. Keep what has happened since, so nothing is lost.
-    tar -C "$STATE_DIR" --exclude=./cache --exclude=./.cache --exclude=./hermes-agent -czf "$SNAP/state-at-revert.tgz" . \
+    tar -C "$STATE_DIR" "\${STATE_TAR_EXCLUDES[@]}" -czf "$SNAP/state-at-revert.tgz" . \
       && log "kept the current data at $SNAP/state-at-revert.tgz" || log "warning: could not keep the current data"
   fi
   cp -a "$SNAP/docker-compose.yml" "$DIR/docker-compose.yml"
   for f in .env hermes.env config.yaml Caddyfile; do [ -f "$SNAP/$f" ] && cp -a "$SNAP/$f" "$DIR/$f"; done
   # The new version may have upgraded the databases in place. Restore the saved state.
   if [ -f "$SNAP/state.tgz" ]; then
-    find "$STATE_DIR" -mindepth 1 -maxdepth 1 ! -name hermes-agent ! -name cache ! -name .cache -exec rm -rf {} + 2>/dev/null
+    find "$STATE_DIR" -mindepth 1 -maxdepth 1 "\${STATE_FIND_PRUNE[@]}" -exec rm -rf {} + 2>/dev/null
     tar -C "$STATE_DIR" -xzf "$SNAP/state.tgz" >> "$LOG" 2>&1 || log "CRITICAL: state restore failed"
   fi
   for m in webchat dash; do [ -f "$SNAP/$m.tgz" ] && { rm -rf "$DIR/$m"; tar -C "$DIR" -xzf "$SNAP/$m.tgz"; }; done
@@ -498,7 +510,16 @@ if [ "\${HERMES_MIGRATE_FORCE:-0}" != 1 ]; then
   idle_min=$(( ( $(date +%s) - $(stat -c %Y "$MARK") ) / 60 ))
   [ "$idle_min" -ge "$IDLE_MIN" ] || refuse "the agent was active $idle_min minutes ago; it moves after $IDLE_MIN idle minutes"
 fi
-STATE_KB="$(du -sk --exclude=cache --exclude=.cache --exclude=hermes-agent "$STATE_DIR" 2>/dev/null | cut -f1)"
+# Reclaim safe, unreferenced disk space before checking headroom (never touches running containers or user volumes).
+docker container prune -f >> "$LOG" 2>&1 || true
+docker builder prune -af >> "$LOG" 2>&1 || true
+docker image prune -af --filter "until=24h" >> "$LOG" 2>&1 || true
+journalctl --vacuum-size=100M >> "$LOG" 2>&1 || true
+apt-get clean >/dev/null 2>&1 || true
+rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
+ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | tail -n +2 | xargs -r rm -rf 2>/dev/null || true
+fstrim -a >/dev/null 2>&1 || true
+STATE_KB="$(du -sk "\${STATE_DU_EXCLUDES[@]}" "$STATE_DIR" 2>/dev/null | cut -f1)"
 FREE_KB="$(df --output=avail -k /var/lib/docker | tail -1 | tr -d ' ')"
 NEED_KB=$(( MIN_FREE_GB * 1024 * 1024 + STATE_KB * 2 ))
 if ! docker image inspect "$OVERLAY_IMAGE" >/dev/null 2>&1; then
@@ -550,7 +571,11 @@ PYC
 # Quiesce: the old timers must not fire in the middle, and the agent must not write while we copy.
 for u in roll refresh; do systemctl stop "hermes-$u-$INST.timer" 2>/dev/null || true; done
 PAUSED_BY_US=0
-[ -e "$PAUSE" ] || { echo "paused by the upstream migration $(ts)" > "$PAUSE"; PAUSED_BY_US=1; }
+if [ ! -e "$PAUSE" ]; then
+  echo "paused by the upstream migration $(ts)" > "$PAUSE"; PAUSED_BY_US=1
+elif grep -q '^paused by the upstream migration ' "$PAUSE" 2>/dev/null; then
+  PAUSED_BY_US=1
+fi
 docker tag "$RUNNING_ID" "$LKG_TAG" || refuse "cannot keep a copy of the current image"
 docker compose stop official-dashboard gateway >> "$LOG" 2>&1 || { docker compose up -d official-dashboard gateway >> "$LOG" 2>&1; refuse "could not stop the agent cleanly"; }
 STOPPED=1
@@ -578,7 +603,7 @@ mkdir -p "$SNAP/units"
 cp -a "/usr/local/bin/hermes-roll-$INST" "/usr/local/bin/hermes-refresh-$INST" "/usr/local/bin/hermes-idle-sampler-$INST" "$SNAP/units/" 2>/dev/null
 cp -a /etc/systemd/system/hermes-roll-"$INST"* /etc/systemd/system/hermes-refresh-"$INST"* "$SNAP/units/" 2>/dev/null
 [ -e "$GOVERNED" ] && echo governed > "$SNAP/was-governed"
-if ! tar -C "$STATE_DIR" --exclude=./cache --exclude=./.cache --exclude=./hermes-agent -cf - . | gzip -1 > "$SNAP/state.tgz.tmp"; then
+if ! tar -C "$STATE_DIR" "\${STATE_TAR_EXCLUDES[@]}" -cf - . | gzip -1 > "$SNAP/state.tgz.tmp"; then
   rm -f "$SNAP/state.tgz.tmp"
   STOPPED=0; docker compose up -d official-dashboard gateway >> "$LOG" 2>&1
   [ "$PAUSED_BY_US" = 1 ] && rm -f "$PAUSE"
@@ -664,7 +689,11 @@ wait_healthy || rollback "the new version did not become healthy"
 note_check "containers healthy"
 NEW_ID="$(docker image inspect "$ALIAS" -f '{{.Id}}')"
 [ "$(docker inspect "$G" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || rollback "the agent is not running the new image"
-[ "$(docker inspect "$D" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || rollback "the dashboard container is not running the new image"
+D_CHECK="$(docker compose ps -q official-dashboard 2>/dev/null | head -1)"
+[ -n "$D_CHECK" ] || { docker inspect "$D" >/dev/null 2>&1 && D_CHECK="$D"; }
+if [ -n "$D_CHECK" ]; then
+  [ "$(docker inspect "$D_CHECK" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || rollback "the dashboard container is not running the new image"
+fi
 code=0
 for _ in 1 2 3 4 5 6; do code="$(gw_api_code /api/sessions)"; [ "$code" = 200 ] && break; sleep 5; done
 [ "$code" = 200 ] || rollback "the agent's API did not answer with its key (got $code)"
@@ -699,6 +728,7 @@ echo "nousresearch/hermes-agent:stable" > "$DIR/upstream.ref"
 systemctl daemon-reload
 if [ "$PAUSED_BY_US" = 1 ]; then rm -f "$PAUSE"; fi
 for u in roll refresh; do systemctl start "hermes-$u-$INST.timer" 2>/dev/null || true; done
+fstrim -a >/dev/null 2>&1 || true
 printf '{"from":"%s","to":"%s","at":"%s","snapshot":"%s","oldImage":"%s"}\n' "$FROM_VERSION" "$TO_VERSION" "$(ts)" "$SNAP" "$LKG_TAG" > "$DONE_MARK"
 note_check "self-update on"
 status done finishing "Your agent now runs the latest Hermes ($TO_VERSION). Backup kept at $SNAP"

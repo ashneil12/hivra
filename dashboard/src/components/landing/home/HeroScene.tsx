@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { m } from "framer-motion";
 import { Globe, LaptopMinimal, RotateCcw, Server, Smartphone, SquareTerminal } from "lucide-react";
 import { EASE_OUT, useMotionPref, usePageVisible, useTypedLines, useVisible } from "./motion";
@@ -10,18 +10,60 @@ import { planSizeParts } from "@/lib/blog/plan-facts";
 
 const ENTRY_SIZE = planSizeParts("entry");
 
+type PreviewId = "claude-code" | "hermes" | "codex";
+
+interface PreviewPreset {
+  id: PreviewId;
+  label: string;
+  host: string;
+  lines: readonly string[];
+}
+
 /**
- * An illustration, not a recording. It reads top to bottom as one story:
- * your laptop closes, the agent keeps working on its own computer, and you
- * can open it again from anywhere. The labels reuse the hero's own phrases.
+ * Interactive illustration presets, not live recordings. Each reads top to
+ * bottom as one story: your laptop closes, the agent stays on its own
+ * computer, and you can open it from anywhere.
  */
-const SESSION = [
-  "> ship the settings page",
-  "● Read app/settings/page.tsx",
-  "● Edit app/settings/page.tsx",
-  "● Run npm test",
-  "└ all tests passed",
-  "● Open the preview",
+const PREVIEWS: readonly PreviewPreset[] = [
+  {
+    id: "claude-code",
+    label: "Claude Code",
+    host: "claude-01",
+    lines: [
+      "> ship the settings page",
+      "● Read app/settings/page.tsx",
+      "● Edit app/settings/page.tsx",
+      "● Run npm test",
+      "└ all tests passed",
+      "● Open the preview",
+    ],
+  },
+  {
+    id: "hermes",
+    label: "Hermes",
+    host: "hermes-01",
+    lines: [
+      "hermes › compare top 5 cloud hosts",
+      "● Fetching pricing pages",
+      "● Writing notes/comparison.md",
+      "● Scheduling daily check",
+      "└ saved and queued",
+      "● Ready in browser",
+    ],
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    host: "codex-01",
+    lines: [
+      "› add rate limiting to /api/chat",
+      "• Inspecting middleware/auth.ts",
+      "• Writing middleware/limit.ts",
+      "• Running jest --runInBand",
+      "└ 14 tests passed",
+      "• Ready for review",
+    ],
+  },
 ] as const;
 
 /** The laptop shows as closed once the agent is a couple of steps in. */
@@ -34,33 +76,32 @@ const PLACES = [
 ] as const;
 
 function lineKind(line: string) {
-  if (line.startsWith(">")) return styles.lineUser;
+  if (line.startsWith(">") || line.startsWith("›") || line.startsWith("hermes ›")) return styles.lineUser;
   if (line.startsWith("└")) return styles.lineResult;
   return styles.lineTool;
 }
 
-export default function HeroScene() {
-  const ref = useRef<HTMLDivElement>(null);
+function PreviewFlow({
+  preset,
+  running,
+}: {
+  preset: PreviewPreset;
+  running: boolean;
+}) {
   const { off } = useMotionPref();
-  const visible = useVisible(ref, { amount: 0.2 });
-  const pageShown = usePageVisible();
-  const typing = useTypedLines(SESSION, visible && pageShown, { cps: 54, pause: 420, startDelay: 900 });
+  const typing = useTypedLines(preset.lines, running, { cps: 56, pause: 380, startDelay: 350 });
   const laptopClosed = off || typing.finished || typing.done >= CLOSE_AFTER_LINE;
 
   // With motion off everything is simply there; `animate` always says where to end up.
   const enter = (delay: number) => ({
     initial: { opacity: 0, y: 18 },
     animate: { opacity: 1, y: 0 },
-    transition: off ? { duration: 0 } : { duration: 0.9, delay, ease: EASE_OUT },
+    transition: off ? { duration: 0 } : { duration: 0.85, delay, ease: EASE_OUT },
   });
 
   return (
-    <div ref={ref} className={styles.scene}>
-      <div className={styles.sceneBackdrop} aria-hidden="true">
-        <span className={styles.sceneGlow} />
-      </div>
-      <div className={styles.flow} aria-hidden="true">
-        <m.div className={styles.flowLaptop} data-closed={laptopClosed ? "" : undefined} {...enter(0.1)}>
+    <>
+      <m.div className={styles.flowLaptop} data-closed={laptopClosed ? "" : undefined} aria-hidden="true" {...enter(0.08)}>
           <LaptopMinimal size={16} />
           <span>Your laptop</span>
           <span className={styles.flowState}>
@@ -69,22 +110,22 @@ export default function HeroScene() {
           </span>
         </m.div>
 
-        <span className={styles.flowLink} data-live={!off && laptopClosed ? "" : undefined} />
+        <span className={styles.flowLink} data-live={!off && laptopClosed ? "" : undefined} aria-hidden="true" />
 
-        <m.div className={styles.win} {...enter(0.25)}>
+        <m.div className={styles.win} {...enter(0.2)}>
           <div className={styles.winBar}>
-            <span className={styles.winDots}><i /><i /><i /></span>
-            <b>Claude Code</b>
-            <span className={styles.winHost}>agent-01</span>
-            <span className={styles.winChip}><i />Running</span>
+            <span className={styles.winDots} aria-hidden="true"><i /><i /><i /></span>
+            <b>{preset.label}</b>
+            <span className={styles.winHost}>{preset.host}</span>
+            <span className={styles.winChip}><i aria-hidden="true" />Running</span>
           </div>
           <div className={styles.winSpec}>
-            <Server size={13} />
+            <Server size={13} aria-hidden="true" />
             <span>Your agent&apos;s own computer</span>
             <span className={styles.winSpecSize}>Ubuntu · {ENTRY_SIZE.cpu} · {ENTRY_SIZE.ram}</span>
           </div>
-          <div className={styles.winBody}>
-            {SESSION.map((line, index) => {
+          <div className={styles.winBody} aria-hidden="true">
+            {preset.lines.map((line, index) => {
               const text = index < typing.done ? line : index === typing.done ? typing.partial : "";
               if (!text && index > typing.done) return <p key={line} className={styles.lineEmpty} />;
               return (
@@ -101,9 +142,9 @@ export default function HeroScene() {
           </div>
         </m.div>
 
-        <span className={styles.flowLink} />
+        <span className={styles.flowLink} aria-hidden="true" />
 
-        <m.div className={styles.flowAnywhere} {...enter(0.4)}>
+        <m.div className={styles.flowAnywhere} aria-hidden="true" {...enter(0.32)}>
           <span className={styles.flowAnywhereTitle}>Access it from anywhere</span>
           <span className={styles.flowPlaces}>
             {PLACES.map(({ icon: Icon, label }) => (
@@ -114,7 +155,6 @@ export default function HeroScene() {
             ))}
           </span>
         </m.div>
-      </div>
       <div className={styles.sceneMeta}>
         <span>Illustration</span>
         {!off ? (
@@ -123,6 +163,43 @@ export default function HeroScene() {
             Replay
           </button>
         ) : null}
+      </div>
+    </>
+  );
+}
+
+export default function HeroScene() {
+  const ref = useRef<HTMLDivElement>(null);
+  const visible = useVisible(ref, { amount: 0.2 });
+  const pageShown = usePageVisible();
+  const [active, setActive] = useState<PreviewId>("claude-code");
+  const preset = PREVIEWS.find((item) => item.id === active) ?? PREVIEWS[0];
+
+  return (
+    <div ref={ref} className={styles.scene}>
+      <div className={styles.sceneBackdrop} aria-hidden="true">
+        <span className={styles.sceneGlow} />
+      </div>
+      <div className={styles.flow}>
+        <div className={styles.sceneSwitcher} role="group" aria-label="Preview an agent">
+          {PREVIEWS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={active === item.id}
+              onClick={() => setActive(item.id)}
+              data-cta={`hero-preview-${item.id}`}
+            >
+              <i aria-hidden="true" />
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <PreviewFlow
+          key={preset.id}
+          preset={preset}
+          running={visible && pageShown}
+        />
       </div>
     </div>
   );

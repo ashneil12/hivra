@@ -1,0 +1,142 @@
+{
+  "slug": "netqmon",
+  "checkedAt": "2026-12-01T08:39:14.646Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jarvis2f/netqmon is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "jarvis2f/netqmon",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jarvis2f/netqmon:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jarvis2f/netqmon:latest",
+        "digest": "sha256:5bc7a9c04100fc9c7a0cd30344ee80b61b15e59e4df3c63679dc5cc1d089e28e",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-netqmon-ecv0d3",
+        "hostPort": 3786,
+        "image": "ghcr.io/jarvis2f/netqmon:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-netqmon-ecv0d3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3786:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-netqmon-ecv0d3-controller-data:/data",
+          "ghcr.io/jarvis2f/netqmon:latest"
+        ],
+        "pullStdout": "f5d: Pull complete\n457f9ccbe2bd: Download complete\nc0eacca996f9: Verifying Checksum\nc0eacca996f9: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n9fd76726e6db: Pull complete\nc0eacca996f9: Pull complete\n7457ae350ae9: Pull complete\n457f9ccbe2bd: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:5bc7a9c04100fc9c7a0cd30344ee80b61b15e59e4df3c63679dc5cc1d089e28e\nStatus: Downloaded newer image for ghcr.io/jarvis2f/netqmon:latest\nghcr.io/jarvis2f/netqmon:latest\n",
+        "runStdout": "864c5c7af97749e22bc8d63060bef5e74672ad36d1c2987c8c39975943a31080",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "74.98MiB / 7.652GiB",
+        "memBytes": 78622228
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-netqmon-ecv0d3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login?next=%2F",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64467,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login?next=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/login?next=%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?next=%2F",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"__variable_8adcd2 __variable_46451f\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/94df722a4c33c157.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/css/d863ef667316ffc4.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPrio",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/b5ebc58b-37c2a6e57fe48ef3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"__variable_8adcd2 __variable_46451f\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/94df722a4c33c157.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_nex"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 75.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 78622228,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

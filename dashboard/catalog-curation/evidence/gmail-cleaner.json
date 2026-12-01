@@ -1,0 +1,138 @@
+{
+  "slug": "gmail-cleaner",
+  "checkedAt": "2026-12-01T08:24:33.413Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Gururagavendra/gmail-cleaner is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Gururagavendra/gmail-cleaner",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gururagavendra/gmail-cleaner:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gururagavendra/gmail-cleaner:latest",
+        "digest": "sha256:e98a8539fa4e632e5fe50bae287942a6453950aec174587feb082ac1684afe36",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gmail-cleaner-nfetam",
+        "hostPort": 3733,
+        "image": "ghcr.io/gururagavendra/gmail-cleaner:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gmail-cleaner-nfetam",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3733:8766",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gmail-cleaner-nfetam-credentials-json:/app/credentials.json",
+          "-v",
+          "hivra-verify-gmail-cleaner-nfetam-data:/app/data",
+          "ghcr.io/gururagavendra/gmail-cleaner:latest"
+        ],
+        "pullStdout": "3e: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n87c5ae639e05: Verifying Checksum\n87c5ae639e05: Download complete\n87c5ae639e05: Pull complete\n1a720f6644af: Verifying Checksum\n1a720f6644af: Download complete\n1a720f6644af: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:e98a8539fa4e632e5fe50bae287942a6453950aec174587feb082ac1684afe36\nStatus: Downloaded newer image for ghcr.io/gururagavendra/gmail-cleaner:latest\nghcr.io/gururagavendra/gmail-cleaner:latest\n",
+        "runStdout": "d71e2a6297c18c7cd60728c26cc3916bf0a82f786be03e57ba48332926078ea3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "82.46MiB / 7.652GiB",
+        "memBytes": 86465577
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gmail-cleaner-nfetam",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62224,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Gmail Unsubscribe</title>\n    <!-- Modular CSS (cache-busted) -->\n    <link rel=\"stylesheet\" href=\"/static/css/base.css?v=1.0.0\">\n    <link rel=\"stylesheet\" href=\"/static/css/layout.css?v=1.0.0\">\n    <link rel=\"stylesheet\" href=\"/static/css/filter",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.js?v=1.0.0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 82.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 86465577,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

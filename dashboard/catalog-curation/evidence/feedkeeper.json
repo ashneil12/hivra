@@ -1,0 +1,136 @@
+{
+  "slug": "feedkeeper",
+  "checkedAt": "2026-12-01T07:32:23.204Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "visualfusion/feedkeeper is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "visualfusion/feedkeeper",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/visualfusion/feedkeeper:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/visualfusion/feedkeeper:latest",
+        "digest": "sha256:731f110e1af67eb37f0606d6cb1f1d3d4ba9a9f21d3c0c386cc1670feccd5f9a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-feedkeeper-zy109u",
+        "hostPort": 3761,
+        "image": "ghcr.io/visualfusion/feedkeeper:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-feedkeeper-zy109u",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3761:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-feedkeeper-zy109u-feedkeeper-data:/app/data",
+          "ghcr.io/visualfusion/feedkeeper:latest"
+        ],
+        "pullStdout": "d4: Pull complete\nbfb0942108a3: Pull complete\n90dfc5422a6b: Pull complete\n33a152b8b0bd: Pull complete\n415c5448bddd: Pull complete\n4ec60d2bfe34: Verifying Checksum\n4ec60d2bfe34: Download complete\n4ec60d2bfe34: Pull complete\n1d83403c296e: Pull complete\ndbd6d1e0731d: Pull complete\n556c7d77bf8e: Pull complete\nDigest: sha256:731f110e1af67eb37f0606d6cb1f1d3d4ba9a9f21d3c0c386cc1670feccd5f9a\nStatus: Downloaded newer image for ghcr.io/visualfusion/feedkeeper:latest\nghcr.io/visualfusion/feedkeeper:latest\n",
+        "runStdout": "c4834618dc9749c08b8db9b516fad06cf794bc3848e52d3f9634031e7093a511",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "127.9MiB / 7.652GiB",
+        "memBytes": 134112870
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-feedkeeper-zy109u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49975,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <meta name=\"apple-mobile-web-app-title\" content=\"FeedKeeper\" />\n    <meta name=\"application-name\" content=\"FeedKeeper\" />\n    <meta name=\"apple-mobile-web-app-capable\" conten",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 127.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 134112870,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

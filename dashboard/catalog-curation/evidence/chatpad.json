@@ -1,0 +1,136 @@
+{
+  "slug": "chatpad",
+  "checkedAt": "2026-12-01T04:20:16.605Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "deiucanta/chatpad is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "deiucanta/chatpad",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/deiucanta/chatpad:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/deiucanta/chatpad:latest",
+        "digest": "sha256:15155e3a09fd677d578583f6bd3848c991cf768997400e37bc4c27e62a918a7e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-chatpad-l9dxpk",
+        "hostPort": 3372,
+        "image": "ghcr.io/deiucanta/chatpad:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chatpad-l9dxpk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3372:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chatpad-l9dxpk-data:/data",
+          "ghcr.io/deiucanta/chatpad:latest"
+        ],
+        "pullStdout": "ad complete\nebaab9b4782b: Pull complete\n5bb1d6c51353: Verifying Checksum\n5bb1d6c51353: Download complete\na3ccfe52dec3: Verifying Checksum\na3ccfe52dec3: Download complete\nf798f3810f6a: Verifying Checksum\nf798f3810f6a: Download complete\na3ccfe52dec3: Pull complete\n5bb1d6c51353: Pull complete\nf798f3810f6a: Pull complete\nDigest: sha256:15155e3a09fd677d578583f6bd3848c991cf768997400e37bc4c27e62a918a7e\nStatus: Downloaded newer image for ghcr.io/deiucanta/chatpad:latest\nghcr.io/deiucanta/chatpad:latest\n",
+        "runStdout": "2ae9d13b74aa2610ed877a77fe25ece4a4a1e666b0528bf4543718ef77a74e2b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "11.55MiB / 7.652GiB",
+        "memBytes": 12111053
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chatpad-l9dxpk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61479,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><link rel=\"stylesheet\" href=\"/index.80919bb6.css\"><meta charset=\"utf-8\"><title>Chatpad AI</title><meta name=\"description\" content=\"A free, open-source, and slick UI for ChatGPT\"><meta name=\"viewport\" content=\"width=device-width, height=device-height, initial-scale=1.0, user-scalable=0, minimum-scale=1.0, maximum-scale=1.0, interactive-widget=resizes-content\"><l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index.c43a4f52.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12111053,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

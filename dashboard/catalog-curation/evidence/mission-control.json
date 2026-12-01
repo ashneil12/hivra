@@ -1,0 +1,142 @@
+{
+  "slug": "mission-control",
+  "checkedAt": "2026-12-01T04:46:42.388Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "builderz-labs/mission-control is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "builderz-labs/mission-control",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/builderz-labs/mission-control:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/builderz-labs/mission-control:latest",
+        "digest": "sha256:9ce6095f1bd687d8f3f87f33559013952d89dd35593fac442118cf99e1bf55ab",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-mission-control-1qt7of",
+        "hostPort": 3431,
+        "image": "ghcr.io/builderz-labs/mission-control:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mission-control-1qt7of",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3431:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mission-control-1qt7of-data:/data",
+          "ghcr.io/builderz-labs/mission-control:latest"
+        ],
+        "pullStdout": " Pull complete\n21385ceba3bd: Pull complete\n808a98dc8ca3: Pull complete\na5a8f5477a73: Pull complete\n9535e215092b: Pull complete\n3497ee63a7d4: Pull complete\n4d18155b7e28: Pull complete\na5e72d4c911f: Pull complete\n2e4531ad3ea1: Pull complete\n6a1994c6fc67: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:9ce6095f1bd687d8f3f87f33559013952d89dd35593fac442118cf99e1bf55ab\nStatus: Downloaded newer image for ghcr.io/builderz-labs/mission-control:latest\nghcr.io/builderz-labs/mission-control:latest\n",
+        "runStdout": "a2650798f22fab3d98c8cee0f59d3b58548976f0a9a9401715baa2cf9598899b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "103.2MiB / 7.652GiB",
+        "memBytes": 108213043
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mission-control-1qt7of",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63647,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover\"/><link rel=\"preload\" as=\"image\" imageSrcSet=\"/_next/image?url=%2Fbrand%2Fmc-logo-128.png&amp;w=48&amp;q=75 1x, /_next/image?url=%2Fbrand%2Fmc-logo-128.png&amp;w=96&amp;q=75 2x\"/><link rel=\"stylesheet\" href=\"/_nex",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/2226b509-5a3e6c1e691cac92.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover\"/><link rel=\"preload\" as=\"image\" imageSrcSet=\"/_next/image?url=%2Fbrand%2Fmc-logo-128.png&amp;w=48&amp;q=75 1x, /"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 103.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 108213043,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

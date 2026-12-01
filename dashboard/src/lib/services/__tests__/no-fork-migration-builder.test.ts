@@ -117,6 +117,17 @@ describe("no-fork migration script", () => {
     expect(launcher).toContain("--setenv=HERMES_MIGRATE_FORCE=1");
     expect(buildNoForkMigrationLauncher(script, INST)).not.toContain("HERMES_MIGRATE_FORCE");
   });
+
+  it("reclaims a pause marker written by an earlier upstream migration attempt", () => {
+    expect(script).toContain("grep -q '^paused by the upstream migration ' \"$PAUSE\"");
+  });
+
+  it("reclaims safe unused disk space in preflight and resolves optional dashboard container", () => {
+    expect(script).toContain('docker image prune -af --filter "until=24h"');
+    expect(script).toContain("journalctl --vacuum-size=100M");
+    expect(script).toContain("fstrim -a");
+    expect(script).toContain('D_CHECK="$(docker compose ps -q official-dashboard 2>/dev/null | head -1)"');
+  });
 });
 
 // ---- the embedded python tools, run for real -------------------------------------------------------
@@ -159,6 +170,71 @@ describe("data manifest (what proves the user's data survived)", () => {
     manifest("before.json");
     manifest("after.json");
     expect(compare().status).toBe(0);
+  });
+
+  it("ignores ephemeral Hermes startup cache files and runtime directories", () => {
+    const state = join(dir, "state");
+    mkdirSync(join(state, "runtime"), { recursive: true });
+    writeFileSync(join(state, "models_dev_cache.etag"), '"etag-v1"\n');
+    writeFileSync(join(state, "models_dev_cache.json"), '{"v":1}\n');
+    writeFileSync(join(state, "context_length_cache.yaml"), "m1: 128000\n");
+    writeFileSync(join(state, "provider_models_cache.json"), '{"v":1}\n');
+    writeFileSync(join(state, "ollama_cloud_models_cache.json"), '{"v":1}\n');
+    writeFileSync(join(state, "pip.conf"), "[global]\n");
+    writeFileSync(join(state, "runtime/ephemeral.json"), '{"boot":1}\n');
+    manifest("before.json");
+
+    writeFileSync(join(state, "models_dev_cache.etag"), '"etag-v2"\n');
+    writeFileSync(join(state, "models_dev_cache.json"), '{"v":2}\n');
+    writeFileSync(join(state, "context_length_cache.yaml"), "m1: 200000\n");
+    writeFileSync(join(state, "provider_models_cache.json"), '{"v":2}\n');
+    writeFileSync(join(state, "ollama_cloud_models_cache.json"), '{"v":2}\n');
+    writeFileSync(join(state, "pip.conf"), "[global]\nquiet = 1\n");
+    writeFileSync(join(state, "runtime/ephemeral.json"), '{"boot":2}\n');
+    manifest("after.json");
+
+    expect(compare().status).toBe(0);
+  });
+
+  it("ignores SQLite FTS5 internal shadow table segment merges while still catching real row loss", () => {
+    const dbPath = join(dir, "state", "state.db");
+    spawnSync("python3", [
+      "-c",
+      `import sqlite3
+c = sqlite3.connect("${dbPath}")
+c.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, content TEXT)")
+c.execute("CREATE VIRTUAL TABLE messages_fts USING fts5(content)")
+for i in range(12):
+    c.execute("INSERT INTO messages(content) VALUES (?)", (f"hello world {i}",))
+    c.execute("INSERT INTO messages_fts(content) VALUES (?)", (f"hello world {i}",))
+    c.commit()
+c.close()`,
+    ]);
+    manifest("before.json");
+
+    // Merging FTS5 B-tree segments legitimately shrinks messages_fts_data without losing messages.
+    spawnSync("python3", [
+      "-c",
+      `import sqlite3
+c = sqlite3.connect("${dbPath}")
+c.execute("INSERT INTO messages_fts(messages_fts) VALUES('optimize')")
+c.commit()
+c.close()`,
+    ]);
+    manifest("after.json");
+    expect(compare().status).toBe(0);
+
+    // Deleting a real message row must still fail verification.
+    spawnSync("python3", [
+      "-c",
+      `import sqlite3
+c = sqlite3.connect("${dbPath}")
+c.execute("DELETE FROM messages WHERE id = 1")
+c.commit()
+c.close()`,
+    ]);
+    manifest("after.json");
+    expect(compare().status).toBe(1);
   });
 
   it("fails when a chat, a user skill, a memory or a workspace file is lost or changed", () => {

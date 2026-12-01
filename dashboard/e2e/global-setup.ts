@@ -2,7 +2,7 @@ import { chromium, type FullConfig } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { CANARY_QA_EMAIL_ENV } from './canary-qa/config';
+import { CANARY_QA_EMAIL_ENV, hasCanaryQaEmail } from './canary-qa/config';
 import { CANARY_QA_STORAGE_STATE, saveCanaryQaStorageState } from './canary-qa/auth';
 import { assertTicketSignInDisabled } from './first-run-audit/config';
 import { launchOptions } from '../scripts/lib/playwright-launch.cjs';
@@ -24,7 +24,7 @@ const AUTH_FILE = CANARY_QA_STORAGE_STATE;
 export default async function globalSetup(config: FullConfig) {
   mkdirSync(dirname(AUTH_FILE), { recursive: true });
 
-  if (process.env[CANARY_QA_EMAIL_ENV]) {
+  if (hasCanaryQaEmail()) {
     const baseUrl = String(config.projects[0]?.use.baseURL ?? process.env.E2E_BASE_URL ?? 'https://canary.hermesos.cloud');
     const browser = await chromium.launch(launchOptions());
     try {

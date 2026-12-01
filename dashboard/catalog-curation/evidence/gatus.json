@@ -1,0 +1,138 @@
+{
+  "slug": "gatus",
+  "checkedAt": "2026-12-01T02:44:19.305Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TwiN/gatus is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TwiN/gatus",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/twin/gatus:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/twin/gatus:stable",
+        "digest": "sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-gatus-j9l2bf",
+        "hostPort": 3346,
+        "image": "ghcr.io/twin/gatus:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gatus-j9l2bf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3346:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gatus-j9l2bf-data:/data",
+          "ghcr.io/twin/gatus:stable"
+        ],
+        "pullStdout": "1e40ce: Pulling fs layer\nbcdb76088910: Pulling fs layer\nfb88014e3204: Pulling fs layer\nbcdb76088910: Download complete\nfb88014e3204: Verifying Checksum\nfb88014e3204: Download complete\n37f9fb1e40ce: Verifying Checksum\n37f9fb1e40ce: Download complete\n37f9fb1e40ce: Pull complete\nbcdb76088910: Pull complete\nfb88014e3204: Pull complete\nDigest: sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415\nStatus: Downloaded newer image for ghcr.io/twin/gatus:stable\nghcr.io/twin/gatus:stable\n",
+        "runStdout": "b26b98b34c81f5078589917cf25da657ff64383d9591e0c431b8847db876614c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "11.12MiB / 7.652GiB",
+        "memBytes": 11660165
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gatus-j9l2bf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54015,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\" class=\"dark\"><head><meta charset=\"utf-8\"/><script>window.config = {logo: \"\", header: \"Gatus\", dashboardHeading: \"Health Dashboard\", dashboardSubheading: \"Monitor the health of your endpoints in real-time\", link: \"\", buttons: [], maximumNumberOfResults: \"100\", defaultSortBy: \"name\", defaultFilterBy: \"none\", loginSubtitle: \"System Monitoring Dashboard\"};\n      \n      (",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/chunk-vendors.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Cannot POST /login"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11660165,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

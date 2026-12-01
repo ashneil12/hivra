@@ -9,10 +9,14 @@
  * tested without network access.
  */
 import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 
 import { assertClerkTestAuditEmail, assertNotProduction } from '../first-run-audit/config';
 
 export const CANARY_QA_EMAIL_ENV = 'CANARY_QA_EMAIL';
+export const CANARY_QA_EMAIL_FILE_ENV = 'CANARY_QA_EMAIL_FILE';
 export const CANARY_QA_PLAN = 'operator';
 /** Pro ("operator") as src/lib/subscription/plans.ts and agent-slots.ts define it. */
 export const CANARY_QA_PLAN_SIZE = Object.freeze({
@@ -34,12 +38,70 @@ export const CANARY_QA_LEDGER_ACTOR = 'canary_qa_account';
  */
 export const CANARY_SUPABASE_HOST_SHA256 = '26724a739d6c5e448cb300d534c4071ee86aecf81463ff55f3238ff038ef3735';
 
-export function readCanaryQaEmail(env: Record<string, string | undefined> = process.env): string {
-  const email = env[CANARY_QA_EMAIL_ENV]?.trim().toLowerCase();
-  if (!email) {
-    throw new Error(`[canary-qa] ${CANARY_QA_EMAIL_ENV} is not set. The address is kept in private notes, not in the repository.`);
+/** Default owner-only local file holding the standing Canary QA address,
+ * outside any git checkout (mirrors the certification runner's state layout). */
+export function defaultCanaryQaEmailPath(env: Record<string, string | undefined> = process.env): string {
+  const stateRoot = env.XDG_STATE_HOME?.trim() || path.join(homedir(), '.local', 'state');
+  return path.join(stateRoot, 'hivra-canary-qa', 'qa-account-email');
+}
+
+/** Read and validate a standing Canary QA address from an owner-only (0600)
+ * regular file. Returns null when the file does not exist or is empty; refuses
+ * symlinks, wrong ownership, or group/world-readable permissions. */
+export function readCanaryQaEmailFromFile(filePath: string): string | null {
+  let stats;
+  try {
+    stats = lstatSync(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw error;
   }
+  if (!stats.isFile() || stats.isSymbolicLink()) {
+    throw new Error(`[canary-qa] refusing non-regular QA email file: ${filePath}`);
+  }
+  if (typeof process.getuid === 'function' && stats.uid !== process.getuid()) {
+    throw new Error(`[canary-qa] QA email file must be owned by the current user: ${filePath}`);
+  }
+  if ((stats.mode & 0o077) !== 0) {
+    throw new Error(`[canary-qa] QA email file permissions are too open (${(stats.mode & 0o777).toString(8)}); run chmod 600 ${filePath}`);
+  }
+  const email = readFileSync(filePath, 'utf8').trim().toLowerCase();
+  if (!email) return null;
   assertClerkTestAuditEmail(email);
+  return email;
+}
+
+/** Resolve the standing Canary QA address from CANARY_QA_EMAIL, or from
+ * CANARY_QA_EMAIL_FILE, or (when reading process.env) from the default 0600
+ * local state file. Passing an explicit env object without CANARY_QA_EMAIL_FILE
+ * stays pure and never touches the filesystem. */
+export function resolveCanaryQaEmail(env: Record<string, string | undefined> = process.env): string | null {
+  const fromEnv = env[CANARY_QA_EMAIL_ENV]?.trim().toLowerCase();
+  if (fromEnv) {
+    assertClerkTestAuditEmail(fromEnv);
+    return fromEnv;
+  }
+  const explicitFile = env[CANARY_QA_EMAIL_FILE_ENV]?.trim();
+  if (explicitFile) {
+    return readCanaryQaEmailFromFile(explicitFile);
+  }
+  if (env === process.env) {
+    return readCanaryQaEmailFromFile(defaultCanaryQaEmailPath(env));
+  }
+  return null;
+}
+
+export function hasCanaryQaEmail(env: Record<string, string | undefined> = process.env): boolean {
+  return resolveCanaryQaEmail(env) !== null;
+}
+
+export function readCanaryQaEmail(env: Record<string, string | undefined> = process.env): string {
+  const email = resolveCanaryQaEmail(env);
+  if (!email) {
+    throw new Error(
+      `[canary-qa] ${CANARY_QA_EMAIL_ENV} is not set (and no 0600 file at ${defaultCanaryQaEmailPath()}). The address is kept in private notes or the local state file, not in the repository.`,
+    );
+  }
   return email;
 }
 

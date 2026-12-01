@@ -1,0 +1,132 @@
+{
+  "slug": "starlink-exporter",
+  "checkedAt": "2026-12-01T08:05:27.150Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "joshuasing/starlink_exporter is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "joshuasing/starlink_exporter",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/joshuasing/starlink_exporter:0.10.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/joshuasing/starlink_exporter:0.10.0",
+        "digest": "sha256:356a59dfa139c296cf711e22d2896daa0c9c0904349e648bc55ec5513a68d52f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-starlink-exporter-5n3iu2",
+        "hostPort": 3612,
+        "image": "ghcr.io/joshuasing/starlink_exporter:0.10.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-starlink-exporter-5n3iu2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3612:9451",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-starlink-exporter-5n3iu2-data:/data",
+          "ghcr.io/joshuasing/starlink_exporter:0.10.0"
+        ],
+        "pullStdout": "rter\nd6ec563ed8c1: Pulling fs layer\n334af8d2152a: Pulling fs layer\nd6ec563ed8c1: Waiting\n334af8d2152a: Waiting\nd6ec563ed8c1: Verifying Checksum\nd6ec563ed8c1: Download complete\nd6ec563ed8c1: Pull complete\n334af8d2152a: Verifying Checksum\n334af8d2152a: Download complete\n334af8d2152a: Pull complete\nDigest: sha256:356a59dfa139c296cf711e22d2896daa0c9c0904349e648bc55ec5513a68d52f\nStatus: Downloaded newer image for ghcr.io/joshuasing/starlink_exporter:0.10.0\nghcr.io/joshuasing/starlink_exporter:0.10.0\n",
+        "runStdout": "64eed9d14f6edba4e9206c73344e59e440177676f7d3dd9e9319f91bef5d20b5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.57MiB / 7.652GiB",
+        "memBytes": 3743416
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-starlink-exporter-5n3iu2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55322,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Starlink Exporter</title>\n    <style>body {\n  font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,Arial,Noto Sans,Liberation Sans,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;\n  margin: 0;\n}\nheader {\n  ba",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3743416,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "rackpad",
+  "checkedAt": "2026-12-01T03:09:09.637Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kobii-git/rackpad is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kobii-git/rackpad",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kobii-git/rackpad:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kobii-git/rackpad:latest",
+        "digest": "sha256:16abdf6e147a80e5b4abc882f9653562c73503cef9bc6a8a29fe61f002df0e49",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rackpad-05obso",
+        "hostPort": 3313,
+        "image": "ghcr.io/kobii-git/rackpad:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rackpad-05obso",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3313:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rackpad-05obso-rackpad-data:/data",
+          "ghcr.io/kobii-git/rackpad:latest"
+        ],
+        "pullStdout": "l complete\n1232465fe25a: Pull complete\n0741bebb9a56: Pull complete\nbc051af5f0eb: Pull complete\n1ffd53f5fb9d: Pull complete\n883e1d921ce7: Pull complete\n1a56f2c80720: Pull complete\naf81a80d77bf: Pull complete\n18f9a9ad7d93: Pull complete\n4636c0d319d6: Pull complete\nd5b7528a9b92: Pull complete\n3914aaa5dee8: Pull complete\nDigest: sha256:16abdf6e147a80e5b4abc882f9653562c73503cef9bc6a8a29fe61f002df0e49\nStatus: Downloaded newer image for ghcr.io/kobii-git/rackpad:latest\nghcr.io/kobii-git/rackpad:latest\n",
+        "runStdout": "58e8f8d93c26a5add54b7a281d0aa0531c09b70f50d754f20507a46f97323243",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "105.5MiB / 7.652GiB",
+        "memBytes": 110624768
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rackpad-05obso",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51621,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#0A0E14\" />\n    <meta name=\"description\" content=\"Rackpad — self-hosted homelab and lab inventory. Racks, ports, cables, IPs, devices.\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D8FhY_NB.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"Not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 105.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 110624768,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

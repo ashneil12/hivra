@@ -1,0 +1,132 @@
+{
+  "slug": "gemini-web2api-go",
+  "checkedAt": "2026-12-01T08:17:45.812Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zexadev/gemini-web2api-go is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "zexadev/gemini-web2api-go",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zexadev/gemini-web2api-go:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zexadev/gemini-web2api-go:latest",
+        "digest": "sha256:a75e387e1046fbcf4866f523ba6daf1bec2bb247c78cd6b27f58928b99f41e77",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gemini-web2api-go-luoq1z",
+        "hostPort": 3679,
+        "image": "ghcr.io/zexadev/gemini-web2api-go:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gemini-web2api-go-luoq1z",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3679:8083",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gemini-web2api-go-luoq1z-gw2a-data:/data",
+          "ghcr.io/zexadev/gemini-web2api-go:latest"
+        ],
+        "pullStdout": "989f38f74: Download complete\n87e86b75e7f8: Verifying Checksum\n87e86b75e7f8: Download complete\n197989f38f74: Pull complete\n87e86b75e7f8: Pull complete\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nd2507fe17496: Verifying Checksum\nd2507fe17496: Download complete\nd2507fe17496: Pull complete\nDigest: sha256:a75e387e1046fbcf4866f523ba6daf1bec2bb247c78cd6b27f58928b99f41e77\nStatus: Downloaded newer image for ghcr.io/zexadev/gemini-web2api-go:latest\nghcr.io/zexadev/gemini-web2api-go:latest\n",
+        "runStdout": "e2df41827380b660deee954a2d336a64e72d0a61e3d5deec933f7d3d822e4822",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "22.69MiB / 7.652GiB",
+        "memBytes": 23792189
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gemini-web2api-go-luoq1z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53932,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"models\":[\"gemini-3.5-flash-lite\",\"gemini-3.6-flash\"],\"status\":\"ok\",\"version\":\"4.33.1\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23792189,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

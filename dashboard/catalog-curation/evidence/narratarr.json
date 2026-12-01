@@ -1,0 +1,138 @@
+{
+  "slug": "narratarr",
+  "checkedAt": "2026-12-01T07:01:57.710Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "narratarr/narratarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "narratarr/narratarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/narratarr/narratarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/narratarr/narratarr:latest",
+        "digest": "sha256:4629427b68ca4e7eae9e59826904b448e0454f0abbe3bc023fb6d6f28a1dd624",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-narratarr-s9esix",
+        "hostPort": 3621,
+        "image": "ghcr.io/narratarr/narratarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-narratarr-s9esix",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3621:8484",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-narratarr-s9esix-config:/config",
+          "-v",
+          "hivra-verify-narratarr-s9esix-audiobooks:/audiobooks",
+          "ghcr.io/narratarr/narratarr:latest"
+        ],
+        "pullStdout": "ownload complete\n5f17febd24c2: Verifying Checksum\n5f17febd24c2: Download complete\n56090dd3b7c8: Verifying Checksum\n56090dd3b7c8: Download complete\n48fb00926fe4: Pull complete\n374d74f3f708: Pull complete\ncda0d73a3447: Pull complete\n5a68082d8c2a: Pull complete\n5f17febd24c2: Pull complete\n56090dd3b7c8: Pull complete\nDigest: sha256:4629427b68ca4e7eae9e59826904b448e0454f0abbe3bc023fb6d6f28a1dd624\nStatus: Downloaded newer image for ghcr.io/narratarr/narratarr:latest\nghcr.io/narratarr/narratarr:latest\n",
+        "runStdout": "6c3d067b3b4ee24a0e1742bcbf9b7754f3b41f6fe4efa15979c404c55a758029",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "47.44MiB / 7.652GiB",
+        "memBytes": 49744445
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-narratarr-s9esix",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56837,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n  <title>Narratarr</title>\n  <meta name=\"theme-color\" content=\"#0c0a0f\" />\n  <link rel=\"icon\" href=\"/static/icon.svg\" type=\"image/svg+xml\" />\n  <link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\" />\n  <link rel=\"manifest\" href=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 47.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 49744445,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

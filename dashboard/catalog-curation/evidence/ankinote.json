@@ -1,0 +1,136 @@
+{
+  "slug": "ankinote",
+  "checkedAt": "2026-12-01T07:24:02.885Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ankinote-ai/ankinote is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ankinote-ai/ankinote",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ankinote-ai/ankinote:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ankinote-ai/ankinote:latest",
+        "digest": "sha256:089c52abb9c5eb91238c864b3ff75f3b0079dd034e49a7fab56714f3bc9c3cf2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ankinote-f1528e",
+        "hostPort": 3717,
+        "image": "ghcr.io/ankinote-ai/ankinote:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ankinote-f1528e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3717:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ankinote-f1528e-config:/config",
+          "ghcr.io/ankinote-ai/ankinote:latest"
+        ],
+        "pullStdout": "plete\n12db2f21086e: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\n4a1fb3701ff2: Verifying Checksum\n4a1fb3701ff2: Download complete\nce99134f4097: Verifying Checksum\nce99134f4097: Download complete\n4a1fb3701ff2: Pull complete\nce99134f4097: Pull complete\nDigest: sha256:089c52abb9c5eb91238c864b3ff75f3b0079dd034e49a7fab56714f3bc9c3cf2\nStatus: Downloaded newer image for ghcr.io/ankinote-ai/ankinote:latest\nghcr.io/ankinote-ai/ankinote:latest\n",
+        "runStdout": "237abebc2ffb423a47e26d922f157c060cca4d596ef72cd5e41b87bf85d6a6c5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "327.8MiB / 7.652GiB",
+        "memBytes": 343723213
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ankinote-f1528e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55001,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <link rel=\"manifest\" href=\"/manifest.webmanife",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4_3L7eZ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 327.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 343723213,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,138 @@
+{
+  "slug": "ha-fusion",
+  "checkedAt": "2026-12-01T04:26:21.051Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "matt8707/ha-fusion is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "matt8707/ha-fusion",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/matt8707/ha-fusion:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/matt8707/ha-fusion:latest",
+        "digest": "sha256:5eea4634ab2b1e7c7523943996d13318d109b293abe8e9e86c38daf5c41830cb",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ha-fusion-b09gvc",
+        "hostPort": 3399,
+        "image": "ghcr.io/matt8707/ha-fusion:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ha-fusion-b09gvc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3399:5050",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ha-fusion-b09gvc-ha-fusion:/app/data",
+          "ghcr.io/matt8707/ha-fusion:latest"
+        ],
+        "pullStdout": "b062681d: Download complete\n8eb2570ea6aa: Verifying Checksum\n8eb2570ea6aa: Download complete\n8eb2570ea6aa: Pull complete\n35f5ce218c75: Pull complete\n7ef25b6a8abd: Pull complete\n746913277394: Pull complete\n2bc315b8538e: Pull complete\nac97db994c6c: Pull complete\na30fb062681d: Pull complete\n1a51f0c770d7: Pull complete\nDigest: sha256:5eea4634ab2b1e7c7523943996d13318d109b293abe8e9e86c38daf5c41830cb\nStatus: Downloaded newer image for ghcr.io/matt8707/ha-fusion:latest\nghcr.io/matt8707/ha-fusion:latest\n",
+        "runStdout": "935376a7d91819f546b4dd437d1c6c31286f64f8cb1b98e64da3f3bd275e3202",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.96MiB / 7.652GiB",
+        "memBytes": 30366761
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ha-fusion-b09gvc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53481,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"./favicon.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<link rel=\"manifest\" crossorigin=\"use-credentials\" href=\"/manifest.json\" />\n\t\t<script src=\"https://cdnjs.cloudflare.com/polyfill/v3/polyfill.js?version=4.8.0\"></script>\n\t\t\n\t\t<link href=\"./_app/immutable/assets/0.DU",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.DUPlkOnH.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"./favicon.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<link rel=\"manifest\" crossorigin=\"use-credentials\" href=\"/manifest.json\" />\n\t\t<script src=\"https://cdnjs.cloudflar"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30366761,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
