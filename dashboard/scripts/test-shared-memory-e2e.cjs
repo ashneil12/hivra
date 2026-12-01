@@ -1,10 +1,12 @@
-// Shared Memory System — Full End-to-End Proof (Scenarios 1–9).
+// Shared Memory System — Full End-to-End Proof (Scenarios 1–12).
 //
 // Zero mocked crypto, zero mocked DB, zero mocked stdio MCP:
-//   - Real PostgreSQL in-memory via @electric-sql/pglite with BOTH migrations
-//     (20261008100000_agent_network_identity_policy.sql + 20261201100000_shared_memory_tier_a.sql)
+//   - Real PostgreSQL in-memory via @electric-sql/pglite with ALL 3 migrations
+//     (20261008100000_agent_network_identity_policy.sql +
+//      20261201100000_shared_memory_tier_a.sql +
+//      20261201110000_shared_memory_workflows_and_apps.sql)
 //   - Real TypeScript modules transpiled in-process (brain-token, brain-mcp,
-//     brain-adapter, brain-markdown, brain-store, brain-consent, store)
+//     brain-adapter, brain-markdown, brain-store, brain-consent, brain-port-prompt, store)
 //   - Real local HTTP gateway server on 127.0.0.1:0 serving /join, /challenge,
 //     /token, and /mcp, plus a real local mock gbrain HTTP server on 127.0.0.1:0
 //   - Real child processes for services/hivra-agent-link/bin/hivra-agent-link.mjs
@@ -32,6 +34,10 @@ const B1_MIGRATION = path.join(
 const TIER_A_MIGRATION = path.join(
   DASHBOARD_DIR,
   "supabase/migrations/20261201100000_shared_memory_tier_a.sql"
+);
+const WORKFLOWS_APPS_MIGRATION = path.join(
+  DASHBOARD_DIR,
+  "supabase/migrations/20261201110000_shared_memory_workflows_and_apps.sql"
 );
 const AGENT_LINK_BIN = path.join(REPO_ROOT, "services/hivra-agent-link/bin/hivra-agent-link.mjs");
 const HIVRA_MEM_BIN = path.join(REPO_ROOT, "services/hivra-agent-link/bin/hivra-mem.mjs");
@@ -90,6 +96,9 @@ const brainMcpMod = loadTs(path.join(DASHBOARD_DIR, "src/lib/agent-network/brain
 const brainAdapterMod = loadTs(path.join(DASHBOARD_DIR, "src/lib/agent-network/brain-adapter.ts"));
 const brainStoreMod = loadTs(path.join(DASHBOARD_DIR, "src/lib/agent-network/brain-store.ts"));
 const brainConsentMod = loadTs(path.join(DASHBOARD_DIR, "src/lib/agent-network/brain-consent.ts"));
+const brainPortPromptMod = loadTs(
+  path.join(DASHBOARD_DIR, "src/lib/agent-network/brain-port-prompt.ts")
+);
 const storeMod = loadTs(path.join(DASHBOARD_DIR, "src/lib/agent-network/store.ts"));
 const typesMod = loadTs(path.join(DASHBOARD_DIR, "src/lib/agent-network/types.ts"));
 
@@ -810,6 +819,7 @@ async function main() {
   const dirA = path.join(tmpRoot, "agent-a");
   const dirB = path.join(tmpRoot, "agent-b");
   const dirC = path.join(tmpRoot, "agent-c");
+  const dirCursor = path.join(tmpRoot, "cursor-ide");
 
   const pglite = new PGlite();
   const capturedJoinBodies = [];
@@ -824,7 +834,7 @@ async function main() {
   const openMcpClients = [];
 
   try {
-    // 1. Boot in-memory PostgreSQL and apply BOTH real SQL migrations
+    // 1. Boot in-memory PostgreSQL and apply ALL 3 real SQL migrations
     await pglite.exec(`
       create role anon;
       create role authenticated;
@@ -837,6 +847,7 @@ async function main() {
     `);
     await pglite.exec(fs.readFileSync(B1_MIGRATION, "utf8"));
     await pglite.exec(fs.readFileSync(TIER_A_MIGRATION, "utf8"));
+    await pglite.exec(fs.readFileSync(WORKFLOWS_APPS_MIGRATION, "utf8"));
 
     const db = createPgliteSupabaseAdapter(pglite);
 
@@ -1034,7 +1045,7 @@ async function main() {
     mcpA.notify("notifications/initialized");
 
     const toolsListA = await mcpA.send("tools/list", {});
-    assert.equal(toolsListA.result?.tools?.length, 6, "Scenario 3: 6 memory_* tools exposed");
+    assert.equal(toolsListA.result?.tools?.length, 8, "Scenario 3: 8 memory_* tools exposed");
 
     const REV1_CONTENT = "Canary deploys automatically on merge to canary branch. [[runbooks/canary]]";
     const remA = await mcpA.send("tools/call", {
@@ -1425,15 +1436,397 @@ async function main() {
     );
 
     // =========================================================================
+    // SCENARIO 10: Multi-agent workflows — optimistic concurrency 409 + atomic
+    //              `memory_handoff` / `memory_claim` race + 4-section `memory_brief`.
+    // =========================================================================
+    // Reinstate Agent A (suspended in Scenario 7) so Agents A and B can race cleanly
+    await storeMod.transitionPrincipal(db, {
+      orgId: org1,
+      principalId: agentA,
+      to: "joined",
+      actorUserId: OWNER_1,
+      reason: "reinstate Agent A for Scenario 10 multi-agent workflow",
+    });
+
+    const handoffA = await mcpA.send("tools/call", {
+      name: "memory_handoff",
+      arguments: {
+        title: "Deploy v2 Rollout",
+        slug: "deploy-v2",
+        content: "Verify canary migrations and promote v2 build.",
+        status: "open",
+        assigned_to: "Agent B",
+        from_agent: "Agent A",
+      },
+    });
+    assert.notEqual(
+      handoffA.result?.isError,
+      true,
+      `Scenario 10: Agent A memory_handoff failed: ${JSON.stringify(handoffA)}`
+    );
+    assert.equal(handoffA.result?.structuredContent?.slug, "workflows/deploy-v2");
+    assert.equal(handoffA.result?.structuredContent?.revision, 1);
+    assert.equal(handoffA.result?.structuredContent?.workflowStatus, "open");
+
+    // Agent B calls 4-section memory_brief and sees Active Handoff (workflows/deploy-v2)
+    const briefB10 = await mcpB.send("tools/call", {
+      name: "memory_brief",
+      arguments: {},
+    });
+    assert.notEqual(
+      briefB10.result?.isError,
+      true,
+      `Scenario 10: Agent B memory_brief failed: ${JSON.stringify(briefB10)}`
+    );
+    const briefB10Text = briefB10.result.content[0].text;
+    assert.ok(briefB10Text.includes("## Active Handoffs"), "Scenario 10: brief includes Active Handoffs section");
+    assert.ok(briefB10Text.includes("workflows/deploy-v2"), "Scenario 10: brief lists workflows/deploy-v2");
+    assert.ok(briefB10Text.includes("assigned=Agent B"), "Scenario 10: brief shows assigned target Agent B");
+    const briefHandoffEntry = (briefB10.result?.structuredContent?.handoffs || []).find(
+      (h) => h.slug === "workflows/deploy-v2"
+    );
+    assert.ok(briefHandoffEntry, "Scenario 10: structuredContent.handoffs contains workflows/deploy-v2");
+    assert.equal(briefHandoffEntry.revision, 1);
+    assert.equal(briefHandoffEntry.workflowStatus, "open");
+    assert.equal(briefHandoffEntry.assignedTo, "Agent B");
+
+    // Agent B atomically claims the handoff with expected_revision: 1 -> revision becomes 2
+    const claimB = await mcpB.send("tools/call", {
+      name: "memory_claim",
+      arguments: {
+        slug: "workflows/deploy-v2",
+        expected_revision: 1,
+        status: "in_progress",
+        note: "Agent B starting canary verification",
+        actor_label: "Agent B",
+      },
+    });
+    assert.notEqual(
+      claimB.result?.isError,
+      true,
+      `Scenario 10: Agent B memory_claim failed: ${JSON.stringify(claimB)}`
+    );
+    assert.equal(claimB.result?.structuredContent?.revision, 2, "Scenario 10: claim bumps revision to 2");
+    assert.equal(claimB.result?.structuredContent?.workflowStatus, "in_progress");
+    assert.equal(claimB.result?.structuredContent?.metadata?.claimedByLabel, "Agent B");
+
+    // Agent A (stale revision 1!) attempts to claim the same handoff -> rejected with conflict
+    const staleClaimA = await mcpA.send("tools/call", {
+      name: "memory_claim",
+      arguments: {
+        slug: "workflows/deploy-v2",
+        expected_revision: 1,
+        status: "in_progress",
+        note: "Stale Agent A claim attempt",
+        actor_label: "Agent A",
+      },
+    });
+    assert.equal(staleClaimA.result?.isError, true, "Scenario 10: stale memory_claim must fail");
+    assert.equal(staleClaimA.result?.structuredContent?.conflict, true, "Scenario 10: stale claim sets conflict=true");
+    assert.match(
+      staleClaimA.result?.content?.[0]?.text || "",
+      /conflict.*memory_read/i,
+      "Scenario 10: stale claim returns conflict guidance"
+    );
+
+    // Agent A also attempts memory_remember with stale expected_revision: 1 on the revision-2 page -> conflict
+    const staleRememberA = await mcpA.send("tools/call", {
+      name: "memory_remember",
+      arguments: {
+        title: "Deploy v2 Rollout",
+        slug: "workflows/deploy-v2",
+        content: "Stale overwrite attempt by Agent A",
+        expected_revision: 1,
+      },
+    });
+    assert.equal(staleRememberA.result?.isError, true, "Scenario 10: stale memory_remember must fail");
+    assert.equal(
+      staleRememberA.result?.structuredContent?.conflict,
+      true,
+      "Scenario 10: stale memory_remember sets conflict=true"
+    );
+    assert.match(
+      staleRememberA.result?.content?.[0]?.text || "",
+      /Revision conflict.*memory_read/i,
+      "Scenario 10: stale memory_remember returns conflict guidance"
+    );
+
+    // Verify 409 status directly at the DB store boundary for optimistic concurrency
+    await assert.rejects(
+      () =>
+        brainStoreMod.putBrainPage(db, {
+          orgId: org1,
+          source: "org",
+          slug: "workflows/deploy-v2",
+          title: "Deploy v2 Rollout",
+          bodyMd: "Direct stale write",
+          expectedRevision: 1,
+          actorPrincipalId: agentA,
+        }),
+      (err) => err instanceof storeMod.AgentNetworkError && err.status === 409,
+      "Scenario 10: putBrainPage with stale expectedRevision must throw 409 AgentNetworkError"
+    );
+
+    // =========================================================================
+    // SCENARIO 11: Late backfill of USER.md + connected apps + Agent Self-Porting
+    //              Prompt (`buildAgentSelfPortPrompt` & `buildExternalClientMcpSnippet`).
+    // =========================================================================
+    await brainStoreMod.putBrainPage(db, {
+      orgId: org1,
+      source: "org",
+      slug: "core/user-profile",
+      title: "User Profile",
+      bodyMd: "Owner profile backfilled from USER.md — prefers concise updates and canary-first rollout.",
+      pageType: "profile",
+      tags: ["core", "profile"],
+      pinned: true,
+      actorUserId: OWNER_1,
+      changeReason: "USER.md late backfill",
+    });
+
+    await brainStoreMod.putBrainPage(db, {
+      orgId: org1,
+      source: "org",
+      slug: "apps/connected-apps",
+      title: "Connected Apps",
+      bodyMd: brainPortPromptMod.formatConnectedAppsPageBody(["github", "linear", "slack"]),
+      pageType: "app_context",
+      tags: ["apps"],
+      pinned: false,
+      actorUserId: OWNER_1,
+      changeReason: "connected apps backfill",
+    });
+
+    const briefB11 = await mcpB.send("tools/call", {
+      name: "memory_brief",
+      arguments: {},
+    });
+    assert.notEqual(
+      briefB11.result?.isError,
+      true,
+      `Scenario 11: Agent B memory_brief failed: ${JSON.stringify(briefB11)}`
+    );
+    const briefB11Text = briefB11.result.content[0].text;
+    assert.ok(briefB11Text.includes("## Pinned Core"), "Scenario 11: brief includes Pinned Core section");
+    assert.ok(briefB11Text.includes("core/user-profile"), "Scenario 11: brief includes core/user-profile");
+    assert.ok(briefB11Text.includes("## Connected Apps"), "Scenario 11: brief includes Connected Apps section");
+    assert.ok(briefB11Text.includes("apps/connected-apps"), "Scenario 11: brief includes apps/connected-apps");
+    assert.ok(
+      (briefB11.result?.structuredContent?.pinned || []).some((p) => p.slug === "core/user-profile"),
+      "Scenario 11: structuredContent.pinned includes core/user-profile"
+    );
+    assert.ok(
+      (briefB11.result?.structuredContent?.apps || []).some((p) => p.slug === "apps/connected-apps"),
+      "Scenario 11: structuredContent.apps includes apps/connected-apps"
+    );
+
+    const appsReadB = await mcpB.send("tools/call", {
+      name: "memory_read",
+      arguments: { slug: "apps/connected-apps", source: "org" },
+    });
+    assert.notEqual(appsReadB.result?.isError, true);
+    for (const appSlug of ["github", "linear", "slack"]) {
+      assert.ok(
+        appsReadB.result?.structuredContent?.bodyMd.includes(`\`${appSlug}\``),
+        `Scenario 11: apps/connected-apps lists ${appSlug}`
+      );
+    }
+
+    const sampleJoinNonce = "nonce_e2e_self_port_123456";
+    const selfPortPrompt = brainPortPromptMod.buildAgentSelfPortPrompt({
+      mode: "connect_and_port",
+      agentName: "Claude Code",
+      runtime: "claude-code",
+      gatewayUrl,
+      orgId: org1,
+      principalId: agentB,
+      joinNonce: sampleJoinNonce,
+      connectedApps: ["github", "linear", "slack"],
+    });
+    assert.ok(
+      selfPortPrompt.includes(
+        `hivra-mem init --gateway ${gatewayUrl} --org ${org1} --principal ${agentB} --nonce ${sampleJoinNonce}`
+      ),
+      "Scenario 11: self-port prompt includes exact hivra-mem init command"
+    );
+    for (const expectedFragment of [
+      "~/USER.md",
+      "~/MEMORY.md",
+      "CLAUDE.md",
+      "NEVER store secrets",
+      "memory_handoff",
+      "memory_claim",
+      "expected_revision",
+      "memory_brief()",
+    ]) {
+      assert.ok(
+        selfPortPrompt.includes(expectedFragment),
+        `Scenario 11: self-port prompt must include "${expectedFragment}"`
+      );
+    }
+
+    const cursorSnippet = brainPortPromptMod.buildExternalClientMcpSnippet({
+      clientKind: "cursor",
+      label: "Cursor IDE",
+      gatewayUrl,
+      orgId: org1,
+      principalId: agentB,
+      joinNonce: sampleJoinNonce,
+    });
+    assert.ok(
+      cursorSnippet.initCommand.includes(
+        `hivra-mem init --gateway ${gatewayUrl} --org ${org1} --principal ${agentB} --nonce ${sampleJoinNonce}`
+      ),
+      "Scenario 11: external client snippet includes initCommand"
+    );
+    const parsedMcpSnippet = JSON.parse(cursorSnippet.mcpConfigJson);
+    assert.equal(parsedMcpSnippet.mcpServers?.hivra_shared_memory?.command, "hivra-agent-link");
+    assert.deepEqual(parsedMcpSnippet.mcpServers?.hivra_shared_memory?.args, ["mcp"]);
+    assert.ok(
+      !cursorSnippet.mcpConfigJson.includes(sampleJoinNonce),
+      "Scenario 11: MCP config JSON must remain strictly zero-secret"
+    );
+    assert.ok(
+      cursorSnippet.configPathHint.includes(".cursor/mcp.json"),
+      "Scenario 11: cursor configPathHint points to .cursor/mcp.json"
+    );
+
+    // =========================================================================
+    // SCENARIO 12: External App Client registration + real `hivra-mem init` +
+    //              stdio MCP + instant revoke.
+    // =========================================================================
+    const extClient = await brainStoreMod.registerExternalBrainClient(db, {
+      orgId: org1,
+      ownerUserId: OWNER_1,
+      label: "Cursor IDE",
+      clientKind: "cursor",
+    });
+    assert.ok(UUID_PATTERN.test(extClient.clientId), "Scenario 12: clientId is valid UUID");
+    assert.ok(UUID_PATTERN.test(extClient.principalId), "Scenario 12: principalId is valid UUID");
+    assert.ok(extClient.nonce && extClient.nonce.length >= 16, "Scenario 12: join nonce issued");
+
+    const listedClients = await brainStoreMod.listExternalBrainClients(db, {
+      orgId: org1,
+      userId: OWNER_1,
+    });
+    assert.equal(listedClients.length, 1, "Scenario 12: external client appears in listExternalBrainClients");
+    assert.equal(listedClients[0].id, extClient.clientId);
+    assert.equal(listedClients[0].clientKind, "cursor");
+
+    const initCursor = await runCliProcess(
+      HIVRA_MEM_BIN,
+      [
+        "init",
+        "--gateway",
+        gatewayUrl,
+        "--org",
+        org1,
+        "--principal",
+        extClient.principalId,
+        "--nonce",
+        extClient.nonce,
+      ],
+      { stateDir: dirCursor }
+    );
+    assert.equal(initCursor.code, 0, `Scenario 12: Cursor hivra-mem init failed: ${initCursor.stderr}`);
+    const initCursorOut = JSON.parse(initCursor.stdout);
+    assert.equal(initCursorOut.ok, true);
+    assert.equal(initCursorOut.publicKey.length, 43);
+    assert.equal(
+      fs.statSync(path.join(dirCursor, "agent.key")).mode & 0o777,
+      0o600,
+      "Scenario 12: Cursor agent.key must be 0600"
+    );
+
+    // External Cursor client writes shared memory via real hivra-mem CLI
+    const cursorWriteCli = await runCliProcess(
+      HIVRA_MEM_BIN,
+      [
+        "remember",
+        "Cursor IDE Note",
+        "External Cursor IDE client connected via PoP and wrote to shared memory.",
+        "--slug",
+        "cursor/ide-note",
+        "--tags",
+        "cursor,external",
+      ],
+      { stateDir: dirCursor }
+    );
+    assert.equal(
+      cursorWriteCli.code,
+      0,
+      `Scenario 12: Cursor hivra-mem remember failed: ${cursorWriteCli.stderr}`
+    );
+
+    // External Cursor client reads Agent A & B's pages over real stdio MCP
+    const mcpCursor = spawnStdioMcpClient(dirCursor);
+    openMcpClients.push(mcpCursor);
+    await mcpCursor.send("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "e2e-cursor-ide", version: "1.0.0" },
+    });
+    mcpCursor.notify("notifications/initialized");
+
+    const cursorReadDeploy = await mcpCursor.send("tools/call", {
+      name: "memory_read",
+      arguments: { slug: "ops/deploy-policy", source: "org" },
+    });
+    assert.notEqual(cursorReadDeploy.result?.isError, true, "Scenario 12: Cursor reads Agent A's page");
+    assert.equal(cursorReadDeploy.result?.structuredContent?.bodyMd, REV1_CONTENT);
+
+    const cursorReadHandoff = await mcpCursor.send("tools/call", {
+      name: "memory_read",
+      arguments: { slug: "workflows/deploy-v2", source: "org" },
+    });
+    assert.notEqual(cursorReadHandoff.result?.isError, true, "Scenario 12: Cursor reads Agent A/B's handoff");
+    assert.equal(cursorReadHandoff.result?.structuredContent?.revision, 2);
+
+    // Agent B sees the page written by the external Cursor client
+    const agentBReadsCursor = await mcpB.send("tools/call", {
+      name: "memory_read",
+      arguments: { slug: "cursor/ide-note", source: "org" },
+    });
+    assert.notEqual(agentBReadsCursor.result?.isError, true, "Scenario 12: Agent B reads Cursor's page");
+    assert.ok(
+      agentBReadsCursor.result?.structuredContent?.bodyMd.includes("External Cursor IDE client"),
+      "Scenario 12: Cursor page content visible to Agent B"
+    );
+
+    // Owner revokes the external Cursor principal -> very next call is denied immediately
+    await storeMod.transitionPrincipal(db, {
+      orgId: org1,
+      principalId: extClient.principalId,
+      to: "suspended",
+      actorUserId: OWNER_1,
+      reason: "e2e revoke external Cursor IDE client",
+    });
+
+    const cursorPostRevoke = await mcpCursor.send("tools/call", {
+      name: "memory_read",
+      arguments: { slug: "ops/deploy-policy", source: "org" },
+    });
+    assert.equal(
+      cursorPostRevoke.result?.isError,
+      true,
+      "Scenario 12: revoked external Cursor client must be denied immediately"
+    );
+    assert.equal(
+      cursorPostRevoke.result?.structuredContent?.reason,
+      "principal_not_joined",
+      "Scenario 12: revoked external client denial reason must be principal_not_joined"
+    );
+
+    // =========================================================================
     // SCENARIO 9: Owner calls `eraseAllBrainPages` -> pages and revisions wiped,
     //             audit chain verifies (`verifyAuditChain` returns `ok: true`);
-    //             then `erasePersonalOrg` cascades cleanly.
+    //             then `erasePersonalOrg` cascades cleanly across all 6 brain tables.
     // =========================================================================
     const erasedPagesCount = await brainStoreMod.eraseAllBrainPages(db, {
       orgId: org1,
       actorUserId: OWNER_1,
     });
-    assert.equal(erasedPagesCount, 1, "Scenario 9: erased 1 page in Org 1");
+    assert.equal(erasedPagesCount, 5, "Scenario 9: erased all 5 pages in Org 1");
 
     const remainingPages = (
       await db.rawQuery("select count(*)::int n from public.hivra_brain_pages where org_id=$1", [org1])
@@ -1456,6 +1849,7 @@ async function main() {
       "hivra_brain_page_revisions",
       "hivra_brain_join_nonces",
       "hivra_brain_enrollments",
+      "hivra_brain_external_clients",
     ]) {
       const count = (
         await db.rawQuery(`select count(*)::int n from public.${table} where org_id=$1`, [org1])
@@ -1469,7 +1863,7 @@ async function main() {
     ).rows[0].n;
     assert.equal(orgCStillExists, 1, "Scenario 9: Org C remains untouched");
 
-    console.log("PASS shared memory system end-to-end (all 9 scenarios)");
+    console.log("PASS shared memory system end-to-end (all 12 scenarios)");
   } finally {
     for (const client of openMcpClients) {
       await client.close().catch(() => {});
