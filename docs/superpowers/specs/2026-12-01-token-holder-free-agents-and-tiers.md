@@ -54,7 +54,9 @@ This spec defines:
 2. **A 5-rung pricing, token-holder, and capacity ladder:** unlimited-seat
    zero-COGS entry rungs (**`$5` Starter**, **`$25` Builder**) feeding into
    box-capped VM rungs (**`$299` Pro**, **`$599` Power**, and **`$99/mo` /
-   `$3,000+` hold Command** capped at `1–2` seats per fresh Kimsufi/SYS box).
+   `$749/yr` `$HIVRA` / `$3,000+` hold Command**). On **128 GB** boxes, each
+   fresh box predictably unlocks **`5` Pro, `5` Power, and `2` Command** holder
+   seats (`6` Command spots initially).
 
 ---
 
@@ -141,6 +143,22 @@ Evolves `dashboard/src/app/dashboard/free-agent/page.tsx`,
   `X-Telegram-Bot-Api-Secret-Token` validation) and WhatsApp webhook routes on
   `lite-agent-worker`, reusing the same non-blocking coordinator and
   multi-bubble emitter.
+- **Starter `$1` one-time inference allowance & default model:**
+  - Verified `$5` Starter / `$25` Builder holders receive a **one-time `$1.00`
+    inference allowance** on default model **`DeepSeek 4.1 Flash`** (then BYOK
+    or managed-Venice top-up).
+  - Anti-sybil safeguards (no time locks, preserving `TOKENOMICS.md`):
+    1. **One-claim-ever ledger** keyed uniquely by both Clerk `user_id` AND
+       normalized Base `wallet_address` (moving `$5` to a fresh account cannot
+       re-claim `$1`).
+    2. **`signup_risk_assessments` risk gate** (blocks `block` / `high` /
+       `critical` or unsatisfied `require_card` sign-ups).
+    3. **Daily burn cap of `$0.25/day`** (UTC rollover) until the `$1.00` total
+       is consumed.
+- **Cardless wallet unlock (`free-plan-closure.ts`):** Verified `$5` Starter /
+  `$25` Builder wallet holders (outside `GB` / blocked geos) bypass the closed
+  Free plan with **no 7-day card trial required**. Blocked geos retain the
+  7-day card trial.
 - **Upgrade bridge:** One-click **"Give this agent a real computer"** CTA
   inside the Personal Agent UI launches a full Hivra Agent Computer (Codex,
   Claude Code, OpenClaw, Agent Zero, Ubuntu/Omarchy desktop) already connected
@@ -170,35 +188,35 @@ Evolves `dashboard/src/app/dashboard/free-agent/page.tsx`,
 
 ### Hardware & unit-economics baseline
 
-Hivra Cloud hosts run on Kimsufi / SoYouStart (OVH Eco) dedicated servers
-(`12 threads / 32–64 GB RAM`, `~$33–$55/mo` per box):
+Hivra Cloud hosts run on Kimsufi / SoYouStart (OVH Eco) **128 GB RAM**
+dedicated servers (12 threads):
 
 - **vCPU vs. RAM rule:** Agents spend most wall-clock time waiting on LLM APIs,
-  so vCPU safely oversubscribes (~2×). Chromium, desktops, and Docker **hold
-  RAM** and OOM-kill under overcommit, so RAM is the binding hardware ceiling.
-- **Why `$99/mo` Command is capped at `16 vCPU / 32 GB` (not `16 vCPU / 48 GB`):**
-  - `16 vCPU / 48 GB` locks up `75%` of a 64 GB SYS box (or `1.5×` of a 32 GB
-    box) = `$45–$66/mo` raw hardware COGS before Stripe fees and backups, which
-    turns cash-negative on any yearly token discount or hold seat.
-  - `16 vCPU / 32 GB` (`max 8 vCPU / 16 GB` per single VM, spread across 2
-    boxes leaving `4 vCPU` Proxmox headroom per 12-thread box) fits 2 users per
-    64 GB box on RAM (`~$25–$35/mo` COGS), preserves ~60–70% gross margin at
-    `$99/mo`, and still beats managed competitors (e.g. Agent37 Managed Pro at
-    `$29.99/mo` for `2 vCPU / 8 GB`).
-  - The `$49/mo` intermediate Command plan is skipped to keep the hosted ladder
-    clean (`$9.99` → `$19.99` → `$99/mo`); users needing `48+ GB` RAM or
-    `16+ vCPU` on one machine use **My Cloud (Hetzner)** or **My Server
-    (Home-Machine Relay)**.
+  so vCPU safely oversubscribes (~2×), and deep-sleep reclaim
+  (`20261125030000_classic_holder_sleep.sql`) reclaims idle RAM. Active
+  Chromium, desktops, and Docker still bound live memory, so Command stays
+  capped at **`16 vCPU / 32 GB`** (`max 8 vCPU / 16 GB` per VM across 2 boxes)
+  rather than `48 GB`.
+- **Predictable per-box holder seat release (128 GB boxes):** Every time a
+  fresh 128 GB box is added, holder capacity expands by a fixed, predictable
+  schedule (oversubscription observed empirically alongside deep-sleep):
+  - **Pro (`$299` hold):** `+5` seats / box
+  - **Power (`$599` hold):** `+5` seats / box
+  - **Command (`$3,000+` hold):** `+2` seats / box (**`6` spots initially**
+    across 3 boxes)
+- The `$49/mo` intermediate Command plan is skipped to keep the hosted ladder
+  clean (`$9.99` → `$19.99` → `$99/mo`); users needing larger single-box
+  hardware use **My Cloud (Hetzner)** or **My Server (Home-Machine Relay)**.
 
 ### Complete ladder
 
-| Tier | Status | Card (Monthly / Yearly) | Yearly `$HIVRA` Pay | Hold Floor (locked at entry) | Seat Cap | Compute & Perks |
+| Tier | Status | Card (Monthly / Yearly) | Yearly `$HIVRA` Pay | Hold Floor (locked at entry) | Seat Cap (128 GB boxes) | Compute & Perks |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Starter** | Target | — | — | **`$5`** | **Unlimited** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, hard-capped starter inference allowance before BYOK / managed-Venice) |
+| **Starter** | Target | — | — | **`$5`** | **Unlimited** | 1 Cloudflare Personal Agent (`lite-agent-worker`, non-blocking coordinator, multi-bubble Web + Telegram/WhatsApp, `memory-worker` Shared Memory, **one-time `$1` allowance** on **`DeepSeek 4.1 Flash`** at `$0.25/day` cap before BYOK / managed-Venice, cardless unlock outside `GB`) |
 | **Builder** | Target | — | — | **`$25`** | **Unlimited** | 3–5 Personal Agents + **Home-Machine Relay** (connect own PC/Mac/Pi to run Nuphos/Rerun/Codex/OpenClaw) + **Community Fleets** (per-member spend-capped Telegram group bots on holder's own key) + **1-Click Agent Packs** |
-| **Pro** (`operator`) | Live on `canary` | `$9.99/mo` / `$79/yr` | `$49/yr` | **`$299`** | **Box-capped** *(canary)* | `2 vCPU / 4 GB`, 3 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
-| **Power** (`fleet`) | Live on `canary` | `$19.99/mo` / `$149/yr` | `$99/yr` | **`$599`** | **Box-capped** *(canary)* | `4 vCPU / 8 GB`, 5 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
-| **Command** (`command`) | Target (replaces internal `$49/mo`) | `$99/mo` / `$950/yr` | **`$749–$799/yr`** | **`$3,000+`** | **1–2 per fresh SYS box (`3–6` spots now)** | `16 vCPU / 32 GB` total pool (`max 8 vCPU / 16 GB` per VM across 2 boxes), 8–12 agents (teams, desktops, Nuphos/Rerun fleets) |
+| **Pro** (`operator`) | Live on `canary` | `$9.99/mo` / `$79/yr` | `$49/yr` | **`$299`** | **`5` seats / box** | `2 vCPU / 4 GB`, 3 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
+| **Power** (`fleet`) | Live on `canary` | `$19.99/mo` / `$149/yr` | `$99/yr` | **`$599`** | **`5` seats / box** | `4 vCPU / 8 GB`, 5 agents (Hivra Cloud VM) + Personal Agents linked to Shared Memory |
+| **Command** (`command`) | Target (replaces internal `$49/mo`) | `$99/mo` / `$950/yr` | **`$749/yr`** | **`$3,000+`** | **`2` seats / box (`6` spots now)** | `16 vCPU / 32 GB` total pool (`max 8 vCPU / 16 GB` per VM across 2 boxes), 8–12 agents (teams, desktops, Nuphos/Rerun fleets) |
 
 ### Cross-tier perks for all verified holders (Target)
 
@@ -300,13 +318,18 @@ Hivra Cloud hosts run on Kimsufi / SoYouStart (OVH Eco) dedicated servers
 
 ---
 
-## 7. Open decisions for owner review
+## 7. Owner decisions (Locked 2026-12-01)
 
-1. **Starter inference allowance:** Keep `lite-agent-worker`'s existing
-   `LITE_DAILY_MESSAGES` (`20/day` on Hivra's cheap model list) or switch to a
-   one-time `$0.25–$0.50` managed-Venice starter credit before requiring BYOK?
-2. **`free-plan-closure.ts` interaction:** Confirm that verified `$5` Starter /
-   `$25` Builder token holders (outside `GB` / blocked geos) bypass the closed
-   Free plan without needing a card trial.
-3. **Command exact numbers:** Lock yearly `$HIVRA` price (`$749` vs. `$799`) and
-   initial Command holder seat count (`3` vs. `6`) before Slice 5.
+1. **Starter inference allowance:** **One-time `$1.00` credit** on default model
+   **`DeepSeek 4.1 Flash`**, guarded by a one-claim-ever wallet + account
+   ledger, `signup_risk_assessments` risk gate, and **`$0.25/day`** daily burn
+   cap (no time locks), followed by BYOK or managed-Venice top-up.
+2. **Closed Free plan bypass (`free-plan-closure.ts`):** Verified `$5` Starter /
+   `$25` Builder wallet holders (outside `GB` / blocked geos) unlock Hivra
+   directly with **no 7-day card trial**. Blocked geos keep the 7-day card
+   trial.
+3. **Command pricing & 128 GB per-box seat releases:** Command yearly `$HIVRA`
+   is **`$749/yr`** with **`6` initial holder seats** (`$3,000+` hold). Each
+   fresh **128 GB** box predictably releases **`5` Pro, `5` Power, and `2`
+   Command** holder seats (oversubscription observed empirically with
+   deep-sleep reclaim).
