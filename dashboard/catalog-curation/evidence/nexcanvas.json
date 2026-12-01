@@ -1,0 +1,136 @@
+{
+  "slug": "nexcanvas",
+  "checkedAt": "2026-12-01T07:54:20.561Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexcanvas is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexcanvas",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexcanvas:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexcanvas:latest",
+        "digest": "sha256:fa60e34b4b390fd96746918a0e6bd026c48b5c0ac7f6d73b112ba6bc41d35852",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-nexcanvas-r0x260",
+        "hostPort": 3536,
+        "image": "ghcr.io/derkezorm/nexcanvas:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexcanvas-r0x260",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3536:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexcanvas-r0x260-data:/data",
+          "ghcr.io/derkezorm/nexcanvas:latest"
+        ],
+        "pullStdout": "um\n42ebab0032b1: Download complete\n42ebab0032b1: Pull complete\n4997f65054b9: Pull complete\nd48002948f15: Pull complete\nf30a0e5635a0: Pull complete\n530a9df48997: Pull complete\n7e0ab21505d5: Pull complete\n989cc44161c3: Pull complete\n816dd6e17dd1: Pull complete\nd2c65c6191d4: Pull complete\n63eb2e064440: Pull complete\nDigest: sha256:fa60e34b4b390fd96746918a0e6bd026c48b5c0ac7f6d73b112ba6bc41d35852\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexcanvas:latest\nghcr.io/derkezorm/nexcanvas:latest\n",
+        "runStdout": "033f930b0ea732619788f79e9a6d97a465b9ab0b4b1b39667cea4de907eafb3b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "74.88MiB / 7.652GiB",
+        "memBytes": 78517371
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexcanvas-r0x260",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57944,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!--\n      ?v=2 since the new mark (0.10.0): browsers had kept the old favicon, served without a cache header, and\n      kept showing it. A new address passes that entry by. Raise the number with a new mark.\n    -->\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg?v=2\" />\n    <meta name=\"viewport\" content=\"width=de",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 74.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 78517371,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

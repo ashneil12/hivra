@@ -1,0 +1,148 @@
+{
+  "slug": "kiboto",
+  "checkedAt": "2026-12-01T07:55:51.747Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fr0styx/kiboto is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "fr0styx/kiboto",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fr0styx/kiboto:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fr0styx/kiboto:latest",
+        "digest": "sha256:a8fd9d87fe149bc356603e37bc7a017b2f3b91f97f296a5eb7714c234f1317d8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-kiboto-k4srnq",
+        "hostPort": 3550,
+        "image": "ghcr.io/fr0styx/kiboto:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kiboto-k4srnq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3550:8082",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-proc:/host/proc",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-sys:/host/sys",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-dev:/host/dev",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-hostname:/host/etc/hostname",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-user:/mnt/user",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-data:/app/data",
+          "-v",
+          "hivra-verify-kiboto-k4srnq-emhttp:/var/local/emhttp",
+          "ghcr.io/fr0styx/kiboto:latest"
+        ],
+        "pullStdout": "ing Checksum\n21bc8ed83a73: Download complete\n21bc8ed83a73: Pull complete\naa499a037f89: Pull complete\nab90e7e9338b: Pull complete\n10ca38b6e362: Pull complete\ndf9b5511b193: Pull complete\n7df5ef95bc1e: Pull complete\n2032a1d64f02: Pull complete\na5007aae78eb: Pull complete\n11b20d6cdfa8: Pull complete\n5526908f55f3: Pull complete\nDigest: sha256:a8fd9d87fe149bc356603e37bc7a017b2f3b91f97f296a5eb7714c234f1317d8\nStatus: Downloaded newer image for ghcr.io/fr0styx/kiboto:latest\nghcr.io/fr0styx/kiboto:latest\n",
+        "runStdout": "38be7838c29daf35e2f7272f56e6748209954b8eae99126b557f423ee43282f0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "155.8MiB / 7.652GiB",
+        "memBytes": 163368141
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kiboto-k4srnq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60072,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"color-scheme\" content=\"dark\">\n<link rel=\"manifest\" href=\"/manifest.json\">\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/img/favicon.svg\">\n<link rel=\"apple-touch-icon\" href=\"/img/apple-touch-icon.png\">\n<meta name=\"theme-color\" content=\"#0",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Cxpw3Pgg.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"error\":\"method_not_allowed\",\"detail\":\"Method Not Allowed\",\"code\":405}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 155.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 163368141,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,146 @@
+{
+  "slug": "intruder-alert",
+  "checkedAt": "2026-12-01T08:42:59.752Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "VerifiedJoseph/intruder-alert is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "VerifiedJoseph/intruder-alert",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/verifiedjoseph/intruder-alert:1.23.5 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/verifiedjoseph/intruder-alert:1.23.5",
+        "digest": "sha256:1068c75303f1fff6d3d8b34de1144b2e228a4416bab75e0ee9674b222e17a7ff",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-intruder-alert-rfki9n",
+        "hostPort": 3803,
+        "image": "ghcr.io/verifiedjoseph/intruder-alert:1.23.5",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-intruder-alert-rfki9n",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3803:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-intruder-alert-rfki9n-fail2ban-log:/app/backend/data/logs/fail2ban.log",
+          "-v",
+          "hivra-verify-intruder-alert-rfki9n-fail2ban-log-1:/app/backend/data/logs/fail2ban.log.1",
+          "-v",
+          "hivra-verify-intruder-alert-rfki9n-fail2ban-log-2-gz:/app/backend/data/logs/fail2ban.log.2.gz",
+          "-v",
+          "hivra-verify-intruder-alert-rfki9n-fail2ban-log-3-gz:/app/backend/data/logs/fail2ban.log.3.gz",
+          "-v",
+          "hivra-verify-intruder-alert-rfki9n-fail2ban-log-4-gz:/app/backend/data/logs/fail2ban.log.4.gz",
+          "-v",
+          "hivra-verify-intruder-alert-rfki9n-geoip2:/app/backend/data/geoip2",
+          "ghcr.io/verifiedjoseph/intruder-alert:1.23.5"
+        ],
+        "pullStdout": "nload complete\n4f4fb700ef54: Pull complete\n86701e1f7246: Pull complete\n7650460ce296: Pull complete\n6a3a27f276ce: Pull complete\n984f064ae236: Pull complete\n63333d50df6b: Pull complete\nbd53b1da93fc: Pull complete\n3d45fb995840: Pull complete\nc52ea870ca87: Pull complete\n27d324d666e6: Pull complete\nDigest: sha256:1068c75303f1fff6d3d8b34de1144b2e228a4416bab75e0ee9674b222e17a7ff\nStatus: Downloaded newer image for ghcr.io/verifiedjoseph/intruder-alert:1.23.5\nghcr.io/verifiedjoseph/intruder-alert:1.23.5\n",
+        "runStdout": "bce131071766bf05ca6f0b4cbd619cbe454f49547818a026cab3d581f9316680",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.41MiB / 7.652GiB",
+        "memBytes": 29790044
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-intruder-alert-rfki9n",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52877,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"UTF-8\" />\n\t\t<title>Intruder Alert</title>\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<link rel=\"stylesheet\" type=\"text/css\" href=\"static/app.css\" />\n\t</head>\n\t<body>\n\t\t<dialog id=\"main-dialog\"></dialog>\n\t\t<div id=\"main\">\n\t\t\t<div class=\"header\">\n\t\t\t\t<div class=\"title\">\n\t\t\t\t\t<h2>Intruder Alert</h2>\n\t\t\t\t\t<span i",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29790044,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

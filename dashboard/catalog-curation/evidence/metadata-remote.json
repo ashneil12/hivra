@@ -1,0 +1,138 @@
+{
+  "slug": "metadata-remote",
+  "checkedAt": "2026-12-01T07:54:09.268Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wow-signal-dev/metadata-remote is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "wow-signal-dev/metadata-remote",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wow-signal-dev/metadata-remote:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wow-signal-dev/metadata-remote:latest",
+        "digest": "sha256:4fcc889a80c1f380f275efcecccf8f3826dac2c7ed73eebe0fd0cddc30d527e0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-metadata-remote-hqfu6y",
+        "hostPort": 3540,
+        "image": "ghcr.io/wow-signal-dev/metadata-remote:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-metadata-remote-hqfu6y",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3540:8338",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-metadata-remote-hqfu6y-files:/music",
+          "ghcr.io/wow-signal-dev/metadata-remote:latest"
+        ],
+        "pullStdout": "Pull complete\nd0abf71983f3: Verifying Checksum\nd0abf71983f3: Download complete\nd0abf71983f3: Pull complete\n41ffb9b454e4: Verifying Checksum\n41ffb9b454e4: Download complete\n41ffb9b454e4: Pull complete\n217fd1cefc1f: Verifying Checksum\n217fd1cefc1f: Download complete\n217fd1cefc1f: Pull complete\nDigest: sha256:4fcc889a80c1f380f275efcecccf8f3826dac2c7ed73eebe0fd0cddc30d527e0\nStatus: Downloaded newer image for ghcr.io/wow-signal-dev/metadata-remote:latest\nghcr.io/wow-signal-dev/metadata-remote:latest\n",
+        "runStdout": "f83d946b51ec697c0f8fe318369c19dd3020b3b388b6d04b847bdb30e4690bab",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "38.35MiB / 7.652GiB",
+        "memBytes": 40212890
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-metadata-remote-hqfu6y",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57702,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!--\n  Metadata Remote - Intelligent audio metadata editor\n  Copyright (C) 2025 Dr. William Nelson Leonard\n  \n  This program is free software: you can redistribute it and/or modify\n  it under the terms of the GNU Affero General Public License as published by\n  the Free Software Foundation, either version 3 of the License, or\n  (at your option) any later version.\n  \n  This program is distributed in",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/state.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 38.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 40212890,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

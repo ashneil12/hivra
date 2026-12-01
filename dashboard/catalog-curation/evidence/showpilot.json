@@ -1,0 +1,136 @@
+{
+  "slug": "showpilot",
+  "checkedAt": "2026-12-01T08:02:18.647Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ShowPilotFPP/ShowPilot is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ShowPilotFPP/ShowPilot",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/showpilotfpp/showpilot:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/showpilotfpp/showpilot:latest",
+        "digest": "sha256:26a4fcf7ed20c11526b9cd409e2349edae62970ce177b2ece1e94e8791ea9d36",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-showpilot-u10vlr",
+        "hostPort": 3603,
+        "image": "ghcr.io/showpilotfpp/showpilot:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-showpilot-u10vlr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3603:3100",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-showpilot-u10vlr-data:/app/data",
+          "ghcr.io/showpilotfpp/showpilot:latest"
+        ],
+        "pullStdout": "hecksum\n4f4fb700ef54: Download complete\n021bb5e6fc47: Pull complete\n340d25dc1c72: Verifying Checksum\n340d25dc1c72: Download complete\nb757b67d0948: Download complete\nb757b67d0948: Pull complete\n4f4fb700ef54: Pull complete\n340d25dc1c72: Pull complete\n6e0cab82d91a: Download complete\n6e0cab82d91a: Pull complete\nDigest: sha256:26a4fcf7ed20c11526b9cd409e2349edae62970ce177b2ece1e94e8791ea9d36\nStatus: Downloaded newer image for ghcr.io/showpilotfpp/showpilot:latest\nghcr.io/showpilotfpp/showpilot:latest\n",
+        "runStdout": "95fb498fd2b7a425d63708654cfc1f1d16785ac9742a5d642da536e3ff3436f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "29.52MiB / 7.652GiB",
+        "memBytes": 30953964
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-showpilot-u10vlr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51467,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html data-showpilot-mode=\"voting\">\n<head><style id=\"showpilot-rf-compat-reset\">\nhtml { overflow-x: hidden; }\n.jukebox-list > div, .cell-vote-playlist > div { font-size: inherit; }\n/* Cooling-down songs kept on the page (v0.33.258): greyed out with a note.\n   :where() keeps these at zero specificity so any template rule for\n   .showpilot-cooldown / .sequence-cooldown wins. */\n:wher",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/socket.io/socket.io.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30953964,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
