@@ -103,6 +103,8 @@ elif name == "ssh":
     elif args[-1].endswith("hivra-install-agent.py"):
         assert not os.environ.get("HIVRA_MODEL_KEY")
         (root / "guest-launch.json").write_text(sys.stdin.read())
+    elif "tar -xzf - -C" in args[-1]:
+        sys.stdin.buffer.read()
     elif "api-token" in args[-1]:
         print("c"*64)
     else:
