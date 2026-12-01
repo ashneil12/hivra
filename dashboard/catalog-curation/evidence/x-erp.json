@@ -1,0 +1,136 @@
+{
+  "slug": "x-erp",
+  "checkedAt": "2026-12-01T05:59:30.842Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Zyc009234/x.erp is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Zyc009234/x.erp",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zyc009234/xerp:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zyc009234/xerp:latest",
+        "digest": "sha256:c8ccf6be9169e90e9c738c861037f98f437dbd8ad8946a869905d51910d07253",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-x-erp-xgf02c",
+        "hostPort": 3505,
+        "image": "ghcr.io/zyc009234/xerp:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-x-erp-xgf02c",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3505:8686",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-x-erp-xgf02c-xerp-data:/data",
+          "ghcr.io/zyc009234/xerp:latest"
+        ],
+        "pullStdout": "7d041d9: Download complete\n882cc4d08c33: Verifying Checksum\n882cc4d08c33: Download complete\n1d0a73052429: Verifying Checksum\n1d0a73052429: Download complete\n1d0a73052429: Pull complete\nbec7aaabd7f9: Pull complete\nd7c36ecc3656: Pull complete\n7aa64f85a06a: Pull complete\n7be0a7d041d9: Pull complete\n882cc4d08c33: Pull complete\nDigest: sha256:c8ccf6be9169e90e9c738c861037f98f437dbd8ad8946a869905d51910d07253\nStatus: Downloaded newer image for ghcr.io/zyc009234/xerp:latest\nghcr.io/zyc009234/xerp:latest\n",
+        "runStdout": "07a2eb5322f4d31d3681210e37dc9f99dca15de8d405ecb91ce980ec8ed8349c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "35.53MiB / 7.652GiB",
+        "memBytes": 37255905
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-x-erp-xgf02c",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62478,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>x.erp</title>\n<link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop of",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/vendor/chart.umd.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 35.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 37255905,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

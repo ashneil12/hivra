@@ -1,0 +1,138 @@
+{
+  "slug": "lifttrace",
+  "checkedAt": "2026-12-01T05:14:28.340Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TraceApps/lifttrace is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TraceApps/lifttrace",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/traceapps/lifttrace:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/traceapps/lifttrace:latest",
+        "digest": "sha256:f19b28299b77d5cc81ba96aba54549b4f8b619d3173728c54caf817e982a7968",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-lifttrace-u9c6mm",
+        "hostPort": 3438,
+        "image": "ghcr.io/traceapps/lifttrace:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lifttrace-u9c6mm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3438:3002",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lifttrace-u9c6mm-data-db-path:/data/db",
+          "-v",
+          "hivra-verify-lifttrace-u9c6mm-data-uploads-path:/data/uploads",
+          "ghcr.io/traceapps/lifttrace:latest"
+        ],
+        "pullStdout": "um\n93b04ddb4f6a: Download complete\n93b04ddb4f6a: Pull complete\n7d0614413862: Pull complete\n2a0464469f4a: Pull complete\n37313047129e: Pull complete\ne7201f099cc7: Pull complete\n4f4fb700ef54: Pull complete\nc864d6b82959: Pull complete\nb5269793d8d1: Pull complete\n352f1f31def5: Pull complete\n11a1a70650a8: Pull complete\nDigest: sha256:f19b28299b77d5cc81ba96aba54549b4f8b619d3173728c54caf817e982a7968\nStatus: Downloaded newer image for ghcr.io/traceapps/lifttrace:latest\nghcr.io/traceapps/lifttrace:latest\n",
+        "runStdout": "a2799e43ce16c0da5f41869df836311811a82542f654db2e5e9ca5fd3cb8b256",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "94.23MiB / 7.652GiB",
+        "memBytes": 98807316
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lifttrace-u9c6mm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51026,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <!--\n    Workbox also precaches the build-time index so an installed app can open\n    offline. That document has no Express-injected config. A controlled page\n    can recover the same mount path from its active worker's URL before the\n    app's module graph reads __LT_CONFIG__; a server-injected value remains\n    authoritative on",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-IvPmIzCE.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 94.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 98807316,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

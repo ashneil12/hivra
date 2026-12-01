@@ -1,0 +1,138 @@
+{
+  "slug": "clipboard-bridge",
+  "checkedAt": "2026-12-01T06:07:05.835Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Mattboxx/Clipboard-Bridge is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Mattboxx/Clipboard-Bridge",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mattboxx/clipboard-bridge-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mattboxx/clipboard-bridge-server:latest",
+        "digest": "sha256:869ed4b2de3c9d1147ebb5181a712ddea640e1c1fe5a92e5b6f903699b0dffcc",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-clipboard-bridge-jlp5wz",
+        "hostPort": 3530,
+        "image": "ghcr.io/mattboxx/clipboard-bridge-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-clipboard-bridge-jlp5wz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3530:5088",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-clipboard-bridge-jlp5wz-data:/data",
+          "ghcr.io/mattboxx/clipboard-bridge-server:latest"
+        ],
+        "pullStdout": "nload complete\ncd95c3b5ad9c: Pull complete\nea7e237360df: Verifying Checksum\nea7e237360df: Download complete\n8b8db484d4b4: Verifying Checksum\n8b8db484d4b4: Download complete\n8b8db484d4b4: Pull complete\nea7e237360df: Pull complete\n38dea047c36e: Download complete\n38dea047c36e: Pull complete\nDigest: sha256:869ed4b2de3c9d1147ebb5181a712ddea640e1c1fe5a92e5b6f903699b0dffcc\nStatus: Downloaded newer image for ghcr.io/mattboxx/clipboard-bridge-server:latest\nghcr.io/mattboxx/clipboard-bridge-server:latest\n",
+        "runStdout": "314565587e6e1acf1123f41ccb65636e31be5ec376a777675727b2b98dab4eca",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "34.68MiB / 7.652GiB",
+        "memBytes": 36364616
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-clipboard-bridge-jlp5wz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login?lang=en",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55758,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login?lang=en"
+          },
+          {
+            "hop": 2,
+            "path": "/login?lang=en",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?lang=en",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"referrer\" content=\"no-referrer\"><meta name=\"color-scheme\" content=\"light dark\">\n<title>Clipboard Bridge</title><script>\n(function(){\nvar preference='system';\ntry{var stored=localStorage.getItem('clipboard-bridge-theme');if(['system','light",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"referrer\" content=\"no-referrer\"><meta name=\"color-scheme\" content=\"light dark\">\n<title>Clipboard Bridge</title><script>\n(function(){\nvar pr"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 34.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 36364616,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

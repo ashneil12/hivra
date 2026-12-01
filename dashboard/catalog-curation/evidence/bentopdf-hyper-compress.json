@@ -1,0 +1,134 @@
+{
+  "slug": "bentopdf-hyper-compress",
+  "checkedAt": "2026-12-01T05:49:30.303Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alam00000/bentopdf-hyper-compress is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "alam00000/bentopdf-hyper-compress",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alam00000/bentopdf-hyper-compress:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alam00000/bentopdf-hyper-compress:latest",
+        "digest": "sha256:853ce79d9cbc5fc1f372bd6c6f6a4785e2cd6c682a344e68eedbf14b48e71027",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-bentopdf-hyper-compress-83bpzy",
+        "hostPort": 3503,
+        "image": "ghcr.io/alam00000/bentopdf-hyper-compress:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bentopdf-hyper-compress-83bpzy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3503:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bentopdf-hyper-compress-83bpzy-data:/data",
+          "ghcr.io/alam00000/bentopdf-hyper-compress:latest"
+        ],
+        "pullStdout": "mplete\n8f6e53f6637c: Pull complete\n8880b8a73d1e: Pull complete\n2f905496212c: Pull complete\n5f65038eaf48: Pull complete\n55be0717c80a: Pull complete\n6e037bf787b1: Pull complete\n91648072f723: Pull complete\ne25371d5d5ff: Pull complete\n95ab3fe3e5c2: Pull complete\n6fa1b0bb9a43: Pull complete\nDigest: sha256:853ce79d9cbc5fc1f372bd6c6f6a4785e2cd6c682a344e68eedbf14b48e71027\nStatus: Downloaded newer image for ghcr.io/alam00000/bentopdf-hyper-compress:latest\nghcr.io/alam00000/bentopdf-hyper-compress:latest\n",
+        "runStdout": "872f7319aa257a720ffd38ff8e4f7f1b8c05a5bfc004a9fe04db50789b4cd023",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "972KiB / 7.652GiB",
+        "memBytes": 995328
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bentopdf-hyper-compress-83bpzy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65024,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Hyper Compress · BentoPDF</title>\n<link rel=\"icon\" href=\"/web/images/logo.svg\" type=\"image/svg+xml\">\n<link rel=\"stylesheet\" href=\"/web/app.css\">\n</head>\n<body>\n<header class=\"tool-header\">\n  <div class=\"frame nav-inner\">\n  <a class=\"brand\" href=\"https://www.ben",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/web/app.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"not_found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 0.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 995328,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

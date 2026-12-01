@@ -1,0 +1,125 @@
+{
+  "slug": "llamactl",
+  "checkedAt": "2026-12-01T05:10:12.105Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lordmathis/llamactl is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lordmathis/llamactl",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ggml-org/llama.cpp:server linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ggml-org/llama.cpp:server",
+        "digest": "sha256:01f079003282151449ae212b690633a1493c892d1828e69f5cf6adbb4e76e2ef",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/s390x"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-llamactl-uifql4",
+        "hostPort": 3442,
+        "image": "ghcr.io/ggml-org/llama.cpp:server",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-llamactl-uifql4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3442:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-llamactl-uifql4-data:/data",
+          "ghcr.io/ggml-org/llama.cpp:server"
+        ],
+        "pullStdout": " Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n7f2c2ca81066: Pull complete\ncedc468d06b2: Pull complete\n46d0e01b8892: Verifying Checksum\n46d0e01b8892: Download complete\n46d0e01b8892: Pull complete\naf188265f498: Pull complete\n37edbe561a34: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:01f079003282151449ae212b690633a1493c892d1828e69f5cf6adbb4e76e2ef\nStatus: Downloaded newer image for ghcr.io/ggml-org/llama.cpp:server\nghcr.io/ggml-org/llama.cpp:server\n",
+        "runStdout": "d49686d4f3be87193bb5433cb17ec33188ae5834d3c00a1c2b2f3df4431c8368",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "13.39MiB / 7.652GiB",
+        "memBytes": 14040433
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-llamactl-uifql4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 200 /app/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61946,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/app/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"refresh\" content=\"5;url=/app/\"><title>Starting Llamactl</title><style>:root{color-scheme:light dark;--bg:#fafafa;--fg:#161616;--muted:#6b6b6b;--line:#e2e2e2;--accent:#6e56cf}@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#ededed;--muted:#9a9a9a;--",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":{\"message\":\"File Not Found\",\"type\":\"not_found_error\",\"code\":404}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14040433,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "suivi-bourse",
+  "checkedAt": "2026-12-01T05:30:12.624Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "pbrissaud/suivi-bourse is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "pbrissaud/suivi-bourse",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/pbrissaud/suivi-bourse:5 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/pbrissaud/suivi-bourse:5",
+        "digest": "sha256:62a67424c01b9abb02d261a7adf207a097e9fafd7241ff2ceb79f77f1e14cfd4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-suivi-bourse-zk1yu4",
+        "hostPort": 3470,
+        "image": "ghcr.io/pbrissaud/suivi-bourse:5",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-suivi-bourse-zk1yu4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3470:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-suivi-bourse-zk1yu4-suivi-bourse:/data",
+          "ghcr.io/pbrissaud/suivi-bourse:5"
+        ],
+        "pullStdout": "ad complete\n405d5f23d33f: Pull complete\n57001e440de6: Verifying Checksum\n57001e440de6: Download complete\ncdccf4f414ce: Verifying Checksum\ncdccf4f414ce: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n57001e440de6: Pull complete\ncdccf4f414ce: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:62a67424c01b9abb02d261a7adf207a097e9fafd7241ff2ceb79f77f1e14cfd4\nStatus: Downloaded newer image for ghcr.io/pbrissaud/suivi-bourse:5\nghcr.io/pbrissaud/suivi-bourse:5\n",
+        "runStdout": "3602f7c53fecb5252d3415e7f8529aa4763533feef976310ba681edd4b936196",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "219.7MiB / 7.652GiB",
+        "memBytes": 230372147
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-suivi-bourse-zk1yu4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55794,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"fr\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>SuiviBourse</title>\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32.png\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" sizes=\"any\" href=\"/favicon.svg\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DKVYaXr6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 219.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 230372147,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

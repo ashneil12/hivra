@@ -1,0 +1,136 @@
+{
+  "slug": "laowang-sub-converter",
+  "checkedAt": "2026-12-01T05:30:30.238Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tony-wang1990/laowang-sub-converter is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "tony-wang1990/laowang-sub-converter",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tony-wang1990/laowang-sub-converter:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tony-wang1990/laowang-sub-converter:latest",
+        "digest": "sha256:3ce7b8c236a6ec3a100cd16338f35a0e3da8551906776a2bfd3bae8a0bbedf4c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-laowang-sub-converter-f8e8zq",
+        "hostPort": 3472,
+        "image": "ghcr.io/tony-wang1990/laowang-sub-converter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-laowang-sub-converter-f8e8zq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3472:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-laowang-sub-converter-f8e8zq-data:/app/data",
+          "ghcr.io/tony-wang1990/laowang-sub-converter:latest"
+        ],
+        "pullStdout": "te\nbda5d7ef971f: Pull complete\n13e45b12880f: Pull complete\ncd322d0ddd02: Pull complete\n98cc24679b96: Pull complete\n7f908880bed7: Pull complete\ncb5ae581d301: Pull complete\n68c4b54e2236: Pull complete\n5d97efecaff4: Pull complete\n274411de22e3: Pull complete\n404217f3ebef: Pull complete\nDigest: sha256:3ce7b8c236a6ec3a100cd16338f35a0e3da8551906776a2bfd3bae8a0bbedf4c\nStatus: Downloaded newer image for ghcr.io/tony-wang1990/laowang-sub-converter:latest\nghcr.io/tony-wang1990/laowang-sub-converter:latest\n",
+        "runStdout": "e4dfe256b8bad9275d07be648785ad83d30bef1dfb4f219092e77c49c86bf65d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "18.46MiB / 7.652GiB",
+        "memBytes": 19356713
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-laowang-sub-converter-f8e8zq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56120,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta\n      name=\"description\"\n      content=\"LaoWang Sub Converter 是可私有化部署的订阅转换控制台，支持多协议解析、客户端格式转换、订阅合并、节点健康检测、短链接和 Docker 部署。\"\n    />\n    <meta\n      name=\"keywords\"\n      content=\"订阅转换,Clash,Mihomo,Surge,Shadowrocket,V2Ray,sing-box,Hiddify,NA",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CujrWN0j.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 18.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 19356713,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

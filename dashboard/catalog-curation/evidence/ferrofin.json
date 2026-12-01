@@ -1,0 +1,144 @@
+{
+  "slug": "ferrofin",
+  "checkedAt": "2026-12-01T05:21:14.199Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mangoleaf/ferrofin is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mangoleaf/ferrofin",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mangoleaf/ferrofin:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mangoleaf/ferrofin:latest",
+        "digest": "sha256:aa5d208621c8fffefd131753334dd17528d4a4240adc4a34e62c478876766135",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ferrofin-cikyfe",
+        "hostPort": 3455,
+        "image": "ghcr.io/mangoleaf/ferrofin:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ferrofin-cikyfe",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3455:8096",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ferrofin-cikyfe-ferrofin-data:/data",
+          "-v",
+          "hivra-verify-ferrofin-cikyfe-media:/media",
+          "ghcr.io/mangoleaf/ferrofin:latest"
+        ],
+        "pullStdout": "fying Checksum\n11fb7f8c3343: Download complete\na94db0c5dc65: Verifying Checksum\na94db0c5dc65: Download complete\n48fb00926fe4: Pull complete\n600421e1581b: Pull complete\na94db0c5dc65: Pull complete\n11fb7f8c3343: Pull complete\n4dd0b6f7271d: Verifying Checksum\n4dd0b6f7271d: Download complete\n4dd0b6f7271d: Pull complete\nDigest: sha256:aa5d208621c8fffefd131753334dd17528d4a4240adc4a34e62c478876766135\nStatus: Downloaded newer image for ghcr.io/mangoleaf/ferrofin:latest\nghcr.io/mangoleaf/ferrofin:latest\n",
+        "runStdout": "5dd71353b27225dc102de4f2ec74093e7fea070b24ac41a1a89b20c442c1425f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "30.74MiB / 7.652GiB",
+        "memBytes": 32233226
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ferrofin-cikyfe",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 308 / -> 200 /web/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60206,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 308,
+            "location": "/web/"
+          },
+          {
+            "hop": 2,
+            "path": "/web/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/web/",
+        "bodyHead": "<!doctype html><html dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover\"><link rel=\"manifest\" href=\"manifest.json\"><meta name=\"format-detection\" content=\"telephone=no\"><meta name=\"msapplication-tap-highlight\" content=\"no\"><meta http-equiv=\"X-UA-Compatibility\" content=\"IE=Edge\"><",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/web/runtime.bundle.js?e86ba4ace160c68500e9",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 30.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 32233226,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

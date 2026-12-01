@@ -1,0 +1,136 @@
+{
+  "slug": "trove",
+  "checkedAt": "2026-12-01T05:44:20.673Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Techdox/trove is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Techdox/trove",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/techdox/trove-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/techdox/trove-server:latest",
+        "digest": "sha256:9e781f474d2a1c75a468aa960df5f918033fc1bdc3356e928b1f3d2b2cfd7c31",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-trove-tbe23e",
+        "hostPort": 3493,
+        "image": "ghcr.io/techdox/trove-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-trove-tbe23e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3493:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-trove-tbe23e-data:/data",
+          "ghcr.io/techdox/trove-server:latest"
+        ],
+        "pullStdout": "\n2780920e5dbf: Download complete\n2780920e5dbf: Pull complete\n7c12895b777b: Pull complete\n3214acf345c0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Pull complete\n8e9812b33cdf: Pull complete\nfc213bdb8088: Pull complete\nDigest: sha256:9e781f474d2a1c75a468aa960df5f918033fc1bdc3356e928b1f3d2b2cfd7c31\nStatus: Downloaded newer image for ghcr.io/techdox/trove-server:latest\nghcr.io/techdox/trove-server:latest\n",
+        "runStdout": "b7d4aae27bb232dd7910c85bc17942033e2ef53973f854e243e3a8f9b07dd7e4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "4.91MiB / 7.652GiB",
+        "memBytes": 5148508
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-trove-tbe23e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58696,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <meta name=\"color-scheme\" content=\"dark\" />\n  <meta name=\"theme-color\" content=\"#191621\" />\n  <title>Trove Homelab | Read-only Service Catalogue</title>\n  <meta name=\"description\" content=\"Trove by Techdox is an automatically discovered, read-only catalogue ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5148508,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

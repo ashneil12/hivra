@@ -1,0 +1,136 @@
+{
+  "slug": "pi-rain-radar",
+  "checkedAt": "2026-12-01T05:37:53.398Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alex-soul/pi-rain-radar is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "alex-soul/pi-rain-radar",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alex-soul/pi-rain-radar:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alex-soul/pi-rain-radar:latest",
+        "digest": "sha256:258ce0feed5a809fffe3bc13c9ce4a9ba264967576f32ad3c0e72cd35970e668",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-pi-rain-radar-42t9ql",
+        "hostPort": 3487,
+        "image": "ghcr.io/alex-soul/pi-rain-radar:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pi-rain-radar-42t9ql",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3487:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pi-rain-radar-42t9ql-radar-data:/data",
+          "ghcr.io/alex-soul/pi-rain-radar:latest"
+        ],
+        "pullStdout": "52633c16762: Pull complete\n2a39367545e5: Pull complete\n56ee9ff3d678: Pull complete\nf16fe7ce252d: Pull complete\n4790560cb3fc: Pull complete\na6977126036d: Pull complete\n439fef7be9e4: Pull complete\n8d150250163c: Pull complete\n051489468bd9: Pull complete\n8df9f87cf980: Pull complete\n23a9dd6b9d81: Pull complete\nDigest: sha256:258ce0feed5a809fffe3bc13c9ce4a9ba264967576f32ad3c0e72cd35970e668\nStatus: Downloaded newer image for ghcr.io/alex-soul/pi-rain-radar:latest\nghcr.io/alex-soul/pi-rain-radar:latest\n",
+        "runStdout": "0dda2e0a4fff72bb3a418159be8f398b33d1f2da81f2a71bf81301fb2be301dc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "102.7MiB / 7.652GiB",
+        "memBytes": 107688755
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pi-rain-radar-42t9ql",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49621,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" /><meta name=\"map-id\" content=\"c7c8d91f6554\" /><meta name=\"map-assets\" content=\"c7c8d91f6554\" /><meta name=\"time-zone\" content=\"Europe/London\" />\n    <meta name=\"latitude\" content=\"52.40801\"><meta name=\"longitude\" content=\"-1.51041\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"app-version\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/preference-upgrade.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 102.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 107688755,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

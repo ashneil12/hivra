@@ -1,0 +1,136 @@
+{
+  "slug": "contrack",
+  "checkedAt": "2026-12-01T05:16:00.740Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "arvarik/contrack is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "arvarik/contrack",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/arvarik/contrack:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/arvarik/contrack:latest",
+        "digest": "sha256:bb966cf755a7239aea13849b9bba2af91cbcf8fb5130d271bd0647fe58b4ab59",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-contrack-b9a5ux",
+        "hostPort": 3447,
+        "image": "ghcr.io/arvarik/contrack:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-contrack-b9a5ux",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3447:3210",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-contrack-b9a5ux-contrack-data:/app/data",
+          "ghcr.io/arvarik/contrack:latest"
+        ],
+        "pullStdout": "Checksum\nb8c85a062300: Download complete\n76c550227141: Pull complete\nf603fdab5f1a: Pull complete\nc4bc7cf0f343: Pull complete\nee78bc54645c: Pull complete\nc99fbb89a7af: Pull complete\nc2e6db63b9bf: Pull complete\n716bc9702aac: Pull complete\n86fc602f83d4: Pull complete\nb8c85a062300: Pull complete\n25f472245180: Pull complete\nDigest: sha256:bb966cf755a7239aea13849b9bba2af91cbcf8fb5130d271bd0647fe58b4ab59\nStatus: Downloaded newer image for ghcr.io/arvarik/contrack:latest\nghcr.io/arvarik/contrack:latest\n",
+        "runStdout": "a9e76f0c7196496b27e2ef3912f1140440d0f8ac5a3f4145858e4fbf70786a38",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "297.3MiB / 7.652GiB",
+        "memBytes": 311741645
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-contrack-b9a5ux",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52889,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!--\n      viewport-fit=cover paints into the cutout area. The tab bar and the shell\n      pad themselves with the safe-area insets.\n      interactive-widget=resizes-content makes Android shrink the page for the\n      keyboard. iOS ignores it, and useSoftKeyboard covers iOS.\n    -->\n    <meta\n      name=\"viewport\"\n      con",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-boot.js?v=2f5bf798a1",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 297.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 311741645,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

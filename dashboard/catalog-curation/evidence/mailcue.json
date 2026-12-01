@@ -1,0 +1,138 @@
+{
+  "slug": "mailcue",
+  "checkedAt": "2026-12-01T06:07:16.221Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Olib-AI/mailcue is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Olib-AI/mailcue",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/olib-ai/mailcue:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/olib-ai/mailcue:latest",
+        "digest": "sha256:33578ec29af559481c082d20f4233f2a86200ec79f0c4cad4bec223557429159",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-mailcue-vth1bq",
+        "hostPort": 3529,
+        "image": "ghcr.io/olib-ai/mailcue:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mailcue-vth1bq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3529:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mailcue-vth1bq-mailcue-data:/var/mail/vhosts",
+          "-v",
+          "hivra-verify-mailcue-vth1bq-mailcue-db:/var/lib/mailcue",
+          "ghcr.io/olib-ai/mailcue:latest"
+        ],
+        "pullStdout": "nload complete\n7d7c0a6094fe: Pull complete\n3c24a2c6578c: Pull complete\nb938c40fd18a: Pull complete\n2345b8b89a6e: Pull complete\ndc0918982621: Pull complete\n4f4fb700ef54: Pull complete\ndb355854fdb5: Pull complete\nb30cdf31df7f: Pull complete\n7f79ca4f05ea: Pull complete\nea7a2f29b42d: Pull complete\n664585461cf0: Pull complete\nDigest: sha256:33578ec29af559481c082d20f4233f2a86200ec79f0c4cad4bec223557429159\nStatus: Downloaded newer image for ghcr.io/olib-ai/mailcue:latest\nghcr.io/olib-ai/mailcue:latest\n",
+        "runStdout": "2e9478ac93ac680924c65c1a4f05dad9409f92997b52b060c7bfeba64025df09",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "280.8MiB / 7.652GiB",
+        "memBytes": 294440141
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mailcue-vth1bq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56343,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"MailCue - Email Testing Server\" />\n    <title>MailCue</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-BU0oJnxf.js\"></script>\n    <li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BU0oJnxf.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 280.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 294440141,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "rewards-dashboard",
+  "checkedAt": "2026-12-01T05:41:31.932Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mgrimace/rewards-dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "mgrimace/rewards-dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mgrimace/rewards-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mgrimace/rewards-dashboard:latest",
+        "digest": "sha256:a258c078bddafe91586e0c0ba00a5fd1f02b49c1fa4bec278e2e5e6f1df20bcd",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rewards-dashboard-nn1mye",
+        "hostPort": 3486,
+        "image": "ghcr.io/mgrimace/rewards-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rewards-dashboard-nn1mye",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3486:8890",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rewards-dashboard-nn1mye-data:/data",
+          "ghcr.io/mgrimace/rewards-dashboard:latest"
+        ],
+        "pullStdout": "f1f9a1: Pull complete\n6286601c8f08: Verifying Checksum\n6286601c8f08: Download complete\n6286601c8f08: Pull complete\n97a56eebac30: Verifying Checksum\n97a56eebac30: Download complete\n97a56eebac30: Pull complete\n2b6dde589645: Verifying Checksum\n2b6dde589645: Download complete\n2b6dde589645: Pull complete\nDigest: sha256:a258c078bddafe91586e0c0ba00a5fd1f02b49c1fa4bec278e2e5e6f1df20bcd\nStatus: Downloaded newer image for ghcr.io/mgrimace/rewards-dashboard:latest\nghcr.io/mgrimace/rewards-dashboard:latest\n",
+        "runStdout": "6661b8e4e9d9b7e955ce125fc6c005fe699137f6d438209330cbcb5d203e962a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.01MiB / 7.652GiB",
+        "memBytes": 16787702
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rewards-dashboard-nn1mye",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55331,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"theme-color\" content=\"#ffffff\" />\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <link rel=\"manifest\" href=\"/manifest.json\">\n    <link rel=\"icon\" href=\"/icon.png\" type=\"image/png\">\n    <link rel=\"apple-touch-icon\" href=\"/icon.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/version.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16787702,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,138 @@
+{
+  "slug": "typestash",
+  "checkedAt": "2026-12-01T05:59:28.793Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jatinkrmalik/typestash is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "jatinkrmalik/typestash",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jatinkrmalik/typestash:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jatinkrmalik/typestash:latest",
+        "digest": "sha256:9e636a15e045ab4957b29d4b927e1ced72339495c1774502463f8676f32a12ae",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-typestash-1bali1",
+        "hostPort": 3510,
+        "image": "ghcr.io/jatinkrmalik/typestash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-typestash-1bali1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3510:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-typestash-1bali1-fonts:/fonts",
+          "-v",
+          "hivra-verify-typestash-1bali1-data:/data",
+          "ghcr.io/jatinkrmalik/typestash:latest"
+        ],
+        "pullStdout": "ebc3: Pull complete\n093c3b5dab6f: Pull complete\nc376dcdc690a: Verifying Checksum\nc376dcdc690a: Download complete\nc794ddf3dfbe: Pull complete\nd0f983deeeb5: Pull complete\n89ae738e4193: Pull complete\nc376dcdc690a: Pull complete\n83a2f85ddd16: Pull complete\n80f18cb7a5f4: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:9e636a15e045ab4957b29d4b927e1ced72339495c1774502463f8676f32a12ae\nStatus: Downloaded newer image for ghcr.io/jatinkrmalik/typestash:latest\nghcr.io/jatinkrmalik/typestash:latest\n",
+        "runStdout": "e2e31097d7d3ac4d4627b674f762aa27f6fd8e0704d075d96e62ca97996ec9c0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "25.05MiB / 7.652GiB",
+        "memBytes": 26266829
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-typestash-1bali1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62454,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Typestash</title>\n<meta name=\"color-scheme\" content=\"light dark\">\n<link rel=\"icon\" href=\"static/favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"apple-touch-icon\" href=\"static/apple-touch-icon.png\">\n<link rel=\"stylesheet\" href=\"static/style.css\">\n<script>\n  // Pic",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 25.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 26266829,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

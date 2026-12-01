@@ -1,0 +1,138 @@
+{
+  "slug": "haproxy-manager",
+  "checkedAt": "2026-12-01T05:20:02.037Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "avandeputte/haproxy-manager is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "avandeputte/haproxy-manager",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/avandeputte/haproxy-manager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/avandeputte/haproxy-manager:latest",
+        "digest": "sha256:0772dd55ce76d9e0eb6061ebdf8ac5662a2c5c426251591bbc019aa62fbbb00e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-haproxy-manager-e5pevx",
+        "hostPort": 3453,
+        "image": "ghcr.io/avandeputte/haproxy-manager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-haproxy-manager-e5pevx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3453:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-haproxy-manager-e5pevx-ham-data:/var/lib/haproxy-manager",
+          "-v",
+          "hivra-verify-haproxy-manager-e5pevx-ham-acme:/var/lib/acme.sh",
+          "ghcr.io/avandeputte/haproxy-manager:latest"
+        ],
+        "pullStdout": "de3: Pull complete\nbf3ebc2b1864: Pull complete\n398b0c0dc079: Pull complete\nc7606d63590d: Pull complete\n472b6ae9339c: Pull complete\n76d2c19d1f91: Pull complete\nf93695bfb502: Pull complete\n2fee390c6a4e: Pull complete\nfe7ee3c109b4: Pull complete\n7dd1ff8335b2: Pull complete\na15860e68bbc: Pull complete\nDigest: sha256:0772dd55ce76d9e0eb6061ebdf8ac5662a2c5c426251591bbc019aa62fbbb00e\nStatus: Downloaded newer image for ghcr.io/avandeputte/haproxy-manager:latest\nghcr.io/avandeputte/haproxy-manager:latest\n",
+        "runStdout": "f62df5394430b68b4d222ef8b3c9d9302d7ae211f49f5a5d220ffac7b6be9b51",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "176.7MiB / 7.652GiB",
+        "memBytes": 185283379
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-haproxy-manager-e5pevx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58315,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>HAProxy Cluster Manager</title>\n<link rel=\"icon\" href=\"/static/favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"alternate icon\" href=\"/static/favicon.ico\" sizes=\"16x16 32x32 48x48\">\n<link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\">\n<meta name=\"them",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/v/2.5.1/js/main.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 176.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 185283379,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

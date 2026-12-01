@@ -1,0 +1,136 @@
+{
+  "slug": "calendar-ce",
+  "checkedAt": "2026-12-01T05:27:08.012Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sysoppl/Calendar-CE is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sysoppl/Calendar-CE",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sysoppl/calendar-ce:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sysoppl/calendar-ce:latest",
+        "digest": "sha256:b77b9cb2927c17945caa5a25be10b3b5e6ba326489f0b7e84d20b7cdf3089ae8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-calendar-ce-056ges",
+        "hostPort": 3459,
+        "image": "ghcr.io/sysoppl/calendar-ce:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-calendar-ce-056ges",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3459:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-calendar-ce-056ges-data:/data",
+          "ghcr.io/sysoppl/calendar-ce:latest"
+        ],
+        "pullStdout": "9: Verifying Checksum\n6ac2fd8587d9: Download complete\nddcee9e51d95: Pull complete\n5cef607e5e75: Pull complete\n3e52994cb01f: Pull complete\n7cea163c2304: Pull complete\n17904d8f82dc: Pull complete\n6ac2fd8587d9: Pull complete\n3b20a49ec7a2: Verifying Checksum\n3b20a49ec7a2: Download complete\n3b20a49ec7a2: Pull complete\nDigest: sha256:b77b9cb2927c17945caa5a25be10b3b5e6ba326489f0b7e84d20b7cdf3089ae8\nStatus: Downloaded newer image for ghcr.io/sysoppl/calendar-ce:latest\nghcr.io/sysoppl/calendar-ce:latest\n",
+        "runStdout": "39bbd1692da7d57c4928993a994a73b7bf7bbf1986168ddcbd26d76bb68fa84d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "20.01MiB / 7.652GiB",
+        "memBytes": 20982006
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-calendar-ce-056ges",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51839,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n  <head>\n    <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'\" />\n    <meta charset=\"UTF-8\" />\n    <li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-AF7KzoqL.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 20.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 20982006,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
