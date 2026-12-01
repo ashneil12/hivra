@@ -160,8 +160,8 @@ export async function GET() {
     const covered = new Set(rows.filter((row) => agentSoftwareSubject(row) !== null).map((row) => String(row.id)));
     // What each agent is waiting on its owner for (empty while the inbox switch is off).
     const [software, prompts] = await Promise.all([
-      readAgentSoftwareRecords(userId, [...covered]),
-      openPromptsFor(rows.map((row) => String(row.id))),
+      covered.size > 0 ? readAgentSoftwareRecords(userId, [...covered]) : Promise.resolve(new Map()),
+      rows.length > 0 ? openPromptsFor(rows.map((row) => String(row.id))) : Promise.resolve({} as Awaited<ReturnType<typeof openPromptsFor>>),
     ]);
     const now = Date.now();
     const agents = rows.map((row) => {
@@ -173,7 +173,9 @@ export async function GET() {
       const summary = agentSoftwareSummaryFor(row as unknown as AgentSoftwareAgentRow, record, now);
       return summary ? { ...agent, agent_software: summary } : agent;
     });
-    return apiSuccess({ agents });
+    const response = apiSuccess({ agents });
+    response.headers.set("Cache-Control", "private, no-cache");
+    return response;
   } catch (err) {
     return handleApiError(err);
   }

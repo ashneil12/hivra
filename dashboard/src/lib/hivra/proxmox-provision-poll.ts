@@ -13,6 +13,11 @@ import {
   verifyCatalogAppPublicRuntime,
 } from "@/lib/hivra/catalog-app-readiness";
 import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
+import {
+  formatProvisionStageLabel,
+  isProvisionStage,
+  mapHostLaunchStageToProvisionStage,
+} from "@/lib/hivra/provision-callback";
 import { validateHivraHostRunningResult } from "@/lib/hivra/agent-host-result";
 import {
   describeHivraAgentExecutionContextError,
@@ -196,14 +201,26 @@ export async function advanceProxmoxProvisionPoll(
         : `if grep -Fxq ${shellQuote(`HIVRA_OPERATION_ID ${provisionOperationId}`)} ${shellQuote(startLog)} 2>/dev/null; then
   printf 'HIVRA_OPERATION_RECEIPT %s\\n' ${shellQuote(provisionOperationId)}
 fi`;
+      // Only query qm config once the provisioner has emitted its terminal
+      // result marker; skipping qm config on intermediate polls cuts SSH poll
+      // latency roughly in half while keeping the same ownership gate.
       const provisionOwnershipProbe =
         convergenceOperationKind === "provision" &&
         context.infrastructureBindingTagEnforced &&
         current.allocation_operation_id === provisionOperationId
-          ? `TAGS="$(qm config ${vmid} 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p')"
-if printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(context.infrastructureBindingTag)} \
-  && printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(`hivra-op-${provisionOperationId.replace(/-/g, "")}`)}; then
-  printf 'HIVRA_PROVIDER_OWNERSHIP %s\\n' ${shellQuote(provisionOperationId)}
+          ? `if [ -n "$MARKER" ]; then
+  TAGS="$(qm config ${vmid} 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p')"
+  if printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(context.infrastructureBindingTag)} \
+    && printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(`hivra-op-${provisionOperationId.replace(/-/g, "")}`)}; then
+    printf 'HIVRA_PROVIDER_OWNERSHIP %s\\n' ${shellQuote(provisionOperationId)}
+  fi
+fi`
+          : "";
+      const provisionStageProbe =
+        convergenceOperationKind === "provision"
+          ? `if [ -z "$MARKER" ]; then
+  STAGE_LINE="$(grep -oE 'HIVRA_LAUNCH_STAGE [a-z0-9_]+' ${shellQuote(convergenceLog)} 2>/dev/null | tail -1 || true)"
+  if [ -n "$STAGE_LINE" ]; then printf '%s\\n' "$STAGE_LINE"; fi
 fi`
           : "";
       // Claude Code / Codex Proxmox computers: the reporter install outcome the
@@ -218,6 +235,7 @@ if [ -n "$MARKER" ]; then printf '%s\\n' "$MARKER"; fi
 ${activityCollectorProbe}
 ${startReceiptProbe}
 ${provisionOwnershipProbe}
+${provisionStageProbe}
 ${provisionSecret ? `if printf '%s' "$MARKER" | grep -q '"ready":true' && [ -f ${shellQuote(provisionSecret)} ]; then
   TOKEN="$(tr -d '[:space:]' < ${shellQuote(provisionSecret)})"
   if [ "\${#TOKEN}" -eq 64 ] && ! printf '%s' "$TOKEN" | grep -q '[^0-9a-f]'; then
@@ -251,6 +269,24 @@ fi` : ""}`;
       const providerOwnershipObserved = outputLines.some(
         (candidate) => candidate.trim() === `HIVRA_PROVIDER_OWNERSHIP ${provisionOperationId}`,
       );
+      const hostStageMatch = outputLines
+        .map((candidate) => candidate.trim().match(/^HIVRA_LAUNCH_STAGE\s+([a-z0-9_]+)$/))
+        .find((candidate) => candidate);
+      const parsedHostStage = hostStageMatch?.[1]
+        ? mapHostLaunchStageToProvisionStage(hostStageMatch[1])
+        : null;
+      const payloadStage =
+        typeof compatibilityPayload?.stage === "string" && isProvisionStage(compatibilityPayload.stage)
+          ? compatibilityPayload.stage
+          : null;
+      const liveStage = parsedHostStage ?? payloadStage;
+      if (!line && liveStage) {
+        current = {
+          ...current,
+          provision_stage: liveStage,
+          provision_stage_label: formatProvisionStageLabel(liveStage),
+        };
+      }
       if (line) {
         try {
           const j = JSON.parse(line) as {
