@@ -316,7 +316,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                 </dd>
               </div>
               <div className={styles.summaryItem}>
-                <dt>Runtime mode</dt>
+                <dt>App mode</dt>
                 <dd>{inspected.runtime.kind}</dd>
               </div>
             </dl>

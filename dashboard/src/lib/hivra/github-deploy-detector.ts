@@ -535,7 +535,7 @@ function tryDetectFromCompose(
     const stackServices: DockerStackService[] = [];
     const includedNames = new Set(selected.map((s) => s.name));
     for (const svc of selected) {
-      let imageTag = svc.imageTag;
+      const imageTag = svc.imageTag;
       if (svc.name !== webService.name && imageTag === "latest") {
         skippedServices += 1;
         warnings.push(
