@@ -469,6 +469,12 @@ export interface TaskView {
   updatedAt: string;
 }
 
+export interface FleetConfig {
+  enabled: boolean;
+  memberDailyLimit: number;
+  allowedGroupIds: string[];
+}
+
 export interface AgentView {
   id: string;
   name: string;
@@ -481,6 +487,7 @@ export interface AgentView {
     telegramConnected: boolean;
     whatsappConnected: boolean;
   };
+  fleet: FleetConfig | null;
   notes: Array<{ id: number; text: string; createdAt: string }>;
   sessions: Array<{ id: string; title: string; updatedAt: string }>;
 }
@@ -517,6 +524,9 @@ export class LiteAgent extends DurableObject<Env> {
       `CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT NOT NULL, status TEXT NOT NULL, approval_summary TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     );
     this.sql.exec(`CREATE INDEX IF NOT EXISTS tasks_created ON tasks (created_at DESC)`);
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS fleet_usage (member_id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (member_id, day))`,
+    );
   }
 
   private get(key: string): string | null {
@@ -556,6 +566,7 @@ export class LiteAgent extends DurableObject<Env> {
         telegramConnected: this.telegramConfig() !== null,
         whatsappConnected: this.whatsappConfig() !== null,
       },
+      fleet: this.fleetConfig(),
       notes: this.sql
         .exec<{ id: number; text: string; created_at: string }>(`SELECT id, text, created_at FROM notes ORDER BY id`)
         .toArray()
@@ -576,6 +587,7 @@ export class LiteAgent extends DurableObject<Env> {
       deleteNote?: number;
       telegram?: TelegramChannelConfig | null;
       whatsapp?: WhatsappChannelConfig | null;
+      fleet?: FleetConfig | null;
     },
   ): void {
     this.assertOwner(owner);
@@ -584,7 +596,18 @@ export class LiteAgent extends DurableObject<Env> {
     if (patch.ownKey !== undefined) this.set("own_key", patch.ownKey ? JSON.stringify(patch.ownKey) : null);
     if (patch.telegram !== undefined) this.set("telegram_config", patch.telegram ? JSON.stringify(patch.telegram) : null);
     if (patch.whatsapp !== undefined) this.set("whatsapp_config", patch.whatsapp ? JSON.stringify(patch.whatsapp) : null);
+    if (patch.fleet !== undefined) this.set("fleet_config", patch.fleet ? JSON.stringify(patch.fleet) : null);
     if (patch.deleteNote !== undefined) this.sql.exec(`DELETE FROM notes WHERE id = ?`, patch.deleteNote);
+  }
+
+  private fleetConfig(): FleetConfig | null {
+    const raw = this.get("fleet_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as FleetConfig;
+    } catch {
+      return null;
+    }
   }
 
   private telegramConfig(): TelegramChannelConfig | null {
@@ -1124,16 +1147,51 @@ export class LiteAgent extends DurableObject<Env> {
       throw new HttpError(401, "telegram_unauthorized");
     }
     const chatId = payload.message?.chat?.id !== undefined ? String(payload.message.chat.id) : "";
+    const chatType = payload.message?.chat?.type ?? "private";
+    const fromId = payload.message?.from?.id !== undefined ? String(payload.message.from.id) : "";
     const text = typeof payload.message?.text === "string" ? payload.message.text.trim() : "";
     if (!chatId || !text) return { ok: true, ignored: true };
-    if (cfg.allowedChatIds && cfg.allowedChatIds.length > 0 && !cfg.allowedChatIds.includes(chatId)) {
-      return { ok: true, ignored: true };
-    }
 
     const owner = this.get("owner");
     if (!owner) throw new HttpError(404, "agent_not_found");
 
-    const sessionKey = `telegram:${chatId}`;
+    const fleet = this.fleetConfig();
+    const isGroup = chatType === "group" || chatType === "supergroup";
+    let sessionKey = `telegram:${chatId}`;
+
+    if (isGroup && fleet?.enabled) {
+      if (fleet.allowedGroupIds.length > 0 && !fleet.allowedGroupIds.includes(chatId)) {
+        return { ok: true, ignored: true };
+      }
+      if (!fromId || !this.ownKey()) {
+        return { ok: true, ignored: true };
+      }
+      const day = utcDay();
+      const memberKey = `${chatId}:${fromId}`;
+      const used = this.sql
+        .exec<{ used: number }>(`SELECT used FROM fleet_usage WHERE member_id = ? AND day = ?`, memberKey, day)
+        .toArray()[0]?.used ?? 0;
+      if (used >= fleet.memberDailyLimit) {
+        await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: `Daily group message limit (${fleet.memberDailyLimit}) reached. Try again tomorrow UTC.`,
+          }),
+        });
+        return { ok: true, bubblesSent: 1 };
+      }
+      this.sql.exec(
+        `INSERT INTO fleet_usage (member_id, day, used) VALUES (?, ?, 1) ON CONFLICT(member_id, day) DO UPDATE SET used = used + 1`,
+        memberKey,
+        day,
+      );
+      sessionKey = `tg-fleet:${memberKey}`;
+    } else if (cfg.allowedChatIds && cfg.allowedChatIds.length > 0 && !cfg.allowedChatIds.includes(chatId)) {
+      return { ok: true, ignored: true };
+    }
+
     let sessionId = this.get(sessionKey);
     if (!sessionId) {
       sessionId = crypto.randomUUID();
@@ -1314,6 +1372,20 @@ function parseWhatsappConfig(value: unknown): WhatsappChannelConfig | null {
   };
 }
 
+function parseFleetConfig(value: unknown): FleetConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "fleet_config_invalid");
+  const { enabled, memberDailyLimit, allowedGroupIds } = value as Record<string, unknown>;
+  const limit = Number(memberDailyLimit);
+  if (typeof enabled !== "boolean" || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    throw new HttpError(400, "fleet_config_invalid");
+  }
+  const groups = Array.isArray(allowedGroupIds)
+    ? allowedGroupIds.filter((g): g is string => typeof g === "string" && g.trim().length > 0).map((g) => g.trim())
+    : [];
+  return { enabled, memberDailyLimit: limit, allowedGroupIds: groups };
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/" || url.pathname === "/health") return json(200, { ok: true, service: "lite-agent" });
@@ -1436,12 +1508,14 @@ async function route(request: Request, env: Env): Promise<Response> {
         deleteNote?: number;
         telegram?: TelegramChannelConfig | null;
         whatsapp?: WhatsappChannelConfig | null;
+        fleet?: FleetConfig | null;
       } = {};
       if ("name" in input) patch.name = cleanText(input.name, MAX_NAME_CHARS, "name");
       if ("persona" in input) patch.persona = cleanText(input.persona, MAX_PERSONA_CHARS, "persona", { required: false });
       if ("ownKey" in input) patch.ownKey = parseOwnKey(input.ownKey);
       if ("telegram" in input) patch.telegram = parseTelegramConfig(input.telegram);
       if ("whatsapp" in input) patch.whatsapp = parseWhatsappConfig(input.whatsapp);
+      if ("fleet" in input) patch.fleet = parseFleetConfig(input.fleet);
       if ("deleteNote" in input) {
         if (!Number.isInteger(input.deleteNote)) throw new HttpError(400, "delete_note_invalid");
         patch.deleteNote = input.deleteNote as number;

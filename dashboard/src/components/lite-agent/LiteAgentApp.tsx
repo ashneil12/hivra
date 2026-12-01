@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, Brain, Check, Cloud, Cpu, Loader2, Plus, Settings2, Trash2, X } from "lucide-react";
 
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
+import { AGENT_PACKS } from "@/lib/lite-agents/packs";
 
 /**
  * The free Lite cloud agent: create it, chat with it, tune it. Everything goes
@@ -169,6 +170,25 @@ function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
       <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6 }}>
         Give it a name and it&apos;s ready. It remembers what you tell it and is there whenever you open Hivra.
       </p>
+      <div style={{ display: "grid", gap: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>1-click Agent Packs</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {AGENT_PACKS.map((pack) => (
+            <button
+              key={pack.id}
+              type="button"
+              style={{ ...BUTTON, minHeight: 32, padding: "0 10px", fontSize: 12 }}
+              onClick={() => {
+                setName(pack.defaultName);
+                setPersona(pack.persona);
+              }}
+              title={pack.tagline}
+            >
+              {pack.name} {pack.requiredTier === "builder" ? "· $25" : ""}
+            </button>
+          ))}
+        </div>
+      </div>
       <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
         Name
         <input style={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Pip" autoFocus />

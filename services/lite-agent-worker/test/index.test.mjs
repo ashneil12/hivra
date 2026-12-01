@@ -496,3 +496,38 @@ test('Telegram webhook enforces secret token and delivers multi-bubble HTML repl
   assert.equal(tgMessages[0].body.text, 'Hey <b>there</b>!');
   assert.equal(tgMessages[1].body.text, 'Check <code>code</code> too.');
 });
+
+test('Community Fleet isolates group members and enforces memberDailyLimit', async (t) => {
+  const { mf, call, calls } = await worker(t, {
+    script: (host) => {
+      if (host === 'api.telegram.org') return { body: { ok: true } };
+      return reply('Fleet answer');
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { baseUrl: 'https://byok.example.test/v1', model: 'deepseek-4.1-flash', apiKey: 'k' },
+    telegram: { botToken: '123:abc', webhookSecret: 'f'.repeat(24) },
+    fleet: { enabled: true, memberDailyLimit: 1, allowedGroupIds: ['-1001'] },
+  });
+
+  const sendGroup = (fromId, text) =>
+    mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'f'.repeat(24) },
+      body: JSON.stringify({ message: { chat: { id: -1001, type: 'supergroup' }, from: { id: fromId }, text } }),
+    });
+
+  // Member 1's first message succeeds; second hits daily limit; Member 2 still gets their own 1 message
+  assert.equal((await sendGroup(501, 'hello from m1')).status, 200);
+  assert.equal((await sendGroup(501, 'second from m1')).status, 200);
+  assert.equal((await sendGroup(502, 'hello from m2')).status, 200);
+
+  const modelCalls = calls.filter((c) => c.host === 'byok.example.test');
+  assert.equal(modelCalls.length, 2);
+  const tgTexts = calls
+    .filter((c) => c.host === 'api.telegram.org' && c.path.endsWith('/sendMessage'))
+    .map((c) => c.body.text);
+  assert.ok(tgTexts.some((t) => /Daily group message limit \(1\) reached/.test(t)));
+});
