@@ -57,6 +57,7 @@ describe("staged private desktop provider controller", () => {
     expect(() => buildProviderDesktopWorkerPlan({ ...request, identity: prior }, { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 480_000 })).toThrow();
   });
   it.each([
+    ["2026.11.29.3", "63cfa6ad17a8986571c256585bd78f0ea3419247178e4f14938b94bf0b227bc6", "883ba7bcb3ed603687a4b08a11edfc40a72ad2adeedd94f203649d8d0e26e3b8"],
     ["2026.11.29.2", "03e5dafec33febccf7578fab0026918f8ddd6e72d901cb31711a141df3da2f5b", "8a0028f08dd9213d885988cbe6b0ac1c5d0395b1e5d8f92c496b4a6ae7684c90"],
     ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", "47c67e884c2d48c7c8fb5ce0b240df2b1730c8f60b4c6060f897474b165cb085"],
     ["2026.11.28.1", "0b8a869f7690b010cf92033f8947ee625f311883677f9e8a63690e4733511b50", "3e6f9d451d2f62e22ccfb71caf98621acc371860f7e2398e7b0d4bc14c72e832"],
@@ -115,7 +116,7 @@ describe("staged private desktop provider controller", () => {
   });
   it("keeps .05.7 recovery pinned while admitting the bounded cold-start release", () => {
     const request = recovery();
-    expect(request.identity.bundle.provisionerVersion).toBe("2026.11.29.3");
+    expect(request.identity.bundle.provisionerVersion).toBe("2026.11.30.1");
     const prior = parseProviderDesktopWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
       provisionerVersion: "2026.09.05.7", bundleSha256: "d3631ea66b7d74084e1f29e7795f2459e6e215c4f97a6e231ccf480f3cb9ba9b" } });
     const oldClock = { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 480_000 };

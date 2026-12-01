@@ -25,18 +25,18 @@ describe("desktop download availability", () => {
     });
     expect(downloads.windows).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+      href: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
       label: "For Windows 10 and 11 (64-bit).",
     });
     expect(downloads.linux).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage",
       actionLabel: "Download AppImage",
       label: "For 64-bit Linux (AppImage and Ubuntu/Debian .deb).",
       alternates: [
         {
           label: "Download .deb (Ubuntu / Debian)",
-          href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+          href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb",
         },
       ],
     });

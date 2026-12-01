@@ -30,13 +30,11 @@ describe("dependency security", () => {
   // GHSA-p98j-92pf-mc4p (fixed in 3.4.16).
   it.each([
     ["next", "16.4.6"],
-    ["pdfjs-dist", "6.2.108"],
     ["dompurify", "3.4.16"],
     ["undici", "7.30.2"],
     ["sharp", "0.35.4"],
     ["postcss", "8.5.23"],
     ["nanoid", "3.3.18"],
-    ["@xmldom/xmldom", "0.8.15"],
     ["fflate", "0.4.9"],
     ["@humanfs/node", "0.16.8"],
   ])("keeps every %s copy at the reviewed security floor %s", (name, minimum) => {

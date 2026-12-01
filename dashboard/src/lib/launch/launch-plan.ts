@@ -580,6 +580,7 @@ export function capabilitySummary(profileId: LaunchProfileId, { browser }: { bro
   if (profileId === "agent-zero") return "Agent Zero's dashboard with its own browser, a terminal and files on its own computer.";
   if (profileId === "openbot") return "OpenBot's own workspace, with AI coworkers that have their own browser and files, on its own computer.";
   if (profileId === "nuphos") return "Nuphos's own console, with Claude Code you chat with from the Nuphos app, on its own computer.";
+  if (profileId === "github-app") return "Your chosen GitHub repository's container interface behind Hivra's authenticated gateway, plus terminal and files on its own computer.";
   const catalogManifest = getCatalogAppManifest(profileId);
   if (catalogManifest) return catalogManifest.capabilityLine;
   if (profileId === "aeon") return "Aeon's dashboard on its own computer. Its tasks run on your GitHub Actions after you connect GitHub.";

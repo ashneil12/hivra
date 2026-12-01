@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "about": "Every outside repository Hivra installs, takes code from, or was inspired by. Checked weekly with scripts/upstreams/check-upstreams.mjs; see docs/upstreams/README.md.",
-  "lastFullCheck": "2026-11-25",
+  "lastFullCheck": "2026-12-01",
   "repos": [
     {
       "id": "monocode",
@@ -41,8 +41,8 @@
       "watch": "tags",
       "tagPattern": "^v0\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "33522e6deeb77d3bd8c5c4222d0681f53974cc30",
-        "latest": "v0.23.4"
+        "head": "231f45b0325be2a7aed91a69711ba6873cef64cd",
+        "latest": "v0.23.5"
       }
     },
     {
@@ -55,8 +55,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d{4}\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "04cd806fead3c1a639e6a7c5b744378e8adb9c9e",
-        "latest": "v2026.11.10"
+        "head": "0e2e76d58791aa975747b83588674e239879d3f7",
+        "latest": "v2026.11.13"
       }
     },
     {
@@ -83,8 +83,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "ba94716bf9f489af9ded1795330c0e6634f02450",
-        "latest": "v2.1.332"
+        "head": "b3b8f8301ce4e7031c189d95ec774c104c95791b",
+        "latest": "v2.1.333"
       }
     },
     {
@@ -97,7 +97,7 @@
       "watch": "tags",
       "tagPattern": "^rust-v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "06f334aa4b053023c5b4199dde0ba9c004d64820",
+        "head": "8c04e2529c7793ab55d4d29457f2aef3fbdb4125",
         "latest": "rust-v0.172.0"
       }
     },
@@ -111,8 +111,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "25d50a1436ee3c145817dea3df7f0039bce9b328",
-        "latest": "v1.1.3"
+        "head": "5b5c21a8b51438fff6bedfaac653fb28b1661067",
+        "latest": "v1.2.3"
       }
     },
     {
@@ -125,8 +125,8 @@
       "watch": "tags",
       "tagPattern": "^runtime-v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "3ab934afe59d0f6fcff5fc8886a823b74db08c0c",
-        "latest": "runtime-v0.1.78"
+        "head": "f8f307cd9e9a37130ae4ea0ab2e37875716f2b91",
+        "latest": "runtime-v0.1.83"
       }
     },
     {
@@ -138,7 +138,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "db0a5f79098a72826b7bcef98d58a092231531df",
+        "head": "90aef8636dd647cd0e42f3356f96c9c4b374da90",
         "latest": null
       }
     },
@@ -153,7 +153,7 @@
       "watch": "tags",
       "tagPattern": "^dsh-v",
       "checked": {
-        "head": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+        "head": "841f76d3c51966375ebed9b25512ebce4ac02079",
         "latest": "dsh-v0.2.2-rc.2"
       }
     },
@@ -167,7 +167,7 @@
       "pinFile": "docs/release/RUNTIME-DISTRIBUTION.md",
       "watch": "head",
       "checked": {
-        "head": "65b031bcc83448a8341359d4a67c34e2a86d4484",
+        "head": "5cea13d0d8d4875797fc3639a749d22804276be9",
         "latest": "desktop-v0.5.28"
       }
     },
@@ -180,7 +180,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "6147c9866afee77d41b1746002a131abe5c9ba7b",
+        "head": "ca0f2cbd2bbb2c0dc2b58a97831da052c9070494",
         "latest": null
       }
     },
@@ -194,7 +194,7 @@
       "pinFile": "dashboard/provisioner/provision-claude-code-box.sh",
       "watch": "head",
       "checked": {
-        "head": "f17c1b31d6688dd92e745ade650e00d46b4dc4da",
+        "head": "740a356fea2d7f8de76a47ce044403e62afc10d0",
         "latest": null
       }
     },
@@ -208,7 +208,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "d4512a7559f7d96711fedeb1f4c4fd368b51de22",
+        "head": "b57422b36d47ac4d4accde8470c0f9a72b4b4dd5",
         "latest": "v4.5.0"
       }
     },
@@ -221,7 +221,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "5c7fc7b8315773c83ef57ee21bb96745c497f4b5",
+        "head": "7483a22daf24f97845d41065905be0224fc1bee3",
         "latest": null
       }
     },
@@ -235,7 +235,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "ca1a485aa90be48fad32a42160da7679d678ade3",
+        "head": "c0010aa18c4fb10a24a369cf7973bb059ac68986",
         "latest": "v0.16.0"
       }
     },
@@ -249,7 +249,7 @@
       "pinFile": "dashboard/provisioner/remote-desktop/install-omarchy-web.py",
       "watch": "head",
       "checked": {
-        "head": "f956c26031d41e407363bf5cb8eb25ab5913e268",
+        "head": "c4c501a46bfdf430c44eafc5d9dffe843db685df",
         "latest": null
       }
     },
@@ -263,8 +263,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d{4}\\.",
       "checked": {
-        "head": "b7a0b68613f9fce5fcb206a75e00f092a638b8b7",
-        "latest": "v2026.1123.40502"
+        "head": "738edb646494753fed1a4e4155389ae8e6e11fba",
+        "latest": "v2026.1128.53041"
       }
     },
     {
@@ -276,7 +276,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "63a0688b3b2a545db6e8291b74047420ef285e29",
+        "head": "8ee1465861bded02880324ae200d400e1b034936",
         "latest": null
       }
     },
@@ -302,8 +302,8 @@
       "pin": null,
       "watch": "tags",
       "checked": {
-        "head": "8fd2fcade2fd6629026e9dfe6d133b55b36968b9",
-        "latest": "v2.14.28"
+        "head": "2bf95edb4ebd37198ab7fd18b99ba95c2145ec64",
+        "latest": "v2.14.29"
       }
     },
     {
@@ -316,7 +316,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "02a268fc1e017c6cf2171cdc5291c991d01adfc9",
+        "head": "06a1078c0b190155a655fa8085e9b390482a6585",
         "latest": "v0.166.0"
       }
     },
@@ -329,7 +329,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "c371c5b66fa4235eb77c38619ddd6bedde258f90",
+        "head": "b8bacc5be6d5081f944422e2a8bcd6ce20b2037c",
         "latest": null
       }
     },
@@ -342,7 +342,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "2addbf6231ea9cd318a5532b4156c095b6463217",
+        "head": "c505a2491d1aa6a6207a4517041f09e71eb07cd6",
         "latest": null
       }
     },
@@ -355,7 +355,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "a2a58dbdf8393e27a53196ed1b3960b8fc35026b",
+        "head": "6521babfae7f0caca6040d042f78e10920d25034",
         "latest": null
       }
     },
@@ -394,7 +394,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "927b34a7cf0e37fd909a2932d243564b8d70d63a",
+        "head": "4f21d4d6d18726c001ee60f3ee96d3b4f75a803a",
         "latest": null
       }
     },
@@ -407,7 +407,7 @@
       "pin": null,
       "watch": "tags",
       "checked": {
-        "head": "134241fd485887ecd9f3074e98bc8917562984f8",
+        "head": "927e31867b31b1e3c961c7edee7e3680b90be718",
         "latest": "schema-v1.35.0"
       }
     },
@@ -420,7 +420,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "00ca16ef1b25a3b03d5c08f8a19c601f053a3f77",
+        "head": "31b21b4d58727d9ee95b3587460633d22c435ec6",
         "latest": null
       }
     },
@@ -433,7 +433,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "57e59ec6b58ae6517d4394baae00cd18a82a62ab",
+        "head": "c0cfd4f006014083779c5f77864d5910ccdda8cc",
         "latest": null
       }
     },
@@ -446,7 +446,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "30723eda26cb06e4a85c5c8c189101617de393f5",
+        "head": "c26a7125d1ae6996a56f4d1441867d5e62a76227",
         "latest": null
       }
     },
@@ -460,7 +460,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "2a8d0138cdf97de97767717541dac66295f9a28d",
+        "head": "3478dd544fcbbd55a535e573049fbfadb797b04d",
         "latest": "v1.18.0"
       }
     },
@@ -473,7 +473,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "985dc5ece5c8637721ad0d142598ac069501cc7d",
+        "head": "9ad4efe6c12ee65ef8a6103dc84beee7ade14cbe",
         "latest": null
       }
     },
@@ -486,7 +486,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "1b3a8b826f6a771a3b17f1e3992397f15d236b04",
+        "head": "926566ee31bfd26a969e26eb885b81975e6aa872",
         "latest": null
       }
     },
@@ -499,7 +499,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "03a81c2e223660b4dce7ca9c96d49b998635ed66",
+        "head": "fbbd8a6027b994653f6814eaa514172c6d847f71",
         "latest": null
       }
     },
@@ -525,7 +525,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "5c77beef0f8ee1a502d348fd8ad752a538603c0c",
+        "head": "ce9491c2288e27e7f6325fe4c8b04068d7e65452",
         "latest": null
       }
     },
@@ -538,7 +538,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "015dafee33d3ab4adec92e41af528fe89f8c92e7",
+        "head": "185c1a8469d6bef1eadc00653480c25bd9a7cd0f",
         "latest": null
       }
     },
@@ -551,7 +551,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "dcf38e0a911d6e6a53966d46ecf1d9d6b86e3c01",
+        "head": "f065b80e19df56d6617b59350f8ae95634c5dff4",
         "latest": null
       }
     },
@@ -564,7 +564,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "8c8dd8d4dad2001aea6da022cf7c3b403d3dccc3",
+        "head": "3dcbb6e542c222dad1e6f5b6e43cb390561d0cca",
         "latest": null
       }
     },
@@ -577,7 +577,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "1eaf6205da593830e51f6743f73833ecbe863c5f",
+        "head": "caa2b6fbdfbb5908fa0fa4e12d34f7ec47b36250",
         "latest": null
       }
     }

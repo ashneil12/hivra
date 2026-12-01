@@ -134,43 +134,28 @@ export function getBrowserWalletProvider(): EthereumProvider | null {
   if (typeof window === "undefined") return null;
   return (window as BrowserWalletWindow).ethereum ?? null;
 }
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object");
-}
+import {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+} from "@/lib/format-shared";
+export {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+};
 export async function readApiPayload(response: Response): Promise<Record<string, unknown> | null> {
   const payload = await readJsonWithDiagnostics(response, {
     source: "billing-page",
     route: "/dashboard/billing",
   });
   return isRecord(payload) ? payload : null;
-}
-export function apiPayloadError(payload: Record<string, unknown> | null, fallback: string) {
-  return typeof payload?.error === "string" ? payload.error : fallback;
-}
-export function apiSuccessData(payload: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (payload?.success !== true || !isRecord(payload.data)) return null;
-  return payload.data;
-}
-export function interpolateCopy(template: string, values: Record<string, string>) {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? `{${key}}`);
-}
-export function readWalletAccounts(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
-}
-export function readChallengeData(value: Record<string, unknown> | null) {
-  if (
-    !value ||
-    typeof value.challengeId !== "string" ||
-    typeof value.message !== "string"
-  ) {
-    return null;
-  }
-
-  return {
-    challengeId: value.challengeId,
-    message: value.message,
-  };
 }
 export function readVerifiedWallet(value: Record<string, unknown> | null): VerifiedWalletData | null {
   if (!value || !isRecord(value.wallet)) return null;

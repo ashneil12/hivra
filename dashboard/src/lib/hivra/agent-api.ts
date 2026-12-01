@@ -6,6 +6,7 @@
 
 import type { ProviderRuntimeUpdateStage } from "./provider-runtime-update-contract";
 import type { AgentId } from "./agent-catalog";
+import type { GitHubDeploySpec } from "./github-deploy";
 import type { InboxPrompt } from "@/lib/agent-inbox/types";
 import type { ComputerTemplateId } from "./computer-catalog";
 import { readHttpsAuthorizationUrl } from "@/lib/safe-http-url";
@@ -172,6 +173,8 @@ export interface CreateAgentInput {
   /** Explicit placement authority. The server rejects an omitted destination;
    * callers must never infer or silently fall back to managed hosting. */
   deployment: AgentDeploymentDestination;
+  /** User-confirmed GitHub container deploy spec for type === "github-app". */
+  githubDeploySpec?: GitHubDeploySpec;
   /** Stable owner-generated receipt key for native Codex and Ubuntu launches.
    * Reuse this exact UUID after an uncertain response; never mint one per retry. */
   launchRequestId?: string;

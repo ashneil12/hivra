@@ -37,15 +37,38 @@ export default function LibraryPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [previewTemplate, setPreviewTemplate] = useState<AgentTemplate | null>(null);
+  const fullTemplateCacheRef = useRef<Map<string, AgentTemplate>>(new Map());
   const [copied, setCopied] = useState(false);
   const [agencyTemplates, setAgencyTemplates] = useState<AgentTemplate[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [reloadKey, setReloadKey] = useState(0);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const openTemplatePreview = (template: AgentTemplate) => {
+    const cached = fullTemplateCacheRef.current.get(template.id);
+    if (cached) {
+      setPreviewTemplate(cached);
+      return;
+    }
+    setPreviewTemplate(template);
+    if (template.prompt) {
+      fullTemplateCacheRef.current.set(template.id, template);
+      return;
+    }
+    fetch(`/api/agency-templates?id=${encodeURIComponent(template.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && data.data) {
+          fullTemplateCacheRef.current.set(template.id, data.data);
+          setPreviewTemplate((curr) => (curr?.id === template.id ? data.data : curr));
+        }
+      })
+      .catch(() => undefined);
+  };
+
   useEffect(() => {
     let alive = true;
-    fetch("/api/agency-templates")
+    fetch("/api/agency-templates?summary=true")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
       .then((data) => {
         if (!alive) return;
@@ -234,7 +257,7 @@ export default function LibraryPage() {
                   
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button 
-                      onClick={() => setPreviewTemplate(t)}
+                      onClick={() => openTemplatePreview(t)}
                       aria-label={libraryCopy.viewPrompt}
                       style={{
                         minWidth: 44,
@@ -293,7 +316,7 @@ export default function LibraryPage() {
                   
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button 
-                      onClick={() => setPreviewTemplate(t)}
+                      onClick={() => openTemplatePreview(t)}
                       aria-label={libraryCopy.viewPrompt}
                       style={{
                         minWidth: 44,

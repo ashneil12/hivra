@@ -228,7 +228,7 @@ test("advertises OS-recommended desktop downloads in the hero and #downloads sec
     const hero = within(document.querySelector("#home-title")?.closest("section") as HTMLElement);
     expect(hero.getByRole("link", { name: "Download for Windows" })).toHaveAttribute(
       "href",
-      "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+      "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
     );
     expect(hero.getByRole("link", { name: "Also on Mac & Linux" })).toHaveAttribute("href", "/#downloads");
 

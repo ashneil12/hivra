@@ -11,6 +11,12 @@ import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { log } from "@/lib/logger";
 import { isOpenBotAgentEnabled } from "@/lib/hivra/openbot-flag";
 import { canCertifyCatalog } from "@/lib/hivra/catalog-certifier-access";
+import {
+  buildGitHubAppLaunchSpec,
+  GitHubDeploySpecSchema,
+  isGithubDeployEnabled,
+  type GitHubDeploySpec,
+} from "@/lib/hivra/github-deploy";
 import { catalogAppRequiresPinnedDigest } from "@/lib/hivra/catalog-manifests/launch-seals";
 import {
   buildCatalogAppLaunchSpec,
@@ -160,7 +166,7 @@ const emittedBoxCreatedAgentIds = new Set<string>();
 // run the bux image; aeon + openclaw host a web dashboard/Control UI. The box
 // selects its runtime from agentKind. Hermes is a separate lane (/api/instances).
 const LAUNCHABLE_BOX_TYPES: ReadonlySet<string> = new Set([
-  "claude-code", "codex", "aeon", "openclaw", "agent-zero", "openbot", "nuphos", "hermes", "deepseek-harness", "linux-desktop",
+  "claude-code", "codex", "aeon", "openclaw", "agent-zero", "openbot", "nuphos", "hermes", "deepseek-harness", "linux-desktop", "github-app",
   ...UNIVERSAL_CATALOG_IDS,
 ]);
 
@@ -1078,6 +1084,17 @@ export async function launchHivraAgentForUser(
       deployment.mode === "hivra-managed" && canCertifyCatalog(userId))) {
       return apiError("That app isn't certified for launch yet", 400);
     }
+    let parsedGithubDeploySpec: GitHubDeploySpec | null = null;
+    if (type === "github-app") {
+      if (!isGithubDeployEnabled()) {
+        return apiError("GitHub repository deploy is not enabled on this deployment.", 400);
+      }
+      const parsedSpec = GitHubDeploySpecSchema.safeParse(body.githubDeploySpec);
+      if (!parsedSpec.success) {
+        return apiError("Provide a valid GitHub deployment spec and confirm the upstream license.", 400);
+      }
+      parsedGithubDeploySpec = parsedSpec.data;
+    }
     const name = String(pick(body.name, template?.name) || (claudeTerminal ? "Claude Code (sandbox)" : def?.name) || "Agent").trim();
     if (type === "linux-terminal") {
       if (templateRef) {
@@ -1264,7 +1281,7 @@ export async function launchHivraAgentForUser(
     // or not-yet-available agent can't provision a box. Hermes launches here only
     // while the Hermes computer lane is on for this deployment (Canary first);
     // otherwise it stays on its own lane, /api/instances, as it always was.
-    if (!def || (!catalogManifest && !def.available) || !LAUNCHABLE_BOX_TYPES.has(type)
+    if (!def || (!catalogManifest && type !== "github-app" && !def.available) || !LAUNCHABLE_BOX_TYPES.has(type)
       || (type === "openbot" && !isOpenBotAgentEnabled())) {
       return apiError("That agent isn't launchable yet", 400);
     }
@@ -1288,13 +1305,17 @@ export async function launchHivraAgentForUser(
     // The runtime the box provisions: the chat CLI for claude-code/codex, the
     // universal "catalog-app" runner for manifest-driven apps/agents, or the
     // dashboard host kind for aeon/openclaw (no cliKind). Passed to the host script.
-    const agentKind = headless ? "linux-server" : catalogManifest ? "catalog-app" : def.provisionKind ?? def.cliKind ?? (type === "aeon" ? "aeon" : type === "openclaw" ? "openclaw"
+    const agentKind = headless ? "linux-server" : (catalogManifest || parsedGithubDeploySpec) ? "catalog-app" : def.provisionKind ?? def.cliKind ?? (type === "aeon" ? "aeon" : type === "openclaw" ? "openclaw"
       : type === "agent-zero" ? "agent-zero" : type === "openbot" ? "openbot" : type === "nuphos" ? "nuphos" : type === "hermes" ? "hermes" : type === "deepseek-harness" ? "deepseek-harness" : "claude");
     // A Linux computer without a desktop is a new provisioner kind and placement
     // key, so a host bundle that predates it cannot run it by accident. Every
     // universal catalog manifest shares the single "catalog-app" placement key.
-    const compatibilityRuntimeId = headless ? "linux-server" : catalogManifest ? "catalog-app" : type;
-    const catalogAppSpec = catalogManifest ? buildCatalogAppLaunchSpec(catalogManifest) : null;
+    const compatibilityRuntimeId = headless ? "linux-server" : (catalogManifest || parsedGithubDeploySpec) ? "catalog-app" : type;
+    const catalogAppSpec = catalogManifest
+      ? buildCatalogAppLaunchSpec(catalogManifest)
+      : parsedGithubDeploySpec
+        ? buildGitHubAppLaunchSpec(name, parsedGithubDeploySpec)
+        : null;
     const desktopControlOrigin = type === "linux-desktop" ? activityControlOrigin() : null;
     if (type === "linux-desktop" && (!desktopControlOrigin || !isTunnelConfigured())) {
       return apiError(

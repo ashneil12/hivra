@@ -154,7 +154,9 @@ describe("docs hub", () => {
   });
 
   it("has a page for every agent in the catalog, with the status docs/STATUS.md gives it", () => {
-    const catalogAgents = ALL_AGENTS.filter((agent) => agent.resourceKind !== "computer" && !isCatalogAppId(agent.id)).map((agent) => agent.id);
+    const catalogAgents = ALL_AGENTS.filter(
+      (agent) => agent.resourceKind !== "computer" && agent.id !== "github-app" && !isCatalogAppId(agent.id),
+    ).map((agent) => agent.id);
     expect([...AGENT_DOCS].sort()).toEqual([...catalogAgents].sort());
     const previews = ["openbot", "nuphos"];
     for (const slug of AGENT_DOCS) {

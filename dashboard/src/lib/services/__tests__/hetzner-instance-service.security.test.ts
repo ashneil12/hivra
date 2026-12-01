@@ -22,7 +22,6 @@ jest.mock("@/lib/services/hetzner-instance-builders", () => {
     ...actual,
     buildAgentDeployScript: jest.fn(() => "#!/bin/bash\necho ok\n"),
     pickServerType: jest.fn(() => "cx22"),
-    renderCompressedAgentBootstrapForUserData: jest.fn(() => "compressed-bootstrap"),
     renderHostUserData: jest.fn(() => "#!/usr/bin/env bash"),
     resolveGatewayConfiguration: jest.fn(() => ({
       fqdn: "agent.example.com",

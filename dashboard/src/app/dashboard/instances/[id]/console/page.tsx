@@ -1,16 +1,20 @@
 'use client';
 
 import { useEffect, useRef, useState, use, useCallback, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Terminal, Box, ShieldCheck, Loader2, RotateCcw, Wrench, Clock3, DownloadCloud, CalendarClock, Cpu } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 
-import ConfigurationTab from './tabs/ConfigurationTab';
-import LogsTab from './tabs/LogsTab';
-import BackupsTab from './tabs/BackupsTab';
-import ResourcesTab from './tabs/ResourcesTab';
-import { TasksPanel } from '@/components/scheduled-tasks/TasksPanel';
+const ConfigurationTab = dynamic(() => import('./tabs/ConfigurationTab'), { ssr: false });
+const LogsTab = dynamic(() => import('./tabs/LogsTab'), { ssr: false });
+const BackupsTab = dynamic(() => import('./tabs/BackupsTab'), { ssr: false });
+const ResourcesTab = dynamic(() => import('./tabs/ResourcesTab'), { ssr: false });
+const TasksPanel = dynamic(
+  () => import('@/components/scheduled-tasks/TasksPanel').then((mod) => ({ default: mod.TasksPanel })),
+  { ssr: false },
+);
 import { fetchPlan, type PlanInfo } from '@/lib/hivra/agent-api';
 import { ConnectDesktopButton } from '@/components/instances/ConnectDesktopButton';
 import { ConnectDesktopModal } from '@/components/instances/ConnectDesktopModal';

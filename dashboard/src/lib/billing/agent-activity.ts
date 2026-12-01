@@ -148,19 +148,8 @@ export function clampDays(value: number | null | undefined): number {
 }
 
 /** YYYY-MM-DD in UTC for a date string or Date. */
-export function utcDayKey(value: string | Date): string {
-  const d = value instanceof Date ? value : new Date(value);
-  return d.toISOString().slice(0, 10);
-}
-
-/** The last n UTC day keys (oldest → newest), ending today. */
-export function lastNDayKeys(n: number, now: Date): string[] {
-  const out: string[] = [];
-  for (let k = n - 1; k >= 0; k--) {
-    out.push(utcDayKey(new Date(now.getTime() - k * DAY_MS)));
-  }
-  return out;
-}
+import { utcDayKey, lastNDayKeys } from "@/lib/date-keys";
+export { utcDayKey, lastNDayKeys };
 
 /**
  * bigint/numeric columns come back from PostgREST as strings; cost is numeric.

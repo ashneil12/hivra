@@ -24,7 +24,7 @@ import {
   createCookieBackedWebuiIframeUrl,
   createDashboardLoginIframeUrl,
 } from "@/lib/webui-handoff";
-import { DEFAULT_LOCALE, normalizeLocale } from "@/lib/i18n";
+import { DEFAULT_LOCALE, normalizeLocale } from "@/lib/i18n-core";
 import {
   normalizeWebUIAppearanceSkin,
   normalizeWebUIAppearanceTheme,

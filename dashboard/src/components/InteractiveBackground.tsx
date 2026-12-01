@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
 
 import {
   getInteractiveBackgroundParticleCount,
@@ -331,11 +330,8 @@ function InteractiveBackground({
   }, [densityMultiplier, maxParticles]);
 
   return (
-    <motion.canvas
+    <canvas
       ref={canvasRef}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: CANVAS_OPACITY }}
-      transition={{ duration: 1.5, ease: "easeInOut" }}
       style={{
         position: 'fixed',
         top: 0,
@@ -343,7 +339,9 @@ function InteractiveBackground({
         width: '100vw',
         height: '100vh',
         pointerEvents: 'none',
-        zIndex: 0
+        zIndex: 0,
+        ['--interactive-bg-opacity' as string]: String(CANVAS_OPACITY),
+        animation: 'interactiveBgFadeIn 1.5s ease-in-out both',
       }}
       aria-hidden="true"
       data-web-chrome

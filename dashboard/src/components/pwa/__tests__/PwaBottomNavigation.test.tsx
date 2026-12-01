@@ -189,9 +189,9 @@ describe("PwaBottomNavigation", () => {
     expect(screen.queryByRole("link", { current: "page" })).not.toBeInTheDocument();
   });
 
-  it("localizes the bar labels like the sidebar", () => {
+  it("localizes the bar labels like the sidebar", async () => {
     render(<LocaleProvider initialLocale="zh-CN"><PwaBottomNavigation /></LocaleProvider>);
-    expect(screen.getByRole("link", { name: "首页" })).toHaveAttribute("href", "/dashboard?runtimes=1");
+    expect(await screen.findByRole("link", { name: "首页" })).toHaveAttribute("href", "/dashboard?runtimes=1");
     expect(screen.getByRole("link", { name: "智能体" })).toHaveAttribute("href", "/dashboard/agents");
   });
 });

@@ -87,7 +87,7 @@ jest.mock("@clerk/nextjs", () => ({
   useUser: () => mockUseUser(),
 }));
 
-import { PostHogIdentify } from "../PostHogProvider";
+import { PostHogIdentify } from "../PostHogIdentify";
 import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 
 function makeUser(overrides: Partial<MockUser> & { id: string }): MockUser {
