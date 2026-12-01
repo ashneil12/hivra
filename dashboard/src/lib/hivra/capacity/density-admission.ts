@@ -30,6 +30,8 @@
  * while keeping all four safety guards active.
  */
 
+import { isKvmDensityBundleActive } from "./density-rollout";
+
 export type EnvLike = Record<string, string | undefined>;
 
 // ---------------------------------------------------------------------------
@@ -333,12 +335,13 @@ export const DEFAULT_SLOT_PROFILE_8GIB: SlotProfile = {
 // ---------------------------------------------------------------------------
 
 /**
- * Default OFF (`false`) on prod unless `HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED`
- * is explicitly set to `"1"` or `"true"` (case-insensitive).
+ * Default OFF (`false`) on prod unless `HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED`,
+ * `HIVRA_KVM_DENSITY_ENABLED`, or Canonical Git Canary enables it.
  */
 export function isReclaimAwareAdmissionEnabled(env: EnvLike = process.env): boolean {
   const raw = env.HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
+  if (raw) return raw === "1" || raw === "true";
+  return isKvmDensityBundleActive(env);
 }
 
 function parseBoundedFloat(
