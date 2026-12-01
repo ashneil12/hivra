@@ -14,6 +14,7 @@ All inputs are strictly validated; zero shell interpolation is used when
 invoking package managers, Docker, or systemd.
 """
 import argparse
+import concurrent.futures
 import io
 import json
 import os
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import zipfile
@@ -651,20 +653,68 @@ def _as_agent(cmd, *, env_extra=None, timeout=1200):
     )
 
 
-def _ensure_docker():
+def _apt_lists_are_fresh(max_age_seconds: int = 600) -> bool:
+    lists_dir = Path("/var/lib/apt/lists")
+    if not lists_dir.is_dir():
+        return False
+    now = time.time()
+    newest = 0.0
+    try:
+        for entry in lists_dir.iterdir():
+            if entry.is_file() and entry.name not in ("lock", "partial"):
+                mtime = entry.stat().st_mtime
+                if mtime > newest:
+                    newest = mtime
+    except OSError:
+        return False
+    return newest > 0.0 and (now - newest) < max_age_seconds
+
+
+def _apt_install(packages: list[str]):
+    if not packages:
+        return
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"}
+    apt_opts = ["-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none", "-o", "DPkg::Lock::Timeout=300"]
+    install_cmd = ["/usr/bin/apt-get", *apt_opts, "install", "-y", "--no-install-recommends", *packages]
+    if _apt_lists_are_fresh():
+        try:
+            subprocess.run(install_cmd, check=True, timeout=600, stdin=subprocess.DEVNULL, env=env)
+            return
+        except subprocess.CalledProcessError:
+            pass
+    subprocess.run(
+        ["/usr/bin/apt-get", *apt_opts, "update"],
+        check=True, timeout=300, stdin=subprocess.DEVNULL, env=env,
+    )
+    subprocess.run(install_cmd, check=True, timeout=600, stdin=subprocess.DEVNULL, env=env)
+
+
+def _docker_compose_available() -> bool:
+    try:
+        subprocess.run(
+            ["/usr/bin/docker", "compose", "version"],
+            check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _ensure_docker(need_compose: bool = False):
+    packages = []
     if shutil.which("docker") is None:
-        subprocess.run(
-            ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "update"],
-            check=True, timeout=300, stdin=subprocess.DEVNULL,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"},
-        )
-        subprocess.run(
-            ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "install", "-y", "--no-install-recommends", "docker.io"],
-            check=True, timeout=600, stdin=subprocess.DEVNULL,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"},
-        )
+        packages.append("docker.io")
+    if need_compose and (shutil.which("docker") is None or not _docker_compose_available()):
+        packages.append("docker-compose-v2")
+    if packages:
+        _apt_install(packages)
     subprocess.run(["/usr/bin/systemctl", "enable", "--now", "docker"], check=True, timeout=60, stdin=subprocess.DEVNULL)
     subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "docker"], check=True, timeout=15, stdin=subprocess.DEVNULL)
+    if need_compose:
+        subprocess.run(
+            ["/usr/bin/docker", "compose", "version"],
+            check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+        )
 
 
 def _pull_and_resolve_digest(repo: str, tag: str, expected_digest=None) -> str:
@@ -876,12 +926,21 @@ def install_cli_web(spec, model_key="", model_base_url="", model_name="", public
 
     if inst["method"] == "uv-tool":
         if shutil.which("uv") is None and not (bin_dir / "uv").exists():
+            pip_check = subprocess.run(
+                ["/usr/bin/python3", "-m", "pip", "--version"],
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=15,
+            )
+            if pip_check.returncode != 0:
+                _apt_install(["python3-pip"])
             _as_agent(["/usr/bin/python3", "-m", "pip", "install", "--user", "--break-system-packages", "uv"])
         uv_bin = str(bin_dir / "uv") if (bin_dir / "uv").exists() else (shutil.which("uv") or "uv")
         _as_agent([uv_bin, "tool", "install", "--force", inst["packageName"]])
         resolved_bin = str(bin_dir / inst["binName"])
     elif inst["method"] == "npm-global":
-        _as_agent(["/usr/bin/npm", "install", "-g", f"{inst['packageName']}@latest"])
+        npm_bin = shutil.which("npm") or ("/usr/local/bin/npm" if Path("/usr/local/bin/npm").exists() else "/usr/bin/npm")
+        if not Path(npm_bin).exists():
+            raise CatalogAppError("npm runtime is unavailable for cli-web install")
+        _as_agent([npm_bin, "install", "-g", f"{inst['packageName']}@latest"])
         resolved_bin = str(AGENT_HOME / ".npm-global" / "bin" / inst["binName"])
     elif inst["method"] == "github-release-tar":
         arch = platform.machine().lower()
@@ -989,23 +1048,9 @@ def install_cli_web(spec, model_key="", model_base_url="", model_name="", public
 def _ensure_compose():
     """docker compose v2 is required for docker-stack runtimes. On the guest
     image it may be absent; install the distro package and verify."""
-    try:
-        subprocess.run(
-            ["/usr/bin/docker", "compose", "version"],
-            check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
-        )
+    if _docker_compose_available():
         return
-    except Exception:
-        pass
-    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"}
-    subprocess.run(
-        ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "update"],
-        check=True, timeout=300, stdin=subprocess.DEVNULL, env=env,
-    )
-    subprocess.run(
-        ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "install", "-y", "--no-install-recommends", "docker-compose-v2"],
-        check=True, timeout=600, stdin=subprocess.DEVNULL, env=env,
-    )
+    _apt_install(["docker-compose-v2"])
     subprocess.run(
         ["/usr/bin/docker", "compose", "version"],
         check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
@@ -1109,8 +1154,7 @@ def install_docker_stack(spec, public_origin=""):
     app_id = spec["appId"]
     name = spec["name"]
     rt = spec["runtime"]
-    _ensure_docker()
-    _ensure_compose()
+    _ensure_docker(need_compose=True)
 
     public_origin, public_host = _public_origin_parts(public_origin)
     secret_names = _stack_secret_names(rt)
@@ -1122,10 +1166,24 @@ def install_docker_stack(spec, public_origin=""):
     env_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(env_dir, 0o700)
 
+    services = rt["services"]
     digests = {}
-    for service in rt["services"]:
-        pinned = _pull_and_resolve_digest(service["imageRepo"], service["imageTag"])
-        digests[service["name"]] = pinned
+    max_workers = min(4, max(1, len(services)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {
+            pool.submit(_pull_and_resolve_digest, service["imageRepo"], service["imageTag"]): service["name"]
+            for service in services
+        }
+        try:
+            for future in concurrent.futures.as_completed(future_map):
+                service_name = future_map[future]
+                digests[service_name] = future.result()
+        except Exception:
+            for pending in future_map:
+                pending.cancel()
+            raise
+
+    for service in services:
         env_bytes = _stack_env_bytes(service, secret_map, public_origin, public_host)
         _write_atomic(env_dir / f"{service['name']}.env", env_bytes, 0o600)
 

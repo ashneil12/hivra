@@ -554,9 +554,10 @@ def install_agent(launch, source, *, provider_desktop=None):
             raise
     elif launch["agentKind"] == "catalog-app":
         # Install the lightweight base box first (gateway, terminal, files, bux
-        # user), then run the validated declarative catalog app installer over
-        # stdin so secrets never appear in argv or environment logs.
+        # user), then start Cloudflare Tunnel registration so it connects in the
+        # background while the catalog app installs Docker and pulls images.
         bootstrap()
+        configure_access(launch, source)
         install_payload = json.dumps({
             "spec": launch["catalogApp"],
             "modelKey": launch["modelKey"],
@@ -572,7 +573,6 @@ def install_agent(launch, source, *, provider_desktop=None):
         )
         # Restart the gateway so it loads /etc/hivra/catalog-app.json.
         service(("restart", "bux-hivra-chat.service"))
-        configure_access(launch, source)
     else:
         bootstrap()
         if launch.get("version") == 4:

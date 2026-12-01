@@ -3697,7 +3697,7 @@ function catalogAppEntry(req, res) {
       200,
       "Starting " + safeName,
       "<h1>Starting " + safeName + "…</h1><p>" + safeName + " is starting on its computer. This page opens automatically when it is ready.</p>",
-      5,
+      2,
       CATALOG_APP_ENTRY,
     );
   });
