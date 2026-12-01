@@ -77,11 +77,12 @@ SKIP_DIRS = {"cache", ".cache", "logs", "state", "hermes-agent", ".local", "uv",
              "lazy-packages", "backups", "bin", "installs", "plugin-update-checks", "sandboxes", "gh",
              ".config", "audio_cache", "image_cache", "pending_messages", "pipx", "go", "cargo", "rustup",
              "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm", "runtime", "source-checks"}
+NESTED_SKIP_DIRS = {"cache", ".cache", "logs", "runtime", "source-checks", "audio_cache", "image_cache"}
 SKIP_FILES = {".clean_shutdown", "gateway.pid", "gateway.lock", "gateway_state.json", "gateway-starts.log", "auth.lock",
               "spawn-ledger.json", ".skills_prompt_snapshot.json", "channel_directory.json", "ticker_heartbeat",
               "ticker_last_success", "install_id", "models_dev_cache.json", "models_dev_cache.etag",
               "context_length_cache.yaml", "provider_models_cache.json", "ollama_cloud_models_cache.json",
-              ".install_method", "pip.conf"}
+              "mcp_schema_cache.json", ".install_method", "pip.conf"}
 SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp", ".etag")
 DB_SUFFIX = (".db", ".sqlite", ".sqlite3")
 FTS_SHADOW_SUFFIX = ("_fts_data", "_fts_idx", "_fts_docsize", "_fts_config", "_fts_content")
@@ -103,6 +104,8 @@ def walk(root, top_skip):
         rel_d = os.path.relpath(d, root)
         if rel_d == ".":
             dirs[:] = [x for x in dirs if x not in top_skip]
+        elif top_skip:
+            dirs[:] = [x for x in dirs if x not in NESTED_SKIP_DIRS]
         for f in files:
             p = os.path.join(d, f)
             rel = os.path.relpath(p, root)
@@ -163,11 +166,13 @@ def bundled_managed(state, user_modified):
     return sorted(names - set(user_modified))
 
 def build(state, workspace, user_modified):
-    out = {"files": {}, "dbs": {}, "workspace": {}, "env_keys": [], "auth_keys": [], "config_lines": [],
-           "config_leaves": None, "bundled_managed": bundled_managed(state, user_modified)}
+    out = {"files": {}, "dbs": {}, "workspace": {}, "env_keys": [], "auth_keys": [], "cron_jobs": [],
+           "config_lines": [], "config_leaves": None, "bundled_managed": bundled_managed(state, user_modified)}
     for rel, p in sorted(walk(state, SKIP_DIRS).items()):
         base = os.path.basename(rel)
         if base in SKIP_FILES or base.endswith(SKIP_SUFFIX) or base.startswith("config.yaml.bak."):
+            continue
+        if rel == "cron/executions.db" or rel.endswith("/cron/executions.db"):
             continue
         if base.endswith(DB_SUFFIX):
             out["dbs"][rel] = db_summary(p)
@@ -186,11 +191,33 @@ def build(state, workspace, user_modified):
                     providers = auth_data.get("providers")
                     if isinstance(providers, dict):
                         keys += sorted("providers." + str(k) for k in providers.keys())
-                    out["auth_keys"] = keys or ["__present__"]
+                    out["auth_keys"].extend(keys or ["__present__"])
                 else:
-                    out["auth_keys"] = ["__present__"]
+                    out["auth_keys"].append("__present__")
             except Exception:
-                out["auth_keys"] = ["__present__"]
+                out["auth_keys"].append("__present__")
+            continue
+        if (rel.startswith("mcp-tokens/") or "/mcp-tokens/" in rel) and base.endswith(".json"):
+            try:
+                tok_data = json.load(open(p, errors="replace"))
+                if isinstance(tok_data, dict) and tok_data:
+                    out["auth_keys"].extend(sorted(rel + ":" + str(k) for k in tok_data.keys()))
+                else:
+                    out["auth_keys"].append(rel + ":__present__")
+            except Exception:
+                out["auth_keys"].append(rel + ":__present__")
+            continue
+        if rel == "cron/jobs.json" or rel.endswith("/cron/jobs.json"):
+            try:
+                cron_data = json.load(open(p, errors="replace"))
+                jobs = cron_data.get("jobs") if isinstance(cron_data, dict) else cron_data
+                if isinstance(jobs, list) and jobs:
+                    ids = sorted(rel + ":" + str(j.get("id") or j.get("name") or i) for i, j in enumerate(jobs) if isinstance(j, dict))
+                    out["cron_jobs"].extend(ids or [rel + ":__present__"])
+                else:
+                    out["cron_jobs"].append(rel + ":__present__")
+            except Exception:
+                out["cron_jobs"].append(rel + ":__present__")
             continue
         if rel == "config.yaml":
             text = open(p, errors="replace").read()
@@ -244,6 +271,10 @@ def compare(before, after, allow_env_drop):
     for k in before.get("auth_keys", []):
         if k not in after_auth:
             bad.append("auth provider gone: " + k)
+    after_cron = set(after.get("cron_jobs", []))
+    for k in before.get("cron_jobs", []):
+        if k not in after_cron:
+            bad.append("cron job gone: " + k)
     SKIP_CONFIG_KEYS = {"/_config_version"}
     if before.get("config_leaves") is not None and after.get("config_leaves") is not None:
         for key, val in before["config_leaves"].items():
