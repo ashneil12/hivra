@@ -62,7 +62,11 @@ import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
 import { getCatalogAppManifest, isCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests";
-import { describeGitHubRuntimeImages, isGithubDeployEnabled } from "@/lib/hivra/github-deploy";
+import {
+  describeGitHubRuntimeImages,
+  isGithubDeployEnabled,
+  parseGitHubRepoUrl,
+} from "@/lib/hivra/github-deploy";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import {
   HERMES_NAME_MAX_LENGTH,
@@ -845,6 +849,7 @@ export function LaunchJourney(
   const targetValues = searchParams?.getAll("targetId") ?? [];
   const targetValuesKey = targetValues.join("\u0000");
   const requestedKindParam = searchParams?.get("kind") ?? null;
+  const githubParam = parseGitHubRepoUrl(searchParams?.get("github") ?? "")?.normalizedUrl ?? null;
   // `agent=` is the short deep-link spelling of `profile=` (Venice links).
   const requestedProfileParam = searchParams?.get("profile") ?? parseAgentParam(searchParams?.get("agent"));
   const inferenceParam = parseVeniceInference(searchParams?.get("inference"));
@@ -2607,7 +2612,7 @@ export function LaunchJourney(
             />
           ) : null}
           {isGithubDeployEnabled() ? (
-            <GitHubDeployPanel onSelectGitHubDeploy={chooseGitHubDeploy} />
+            <GitHubDeployPanel initialRepoUrl={githubParam} onSelectGitHubDeploy={chooseGitHubDeploy} />
           ) : null}
           {requestedKindParam === "computer" ? [computerSection, agentSection] : [agentSection, computerSection]}
           {catalogFiltered && !agentSection && !computerSection ? (
@@ -2681,7 +2686,9 @@ export function LaunchJourney(
                         {describeGitHubRuntimeImages(draft.githubDeploy.runtime).join(", ")} · License:{" "}
                         {draft.githubDeploy.licenseSpdx && draft.githubDeploy.licenseSpdx !== "NOASSERTION"
                           ? draft.githubDeploy.licenseSpdx
-                          : "Custom / Source-available"}
+                          : draft.githubDeploy.licenseName && draft.githubDeploy.licenseName.toLowerCase() !== "other"
+                            ? draft.githubDeploy.licenseName
+                            : "Custom / Source-available"}
                       </small>
                     </span>
                     <button
