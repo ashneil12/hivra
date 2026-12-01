@@ -115,6 +115,7 @@ export const COMPARE_DIRECTORY: ComparePage = {
           items: [
             { slug: "vs-self-hosted", label: "Self-hosted VPS", text: "more control and often less cash, with the maintenance on you." },
             { slug: "openclaw-to-hermes", label: "OpenClaw to Hermes", text: "a practical migration decision, not a forced upgrade." },
+            { slug: "best-openclaw-hosting", label: "Best OpenClaw hosting", text: "comparing Hivra Cloud, a connected Proxmox server, a DIY VPS and managed OpenClaw hosts." },
             { slug: "ai-agent-hosting-alternatives", label: "Broader hosting choices", text: "including sandboxes and GUI-oriented computers." },
           ],
         },

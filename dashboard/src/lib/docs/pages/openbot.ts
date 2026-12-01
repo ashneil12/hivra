@@ -5,17 +5,17 @@ export const doc: DocPage = {
   section: "agents",
   title: "OpenBot on Hivra (preview)",
   metaTitle: "OpenBot on Hivra (preview)",
-  metaDescription: "OpenBot from CopilotKit is in preview on Hivra and not in the Launch list yet. What it needs, how it would run, how updates and rollback work.",
-  summary: "OpenBot is CopilotKit's agent workspace. It is in preview on Hivra, off by default, and not launchable until a deployment turns it on.",
-  lastReviewed: "2026-11-17",
+  metaDescription: "OpenBot from CopilotKit is a Hivra Cloud preview, off by default and selectable when enabled. Requirements, key setup, updates and rollback.",
+  summary: "OpenBot is CopilotKit's agent workspace. It is in preview on Hivra, off by default, and appears in Launch on deployments where it is switched on.",
+  lastReviewed: "2026-12-01",
   status: "preview",
   blocks: [
     {
       heading: "Preview status, in plain terms",
       paragraphs: [
-        "OpenBot on Hivra is a **preview**, and it is **off by default**. It is not in the Launch list, so you cannot pick it on the Launch screen today. It only appears there on a deployment where Hivra has switched it on.",
-        "This page describes what OpenBot on Hivra is built to do, so you know what to expect and what to prepare. Read it as a description of a feature that is behind a switch, not as steps you can follow right now. If you need an agent you can launch today, the supported agents in the Launch list are the ones to use. The [agents page](/agents) shows them.",
-        "| Question | Answer today |\n| --- | --- |\n| Is it in the Launch list? | No. It is hidden until the deployment enables it. |\n| Where is it supported? | On a Hivra Cloud computer. A server you connected yourself is not a supported place for OpenBot. |\n| Does it need a paid plan? | Yes. This preview requires a paid Hivra Cloud plan. |\n| Does it need anything from CopilotKit? | Yes, an Intelligence key. |\n| Is it Hivra's own agent? | No. It is CopilotKit's software, run as CopilotKit ships it. |",
+        "OpenBot on Hivra is a **preview**, and it is **off by default**. It appears on the Launch screen only on deployments where Hivra has switched it on (`NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1`) with an eligible host on provisioner release 2026.11.12.4 or later.",
+        "If you see an OpenBot tile on Launch and have a paid Hivra Cloud plan plus a CopilotKit Intelligence key, you can launch it using the steps below. If you do not see the tile, the preview switch is off on your deployment and the supported agents in the Launch list are the ones to use. The [agents page](/agents) shows them.",
+        "| Question | Answer |\n| --- | --- |\n| Is it in the Launch list? | Only on deployments where Hivra has switched the preview on (`NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1`). Otherwise it is hidden. |\n| Where is it supported? | On a Hivra Cloud computer. A server you connected yourself is not a supported place for OpenBot. |\n| Does it need a paid plan? | Yes. This preview requires a paid Hivra Cloud plan. |\n| Does it need anything from CopilotKit? | Yes, an Intelligence key. |\n| Is it Hivra's own agent? | No. It is CopilotKit's software, run as CopilotKit ships it. |",
         "Hivra checks the preview against the provisioner, the part of Hivra that sets up each computer. It needs provisioner release 2026.11.12.4 or later, which is part of why it stays switched off until a deployment is ready for it.",
       ],
     },
@@ -105,7 +105,7 @@ export const doc: DocPage = {
   faqs: [
     {
       q: "Can I launch OpenBot on Hivra today?",
-      a: "Not from the Launch list. OpenBot is a preview that is off by default, and it appears on the Launch screen only on a deployment where Hivra has turned it on. If you do not see an OpenBot tile, it is not available to you yet.",
+      a: "Only on deployments where Hivra has switched the preview on. OpenBot is off by default and requires a paid Hivra Cloud plan, a host on provisioner release 2026.11.12.4 or later, and your own CopilotKit Intelligence key. If you do not see an OpenBot tile on Launch, it is not enabled on your deployment.",
     },
     {
       q: "What do I need to run it?",

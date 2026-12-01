@@ -90,6 +90,7 @@ export function llmsTxtSections(
         { label: "About", path: "/about", note: "How Hivra began as HermesOS, what it does today and what it is not, its open source code, what it costs, where it is going and how to contact it" },
         { label: "Why I'm building Hivra", path: "/why-hivra", note: "The founder's note on why AI agents need separate computers, meaningful limits and infrastructure people can inspect" },
         { label: "Compare", path: "/compare", note: "Compare personal agent hosting, sandbox services and self-hosting" },
+        { label: "Best OpenClaw hosting", path: "/compare/best-openclaw-hosting", note: "Compare Hivra Cloud, a connected Proxmox server, a DIY VPS and managed OpenClaw hosts" },
       ],
     },
     {
@@ -188,7 +189,7 @@ export function buildLlmsTxt({
   lines.push(`> ${SITE_DESCRIPTION}`);
   lines.push("");
   lines.push(
-    `Examples of agents you can launch on Hivra Cloud: Claude Code, Codex, Hermes, Agent Zero, OpenClaw, Aeon and DeepSeek Harness (alpha). You can also launch an Ubuntu computer and use it yourself. Hermes runs on Hivra Cloud only. DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later. OpenBot and Nuphos are previews, off by default. ${hostedCompute} Paid Hivra Cloud plans start at ${entry.price} a month for ${entry.cpu} vCPU and ${entry.ramGb} GB of RAM. You can also self-host the platform on your own server, with no Hivra account${restricted ? "" : " and no token"}. Whole-platform self-hosting is a single-operator preview.`
+    `Examples of agents you can launch on Hivra Cloud: Claude Code, Codex, Hermes, Agent Zero, OpenClaw, Aeon and DeepSeek Harness (alpha). You can also launch an Ubuntu computer and use it yourself. Hermes runs on Hivra Cloud only. DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later. OpenBot and Nuphos are previews, off by default. They run on Hivra Cloud only with a paid plan, an enabled deployment switch and an eligible provisioner (OpenBot also needs your own CopilotKit Intelligence key; Nuphos uses your own Nuphos and Claude sign-ins). ${hostedCompute} Paid Hivra Cloud plans start at ${entry.price} a month for ${entry.cpu} vCPU and ${entry.ramGb} GB of RAM. You can also self-host the platform on your own server, with no Hivra account${restricted ? "" : " and no token"}. Whole-platform self-hosting is a single-operator preview.`
   );
   lines.push("");
   lines.push(

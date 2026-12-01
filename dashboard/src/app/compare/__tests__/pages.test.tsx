@@ -63,6 +63,12 @@ const PAGES: Record<string, { title: string; h1: string; description: string; he
     description: `Fly Sprites, E2B, Railway, Orgo, Cloudways, a VPS or Hivra: which kind of computer suits an AI agent, with prices. ${STAMP}`,
     headings: [...STANDARD, "At a glance", "Who should pick which", "How to try both", "What survives, and for how long", TAIL[1], SOURCES, ...END],
   },
+  "best-openclaw-hosting": {
+    title: "Best OpenClaw hosting: Cloud, VPS or own server | Hivra",
+    h1: "Best ways to host OpenClaw 24/7: Cloud, VPS or your own server",
+    description: `Compare Hivra Cloud, a connected Proxmox server, a DIY VPS and managed OpenClaw hosts, with monthly costs and trade-offs. ${STAMP}`,
+    headings: [...STANDARD, "At a glance", "Who should pick which", "How to try both", "What survives, and for how long", TAIL[1], SOURCES, ...END],
+  },
   "openclaw-to-hermes": {
     title: "Moving from OpenClaw to Hermes on Hivra | Hivra",
     h1: "Moving from OpenClaw to Hermes on Hivra",
@@ -204,9 +210,9 @@ function faqSchema(container: HTMLElement): { name: string; text: string }[] {
 describe("comparison pages follow the supplied copy", () => {
   afterEach(cleanup);
 
-  it("covers exactly the twenty-two detail pages: nine host and general pages and thirteen agent product and sandbox pages", () => {
+  it("covers exactly the twenty-three detail pages: ten host and general pages and thirteen agent product and sandbox pages", () => {
     expect([...SLUGS].sort()).toEqual([...new Set([...Object.keys(PAGES), ...PRODUCT_SLUGS])].sort());
-    expect(SLUGS).toHaveLength(22);
+    expect(SLUGS).toHaveLength(23);
     expect([...PRODUCT_COMPARISON_SLUGS].sort()).toEqual([...PRODUCT_SLUGS].sort());
   });
 
@@ -262,6 +268,7 @@ describe("comparison pages follow the supplied copy", () => {
       ["GitHub Codespaces", "/compare/vs-github-codespaces"],
       ["Self-hosted VPS", "/compare/vs-self-hosted"],
       ["OpenClaw to Hermes", "/compare/openclaw-to-hermes"],
+      ["Best OpenClaw hosting", "/compare/best-openclaw-hosting"],
       ["Broader hosting choices", "/compare/ai-agent-hosting-alternatives"],
     ]);
     // Every page in the registry is listed exactly once.
@@ -468,7 +475,7 @@ describe("comparison pages follow the supplied copy", () => {
     const first = container.querySelector("ol li > p") as HTMLElement;
     expect(first.textContent).toMatch(/^Agent 37: metered raw compute, a free tier/);
     // The row's arrow is the straight one: every target is a page on this site.
-    expect(container.querySelectorAll("ol li > svg").length).toBe(22);
+    expect(container.querySelectorAll("ol li > svg").length).toBe(23);
   });
 
   it("opens the table of contents on every section a reader can jump to", async () => {
