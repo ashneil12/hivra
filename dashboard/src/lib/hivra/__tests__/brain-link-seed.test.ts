@@ -171,6 +171,33 @@ describe("brain-link-seed — box node program execution", () => {
       const afterRemove = fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
       expect(afterRemove).not.toContain(BRAIN_MCP_SERVER_NAME);
       expect(afterRemove).toContain("[mcp_servers.other]");
+      expect(
+        fs.existsSync(path.join(home, ".agents", "skills", "hivra-shared-memory", "SKILL.md")),
+      ).toBe(false);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("writes the optimized Hivra Shared Memory SKILL.md into each runtime's native skills dir on install", () => {
+    const home = tmpDir();
+    try {
+      runNodeProgram({ runtime: "claude-code", op: "install", homeDir: home });
+      const claudeSkill = fs.readFileSync(
+        path.join(home, ".claude", "skills", "hivra-shared-memory", "SKILL.md"),
+        "utf8",
+      );
+      expect(claudeSkill).toContain("name: hivra-shared-memory");
+      expect(claudeSkill).toContain("memory_brief");
+      expect(claudeSkill).toContain("memory_zoom");
+      expect(claudeSkill).toContain("memory_propose_lesson");
+
+      runNodeProgram({ runtime: "codex", op: "install", homeDir: home });
+      const codexSkill = fs.readFileSync(
+        path.join(home, ".agents", "skills", "hivra-shared-memory", "SKILL.md"),
+        "utf8",
+      );
+      expect(codexSkill).toContain("name: hivra-shared-memory");
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

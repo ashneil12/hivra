@@ -25,6 +25,8 @@ import { readAgentSoftwareRecords } from "@/lib/hivra/agent-cli-store";
 import { agentSoftwareSummaryFor, type AgentSoftwareAgentRow } from "@/lib/hivra/agent-software-service";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
+import { recordBrainEnrollment } from "@/lib/agent-network/brain-store";
 import { launchHivraAgentForUser } from "@/lib/hivra/launch-agent";
 import { CANARY_QA_HOLDER_HEADER, readCanaryQaHolderEnrollment } from "@/lib/hivra/canary-qa-holder";
 
@@ -58,9 +60,61 @@ async function launchAgent(request: NextRequest) {
     if (!parsedBody.ok) return apiError("Send complete launch settings of at most 32 KB.", parsedBody.reason === "too_large" ? 413 : 400);
     if (!parsedBody.body || typeof parsedBody.body !== "object" || Array.isArray(parsedBody.body)) return apiError("Launch settings must be a JSON object.", 400);
     const body = parsedBody.body as Record<string, unknown>;
-    return qaHeader === "1"
+    const response = qaHeader === "1"
       ? await launchHivraAgentForUser(userId, body, { canaryQaHolder: true })
       : await launchHivraAgentForUser(userId, body);
+
+    if (
+      body.sharedMemoryOptOut === true &&
+      response.ok &&
+      isSharedMemoryCompatibleType(typeof body.type === "string" ? body.type : null)
+    ) {
+      try {
+        const cloned = (await response.clone().json()) as {
+          data?: { agent?: { id?: string }; id?: string };
+          agent?: { id?: string };
+          id?: string;
+        };
+        const createdAgentId =
+          cloned?.data?.agent?.id ?? cloned?.data?.id ?? cloned?.agent?.id ?? cloned?.id ?? null;
+        if (createdAgentId && supabaseAdmin) {
+          const [orgRes, mappingRes] = await Promise.all([
+            supabaseAdmin
+              .from("hivra_orgs")
+              .select("id")
+              .eq("kind", "personal")
+              .eq("personal_owner_user_id", userId)
+              .maybeSingle(),
+            supabaseAdmin
+              .from("hivra_canonical_source_mappings")
+              .select("agent_identity_id")
+              .eq("user_id", userId)
+              .eq("source_kind", "hivra")
+              .eq("source_id", createdAgentId)
+              .maybeSingle(),
+          ]);
+          const orgId = orgRes.data?.id ? String(orgRes.data.id) : null;
+          const identityId = mappingRes.data?.agent_identity_id
+            ? String(mappingRes.data.agent_identity_id)
+            : null;
+          if (orgId && identityId) {
+            await recordBrainEnrollment(supabaseAdmin, {
+              agentIdentityId: identityId,
+              orgId,
+              userId,
+              principalId: null,
+              optedOut: true,
+              status: "opted_out",
+              linkSeeded: false,
+            });
+          }
+        }
+      } catch {
+        // Best-effort: never fail a completed launch when recording an opt-out preference.
+      }
+    }
+
+    return response;
   } catch (err) {
     return handleApiError(err);
   }
