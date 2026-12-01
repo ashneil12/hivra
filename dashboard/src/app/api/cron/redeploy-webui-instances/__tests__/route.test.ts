@@ -13,6 +13,9 @@ import { FLEET_SYNC_SKIP_LIFECYCLE_IN_LIST } from "@/lib/instance-lifecycle";
 import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
 import { loadBoxRelease } from "@/lib/hermes-releases/box";
+import { loadReleases } from "@/lib/hermes-releases/store";
+import { sshExec } from "@/lib/hetzner/ssh";
+import { NOFORK_OVERLAY_REPO, NOFORK_UPSTREAM_ALIAS } from "@/lib/services/no-fork-migration-builder";
 
 // The DB CHECK vocabulary for hermes_instances.lifecycle_state
 // (supabase/migrations/20260516123000_cold_storage_lifecycle.sql). Filtering on
@@ -31,6 +34,14 @@ jest.mock("@clerk/nextjs/server", () => ({
 
 jest.mock("@/lib/hermes-releases/box", () => ({
   loadBoxRelease: jest.fn(),
+}));
+
+jest.mock("@/lib/hermes-releases/store", () => ({
+  loadReleases: jest.fn(),
+}));
+
+jest.mock("@/lib/hetzner/ssh", () => ({
+  sshExec: jest.fn(),
 }));
 
 jest.mock("@/lib/services/instance-orchestrator", () => ({
@@ -122,6 +133,8 @@ describe("POST /api/cron/redeploy-webui-instances", () => {
     mockedApplyLiveUpdate.mockResolvedValue(launched());
     // By default the registry does not govern the box: the sweep behaves as before it existed.
     (loadBoxRelease as jest.Mock).mockResolvedValue(null);
+    (loadReleases as jest.Mock).mockReset().mockResolvedValue([]);
+    (sshExec as jest.Mock).mockReset();
   });
 
   afterEach(() => {
@@ -452,6 +465,8 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
     mockedResolveInstanceIpv4.mockResolvedValue("10.250.21.55");
     mockedApplyLiveUpdate.mockResolvedValue(launched(FLEET_SYNC));
     (loadBoxRelease as jest.Mock).mockReset().mockResolvedValue(null);
+    (loadReleases as jest.Mock).mockReset().mockResolvedValue([]);
+    (sshExec as jest.Mock).mockReset();
   });
 
   afterEach(() => {
@@ -919,5 +934,157 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
     expect(body.data.requested).toBe(0);
     expect(body.data.results).toEqual([]);
     expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+  });
+
+  describe("auto no-fork migration sweep", () => {
+    const OVERLAY_RELEASE = {
+      id: "rel-overlay-1",
+      image_repo: NOFORK_OVERLAY_REPO,
+      version: "v0.23.5-hivra.1-1c3295b0c10d",
+      digest: `sha256:${"a".repeat(64)}`,
+      channel: "stable" as const,
+      rollout_percent: 100,
+      pilot_instance_ids: [],
+      halted: false,
+      halted_reason: null,
+      halted_at: null,
+      halted_by: null,
+      notes: null,
+      created_by: "ops:test",
+      created_at: "2026-12-01T00:00:00Z",
+      promoted_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+
+    it("launches idle-gated no-fork migration without HERMES_MIGRATE_FORCE when an overlay release is offered", async () => {
+      const query = fleetSelectQuery([
+        {
+          id: "inst-legacy-1",
+          user_id: "user_a",
+          name: "Legacy Box",
+          status: "running",
+          lifecycle_state: "active",
+          backend: "gateway",
+          release_channel: "stable",
+          config: {},
+          gateway_url: "https://legacy.example",
+        },
+      ]);
+      mockedSupabaseAdmin.from.mockReturnValue(query);
+      (loadReleases as jest.Mock).mockResolvedValue([OVERLAY_RELEASE]);
+      (sshExec as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, stdout: "", stderr: "" })
+        .mockResolvedValueOnce({ ok: true, stdout: "started\n", stderr: "" });
+
+      const response = await GET(getRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.data.launched).toBe(1);
+      expect(body.data.failed).toBe(0);
+      expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+      expect(sshExec).toHaveBeenCalledTimes(2);
+      const launchCommand = (sshExec as jest.Mock).mock.calls[1][1] as string;
+      expect(launchCommand).toContain("hermes-nofork-migrate-inst-legacy-1");
+      expect(launchCommand).not.toContain("HERMES_MIGRATE_FORCE");
+    });
+
+    it("records webuiAgentImage and agentSource when guest status.json reports done", async () => {
+      const query = fleetSelectQuery([
+        {
+          id: "inst-done-1",
+          user_id: "user_a",
+          name: "Migrated Box",
+          status: "running",
+          lifecycle_state: "active",
+          backend: "gateway",
+          release_channel: "stable",
+          config: { existing: true },
+          gateway_url: "https://done.example",
+        },
+      ]);
+      const eqMock = jest.fn().mockResolvedValue({ error: null });
+      const updateSpy = jest.fn((payload: Record<string, unknown>) => {
+        if ("config" in payload) return { eq: eqMock };
+        return { in: query.stampInMock };
+      });
+      mockedSupabaseAdmin.from.mockReturnValue({ ...query, update: updateSpy });
+      (loadReleases as jest.Mock).mockResolvedValue([OVERLAY_RELEASE]);
+      (sshExec as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: JSON.stringify({ state: "done", phase: "finishing", message: "ok", updatedAt: "2026-12-01T01:00:00Z" }),
+        stderr: "",
+      });
+
+      const response = await GET(getRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.data.skipped).toBe(1);
+      expect(body.data.failed).toBe(0);
+      expect(sshExec).toHaveBeenCalledTimes(1);
+      expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: {
+            existing: true,
+            webuiAgentImage: NOFORK_UPSTREAM_ALIAS,
+            agentSource: "upstream-overlay",
+          },
+          last_synced_at: expect.any(String),
+        }),
+      );
+      expect(eqMock).toHaveBeenCalledWith("id", "inst-done-1");
+    });
+
+    it("does not relaunch when migration is already running or rolled back", async () => {
+      const query = fleetSelectQuery([
+        {
+          id: "inst-running-1",
+          user_id: "user_a",
+          name: "Running Box",
+          status: "running",
+          lifecycle_state: "active",
+          backend: "gateway",
+          release_channel: "stable",
+          config: {},
+          gateway_url: "https://running.example",
+        },
+        {
+          id: "inst-rolled-1",
+          user_id: "user_b",
+          name: "Rolled Back Box",
+          status: "running",
+          lifecycle_state: "active",
+          backend: "gateway",
+          release_channel: "stable",
+          config: {},
+          gateway_url: "https://rolled.example",
+        },
+      ]);
+      mockedSupabaseAdmin.from.mockReturnValue(query);
+      (loadReleases as jest.Mock).mockResolvedValue([OVERLAY_RELEASE]);
+      (sshExec as jest.Mock)
+        .mockResolvedValueOnce({
+          ok: true,
+          stdout: JSON.stringify({ state: "running", phase: "switching", message: "installing", updatedAt: "2026-12-01T01:00:00Z" }),
+          stderr: "",
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          stdout: JSON.stringify({ state: "rolled_back", phase: "rollback", message: "health check failed", updatedAt: "2026-12-01T01:00:00Z" }),
+          stderr: "",
+        });
+
+      const response = await GET(getRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.data.skipped).toBe(1);
+      expect(body.data.failed).toBe(1);
+      expect(body.data.launched).toBe(0);
+      expect(sshExec).toHaveBeenCalledTimes(2);
+      expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
+    });
   });
 });
