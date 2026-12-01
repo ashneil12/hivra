@@ -106,7 +106,7 @@ describe("server HTML of /tools/claude-code-plan-calculator", () => {
     expect(html).toContain('"@type":"FAQPage"');
     expect(textOf(html)).toContain("Hivra is independent and is not affiliated with Anthropic.");
     expect(html).not.toMatch(/undefined|\[object Object\]|NaN/);
-    expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
+    expect(html).not.toMatch(/\bWindows\b/);
   });
 });
 
@@ -221,6 +221,6 @@ describe.each([
     expect(html).toContain('"@type":"WebApplication"');
     expect(html).toContain('"@type":"FAQPage"');
     expect(html).not.toMatch(/undefined|\[object Object\]|NaN/);
-    expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
+    expect(html).not.toMatch(/\bWindows\b/);
   });
 });
