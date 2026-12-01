@@ -1108,7 +1108,7 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const perfRuntimeDigest = createHash("sha256").update(JSON.stringify(perfRuntimeRows)).digest("hex");
     await db.exec(perfRuntime);
-    const launchSpeed = migration("20261201190000_provider_release_admission_2026_12_01_1.sql");
+    const launchSpeed = migration("20261201193500_provider_release_admission_2026_12_01_1.sql");
     const launchSpeedRelease = require("../provisioner-releases/2026.12.01.1.json");
     const launchSpeedRows = launchSpeedRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
       path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])

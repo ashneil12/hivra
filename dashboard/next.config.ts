@@ -120,9 +120,14 @@ const nextConfig: NextConfig = {
   // Setting this option replaces the default, so it must extend it.
   htmlLimitedBots: htmlLimitedBotsWithAiCrawlers(HTML_LIMITED_BOT_UA_RE),
   compress: false, // Disable built-in gzip — it buffers entire responses, defeating SSE streaming
+  poweredByHeader: false,
   crossOrigin: "anonymous",
   images: {
     formats: ["image/avif", "image/webp"],
+    dangerouslyAllowSVG: false,
+    contentDispositionType: "attachment",
+    contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
+    remotePatterns: [],
   },
   experimental: {
     optimizePackageImports: [
@@ -371,6 +376,10 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=(self)",
+          },
           // Content-Security-Policy-Report-Only ships a draft policy that
           // browsers VALIDATE but DO NOT enforce — violations show up in
           // browser console (and a future report-uri endpoint) without

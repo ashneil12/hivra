@@ -2,15 +2,35 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Brain, Check, Cloud, Cpu, Loader2, Plus, Settings2, Trash2, X } from "lucide-react";
+import {
+  ArrowUp,
+  Bell,
+  Brain,
+  Check,
+  Clock,
+  Cloud,
+  Cpu,
+  KeyRound,
+  Loader2,
+  MessageSquare,
+  Play,
+  Plus,
+  Send,
+  Settings2,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import { AGENT_PACKS } from "@/lib/lite-agents/packs";
 
 /**
- * The free Lite cloud agent: create it, chat with it, tune it. Everything goes
- * through /api/lite-agents, which signs calls to the Lite agent Worker as the
- * signed-in user. Shown only while NEXT_PUBLIC_HIVRA_FREE_CLOUD_AGENT is on.
+ * Calm, 1-to-1 Personal Agent workspace:
+ * - Natural multi-bubble replies with gentle typing pauses between beats
+ * - Proactive daily check-ins (morning brief, midday nudge, evening wrap)
+ * - Simple connection drawer for Telegram, WhatsApp, Discord, and webhooks
+ * - Shared memory across personal and work agents
  */
 
 interface Allowance {
@@ -19,11 +39,24 @@ interface Allowance {
   limit: number;
 }
 
+interface EntitlementSummary {
+  tier: "paid" | "starter" | "builder" | null;
+  maxAgents: number;
+  dailyCronQuota: number;
+  veniceBoostActive: boolean;
+  managedVeniceAvailableMicroUsd: number;
+  starterAllowance: {
+    claimed: boolean;
+    remainingMicroUsd: number;
+  };
+}
+
 interface Me {
   agents: Array<{ id: string; name: string; createdAt: string }>;
   allowance: Allowance;
   limits: { maxAgents: number; maxSessions: number };
   modelsConfigured: boolean;
+  entitlement?: EntitlementSummary;
 }
 
 interface Agent {
@@ -33,7 +66,12 @@ interface Agent {
   usesOwnKey: boolean;
   ownKeyModel: string | null;
   sharedMemoryConnected?: boolean;
-  channels?: { telegramConnected: boolean; whatsappConnected: boolean };
+  channels?: {
+    telegramConnected: boolean;
+    whatsappConnected: boolean;
+    discordConnected?: boolean;
+    webhookConnected?: boolean;
+  };
   notes: Array<{ id: number; text: string }>;
   sessions: Array<{ id: string; title: string; updatedAt: string }>;
 }
@@ -47,31 +85,70 @@ interface BackgroundTask {
   result: string | null;
 }
 
+interface ScheduleItem {
+  id: string;
+  title: string;
+  prompt: string;
+  intervalMinutes: number;
+  channel: "web" | "telegram" | "discord" | "webhook";
+  enabled: boolean;
+  nextRunAt: number;
+  lastRunAt: number | null;
+}
+
 interface Message {
   id: number | string;
   role: "user" | "assistant";
   content: string;
   bubbles?: string[];
+  animate?: boolean;
 }
+
+type DrawerTab = "agent" | "channels" | "checkins" | "credits";
 
 const API = "/api/lite-agents";
 
 const ERRORS: Record<string, string> = {
-  daily_limit: "You've used today's free messages. They come back at midnight UTC, or add your own model key in Settings.",
-  model_unavailable: "The model didn't answer. Your free message was given back, so try again in a moment.",
+  daily_limit: "You hit today's starter pace limit. It resets tomorrow, or add Hivra credits or your own key in Settings.",
+  cron_daily_limit: "You used all of today's check-ins. They reset tomorrow.",
+  model_unavailable: "The model didn't answer. Nothing was counted, so try again in a moment.",
   own_key_failed: "Your own model key didn't answer. Check it in Settings.",
   own_key_required: "Add your own model key in Settings before choosing it here.",
-  inference_selection_required: "Choose an inference mode before sending.",
-  invalid_managed_request: "This managed QA reply needs a short message.",
-  managed_credits_required: "Available Hivra credits do not cover this reply. Top up credits or explicitly choose your own key.",
-  managed_request_already_used: "This managed request was already submitted. Check the chat before sending it again.",
-  managed_reply_failed: "The managed model didn't return a reply. Check the chat before submitting a new request.",
-  no_model_configured: "Free agents aren't switched on here yet.",
-  not_configured: "Free agents aren't switched on here yet.",
-  agent_limit: "You already have your free agent.",
-  session_limit: "This agent has reached its chat limit. Delete an old chat to start a new one.",
+  inference_selection_required: "Choose how to run this chat before sending.",
+  invalid_managed_request: "Keep this message under 1,000 characters.",
+  managed_credits_required: "Your Hivra credit balance is too low for this reply. Add credits in Billing or switch to your own key.",
+  managed_request_already_used: "That message already went through. Check the thread before sending again.",
+  managed_reply_failed: "No reply came back just now. Check the thread and try again.",
+  no_model_configured: "Cloud replies aren't switched on here yet. Add your own key in Settings to start chatting.",
+  not_configured: "Cloud replies aren't switched on here yet.",
+  agent_limit: "You've reached the agent limit for your current plan.",
+  session_limit: "This agent has reached its chat limit. Delete an old chat to start a fresh one.",
   worker_unreachable: "Couldn't reach your agent. Try again in a moment.",
 };
+
+const CHECKIN_PRESETS = [
+  {
+    title: "Morning brief",
+    prompt: "Check what you remember about my current goals and send me a short, crisp 3-point plan for today.",
+    intervalMinutes: 1440,
+  },
+  {
+    title: "Midday check-in",
+    prompt: "Ask me one quick question about my main priority today and help me clear whatever is blocking it.",
+    intervalMinutes: 1440,
+  },
+  {
+    title: "Evening wrap",
+    prompt: "Help me close out today in 60 seconds: ask what got done and what should move to tomorrow.",
+    intervalMinutes: 1440,
+  },
+] as const;
+
+const STARTER_PROMPTS = [
+  "Help me plan today in 3 bullet points",
+  "Remember how I like to work and communicate",
+  "Let's set up a quick morning check-in",
+] as const;
 
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -94,7 +171,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
 const PANEL: React.CSSProperties = {
   border: "1px solid var(--etched-border)",
   background: "var(--hg-fill-1)",
-  borderRadius: 16,
+  borderRadius: 18,
 };
 
 const BUTTON: React.CSSProperties = {
@@ -102,8 +179,8 @@ const BUTTON: React.CSSProperties = {
   alignItems: "center",
   justifyContent: "center",
   gap: 6,
-  minHeight: 40,
-  padding: "0 14px",
+  minHeight: 36,
+  padding: "0 13px",
   borderRadius: 999,
   border: "1px solid var(--etched-border)",
   background: "transparent",
@@ -113,7 +190,12 @@ const BUTTON: React.CSSProperties = {
   cursor: "pointer",
 };
 
-const PRIMARY: React.CSSProperties = { ...BUTTON, background: "var(--text-primary)", color: "var(--bg-primary, #fff)", border: "none" };
+const PRIMARY: React.CSSProperties = {
+  ...BUTTON,
+  background: "var(--text-primary)",
+  color: "var(--bg-primary, #fff)",
+  border: "none",
+};
 
 const INPUT: React.CSSProperties = {
   width: "100%",
@@ -127,15 +209,96 @@ const INPUT: React.CSSProperties = {
   fontFamily: "inherit",
 };
 
-function AllowanceLine({ allowance, ownKey }: { allowance: Allowance | null; ownKey: boolean }) {
+function formatUsdFromMicro(microUsd: number): string {
+  const dollars = microUsd / 1_000_000;
+  return `$${dollars.toFixed(2)}`;
+}
+
+function BubbleGroup({ message, agentName }: { message: Message; agentName: string }) {
+  const allBubbles =
+    message.role === "assistant"
+      ? message.bubbles && message.bubbles.length > 0
+        ? message.bubbles
+        : splitIntoBubbles(message.content)
+      : [message.content];
+
+  const shouldStagger = Boolean(
+    message.animate &&
+      message.role === "assistant" &&
+      allBubbles.length > 1 &&
+      !allBubbles.some((b) => b.includes("```") || b.includes("\n|")),
+  );
+
+  const [visibleCount, setVisibleCount] = useState(shouldStagger ? 1 : allBubbles.length);
+
+  useEffect(() => {
+    if (!shouldStagger || visibleCount >= allBubbles.length) return;
+    const nextText = allBubbles[visibleCount] ?? "";
+    const delay = Math.min(550, Math.max(260, nextText.length * 6));
+    const timer = window.setTimeout(() => {
+      setVisibleCount((c) => Math.min(allBubbles.length, c + 1));
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [shouldStagger, visibleCount, allBubbles]);
+
+  const shown = allBubbles.slice(0, visibleCount);
+  const stillTyping = visibleCount < allBubbles.length;
+
+  return (
+    <div
+      style={{
+        justifySelf: message.role === "user" ? "end" : "start",
+        display: "grid",
+        gap: 6,
+        maxWidth: "min(82%, 620px)",
+      }}
+    >
+      {shown.map((bubble, idx) => (
+        <div
+          key={`${message.id}-${idx}`}
+          style={{
+            padding: "11px 15px",
+            borderRadius: message.role === "user" ? "18px 18px 6px 18px" : "18px 18px 18px 6px",
+            fontSize: 14,
+            lineHeight: 1.55,
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            background: message.role === "user" ? "var(--text-primary)" : "var(--hg-fill-2, var(--hg-fill-1))",
+            color: message.role === "user" ? "var(--bg-primary, #fff)" : "var(--text-primary)",
+            border: message.role === "user" ? "none" : "1px solid var(--etched-border)",
+          }}
+        >
+          {bubble}
+        </div>
+      ))}
+      {stillTyping && (
+        <div style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--text-muted)", paddingLeft: 4 }}>
+          <Loader2 size={12} className="animate-spin" /> {agentName} is typing...
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AllowanceLine({
+  allowance,
+  ownKey,
+  entitlement,
+}: {
+  allowance: Allowance | null;
+  ownKey: boolean;
+  entitlement?: EntitlementSummary;
+}) {
   if (ownKey) return <span>Using your own model key</span>;
+  if (entitlement && entitlement.managedVeniceAvailableMicroUsd > 0) {
+    return <span>Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})</span>;
+  }
+  if (entitlement && entitlement.starterAllowance.remainingMicroUsd > 0) {
+    return <span>Starter credits included</span>;
+  }
   if (!allowance) return null;
   const left = Math.max(allowance.limit - allowance.used, 0);
-  return (
-    <span>
-      {left} of {allowance.limit} free messages left today
-    </span>
-  );
+  return <span>{left} starter replies left today</span>;
 }
 
 function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
@@ -162,29 +325,29 @@ function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
   return (
     <form onSubmit={create} style={{ ...PANEL, padding: "2rem clamp(1rem, 4vw, 2rem)", display: "grid", gap: 16, maxWidth: 560, margin: "0 auto" }}>
       <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--text-secondary)", fontSize: 13 }}>
-        <Cloud size={16} /> Free, lives in the cloud, always there
+        <Sparkles size={15} /> Your personal cloud agent
       </span>
-      <h1 className="serif" style={{ fontSize: "1.8rem", fontWeight: 600, margin: 0, lineHeight: 1.15 }}>
-        Meet your cloud agent
+      <h1 className="serif" style={{ fontSize: "1.85rem", fontWeight: 600, margin: 0, lineHeight: 1.15 }}>
+        Name your agent and start talking
       </h1>
       <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6 }}>
-        Give it a name and it&apos;s ready. It remembers what you tell it and is there whenever you open Hivra.
+        It stays ready in the cloud, remembers how you work, checks in on your schedule, and texts you on Telegram, WhatsApp, or Discord.
       </p>
       <div style={{ display: "grid", gap: 6 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>1-click Agent Packs</span>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>Start from a preset</span>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {AGENT_PACKS.map((pack) => (
             <button
               key={pack.id}
               type="button"
-              style={{ ...BUTTON, minHeight: 32, padding: "0 10px", fontSize: 12 }}
+              style={{ ...BUTTON, minHeight: 32, padding: "0 11px", fontSize: 12 }}
               onClick={() => {
                 setName(pack.defaultName);
                 setPersona(pack.persona);
               }}
               title={pack.tagline}
             >
-              {pack.name} {pack.requiredTier === "builder" ? "· $25" : ""}
+              {pack.name}
             </button>
           ))}
         </div>
@@ -195,14 +358,14 @@ function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
       </label>
       <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
         <span>
-          How should it behave? <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>Optional</span>
+          How should it talk to you? <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>Optional</span>
         </span>
         <textarea
           style={{ ...INPUT, minHeight: 88, resize: "vertical" }}
           value={persona}
           onChange={(e) => setPersona(e.target.value)}
           maxLength={4000}
-          placeholder="Friendly and brief. Helps me plan my week and keep track of ideas."
+          placeholder="Warm, sharp, and brief. Help me plan my mornings and keep track of open loops."
         />
       </label>
       {error && <p style={{ margin: 0, color: "var(--danger, #c0392b)", fontSize: 13 }}>{error}</p>}
@@ -213,24 +376,59 @@ function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
   );
 }
 
-function SettingsPanel({
+function SettingsDrawer({
   agent,
+  entitlement,
+  schedules,
+  scheduleUsage,
+  initialTab,
   onChange,
+  onSchedulesChanged,
   onDeleted,
   onClose,
 }: {
   agent: Agent;
+  entitlement?: EntitlementSummary;
+  schedules: ScheduleItem[];
+  scheduleUsage: { usedToday: number; dailyLimit: number };
+  initialTab: DrawerTab;
   onChange: (agent: Agent) => void;
+  onSchedulesChanged: () => Promise<void>;
   onDeleted: () => void;
   onClose: () => void;
 }) {
+  const [tab, setTab] = useState<DrawerTab>(initialTab);
   const [name, setName] = useState(agent.name);
   const [persona, setPersona] = useState(agent.persona);
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
+
+  // Channels state
+  const [tgToken, setTgToken] = useState("");
+  const [tgSecret, setTgSecret] = useState("");
+  const [waPhoneId, setWaPhoneId] = useState("");
+  const [waAccessToken, setWaAccessToken] = useState("");
+  const [waAppSecret, setWaAppSecret] = useState("");
+  const [waVerifyToken, setWaVerifyToken] = useState("");
+  const [dcSecret, setDcSecret] = useState("");
+  const [dcBotToken, setDcBotToken] = useState("");
+  const [dcChannelId, setDcChannelId] = useState("");
+  const [whSecret, setWhSecret] = useState("");
+  const [whOutbound, setWhOutbound] = useState("");
+
+  // Check-ins state
+  const [schedTitle, setSchedTitle] = useState("");
+  const [schedPrompt, setSchedPrompt] = useState("");
+  const [schedInterval, setSchedInterval] = useState(1440);
+  const [schedChannel, setSchedChannel] = useState<"web" | "telegram" | "discord" | "webhook">("web");
+
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const run = async (work: () => Promise<void>, done: string) => {
     setBusy(true);
@@ -251,111 +449,459 @@ function SettingsPanel({
       onChange(next);
     }, done);
 
+  const createSchedule = (title: string, prompt: string, intervalMinutes: number, channel: "web" | "telegram" | "discord" | "webhook") =>
+    run(async () => {
+      await api("POST", `/agents/${agent.id}/schedules`, { title, prompt, intervalMinutes, channel });
+      await onSchedulesChanged();
+      setSchedTitle("");
+      setSchedPrompt("");
+    }, "Check-in added.");
+
   return (
-    <aside style={{ ...PANEL, padding: "1.25rem", display: "grid", gap: 18, alignContent: "start" }}>
+    <aside style={{ ...PANEL, padding: "1.25rem", display: "grid", gap: 16, alignContent: "start" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <strong style={{ fontSize: 15 }}>Settings</strong>
-        <button type="button" onClick={onClose} style={{ ...BUTTON, minHeight: 32, padding: "0 8px" }} aria-label="Close settings">
-          <X size={16} />
+        <strong style={{ fontSize: 15 }}>Customize {agent.name}</strong>
+        <button type="button" onClick={onClose} style={{ ...BUTTON, minHeight: 30, padding: "0 8px" }} aria-label="Close settings">
+          <X size={15} />
         </button>
       </div>
 
-      <section style={{ display: "grid", gap: 8 }}>
-        <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-          Name
-          <input style={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
-        </label>
-        <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-          Personality and instructions
-          <textarea style={{ ...INPUT, minHeight: 96, resize: "vertical" }} value={persona} onChange={(e) => setPersona(e.target.value)} maxLength={4000} />
-        </label>
-        <button type="button" style={BUTTON} disabled={busy || !name.trim()} onClick={() => patch({ name: name.trim(), persona: persona.trim() }, "Saved.")}>
-          Save
-        </button>
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Brain size={14} /> What it remembers
-        </strong>
-        {agent.notes.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Nothing yet. Tell it something about you and it will keep it.</p>
-        ) : (
-          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
-            {agent.notes.map((note) => (
-              <li key={note.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, lineHeight: 1.5 }}>
-                <span style={{ flex: 1 }}>{note.text}</span>
-                <button
-                  type="button"
-                  aria-label="Forget this"
-                  style={{ ...BUTTON, minHeight: 28, padding: "0 6px", border: "none" }}
-                  disabled={busy}
-                  onClick={() => patch({ deleteNote: note.id }, "Forgotten.")}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <strong style={{ fontSize: 13 }}>Your own model key</strong>
-        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-          {agent.usesOwnKey
-            ? `Using your key with ${agent.ownKeyModel}. Messages don't count against the free allowance.`
-            : "Any OpenAI-compatible provider. With your own key there's no daily limit."}
-        </p>
-        {agent.usesOwnKey ? (
-          <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ ownKey: null }, "Back on the free allowance.")}>
-            Remove my key
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {(
+          [
+            ["agent", "Agent"],
+            ["channels", "Channels"],
+            ["checkins", "Check-ins"],
+            ["credits", "Credits"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            style={{
+              ...BUTTON,
+              minHeight: 30,
+              padding: "0 11px",
+              fontSize: 12,
+              background: tab === id ? "var(--text-primary)" : "transparent",
+              color: tab === id ? "var(--bg-primary, #fff)" : "var(--text-primary)",
+            }}
+          >
+            {label}
           </button>
-        ) : (
-          <>
-            <input style={INPUT} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.provider.com/v1" />
-            <input style={INPUT} value={model} onChange={(e) => setModel(e.target.value)} placeholder="Model id" />
-            <input style={INPUT} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API key" type="password" autoComplete="off" />
+        ))}
+      </div>
+
+      {tab === "agent" && (
+        <div style={{ display: "grid", gap: 16 }}>
+          <section style={{ display: "grid", gap: 8 }}>
+            <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
+              Name
+              <input style={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+            </label>
+            <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
+              Personality and instructions
+              <textarea style={{ ...INPUT, minHeight: 90, resize: "vertical" }} value={persona} onChange={(e) => setPersona(e.target.value)} maxLength={4000} />
+            </label>
+            <button type="button" style={BUTTON} disabled={busy || !name.trim()} onClick={() => patch({ name: name.trim(), persona: persona.trim() }, "Saved.")}>
+              Save changes
+            </button>
+          </section>
+
+          <section style={{ display: "grid", gap: 8 }}>
+            <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Brain size={14} /> What it remembers
+            </strong>
+            {agent.notes.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Nothing saved yet. Tell it what matters to you in chat and it keeps it.</p>
+            ) : (
+              <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+                {agent.notes.map((note) => (
+                  <li key={note.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, lineHeight: 1.5 }}>
+                    <span style={{ flex: 1 }}>{note.text}</span>
+                    <button
+                      type="button"
+                      aria-label="Forget this"
+                      style={{ ...BUTTON, minHeight: 28, padding: "0 6px", border: "none" }}
+                      disabled={busy}
+                      onClick={() => patch({ deleteNote: note.id }, "Forgotten.")}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <button
+            type="button"
+            style={{ ...BUTTON, color: "var(--danger, #c0392b)" }}
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm(`Delete ${agent.name} and everything it remembers? This can't be undone.`)) return;
+              void run(async () => {
+                await api("DELETE", `/agents/${agent.id}`);
+                onDeleted();
+              }, "Deleted.");
+            }}
+          >
+            Delete this agent
+          </button>
+        </div>
+      )}
+
+      {tab === "channels" && (
+        <div style={{ display: "grid", gap: 16 }}>
+          <section style={{ display: "grid", gap: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 13 }}>Telegram</strong>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                {agent.channels?.telegramConnected ? "Connected" : "Not connected"}
+              </span>
+            </div>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+              Create a bot with @BotFather, paste the token below, and pick a secret phrase (16+ characters).
+            </p>
+            <input style={INPUT} value={tgToken} onChange={(e) => setTgToken(e.target.value)} placeholder="Telegram bot token" type="password" autoComplete="off" />
+            <input style={INPUT} value={tgSecret} onChange={(e) => setTgSecret(e.target.value)} placeholder="Webhook secret (16+ chars)" type="password" autoComplete="off" />
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                style={BUTTON}
+                disabled={busy || !tgToken.trim() || tgSecret.trim().length < 16}
+                onClick={() =>
+                  patch({ telegram: { botToken: tgToken.trim(), webhookSecret: tgSecret.trim() } }, "Telegram connected.").then(() => {
+                    setTgToken("");
+                    setTgSecret("");
+                  })
+                }
+              >
+                <Send size={13} /> Connect Telegram
+              </button>
+              {agent.channels?.telegramConnected && (
+                <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ telegram: null }, "Telegram disconnected.")}>
+                  Disconnect
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 13 }}>WhatsApp</strong>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                {agent.channels?.whatsappConnected ? "Connected" : "Not connected"}
+              </span>
+            </div>
+            <input style={INPUT} value={waPhoneId} onChange={(e) => setWaPhoneId(e.target.value)} placeholder="Meta phone number ID" />
+            <input style={INPUT} value={waAccessToken} onChange={(e) => setWaAccessToken(e.target.value)} placeholder="WhatsApp Cloud API access token" type="password" autoComplete="off" />
+            <input style={INPUT} value={waAppSecret} onChange={(e) => setWaAppSecret(e.target.value)} placeholder="Meta app secret (16+ chars)" type="password" autoComplete="off" />
+            <input style={INPUT} value={waVerifyToken} onChange={(e) => setWaVerifyToken(e.target.value)} placeholder="Webhook verify token (8+ chars)" autoComplete="off" />
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                style={BUTTON}
+                disabled={busy || !waPhoneId.trim() || !waAccessToken.trim() || waAppSecret.trim().length < 16 || waVerifyToken.trim().length < 8}
+                onClick={() =>
+                  patch(
+                    {
+                      whatsapp: {
+                        phoneNumberId: waPhoneId.trim(),
+                        accessToken: waAccessToken.trim(),
+                        appSecret: waAppSecret.trim(),
+                        verifyToken: waVerifyToken.trim(),
+                      },
+                    },
+                    "WhatsApp connected.",
+                  ).then(() => {
+                    setWaAccessToken("");
+                    setWaAppSecret("");
+                  })
+                }
+              >
+                Connect WhatsApp
+              </button>
+              {agent.channels?.whatsappConnected && (
+                <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ whatsapp: null }, "WhatsApp disconnected.")}>
+                  Disconnect
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 13 }}>Discord</strong>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                {agent.channels?.discordConnected ? "Connected" : "Not connected"}
+              </span>
+            </div>
+            <input style={INPUT} value={dcSecret} onChange={(e) => setDcSecret(e.target.value)} placeholder="Discord webhook secret (16+ chars)" type="password" autoComplete="off" />
+            <input style={INPUT} value={dcBotToken} onChange={(e) => setDcBotToken(e.target.value)} placeholder="Bot token (optional, for check-ins)" type="password" autoComplete="off" />
+            <input style={INPUT} value={dcChannelId} onChange={(e) => setDcChannelId(e.target.value)} placeholder="Channel ID (optional)" />
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                style={BUTTON}
+                disabled={busy || dcSecret.trim().length < 16}
+                onClick={() =>
+                  patch(
+                    {
+                      discord: {
+                        webhookSecret: dcSecret.trim(),
+                        ...(dcBotToken.trim() ? { botToken: dcBotToken.trim() } : {}),
+                        ...(dcChannelId.trim() ? { channelId: dcChannelId.trim() } : {}),
+                      },
+                    },
+                    "Discord connected.",
+                  ).then(() => {
+                    setDcSecret("");
+                    setDcBotToken("");
+                  })
+                }
+              >
+                Connect Discord
+              </button>
+              {agent.channels?.discordConnected && (
+                <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ discord: null }, "Discord disconnected.")}>
+                  Disconnect
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 13 }}>Custom webhook</strong>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                {agent.channels?.webhookConnected ? "Connected" : "Not connected"}
+              </span>
+            </div>
+            <input style={INPUT} value={whSecret} onChange={(e) => setWhSecret(e.target.value)} placeholder="Shared webhook secret (16+ chars)" type="password" autoComplete="off" />
+            <input style={INPUT} value={whOutbound} onChange={(e) => setWhOutbound(e.target.value)} placeholder="Outbound HTTPS URL (optional)" />
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                style={BUTTON}
+                disabled={busy || whSecret.trim().length < 16}
+                onClick={() =>
+                  patch(
+                    {
+                      webhook: {
+                        secret: whSecret.trim(),
+                        ...(whOutbound.trim() ? { outboundUrl: whOutbound.trim() } : {}),
+                      },
+                    },
+                    "Webhook saved.",
+                  ).then(() => setWhSecret(""))
+                }
+              >
+                Save webhook
+              </button>
+              {agent.channels?.webhookConnected && (
+                <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ webhook: null }, "Webhook removed.")}>
+                  Remove
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === "checkins" && (
+        <div style={{ display: "grid", gap: 14 }}>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+            Your agent can reach out on a schedule so you don&apos;t have to remember to ask. ({scheduleUsage.usedToday} of {scheduleUsage.dailyLimit} used today)
+          </p>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {CHECKIN_PRESETS.map((preset) => (
+              <button
+                key={preset.title}
+                type="button"
+                style={{ ...BUTTON, minHeight: 30, padding: "0 10px", fontSize: 12 }}
+                disabled={busy}
+                onClick={() => void createSchedule(preset.title, preset.prompt, preset.intervalMinutes, "web")}
+              >
+                <Plus size={12} /> {preset.title}
+              </button>
+            ))}
+          </div>
+
+          {schedules.length > 0 && (
+            <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 8 }}>
+              {schedules.map((s) => (
+                <li
+                  key={s.id}
+                  style={{
+                    border: "1px solid var(--etched-border)",
+                    borderRadius: 12,
+                    padding: "8px 10px",
+                    display: "grid",
+                    gap: 6,
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <strong>{s.title}</strong>
+                    <span style={{ color: "var(--text-muted)" }}>
+                      Every {s.intervalMinutes >= 60 ? `${Math.round(s.intervalMinutes / 60)}h` : `${s.intervalMinutes}m`} · {s.channel}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      style={{ ...BUTTON, minHeight: 28, padding: "0 9px", fontSize: 11 }}
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await api("POST", `/agents/${agent.id}/schedules/${s.id}/run`, {});
+                          await onSchedulesChanged();
+                        }, `Ran ${s.title}.`)
+                      }
+                    >
+                      <Play size={11} /> Run now
+                    </button>
+                    <button
+                      type="button"
+                      style={{ ...BUTTON, minHeight: 28, padding: "0 9px", fontSize: 11 }}
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await api("PATCH", `/agents/${agent.id}/schedules/${s.id}`, { enabled: !s.enabled });
+                          await onSchedulesChanged();
+                        }, s.enabled ? "Paused." : "Resumed.")
+                      }
+                    >
+                      {s.enabled ? "Pause" : "Resume"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${s.title}`}
+                      style={{ ...BUTTON, minHeight: 28, padding: "0 7px", border: "none" }}
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await api("DELETE", `/agents/${agent.id}/schedules/${s.id}`);
+                          await onSchedulesChanged();
+                        }, "Removed.")
+                      }
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div style={{ display: "grid", gap: 8, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
+            <strong style={{ fontSize: 13 }}>Add a custom check-in</strong>
+            <input style={INPUT} value={schedTitle} onChange={(e) => setSchedTitle(e.target.value)} placeholder="Title (e.g. Friday review)" maxLength={80} />
+            <textarea style={{ ...INPUT, minHeight: 68 }} value={schedPrompt} onChange={(e) => setSchedPrompt(e.target.value)} placeholder="What should your agent check or send?" maxLength={1000} />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <select style={INPUT} value={schedInterval} onChange={(e) => setSchedInterval(Number(e.target.value))}>
+                <option value={60}>Every hour</option>
+                <option value={360}>Every 6 hours</option>
+                <option value={720}>Twice a day</option>
+                <option value={1440}>Once a day</option>
+                <option value={10080}>Once a week</option>
+              </select>
+              <select
+                style={INPUT}
+                value={schedChannel}
+                onChange={(e) => setSchedChannel(e.target.value as "web" | "telegram" | "discord" | "webhook")}
+              >
+                <option value="web">Web chat</option>
+                <option value="telegram">Telegram</option>
+                <option value="discord">Discord</option>
+                <option value="webhook">Webhook</option>
+              </select>
+            </div>
             <button
               type="button"
               style={BUTTON}
-              disabled={busy || !baseUrl.trim() || !model.trim() || !apiKey.trim()}
-              onClick={() =>
-                patch({ ownKey: { baseUrl: baseUrl.trim(), model: model.trim(), apiKey: apiKey.trim() } }, "Your key is set.").then(() => setApiKey(""))
-              }
+              disabled={busy || !schedTitle.trim() || !schedPrompt.trim()}
+              onClick={() => void createSchedule(schedTitle.trim(), schedPrompt.trim(), schedInterval, schedChannel)}
             >
-              Use my key
+              Add check-in
             </button>
-          </>
-        )}
-      </section>
+          </div>
+        </div>
+      )}
 
-      <section style={{ display: "grid", gap: 8 }}>
-        <button
-          type="button"
-          style={{ ...BUTTON, color: "var(--danger, #c0392b)" }}
-          disabled={busy}
-          onClick={() => {
-            if (!window.confirm(`Delete ${agent.name} and everything it remembers? This can't be undone.`)) return;
-            void run(async () => {
-              await api("DELETE", `/agents/${agent.id}`);
-              onDeleted();
-            }, "Deleted.");
-          }}
-        >
-          Delete this agent
-        </button>
-      </section>
+      {tab === "credits" && (
+        <div style={{ display: "grid", gap: 16 }}>
+          <section style={{ display: "grid", gap: 8 }}>
+            <strong style={{ fontSize: 13 }}>Hivra credits</strong>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+              {entitlement && entitlement.managedVeniceAvailableMicroUsd > 0
+                ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use.`
+                : "Starter credits are included to get you going. Add Hivra credits anytime in Billing or plug in your own model key below."}
+            </p>
+            <Link href="/dashboard/billing" style={{ ...BUTTON, textDecoration: "none" }}>
+              Add credits in Billing
+            </Link>
+          </section>
+
+          <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
+            <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <KeyRound size={14} /> Your own model key
+            </strong>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+              {agent.usesOwnKey
+                ? `Using your own key with ${agent.ownKeyModel}.`
+                : "Bring any OpenAI-compatible provider key to chat without daily limits."}
+            </p>
+            {agent.usesOwnKey ? (
+              <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ ownKey: null }, "Switched back to Hivra credits.")}>
+                Remove my key
+              </button>
+            ) : (
+              <>
+                <input style={INPUT} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.provider.com/v1" />
+                <input style={INPUT} value={model} onChange={(e) => setModel(e.target.value)} placeholder="Model id" />
+                <input style={INPUT} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API key" type="password" autoComplete="off" />
+                <button
+                  type="button"
+                  style={BUTTON}
+                  disabled={busy || !baseUrl.trim() || !model.trim() || !apiKey.trim()}
+                  onClick={() =>
+                    patch({ ownKey: { baseUrl: baseUrl.trim(), model: model.trim(), apiKey: apiKey.trim() } }, "Your key is saved.").then(() => setApiKey(""))
+                  }
+                >
+                  Use my key
+                </button>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
       {message && <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{message}</p>}
     </aside>
   );
 }
 
-function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
+function Chat({
+  agent,
+  allowance,
+  entitlement,
+  schedules,
+  setAllowance,
+  onAgent,
+  onOpenDrawer,
+  explicitInference,
+}: {
   agent: Agent;
   allowance: Allowance | null;
+  entitlement?: EntitlementSummary;
+  schedules: ScheduleItem[];
   setAllowance: (a: Allowance | null) => void;
   onAgent: (agent: Agent) => void;
+  onOpenDrawer: (tab: DrawerTab) => void;
   explicitInference: boolean;
 }) {
   const [sessionId, setSessionId] = useState<string | null>(agent.sessions[0]?.id ?? null);
@@ -403,9 +949,8 @@ function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
     }
   };
 
-  const send = async (event?: React.FormEvent) => {
-    event?.preventDefault();
-    const content = draft.trim();
+  const sendText = async (rawContent: string) => {
+    const content = rawContent.trim();
     if (!content || sending || !canSend) return;
     setError(null);
     setSending(true);
@@ -428,7 +973,7 @@ function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
         managed ? { content, requestId: managedAttempt.current?.id } : { content },
       );
       if (managed) managedAttempt.current = null;
-      setMessages((list) => [...list, result.reply]);
+      setMessages((list) => [...list, { ...result.reply, animate: true }]);
       if (result.allowance) setAllowance(result.allowance);
       await refreshAgent();
     } catch (e) {
@@ -447,94 +992,135 @@ function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
     }
   };
 
+  const connectedChannels = [
+    agent.channels?.telegramConnected && "Telegram",
+    agent.channels?.whatsappConnected && "WhatsApp",
+    agent.channels?.discordConnected && "Discord",
+    agent.channels?.webhookConnected && "Webhook",
+  ].filter(Boolean) as string[];
+
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 220px) minmax(0, 1fr)", gap: 16 }} className="lite-agent-chat">
-      <nav style={{ ...PANEL, padding: 10, display: "grid", gap: 4, alignContent: "start", maxHeight: "70vh", overflowY: "auto" }}>
-        <button type="button" style={{ ...BUTTON, justifyContent: "flex-start" }} onClick={newChat}>
-          <Plus size={14} /> New chat
-        </button>
-        {agent.sessions.map((session) => (
-          <button
-            key={session.id}
-            type="button"
-            onClick={() => setSessionId(session.id)}
-            style={{
-              ...BUTTON,
-              justifyContent: "flex-start",
-              border: "none",
-              fontWeight: session.id === sessionId ? 600 : 400,
-              background: session.id === sessionId ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
-              overflow: "hidden",
-              whiteSpace: "nowrap",
-              textOverflow: "ellipsis",
-              display: "block",
-              textAlign: "left",
-            }}
-          >
-            {session.title}
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 236px) minmax(0, 1fr)", gap: 16 }} className="lite-agent-chat">
+      <nav style={{ ...PANEL, padding: 12, display: "grid", gap: 14, alignContent: "start", maxHeight: "74vh", overflowY: "auto" }}>
+        <div style={{ display: "grid", gap: 4 }}>
+          <button type="button" style={{ ...BUTTON, justifyContent: "flex-start" }} onClick={newChat}>
+            <Plus size={14} /> New chat
           </button>
-        ))}
+          {agent.sessions.map((session) => (
+            <button
+              key={session.id}
+              type="button"
+              onClick={() => setSessionId(session.id)}
+              style={{
+                ...BUTTON,
+                justifyContent: "flex-start",
+                border: "none",
+                fontWeight: session.id === sessionId ? 600 : 400,
+                background: session.id === sessionId ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
+                overflow: "hidden",
+                whiteSpace: "nowrap",
+                textOverflow: "ellipsis",
+                display: "block",
+                textAlign: "left",
+              }}
+            >
+              {session.title}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--etched-border)", paddingTop: 10, display: "grid", gap: 6 }}>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("checkins")}
+            style={{ ...BUTTON, border: "none", justifyContent: "space-between", padding: "0 4px", minHeight: 28, fontSize: 12 }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Clock size={13} /> Daily check-ins
+            </span>
+            <span style={{ color: "var(--text-muted)" }}>{schedules.filter((s) => s.enabled).length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("channels")}
+            style={{ ...BUTTON, border: "none", justifyContent: "space-between", padding: "0 4px", minHeight: 28, fontSize: 12 }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <MessageSquare size={13} /> Channels
+            </span>
+            <span style={{ color: "var(--text-muted)" }}>
+              {connectedChannels.length > 0 ? connectedChannels.join(", ") : "Connect"}
+            </span>
+          </button>
+        </div>
       </nav>
 
-      <section style={{ ...PANEL, display: "grid", gridTemplateRows: "1fr auto", minHeight: "60vh", maxHeight: "75vh" }}>
+      <section style={{ ...PANEL, display: "grid", gridTemplateRows: "1fr auto", minHeight: "62vh", maxHeight: "76vh" }}>
         <div style={{ overflowY: "auto", padding: "1.25rem", display: "grid", gap: 12, alignContent: "start" }}>
           {messages.length === 0 && !sending && (
-            <div style={{ color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6, padding: "2rem 0", textAlign: "center" }}>
-              Say hello to {agent.name}. Try “Remember that I work best in the mornings” or “Help me plan this week.”
-            </div>
-          )}
-          {messages.map((m) => {
-            const bubbles =
-              m.role === "assistant"
-                ? m.bubbles && m.bubbles.length > 0
-                  ? m.bubbles
-                  : splitIntoBubbles(m.content)
-                : [m.content];
-            return (
+            <div style={{ display: "grid", gap: 14, justifyItems: "center", padding: "2.5rem 1rem", textAlign: "center" }}>
               <div
-                key={m.id}
                 style={{
-                  justifySelf: m.role === "user" ? "end" : "start",
+                  width: 44,
+                  height: 44,
+                  borderRadius: "50%",
+                  border: "1px solid var(--etched-border)",
                   display: "grid",
-                  gap: 6,
-                  maxWidth: "min(80%, 640px)",
+                  placeItems: "center",
+                  fontSize: 18,
+                  fontWeight: 600,
                 }}
               >
-                {bubbles.map((bubble, idx) => (
-                  <div
-                    key={`${m.id}-${idx}`}
-                    style={{
-                      padding: "10px 14px",
-                      borderRadius: 16,
-                      fontSize: 14,
-                      lineHeight: 1.55,
-                      whiteSpace: "pre-wrap",
-                      overflowWrap: "anywhere",
-                      background: m.role === "user" ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
-                      border: m.role === "user" ? "none" : "1px solid var(--etched-border)",
-                    }}
-                  >
-                    {bubble}
-                  </div>
-                ))}
+                {agent.name.slice(0, 1).toUpperCase()}
               </div>
-            );
-          })}
+              <div style={{ maxWidth: 420, color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6 }}>
+                Hey, I&apos;m <strong style={{ color: "var(--text-primary)" }}>{agent.name}</strong>. Tell me what you&apos;re working on, or tap one below to get moving.
+              </div>
+              {!explicitInference && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
+                  {STARTER_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      style={{ ...BUTTON, minHeight: 34, fontSize: 12 }}
+                      onClick={() => void sendText(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {messages.map((m) => (
+            <BubbleGroup key={m.id} message={m} agentName={agent.name} />
+          ))}
           {sending && (
             <div style={{ justifySelf: "start", display: "inline-flex", gap: 8, alignItems: "center", color: "var(--text-secondary)", fontSize: 13 }}>
-              <Loader2 size={14} className="animate-spin" /> {agent.name} is thinking
+              <Loader2 size={14} className="animate-spin" /> {agent.name} is thinking...
             </div>
           )}
           <div ref={endRef} />
         </div>
-        <form onSubmit={send} style={{ borderTop: "1px solid var(--etched-border)", padding: 12, display: "grid", gap: 8 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendText(draft);
+          }}
+          style={{ borderTop: "1px solid var(--etched-border)", padding: 12, display: "grid", gap: 8 }}
+        >
           {error && <p style={{ margin: 0, fontSize: 13, color: "var(--danger, #c0392b)" }}>{error}</p>}
           {explicitInference && (
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
               Inference for this chat
-              <select style={INPUT} value={inference} disabled={sending} onChange={(e) => {
-                setInference(e.target.value === "managed" ? "managed" : e.target.value === "byok" ? "byok" : "");
-              }}>
+              <select
+                style={INPUT}
+                value={inference}
+                disabled={sending}
+                onChange={(e) => {
+                  setInference(e.target.value === "managed" ? "managed" : e.target.value === "byok" ? "byok" : "");
+                }}
+              >
                 <option value="">Choose an inference mode</option>
                 <option value="byok" disabled={!agent.usesOwnKey}>My own model key</option>
                 <option value="managed">Hivra credits (Preview)</option>
@@ -548,12 +1134,12 @@ function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  void send();
+                  void sendText(draft);
                 }
               }}
               maxLength={managed ? 1000 : 8000}
               rows={1}
-              placeholder={`Message ${agent.name}`}
+              placeholder={`Message ${agent.name}...`}
               style={{ ...INPUT, minHeight: 44, maxHeight: 160, resize: "none" }}
             />
             <button type="submit" aria-label="Send" style={{ ...PRIMARY, minHeight: 44, width: 44, padding: 0 }} disabled={sending || !draft.trim() || !canSend}>
@@ -563,7 +1149,9 @@ function Chat({ agent, allowance, setAllowance, onAgent, explicitInference }: {
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
             {explicitInference ? (
               inference === "managed" ? "One reply on Hivra credits. No tools or memory." : null
-            ) : <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} />}
+            ) : (
+              <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} entitlement={entitlement} />
+            )}
           </span>
         </form>
       </section>
@@ -576,21 +1164,36 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [agent, setAgent] = useState<Agent | null>(null);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [scheduleUsage, setScheduleUsage] = useState({ usedToday: 0, dailyLimit: 3 });
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
 
-  const selectAgent = useCallback(async (agentId: string) => {
-    const { agent: full } = await api<{ agent: Agent }>("GET", `/agents/${agentId}`);
-    setAgent(full);
-    setCreating(false);
+  const loadSchedules = useCallback(async (agentId: string) => {
     try {
-      const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
-      setTasks(list);
+      const data = await api<{ schedules: ScheduleItem[]; usedToday: number; dailyLimit: number }>("GET", `/agents/${agentId}/schedules`);
+      setSchedules(data.schedules);
+      setScheduleUsage({ usedToday: data.usedToday, dailyLimit: data.dailyLimit });
     } catch {
-      setTasks([]);
+      setSchedules([]);
     }
   }, []);
+
+  const selectAgent = useCallback(
+    async (agentId: string) => {
+      const { agent: full } = await api<{ agent: Agent }>("GET", `/agents/${agentId}`);
+      setAgent(full);
+      setCreating(false);
+      await Promise.all([
+        api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
+          .then(({ tasks: list }) => setTasks(list))
+          .catch(() => setTasks([])),
+        loadSchedules(agentId),
+      ]);
+    },
+    [loadSchedules],
+  );
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -604,25 +1207,28 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       } else {
         setAgent(null);
         setTasks([]);
+        setSchedules([]);
       }
     } catch (e) {
       setLoadError((e as Error).message);
     }
   }, [selectAgent]);
 
-  const actOnTask = useCallback(async (taskId: string, action: "approve" | "deny" | "cancel") => {
-    if (!agent) return;
-    if (action === "cancel") {
-      await api("POST", `/agents/${agent.id}/tasks/${taskId}/cancel`, {});
-    } else {
-      await api("POST", `/agents/${agent.id}/tasks/${taskId}/approve`, { approved: action === "approve" });
-    }
-    const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agent.id}/tasks`);
-    setTasks(list);
-  }, [agent]);
+  const actOnTask = useCallback(
+    async (taskId: string, action: "approve" | "deny" | "cancel") => {
+      if (!agent) return;
+      if (action === "cancel") {
+        await api("POST", `/agents/${agent.id}/tasks/${taskId}/cancel`, {});
+      } else {
+        await api("POST", `/agents/${agent.id}/tasks/${taskId}/approve`, { approved: action === "approve" });
+      }
+      const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agent.id}/tasks`);
+      setTasks(list);
+    },
+    [agent],
+  );
 
   useEffect(() => {
-    // Defer the first load so no state is set inside the effect body itself.
     const timer = setTimeout(() => void load(), 0);
     return () => clearTimeout(timer);
   }, [load]);
@@ -662,21 +1268,53 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <style>{`@media (max-width: 720px) { .lite-agent-chat { grid-template-columns: minmax(0, 1fr) !important; } .lite-agent-chat > nav { max-height: 140px !important; } }`}</style>
+      <style>{`@media (max-width: 720px) { .lite-agent-chat { grid-template-columns: minmax(0, 1fr) !important; } .lite-agent-chat > nav { max-height: 180px !important; } }`}</style>
       <header style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "grid", gap: 4 }}>
-          <h1 className="serif" style={{ fontSize: "1.6rem", fontWeight: 600, margin: 0 }}>{agent.name}</h1>
-          <span style={{ fontSize: 13, color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-              <Cloud size={14} /> Personal cloud agent
-            </span>
-            {agent.sharedMemoryConnected && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div
+            aria-hidden="true"
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: "50%",
+              border: "1px solid var(--etched-border)",
+              background: "var(--hg-fill-1)",
+              display: "grid",
+              placeItems: "center",
+              fontWeight: 600,
+              fontSize: 15,
+              position: "relative",
+            }}
+          >
+            {agent.name.slice(0, 1).toUpperCase()}
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                borderRadius: "50%",
+                background: "#22c55e",
+                position: "absolute",
+                right: 0,
+                bottom: 0,
+                border: "2px solid var(--bg-primary, #fff)",
+              }}
+            />
+          </div>
+          <div style={{ display: "grid", gap: 2 }}>
+            <h1 className="serif" style={{ fontSize: "1.5rem", fontWeight: 600, margin: 0 }}>{agent.name}</h1>
+            <span style={{ fontSize: 12, color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Brain size={14} /> Shared memory
+                <Cloud size={13} /> Always ready
               </span>
-            )}
-            {agent.channels?.telegramConnected && <span>Telegram connected</span>}
-          </span>
+              {agent.sharedMemoryConnected && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <Brain size={13} /> Shared memory
+                </span>
+              )}
+              {agent.channels?.telegramConnected && <span>Telegram</span>}
+              {agent.channels?.discordConnected && <span>Discord</span>}
+            </span>
+          </div>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {me.agents.length > 1 && (
@@ -696,10 +1334,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <Plus size={14} /> New agent
             </button>
           )}
+          <button type="button" style={BUTTON} onClick={() => setDrawerTab((t) => (t === "checkins" ? null : "checkins"))}>
+            <Bell size={14} /> Check-ins
+          </button>
+          <button type="button" style={BUTTON} onClick={() => setDrawerTab((t) => (t === "channels" ? null : "channels"))}>
+            <Send size={14} /> Connect
+          </button>
           <Link href="/dashboard/launch" style={{ ...BUTTON, textDecoration: "none" }}>
             <Cpu size={14} /> Give it a computer
           </Link>
-          <button type="button" style={BUTTON} onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings}>
+          <button type="button" style={BUTTON} onClick={() => setDrawerTab((t) => (t === "agent" ? null : "agent"))} aria-expanded={drawerTab !== null}>
             <Settings2 size={14} /> Settings
           </button>
         </div>
@@ -711,7 +1355,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <div>
                 <strong>{t.title}</strong>{" "}
                 <span style={{ color: "var(--text-secondary)" }}>
-                  ({t.status === "awaiting_approval" ? t.approvalSummary || "Awaiting your approval" : t.status})
+                  ({t.status === "awaiting_approval" ? t.approvalSummary || "Waiting for your approval" : t.status})
                 </span>
               </div>
               <div style={{ display: "flex", gap: 6 }}>
@@ -736,21 +1380,35 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       )}
       {!explicitInference && !me.modelsConfigured && !agent.usesOwnKey && (
         <p style={{ ...PANEL, margin: 0, padding: "0.75rem 1rem", fontSize: 13, color: "var(--text-secondary)" }}>
-          Free messages aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.
+          Cloud replies aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.
         </p>
       )}
-      <div style={{ display: "grid", gridTemplateColumns: showSettings ? "minmax(0, 1fr) minmax(260px, 340px)" : "minmax(0, 1fr)", gap: 16 }} className="lite-agent-layout">
+      <div style={{ display: "grid", gridTemplateColumns: drawerTab ? "minmax(0, 1fr) minmax(280px, 360px)" : "minmax(0, 1fr)", gap: 16 }} className="lite-agent-layout">
         <style>{`@media (max-width: 900px) { .lite-agent-layout { grid-template-columns: minmax(0, 1fr) !important; } }`}</style>
-        <Chat agent={agent} allowance={allowance} setAllowance={setAllowance} onAgent={setAgent} explicitInference={explicitInference} />
-        {showSettings && (
-          <SettingsPanel
+        <Chat
+          agent={agent}
+          allowance={allowance}
+          entitlement={me.entitlement}
+          schedules={schedules}
+          setAllowance={setAllowance}
+          onAgent={setAgent}
+          onOpenDrawer={setDrawerTab}
+          explicitInference={explicitInference}
+        />
+        {drawerTab && (
+          <SettingsDrawer
             agent={agent}
+            entitlement={me.entitlement}
+            schedules={schedules}
+            scheduleUsage={scheduleUsage}
+            initialTab={drawerTab}
             onChange={setAgent}
+            onSchedulesChanged={() => loadSchedules(agent.id)}
             onDeleted={() => {
-              setShowSettings(false);
+              setDrawerTab(null);
               void load();
             }}
-            onClose={() => setShowSettings(false)}
+            onClose={() => setDrawerTab(null)}
           />
         )}
       </div>

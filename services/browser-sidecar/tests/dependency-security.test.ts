@@ -51,7 +51,7 @@ describe("reviewed dependency security floors (2026-09-21)", () => {
   it("patches both fast-uri major lines without forcing a cross-major override", () => {
     const copies = copiesOf("fast-uri");
     expect(copies.length).toBeGreaterThan(0);
-    const floors: Record<string, string> = { "3": "3.1.6", "4": "4.1.3" };
+    const floors: Record<string, string> = { "3": "3.1.9", "4": "4.2.3" };
     for (const copy of copies) {
       expect(copy.version).toMatch(/^\d+\.\d+\.\d+$/);
       const minimum = floors[copy.version.split(".")[0]];

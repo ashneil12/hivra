@@ -2,8 +2,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 import { auth } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
+import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/authenticated-rate-limit";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import {
@@ -16,32 +17,36 @@ import { DEFAULT_INSTANCE_DISK_GB } from "@/lib/storage-usage";
 import { PLANS, type PlanKey } from "@/lib/subscription/plans";
 import { supabaseAdmin } from "@/lib/supabase";
 
-/**
- * Read-only pool telemetry for Basic and Advanced pool controls.
- * Reports exact active vs. sleeping CPU/RAM, strict SSD storage usage,
- * oversubscription ratio, and per-agent active runtime minutes.
- */
-export async function GET(request: Request) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+export interface PoolPreference {
+  mode: PoolControlMode;
+  oversubscriptionRatio: number;
+}
 
-  const limited = enforceAuthenticatedRouteRateLimit(request, {
-    routeKey: "pools_telemetry",
-    userId,
-    ...RATE_LIMIT_PRESETS.settingsWrite,
-  });
-  if (limited) return limited;
+async function readSavedPreference(userId: string, defaultRatio: number): Promise<PoolPreference> {
+  if (!supabaseAdmin) return { mode: "basic", oversubscriptionRatio: defaultRatio };
+  try {
+    const { data } = await supabaseAdmin
+      .from("user_pool_preferences")
+      .select("control_mode, oversubscription_ratio")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const row = data as { control_mode?: string; oversubscription_ratio?: number | string } | null;
+    if (!row) return { mode: "basic", oversubscriptionRatio: defaultRatio };
+    const mode: PoolControlMode = row.control_mode === "advanced" ? "advanced" : "basic";
+    const parsedRatio = Number(row.oversubscription_ratio);
+    return {
+      mode,
+      oversubscriptionRatio: Number.isFinite(parsedRatio) && parsedRatio >= 1 ? parsedRatio : defaultRatio,
+    };
+  } catch {
+    return { mode: "basic", oversubscriptionRatio: defaultRatio };
+  }
+}
 
-  const url = new URL(request.url);
-  const mode: PoolControlMode = url.searchParams.get("mode") === "advanced" ? "advanced" : "basic";
-  const rawRatio = Number(url.searchParams.get("oversubscription"));
-  const requestedOversubscription = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : null;
-
-  const sub = await resolveEffectiveSubscription(userId);
-  const planKey: PlanKey = sub?.plan && sub.plan in PLANS ? (sub.plan as PlanKey) : "free";
-
+async function loadAllocations(userId: string): Promise<PoolAgentAllocation[]> {
   const allocations: PoolAgentAllocation[] = [];
-  if (supabaseAdmin) {
+  if (!supabaseAdmin) return allocations;
+  try {
     const { data: agents } = await supabaseAdmin
       .from("hivra_agents")
       .select("id, name, status, sleep_state, cpu, ram, isolation_driver")
@@ -77,8 +82,41 @@ export async function GET(request: Request) {
         activeRuntimeMinutes: 0,
       });
     }
+  } catch {
+    // Return empty list if table read fails.
   }
+  return allocations;
+}
 
+/**
+ * Pool telemetry and persisted preference for Basic and Advanced pool controls.
+ */
+export async function GET(request: Request) {
+  const { userId } = await auth();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+
+  const limited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: "pools_telemetry",
+    userId,
+    ...RATE_LIMIT_PRESETS.settingsWrite,
+  });
+  if (limited) return limited;
+
+  const sub = await resolveEffectiveSubscription(userId);
+  const planKey: PlanKey = sub?.plan && sub.plan in PLANS ? (sub.plan as PlanKey) : "free";
+  const plan = PLANS[planKey];
+
+  const saved = await readSavedPreference(userId, plan.defaultOversubscription);
+
+  const url = new URL(request.url);
+  const queryMode = url.searchParams.get("mode");
+  const mode: PoolControlMode =
+    queryMode === "advanced" ? "advanced" : queryMode === "basic" ? "basic" : saved.mode;
+  const rawRatio = Number(url.searchParams.get("oversubscription"));
+  const requestedOversubscription =
+    Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : saved.oversubscriptionRatio;
+
+  const allocations = await loadAllocations(userId);
   const telemetry = computePoolTelemetry({
     planKey,
     mode,
@@ -86,5 +124,91 @@ export async function GET(request: Request) {
     agents: allocations,
   });
 
-  return NextResponse.json({ telemetry }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json(
+    {
+      telemetry,
+      preference: {
+        mode,
+        oversubscriptionRatio: telemetry.appliedOversubscriptionRatio,
+      },
+    },
+    { headers: { "cache-control": "no-store" } },
+  );
+}
+
+/**
+ * Saves the user's Basic or Advanced pool mode and shared headroom ratio
+ * bounded strictly to their own plan's hardware pool.
+ */
+export async function PATCH(request: NextRequest) {
+  const { userId } = await auth();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!isSameOriginMutationRequest(request)) {
+    return NextResponse.json({ error: "same_origin_required" }, { status: 403 });
+  }
+
+  const limited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: "pools_telemetry_write",
+    userId,
+    ...RATE_LIMIT_PRESETS.settingsWrite,
+  });
+  if (limited) return limited;
+
+  let body: { mode?: unknown; oversubscriptionRatio?: unknown };
+  try {
+    body = (await request.json()) as { mode?: unknown; oversubscriptionRatio?: unknown };
+  } catch {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  const sub = await resolveEffectiveSubscription(userId);
+  const planKey: PlanKey = sub?.plan && sub.plan in PLANS ? (sub.plan as PlanKey) : "free";
+  const plan = PLANS[planKey];
+
+  const saved = await readSavedPreference(userId, plan.defaultOversubscription);
+  const mode: PoolControlMode =
+    body.mode === "advanced" ? "advanced" : body.mode === "basic" ? "basic" : saved.mode;
+
+  const rawRatio = typeof body.oversubscriptionRatio === "number" ? body.oversubscriptionRatio : saved.oversubscriptionRatio;
+  if (!Number.isFinite(rawRatio) || rawRatio < 1.0 || rawRatio > 3.0) {
+    return NextResponse.json({ error: "invalid_oversubscription_ratio" }, { status: 400 });
+  }
+
+  const clampedRatio = Math.round(Math.min(plan.maxOversubscription, Math.max(1.0, rawRatio)) * 10) / 10;
+
+  if (supabaseAdmin) {
+    const { error } = await supabaseAdmin
+      .from("user_pool_preferences")
+      .upsert(
+        {
+          user_id: userId,
+          control_mode: mode,
+          oversubscription_ratio: clampedRatio,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" },
+      );
+    if (error) {
+      return NextResponse.json({ error: "save_failed" }, { status: 500 });
+    }
+  }
+
+  const allocations = await loadAllocations(userId);
+  const telemetry = computePoolTelemetry({
+    planKey,
+    mode,
+    requestedOversubscription: clampedRatio,
+    agents: allocations,
+  });
+
+  return NextResponse.json(
+    {
+      telemetry,
+      preference: {
+        mode,
+        oversubscriptionRatio: telemetry.appliedOversubscriptionRatio,
+      },
+    },
+    { headers: { "cache-control": "no-store" } },
+  );
 }

@@ -128,6 +128,14 @@ describe("no-fork migration script", () => {
     expect(script).toContain("fstrim -a");
     expect(script).toContain('D_CHECK="$(docker compose ps -q official-dashboard 2>/dev/null | head -1)"');
   });
+
+  it("falls back fail-closed to gateway_state.json and state.db mtime when no idle marker exists", () => {
+    const preflight = script.slice(script.indexOf("phase 1: preflight"), script.indexOf("phase 2: snapshot"));
+    expect(preflight).toContain("gateway_state.json");
+    expect(preflight).toContain('("state.db", "state.db-wal")');
+    expect(preflight).toContain("no idle marker yet; try again later");
+    expect(preflight).toContain("the agent is active right now; it moves after $IDLE_MIN idle minutes");
+  });
 });
 
 // ---- the embedded python tools, run for real -------------------------------------------------------
