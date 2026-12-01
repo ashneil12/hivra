@@ -1086,5 +1086,96 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
       expect(sshExec).toHaveBeenCalledTimes(2);
       expect(mockedApplyLiveUpdate).not.toHaveBeenCalled();
     });
+
+    it("surfaces a recent refusal reason instead of blindly relaunching within cooldown", async () => {
+      const query = fleetSelectQuery([
+        {
+          id: "inst-refused-1",
+          user_id: "user_a",
+          name: "Busy Box",
+          status: "running",
+          lifecycle_state: "active",
+          backend: "gateway",
+          release_channel: "stable",
+          config: {},
+          gateway_url: "https://busy.example",
+        },
+      ]);
+      mockedSupabaseAdmin.from.mockReturnValue(query);
+      (loadReleases as jest.Mock).mockResolvedValue([OVERLAY_RELEASE]);
+      (sshExec as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: JSON.stringify({
+          state: "refused",
+          phase: "preflight",
+          message: "the agent was active 12 minutes ago; it moves after 45 idle minutes",
+          updatedAt: new Date().toISOString(),
+        }),
+        stderr: "",
+      });
+
+      const response = await GET(getRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.data.skipped).toBe(1);
+      expect(body.data.launched).toBe(0);
+      expect(body.data.results[0].error).toContain("active 12 minutes ago");
+      expect(sshExec).toHaveBeenCalledTimes(1);
+    });
+
+    it("supports POST mode=status (read-only) and mode=retry (explicit retry after failure)", async () => {
+      const row = {
+        id: "inst-retry-1",
+        user_id: "user_a",
+        name: "Retry Box",
+        status: "running",
+        lifecycle_state: "active",
+        backend: "gateway",
+        release_channel: "stable",
+        config: {},
+        gateway_url: "https://retry.example",
+      };
+      mockedSupabaseAdmin.from.mockReturnValue(selectQuery([row]));
+      (loadReleases as jest.Mock).mockResolvedValue([OVERLAY_RELEASE]);
+      (sshExec as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        stdout: JSON.stringify({
+          state: "failed",
+          phase: "rollback",
+          message: "changed file: models_dev_cache.etag",
+          updatedAt: new Date().toISOString(),
+        }),
+        stderr: "",
+      });
+
+      const statusRes = await POST(request({ instanceIds: ["inst-retry-1"], mode: "status" }));
+      const statusBody = await statusRes.json();
+      expect(statusRes.status).toBe(200);
+      expect(statusBody.data.skipped).toBe(1);
+      expect(statusBody.data.results[0].error).toContain("failed: changed file: models_dev_cache.etag");
+      expect(sshExec).toHaveBeenCalledTimes(1);
+
+      (sshExec as jest.Mock)
+        .mockResolvedValueOnce({
+          ok: true,
+          stdout: JSON.stringify({
+            state: "failed",
+            phase: "rollback",
+            message: "changed file: models_dev_cache.etag",
+            updatedAt: new Date().toISOString(),
+          }),
+          stderr: "",
+        })
+        .mockResolvedValueOnce({ ok: true, stdout: "started\n", stderr: "" });
+
+      const retryRes = await POST(request({ instanceIds: ["inst-retry-1"], mode: "retry" }));
+      const retryBody = await retryRes.json();
+      expect(retryRes.status).toBe(200);
+      expect(retryBody.data.launched).toBe(1);
+      const launchCmd = (sshExec as jest.Mock).mock.calls[2][1] as string;
+      expect(launchCmd).toContain("hermes-nofork-migrate-inst-retry-1");
+      expect(launchCmd).not.toContain("HERMES_MIGRATE_FORCE");
+    });
   });
 });
