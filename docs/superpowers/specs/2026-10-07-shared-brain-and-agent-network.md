@@ -8,6 +8,15 @@ package B1, which is built on Canary behind a flag (see
 else in this document is built, and no other package in it is authorized to
 start. It adds no product claim; see [Reading rule](#reading-rule).
 
+> **Amendment (2026-12-01):** See [the two-tier shared memory system spec](2026-12-01-shared-memory-system.md)
+> for the refined brain architecture: Tier A (`hivra_pg` multi-tenant Postgres)
+> available to all plans after explicit one-time personal opt-in with
+> auto-attach on launch (opt-out per launch), and Tier B (`gbrain`) launchable
+> on `fleet` ($19.99/mo Power), `command` ($49/mo), and self-hosted setups
+> against the user's compute pool with oversubscription/scale-to-zero and
+> lossless Markdown transfer behind the same Hivra Brain MCP Gateway. Multi-user
+> team organizations keep default-deny and explicit join (NET-4, NET-7).
+
 **Authority:** This document is docs-only. It grants no execution authority
 beyond what [`VISION.md`](../../../VISION.md) already grants. Hosting a brain
 service or a broker is a spend and capacity decision that stays with the owner

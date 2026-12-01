@@ -1,0 +1,17 @@
+{
+  "name": "@hivra/agent-link",
+  "version": "0.1.0",
+  "description": "Zero-dependency local MCP stdio bridge, CLI, and Claude Code SessionStart hook for Hivra Shared Memory.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "hivra-agent-link": "./bin/hivra-agent-link.mjs",
+    "hivra-mem": "./bin/hivra-mem.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/link.test.mjs"
+  }
+}

@@ -809,6 +809,12 @@ export function LaunchJourney(
   const [observation, setObservation] = useState<LaunchObservation | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
+  // Shared Memory (Canary): best-effort check for personal auto-join default or inline opt-in.
+  const [sharedMemoryAutoJoin, setSharedMemoryAutoJoin] = useState(false);
+  const [sharedMemoryEnabled, setSharedMemoryEnabled] = useState(true);
+  const [sharedMemoryCanOptIn, setSharedMemoryCanOptIn] = useState(false);
+  const [sharedMemoryOptingIn, setSharedMemoryOptingIn] = useState(false);
+  const [sharedMemoryOptInError, setSharedMemoryOptInError] = useState<string | null>(null);
   // The prepared desktop computer (Omarchy) is offered only where this
   // deployment holds a slot it can claim. The page reads that from the same
   // server configuration the claim route uses, so the tile cannot appear where
@@ -1271,6 +1277,64 @@ export function LaunchJourney(
       .catch(() => { /* No saved keys to offer; pasting still works. */ });
     return () => { active = false; };
   }, []);
+
+  // Best-effort check for account Shared Memory opt-in (agents only, never bare computers).
+  const isAgentLaunch = draft?.resourceKind === "agent";
+  useEffect(() => {
+    if (!isAgentLaunch) return;
+    let active = true;
+    fetch("/api/account/shared-memory", { cache: "no-store", credentials: "same-origin" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((body: {
+        success?: boolean;
+        data?: {
+          enabled?: boolean;
+          optedIn?: boolean;
+          config?: { autoJoinPersonalDefault?: boolean } | null;
+        };
+      } | null) => {
+        if (!active) return;
+        const featureEnabled = body?.success === true && body.data?.enabled === true;
+        const autoJoin = Boolean(
+          featureEnabled
+            && body?.data?.optedIn === true
+            && body?.data?.config?.autoJoinPersonalDefault === true,
+        );
+        if (autoJoin) {
+          setSharedMemoryAutoJoin(true);
+          setSharedMemoryCanOptIn(false);
+        } else if (featureEnabled && body?.data?.optedIn === false) {
+          setSharedMemoryCanOptIn(true);
+        }
+      })
+      .catch(() => { /* Silent if offline or unmocked. */ });
+    return () => { active = false; };
+  }, [isAgentLaunch]);
+
+  const handleInlineSharedMemoryOptIn = async () => {
+    setSharedMemoryOptingIn(true);
+    setSharedMemoryOptInError(null);
+    try {
+      const response = await fetch("/api/account/shared-memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "opt_in", autoJoinPersonalDefault: true }),
+      });
+      const body = await response.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      if (!response.ok || !body?.success) {
+        setSharedMemoryOptInError(body?.error || "Could not enable Shared Memory.");
+        return;
+      }
+      setSharedMemoryCanOptIn(false);
+      setSharedMemoryAutoJoin(true);
+      setSharedMemoryEnabled(true);
+    } catch {
+      setSharedMemoryOptInError("Could not enable Shared Memory.");
+    } finally {
+      setSharedMemoryOptingIn(false);
+    }
+  };
 
   // Until the owner chooses, every agent that can use Hivra credits (Venice)
   // starts on them, even at $0, where the choice offers to add credit. An
@@ -1756,6 +1820,7 @@ export function LaunchJourney(
     autoNameRef.current = existingNames ? null : { launchRequestId: fresh.launchRequestId, name };
     setWhereExpanded(false);
     setCustomizeOpen(false);
+    setSharedMemoryEnabled(true);
     setSizeExpanded(false);
     // A DigitalOcean team stays chosen across agents it runs, and the team a
     // DigitalOcean card handed over is chosen for the first one.
@@ -1937,6 +2002,7 @@ export function LaunchJourney(
     clearLaunchDraft(storageOwner);
     writeLaunchDraft(next, storageOwner);
     setRestoredDestinationFor(null);
+    setSharedMemoryEnabled(true);
     setSizeExpanded(false);
     destination.setMode("hivra-managed");
     setDraft(next);
@@ -2113,6 +2179,9 @@ export function LaunchJourney(
         resumingUncertain,
         digitalOceanTarget,
         selfManagedTarget: destination.selectedTarget,
+        ...(submitting.resourceKind === "agent" && sharedMemoryAutoJoin && !sharedMemoryEnabled
+          ? { sharedMemoryOptOut: true }
+          : {}),
         onKeySaved: (vaultKeyId, saved) => {
           savedKeyId = vaultKeyId;
           setSavedKeys(keys => [...keys.filter(key => key.provider !== saved.provider), saved]);
@@ -2959,6 +3028,45 @@ export function LaunchJourney(
             </div>
           </section>
           <dl className={styles.review} aria-label="Cost">
+            {draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryAutoJoin ? (
+              <div>
+                <dt>Shared Memory</dt>
+                <dd>
+                  <label className={styles.browserChoice}>
+                    <input
+                      type="checkbox"
+                      checked={sharedMemoryEnabled}
+                      onChange={event => setSharedMemoryEnabled(event.target.checked)}
+                    />
+                    <span>
+                      <strong>Connect to Shared Memory (uncheck to keep this agent isolated)</strong>
+                    </span>
+                  </label>
+                </dd>
+              </div>
+            ) : draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryCanOptIn ? (
+              <div>
+                <dt>Shared Memory</dt>
+                <dd style={{ display: "grid", gap: "0.5rem" }}>
+                  <span>
+                    Enable Shared Memory across all your agents (stores shared notes on Hivra Cloud — inspect, export, or erase anytime)
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={styles.secondaryAction}
+                      disabled={sharedMemoryOptingIn}
+                      onClick={() => void handleInlineSharedMemoryOptIn()}
+                    >
+                      {sharedMemoryOptingIn ? "Enabling…" : "Enable Shared Memory"}
+                    </button>
+                    {sharedMemoryOptInError ? (
+                      <small role="alert">{sharedMemoryOptInError}</small>
+                    ) : null}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
             <div><dt>Cost</dt><dd>{digitalOceanLane
               ? <>DigitalOcean bills this sandbox per second while it runs, to your team.{digitalOceanBalance.balance && digitalOceanBalance.balance.state !== "unreadable"
                 ? <small>Prepaid balance {formatDigitalOceanBalance(digitalOceanBalance.balance.balance)}</small> : null}</>
