@@ -20,6 +20,7 @@ function resolveSiteHost(): string {
 }
 
 const selfHostAuthEnabled = process.env.HIVRA_AUTH_MODE?.trim().toLowerCase() === "local";
+const standaloneBuild = process.env.HIVRA_STANDALONE_BUILD === "1";
 
 const selfHostOperationalSecretKeys = new Set([
   // Named access is part of the self-hosted deployment contract. These values
@@ -110,11 +111,12 @@ const nextConfig: NextConfig = {
   typescript: {
     tsconfigPath: process.env.NODE_ENV === "production" ? "tsconfig.build.json" : "tsconfig.json",
   },
+  ...(standaloneBuild ? { output: "standalone" as const } : {}),
   env: {
     NEXT_PUBLIC_BUILD_GENERATED_AT: buildGeneratedAt,
     NEXT_PUBLIC_HIVRA_AUTH_MODE: selfHostAuthEnabled ? "local" : "hosted",
   },
-  distDir: process.env.VERCEL ? ".next" : ".next.nosync", // Prevent iCloud Drive thrashing locally
+  distDir: process.env.VERCEL || standaloneBuild ? ".next" : ".next.nosync", // Prevent iCloud Drive thrashing locally
   trailingSlash: false,
   // Keep Next's default list and add the AI crawlers (src/lib/ai-crawlers.ts).
   // Setting this option replaces the default, so it must extend it.

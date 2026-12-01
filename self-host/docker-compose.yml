@@ -1,0 +1,100 @@
+name: hivra
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-hivra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run self-host/install.sh or generate-secrets.mjs first}
+    volumes:
+      - hivra_pgdata:/var/lib/postgresql/data
+    networks:
+      - hivra_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-hivra}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  postgrest:
+    image: postgrest/postgrest:v12.2.8
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hivra}
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${POSTGREST_JWT_SECRET:?Set POSTGREST_JWT_SECRET}
+      PGRST_OPENAPI_MODE: disabled
+    networks:
+      - hivra_net
+
+  hivra:
+    image: ${HIVRA_IMAGE:-ghcr.io/ashneil12/hivra:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgrest:
+        condition: service_started
+    environment:
+      HIVRA_AUTH_MODE: local
+      HIVRA_LOCAL_AVATAR_DIR: /data/avatars
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:3000}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://127.0.0.1:3000}
+      NEXT_PUBLIC_SUPABASE_URL: http://caddy:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?Set SUPABASE_SERVICE_ROLE_KEY}
+      HIVRA_LOCAL_JWT_SECRET: ${HIVRA_LOCAL_JWT_SECRET:?Set HIVRA_LOCAL_JWT_SECRET}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY}
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY:?Set CHAT_ENCRYPTION_KEY}
+      API_SERVER_KEY: ${API_SERVER_KEY:?Set API_SERVER_KEY}
+      CRON_SECRET: ${CRON_SECRET:?Set CRON_SECRET}
+      LAUNCH_FINGERPRINT_KEY: ${LAUNCH_FINGERPRINT_KEY:?Set LAUNCH_FINGERPRINT_KEY}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGDATABASE: ${POSTGRES_DB:-hivra}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - hivra_data:/data
+    networks:
+      - hivra_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/self-host/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - postgrest
+      - hivra
+    environment:
+      HIVRA_CADDY_ADDRESS: ${HIVRA_CADDY_ADDRESS:-:80}
+    ports:
+      - "${HIVRA_BIND_HOST:-127.0.0.1}:${HIVRA_PORT:-3000}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - hivra_caddy_data:/data
+      - hivra_caddy_config:/config
+    networks:
+      - hivra_net
+
+volumes:
+  hivra_pgdata:
+  hivra_data:
+  hivra_caddy_data:
+  hivra_caddy_config:
+
+networks:
+  hivra_net:
+    driver: bridge

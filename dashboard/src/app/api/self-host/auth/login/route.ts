@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 
 import {
-  localOperatorEmail,
-  localOperatorName,
   requireLocalAuthMode,
   requireLocalJwtSecret,
   SELF_HOST_SESSION_COOKIE,
   SELF_HOST_SESSION_TTL_SECONDS,
 } from "@/lib/self-host/config";
+import { loadLocalOperatorAuthRecord } from "@/lib/self-host/operator-store";
 import { verifyLocalOperatorPassword } from "@/lib/self-host/password";
 import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { createLocalSessionToken } from "@/lib/self-host/session-token";
@@ -45,20 +44,25 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null) as { email?: unknown; password?: unknown } | null;
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body?.password === "string" ? body.password : "";
-    const passwordHash = process.env.HIVRA_OPERATOR_PASSWORD_HASH?.trim() || "";
-    const passwordValid = passwordHash
-      ? await verifyLocalOperatorPassword(password, passwordHash)
-      : false;
 
-    if (email !== localOperatorEmail() || !passwordValid) {
+    const record = await loadLocalOperatorAuthRecord();
+    if (record.source === "unconfigured") {
+      return NextResponse.json(
+        { error: "Operator setup has not been completed yet.", needsSetup: true },
+        { status: 409 },
+      );
+    }
+
+    const passwordValid = await verifyLocalOperatorPassword(password, record.passwordHash);
+    if (email !== record.email || !passwordValid) {
       return NextResponse.json({ error: "Invalid operator credentials." }, { status: 401 });
     }
     // A successful sign-in clears the budget, so only unsuccessful attempts build up.
     resetFailureBudget(OPERATOR_SIGN_IN_BUDGET);
 
     const token = await createLocalSessionToken({
-      email,
-      name: localOperatorName(),
+      email: record.email,
+      name: record.name,
       secret: requireLocalJwtSecret(),
     });
     const response = NextResponse.json({ authenticated: true });

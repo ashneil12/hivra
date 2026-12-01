@@ -45,12 +45,17 @@ See the [documentation index](docs/README.md) for setup, architecture, contribut
 - [Contributing](CONTRIBUTING.md) and [reporting vulnerabilities](SECURITY.md)
 - [Public repository and hosted-service transition](docs/release/PUBLIC-TRANSITION.md)
 
-## Self-host preview
+## Self-host quickstart
 
-The first independent single-operator setup path is now implemented for review.
-It uses a local Docker-compatible runtime, a local Supabase stack and
-installation-owned credentials; it does not require a Hivra or Clerk account and
-does not expose hosted billing routes. From the repository root:
+Run Hivra on your own laptop, home server, or VPS with one command (~300 MB RAM, Docker Compose v2 only, browser first-run setup):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
+```
+
+Open `http://127.0.0.1:3000` to create your local operator account (no Hivra Cloud or Clerk account required). Coding agents such as Claude Code and Codex can follow [`skills/hivra-self-host/SKILL.md`](skills/hivra-self-host/SKILL.md) using `--yes --json`.
+
+For source-checkout development, encrypted control-plane backup/restore, key rotation, and the exported-source rehearsal path, see the [self-host quickstart](docs/self-host/QUICKSTART.md) and the [self-host & open-core architecture spec](docs/superpowers/specs/2026-12-01-self-host-and-repo-split-design.md). From the repository root:
 
 ```bash
 cd dashboard
