@@ -105,6 +105,7 @@ type RedeployResult = {
   /** Deferrals in the box's current streak (the gate proceeds at its cap). */
   deferrals?: number;
   error?: InFlightDeferralReason | string;
+  detail?: string;
 };
 
 export const dynamic = "force-dynamic";
@@ -337,15 +338,59 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
 }
 
 const NOFORK_REFUSAL_COOLDOWN_MS = 30 * 60 * 1000;
-type NoForkSweepMode = "launch" | "status" | "retry";
+type NoForkSweepMode = "launch" | "status" | "retry" | "cleanup";
 
 function parseNoForkSweepMode(body: unknown): NoForkSweepMode | null {
   if (!body || typeof body !== "object" || !("mode" in body) || body.mode === undefined) {
     return "launch";
   }
   const mode = (body as { mode?: unknown }).mode;
-  if (mode === "launch" || mode === "status" || mode === "retry") return mode;
+  if (mode === "launch" || mode === "status" || mode === "retry" || mode === "cleanup") return mode;
   return null;
+}
+
+async function runGuestDiskCleanup(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const safeId = instance.id.replace(/[^A-Za-z0-9_-]/g, "");
+  const cmd = [
+    'BEFORE_MB=$(df -Pm /var/lib/docker 2>/dev/null | awk "NR==2{print \\$4}")',
+    'docker container prune -f >/dev/null 2>&1 || true',
+    'docker builder prune -af >/dev/null 2>&1 || true',
+    'docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true',
+    'journalctl --vacuum-size=100M >/dev/null 2>&1 || true',
+    'apt-get clean >/dev/null 2>&1 || true',
+    'rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true',
+    `ls -1dt "/var/backups/hermes-nofork-${safeId}"/*/ 2>/dev/null | tail -n +2 | xargs -r rm -rf 2>/dev/null || true`,
+    'fstrim -a >/dev/null 2>&1 || true',
+    'AFTER_MB=$(df -Pm /var/lib/docker 2>/dev/null | awk "NR==2{print \\$4}")',
+    'echo "before_mb=${BEFORE_MB:-0} after_mb=${AFTER_MB:-0} freed_mb=$(( ${AFTER_MB:-0} - ${BEFORE_MB:-0} ))"',
+  ].join("; ");
+
+  const res = await sshExec(ipv4, cmd, { timeoutMs: 90_000, proxmoxHostConfig });
+  if (!res.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(res.stderr?.trim() || "Guest disk cleanup failed"),
+    };
+  }
+  const summary = res.stdout.trim().split("\n").pop() || "cleanup completed";
+  return { id: instance.id, name, success: true, detail: summary };
 }
 
 async function loadOverlayReleases(): Promise<HermesRelease[]> {
@@ -559,6 +604,10 @@ async function redeployOne(
     return { id: instance.id, name, success: false, error: "Instance has no reachable IP" };
   }
 
+  if (noForkMode === "cleanup") {
+    return runGuestDiskCleanup(instance, ipv4);
+  }
+
   const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases, noForkMode);
   if (migrated) return migrated;
 
@@ -649,7 +698,7 @@ export async function POST(req: NextRequest) {
   }
   const noForkMode = parseNoForkSweepMode(body);
   if (!noForkMode) {
-    return apiError("mode must be launch, status, or retry", 400);
+    return apiError("mode must be launch, status, retry, or cleanup", 400);
   }
 
   const { data, error } = await supabaseAdmin
