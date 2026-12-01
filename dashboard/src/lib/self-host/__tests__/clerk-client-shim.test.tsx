@@ -70,7 +70,6 @@ it("opens the destination form and saves it for a local operator", async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
-<<<<<<< HEAD
 describe("local operator sign-in redirect", () => {
   const originalLocation = window.location;
 
