@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
@@ -838,6 +838,11 @@ export function LaunchJourney(
   // filters over the tiles, and a page for each one before Review.
   const catalogOn = isLaunchCatalogEnabled();
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>(NO_CATALOG_FILTER);
+  const deferredCatalogQuery = useDeferredValue(catalogFilter.query);
+  const effectiveCatalogFilter = useMemo<CatalogFilter>(
+    () => (deferredCatalogQuery === catalogFilter.query ? catalogFilter : { ...catalogFilter, query: deferredCatalogQuery }),
+    [catalogFilter, deferredCatalogQuery],
+  );
   const [catalogVisibleLimit, setCatalogVisibleLimit] = useState(48);
   const [aboutId, setAboutId] = useState<LaunchProfileId | null>(null);
   const catalogFilterKey = JSON.stringify(catalogFilter);
@@ -2359,8 +2364,8 @@ export function LaunchJourney(
   if (claudeSandboxTargetId && !selfHosted) offeredAgents.splice(1, 0, CLAUDE_SANDBOX_TILE);
   const orderedByUse = catalogOn && useOrder.length > 0;
   const agentTiles = orderedByUse ? orderCatalogByUse(offeredAgents, useOrder) : offeredAgents;
-  const catalogFiltered = catalogOn && isCatalogFiltered(catalogFilter);
-  const shownAgentTiles = catalogFiltered ? filterCatalog(agentTiles, catalogFilter) : agentTiles;
+  const catalogFiltered = catalogOn && isCatalogFiltered(effectiveCatalogFilter);
+  const shownAgentTiles = catalogFiltered ? filterCatalog(agentTiles, effectiveCatalogFilter) : agentTiles;
   const starterTiles = !selfHosted && !catalogCertifier && !catalogFiltered && requestedKindParam === "agent"
     && startParam === "1" && !requestedProfileParam && !templateParam
     ? FIRST_RUN_AGENTS.flatMap(starter => {
@@ -2407,7 +2412,7 @@ export function LaunchJourney(
   const computerTiles = preparedCanaryAvailable
     ? COMPUTER_TILES
     : COMPUTER_TILES.filter(tile => tile.id !== "omarchy");
-  const shownComputerTiles = catalogFiltered ? filterCatalog(computerTiles, catalogFilter) : computerTiles;
+  const shownComputerTiles = catalogFiltered ? filterCatalog(computerTiles, effectiveCatalogFilter) : computerTiles;
   const computerSection = shownComputerTiles.length === 0 ? null : (
     <section key="computers" className={styles.chooseSection} aria-labelledby="launch-computers-heading">
       <div className={styles.chooseHeading}>

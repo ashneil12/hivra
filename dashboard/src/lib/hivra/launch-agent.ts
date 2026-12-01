@@ -1511,6 +1511,7 @@ export async function launchHivraAgentForUser(
     let stickyHost: string | null = null;
     let explicitClaudeHost: string | null = null;
     let preferSleepPlacement = false;
+    let precheckedWakeCapacity: Awaited<ReturnType<typeof checkHostWakeCapacity>> | null = null;
     let seatFunding: SeatFunding | null = null;
 
     if (deployment.mode === "self-managed") {
@@ -1665,10 +1666,13 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
               : {}),
           });
           if (!readiness.ok || !preferSleepPlacement) return readiness;
-          if (!await hostFitsMaximum(candidate.env)) {
+          const [fitsMaximum, admission] = await Promise.all([
+            hostFitsMaximum(candidate.env),
+            checkHostWakeCapacity(ram * 1024, candidate.env),
+          ]);
+          if (!fitsMaximum) {
             return { ok: false, status: 409, message: "No managed host can enforce that CPU and memory maximum." };
           }
-          const admission = await checkHostWakeCapacity(ram * 1024, candidate.env);
           return admission.ok ? readiness : { ok: false, status: 503, message: "Host is at capacity — try again shortly" };
         },
       }), { forced: Boolean(forceTargetId) });
@@ -1781,8 +1785,17 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           break;
         }
       }
-      if (!preferSleepPlacement && !await hostFitsMaximum(env)) {
-        return apiError("No managed host can enforce that CPU and memory maximum.", 409);
+      if (!preferSleepPlacement) {
+        if (hasExplicitEnvelope) {
+          const [fitsMaximum, wakeCapacity] = await Promise.all([
+            hostFitsMaximum(env),
+            checkHostWakeCapacity(ram * 1024, env),
+          ]);
+          if (!fitsMaximum) {
+            return apiError("No managed host can enforce that CPU and memory maximum.", 409);
+          }
+          precheckedWakeCapacity = wakeCapacity;
+        }
       }
     }
 
@@ -1828,7 +1841,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     // box (the recurring fixturenodea failure). Fail fast with the "at capacity" UX
     // instead. Fails open on a flaky probe, so it never blocks on noise.
     if (!preferSleepPlacement) {
-      const provisionCapacity = await checkHostWakeCapacity(ram * 1024, env);
+      const provisionCapacity = precheckedWakeCapacity ?? await checkHostWakeCapacity(ram * 1024, env);
       // Managed fleet admission has historically failed open so a transient
       // telemetry probe does not block every customer. A user-selected target is
       // different: before creating a DB row, tunnel, key, or VM, require live
