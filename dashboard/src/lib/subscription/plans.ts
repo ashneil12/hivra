@@ -104,16 +104,18 @@ export const PLANS = {
   },
   command: {
     name: "Command",
-    price: 4900, // $49/mo in cents
+    price: 9900, // $99/mo in cents
+    yearlyPrice: 95000, // $950/yr in cents
     stripePriceId: process.env.STRIPE_COMMAND_PRICE_ID || "",
-    description: "Full-scale fleet operations — maximum hardware, priority everything",
+    stripeYearlyPriceId: process.env.STRIPE_COMMAND_YEARLY_PRICE_ID || "",
+    description: "Full-scale fleet operations — 16 vCPU / 32 GB pool across 2 boxes, priority everything",
     tagline: "fleet-scale operations.",
     maxAgents: AGENT_SLOTS.command,
     priority: SCHEDULING_PRIORITY.command,
     maxCpuPerAgent: 8,
     maxRamPerAgent: 16384,
-    totalCpu: 8,
-    totalRam: 16384,
+    totalCpu: 16,
+    totalRam: 32768,
     features: [
       "Everything in Power",
       "1-click deploy from prompt library",
@@ -121,9 +123,9 @@ export const PLANS = {
       "1:1 dedicated support (first 14 days)",
     ],
     specs: {
-      cpu: "8 vCPU total",
-      ram: "16GB total",
-      agents: "8 agents",
+      cpu: "16 vCPU total",
+      ram: "32GB total",
+      agents: "12 agents",
     },
   },
 } as const;

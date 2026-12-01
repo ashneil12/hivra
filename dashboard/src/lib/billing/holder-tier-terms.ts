@@ -12,6 +12,7 @@ export const HOLDER_TIER_TERMS = {
     usdCents: 29_900,
     cpu: 2,
     ramGb: 4,
+    seatsPer128GbBox: 5,
   },
   power: {
     tier: "power",
@@ -20,7 +21,27 @@ export const HOLDER_TIER_TERMS = {
     usdCents: 59_900,
     cpu: 4,
     ramGb: 8,
+    seatsPer128GbBox: 5,
   },
+} as const;
+
+export const COMMAND_HOLDER_TIER_TERMS = {
+  tier: "command",
+  name: "Command",
+  usd: 3_000,
+  usdCents: 300_000,
+  cpu: 16,
+  ramGb: 32,
+  maxCpuPerVm: 8,
+  maxRamGbPerVm: 16,
+  seatsPer128GbBox: 2,
+  initialSeats: 6,
+  yearlyTokenUsd: 749,
+} as const;
+
+export const ALL_VM_HOLDER_TIER_TERMS = {
+  ...HOLDER_TIER_TERMS,
+  command: COMMAND_HOLDER_TIER_TERMS,
 } as const;
 
 export type HolderTierKey = keyof typeof HOLDER_TIER_TERMS;

@@ -40,8 +40,7 @@ describe("prices per cadence", () => {
     expect(planPriceCents("operator", "monthly")).toBe(PLANS.operator.price);
     expect(planPriceCents("operator", "yearly")).toBe(PLANS.operator.yearlyPrice);
     expect(planPriceCents("fleet", "yearly")).toBe(PLANS.fleet.yearlyPrice);
-    // Command has no yearly price.
-    expect(planPriceCents("command", "yearly")).toBeNull();
+    expect(planPriceCents("command", "yearly")).toBe(PLANS.command.yearlyPrice);
   });
 
   it("computes the monthly equivalent of a yearly price in whole cents, rounded up", () => {
@@ -51,17 +50,18 @@ describe("prices per cadence", () => {
     expect((monthlyEquivalentCents("operator") as number) * 12).toBeGreaterThanOrEqual(PLANS.operator.yearlyPrice);
     expect((monthlyEquivalentCents("fleet") as number) * 12).toBeGreaterThanOrEqual(PLANS.fleet.yearlyPrice);
     expect(monthlyEquivalentCents("free")).toBeNull();
-    expect(monthlyEquivalentCents("command")).toBeNull();
+    expect(monthlyEquivalentCents("command")).toBe(7917);
+    expect((monthlyEquivalentCents("command") as number) * 12).toBeGreaterThanOrEqual(PLANS.command.yearlyPrice);
   });
 });
 
 describe("computed savings", () => {
   it("rounds yearly card savings down from PLANS, never overstating them", () => {
-    // $9.99 x 12 = $119.88 vs $79 → 34.1%; $19.99 x 12 = $239.88 vs $149 → 37.9%.
+    // $9.99 x 12 = $119.88 vs $79 → 34.1%; $19.99 x 12 = $239.88 vs $149 → 37.9%; $99 x 12 = $1188 vs $950 → 20.0%.
     expect(yearlySavingsPercent("operator")).toBe(34);
     expect(yearlySavingsPercent("fleet")).toBe(37);
     expect(yearlySavingsPercent("free")).toBeNull();
-    expect(yearlySavingsPercent("command")).toBeNull();
+    expect(yearlySavingsPercent("command")).toBe(20);
     expect(bestYearlySavingsPercent()).toBe(37);
   });
 
@@ -89,8 +89,11 @@ describe("planPriceDisplay", () => {
     });
   });
 
-  it("falls back to the monthly price when a plan has no yearly price", () => {
-    expect(planPriceDisplay("command", { path: "card", cadence: "yearly" }).unit).toBe("/mo");
+  it("shows the Command yearly card price ($950/yr)", () => {
+    expect(planPriceDisplay("command", { path: "card", cadence: "yearly" })).toMatchObject({
+      amount: "$950",
+      unit: "/yr",
+    });
   });
 
   it("shows the $HermesOS year price from YEARLY_TOKEN_USD", () => {

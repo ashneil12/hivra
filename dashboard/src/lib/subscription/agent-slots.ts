@@ -17,7 +17,7 @@ export const AGENT_SLOTS = {
   free: 1,
   operator: 3, // "Pro"
   fleet: 5, // "Power"
-  command: 8, // internal-only, not surfaced publicly for launch
+  command: 12, // "Command" ($99/mo, 16 vCPU / 32 GB across 2 boxes)
 } as const;
 
 // Scheduling priority (Phase 5): cgroup CPU weight tier. 0 = lowest .. 2 = highest.

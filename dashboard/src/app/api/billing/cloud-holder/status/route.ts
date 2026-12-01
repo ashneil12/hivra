@@ -11,7 +11,7 @@ import {
   PER_BOX_HOLDER_SEAT_RELEASES_128GB,
 } from "@/lib/billing/cloud-holder-tiers";
 import { formatRawTokenBalance } from "@/lib/billing/token-holdings";
-import { getPrimaryPlatformToken } from "@/lib/billing/token-registry";
+import { primaryPlatformToken } from "@/lib/billing/token-registry";
 import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
 
 /**
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   });
   if (limited) return limited;
 
-  const token = getPrimaryPlatformToken();
+  const token = primaryPlatformToken();
   const entitlement = await resolveLiteAgentEntitlement(userId);
 
   let liveThresholds: {

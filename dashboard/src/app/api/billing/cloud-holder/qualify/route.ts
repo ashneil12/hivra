@@ -13,7 +13,7 @@ import {
   getLatestTokenHoldingSnapshot,
   getTokenVerificationWallet,
 } from "@/lib/billing/token-holdings";
-import { getPrimaryPlatformToken } from "@/lib/billing/token-registry";
+import { primaryPlatformToken } from "@/lib/billing/token-registry";
 import { resolveTokenGeoBlock } from "@/lib/compliance/token-geo-gate";
 import { isTokenGeoPolicyActive } from "@/lib/compliance/token-geo-policy";
 import { tokenGeoBlockedResponse } from "@/lib/compliance/token-geo-response";
@@ -49,15 +49,21 @@ export async function POST(req: Request) {
   }
 
   const geo = await resolveTokenGeoBlock(req, { userId });
-  const token = getPrimaryPlatformToken();
+  const geoCtx = {
+    source: "billing/cloud-holder/qualify",
+    route: "/api/billing/cloud-holder/qualify",
+    method: "POST",
+    userId,
+  };
+  const token = primaryPlatformToken();
   const wallet = await getTokenVerificationWallet(userId);
   if (!wallet?.address) {
-    if (geo.blocked) return tokenGeoBlockedResponse(geo);
+    if (geo.blocked) return tokenGeoBlockedResponse(geo, geoCtx);
     return NextResponse.json({ error: "verified_wallet_required" }, { status: 409 });
   }
 
-  const snapshot = await getLatestTokenHoldingSnapshot(userId, token);
-  const balanceRaw = snapshot?.balance_raw ? BigInt(snapshot.balance_raw) : 0n;
+  const snapshot = await getLatestTokenHoldingSnapshot(userId, token.address);
+  const balanceRaw = snapshot?.balanceRaw ? BigInt(snapshot.balanceRaw) : 0n;
 
   const evaluation = await evaluateAndRecordCloudHolderEligibility({
     userId,
@@ -68,7 +74,8 @@ export async function POST(req: Request) {
   });
 
   if (evaluation.geoBlocked && !evaluation.highestActiveTier) {
-    return tokenGeoBlockedResponse(geo);
+    if (geo.blocked) return tokenGeoBlockedResponse(geo, geoCtx);
+    return NextResponse.json({ error: "token_geo_blocked" }, { status: 403 });
   }
   if (evaluation.walletConflict) {
     return NextResponse.json({ error: "wallet_claimed_by_another_account" }, { status: 409 });
