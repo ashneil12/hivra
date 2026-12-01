@@ -537,4 +537,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261127180000", name: "managed_gvisor_tier_handoff" },
   { version: "20261127181800", name: "provider_release_admission_2026_11_27_3" },
   { version: "20261129110900", name: "provider_release_admission_2026_11_29_5" },
+  { version: "20261130220000", name: "perf_hot_path_indexes" },
 ];

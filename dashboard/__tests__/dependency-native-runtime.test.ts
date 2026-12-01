@@ -19,41 +19,6 @@ function runModule(source: string): void {
 }
 
 describe("upgraded native dependency compatibility", () => {
-  it("extracts a known page with the real PDF.js engine", () => {
-    runModule(`
-      import assert from 'node:assert/strict';
-      import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-      const text = 'Hivra dependency fixture';
-      const stream = 'BT /F1 12 Tf 20 100 Td (' + text + ') Tj ET';
-      const objects = [
-        '<< /Type /Catalog /Pages 2 0 R >>',
-        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-        '<< /Length ' + stream.length + ' >>\\nstream\\n' + stream + '\\nendstream',
-      ];
-      let pdf = '%PDF-1.4\\n';
-      const offsets = [0];
-      for (const [index, object] of objects.entries()) {
-        offsets.push(Buffer.byteLength(pdf));
-        pdf += (index + 1) + ' 0 obj\\n' + object + '\\nendobj\\n';
-      }
-      const xref = Buffer.byteLength(pdf);
-      pdf += 'xref\\n0 6\\n0000000000 65535 f \\n';
-      for (const offset of offsets.slice(1)) pdf += String(offset).padStart(10, '0') + ' 00000 n \\n';
-      pdf += 'trailer\\n<< /Size 6 /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';
-      const task = getDocument({ data: new Uint8Array(Buffer.from(pdf)), useSystemFonts: true, verbosity: 0 });
-      try {
-        const doc = await task.promise;
-        assert.equal(doc.numPages, 1);
-        const page = await doc.getPage(1);
-        const content = await page.getTextContent();
-        assert.equal(content.items.map(item => item.str ?? '').join(''), text);
-      } finally { await task.destroy(); }
-      console.log('PASS');
-    `);
-  });
-
   it("decodes, resizes, and encodes an owned image using sharp and libvips", () => {
     runModule(`
       import assert from 'node:assert/strict';

@@ -44,30 +44,34 @@ type ManagedCompute =
  * makes the whole answer unknown, never a smaller number.
  */
 async function readManagedCompute(userId: string): Promise<ManagedCompute> {
-  const { data: instances, error: instancesError } = await supabaseAdmin!
-    .from("hermes_instances")
-    .select(
-      "id, name, status, cpu_limit, ram_limit, disk_size_gb, disk_upgraded, backups_enabled, hetzner_server_id, proxmox_node, proxmox_vmid, resource_tier"
-    )
-    .eq("user_id", userId)
-    .not("status", "in", '("deleted")')
-    // Exclude gone/cold-archived instances: they're routinely left at
-    // status='stopped', so a status-only filter would inflate the agent count
-    // and CPU/RAM meters shown here — telling a user they're maxed out when a
-    // slot is actually free. Mirrors the provisioning gate's exclusion.
-    .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
+  const [
+    { data: instances, error: instancesError },
+    { data: hivraAgents, error: hivraAgentsError },
+  ] = await Promise.all([
+    supabaseAdmin!
+      .from("hermes_instances")
+      .select(
+        "id, name, status, cpu_limit, ram_limit, disk_size_gb, disk_upgraded, backups_enabled, hetzner_server_id, proxmox_node, proxmox_vmid, resource_tier"
+      )
+      .eq("user_id", userId)
+      .not("status", "in", '("deleted")')
+      // Exclude gone/cold-archived instances: they're routinely left at
+      // status='stopped', so a status-only filter would inflate the agent count
+      // and CPU/RAM meters shown here — telling a user they're maxed out when a
+      // slot is actually free. Mirrors the provisioning gate's exclusion.
+      .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST),
+    supabaseAdmin!
+      .from("hivra_agents")
+      .select("id, name, status, cpu, ram, type")
+      .eq("user_id", userId)
+      .neq("status", "deleted")
+      // This endpoint describes the Hivra-managed compute pool. Portable
+      // agents consume their owner's infrastructure and must never appear as
+      // managed usage. Null preserves pre-portability rows, which were always
+      // Hivra-managed before deployment_mode existed.
+      .or("deployment_mode.eq.hivra-managed,deployment_mode.is.null"),
+  ]);
   if (instancesError) return { ok: false, failureType: "billing_usage_hermes_instances_query_failed" };
-
-  const { data: hivraAgents, error: hivraAgentsError } = await supabaseAdmin!
-    .from("hivra_agents")
-    .select("id, name, status, cpu, ram, type")
-    .eq("user_id", userId)
-    .neq("status", "deleted")
-    // This endpoint describes the Hivra-managed compute pool. Portable
-    // agents consume their owner's infrastructure and must never appear as
-    // managed usage. Null preserves pre-portability rows, which were always
-    // Hivra-managed before deployment_mode existed.
-    .or("deployment_mode.eq.hivra-managed,deployment_mode.is.null");
   if (hivraAgentsError) return { ok: false, failureType: "billing_usage_hivra_agents_query_failed" };
 
   // Only rows the launch gate counts (provisioning|running|stopped) may feed

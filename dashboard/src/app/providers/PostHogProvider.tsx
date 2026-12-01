@@ -1,28 +1,19 @@
 'use client'
 
-import { useUser } from '@clerk/nextjs'
 import posthog from 'posthog-js'
 import type { BeforeSendFn, CaptureResult } from 'posthog-js'
-import { PostHogProvider as PHProvider } from 'posthog-js/react'
 import { Suspense, useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 
 import {
   captureClient,
-  identifyUserClient,
-  resetIfIdentifiedClient,
   flushPostHogQueue,
   disablePostHogClient,
 } from '@/lib/telemetry/posthog-client'
-import { sendGaEvent, sendGaSignUpFromServer } from '@/lib/telemetry/ga-client'
-import { isGaPublicPagesOnly } from '@/lib/telemetry/ga-config'
 import { readStoredConsent } from '@/lib/consent/cookie-consent'
 import { isPrivateAnalyticsPath } from '@/lib/telemetry/analytics-private-routes'
 import {
   SIGNUP_ATTRIBUTION_STORAGE_KEY,
-  cleanSignupAttribution,
-  readHeardAboutAnswer,
-  readStoredSignupAttribution,
 } from '@/lib/signup/heard-about'
 
 // ---------------------------------------------------------------------------
@@ -715,12 +706,12 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
 
 export function PostHogProvider({ children }: { children: React.ReactNode }) {
   return (
-    <PHProvider client={posthog}>
+    <>
       <Suspense fallback={null}>
         <PostHogPageView />
       </Suspense>
       {children}
-    </PHProvider>
+    </>
   )
 }
 
@@ -789,148 +780,4 @@ function PostHogPageView() {
   }, [pathname, searchParams])
 
   return null
-}
-
-// ---------------------------------------------------------------------------
-// signup_completed — the dedicated signup conversion event.
-//
-// Fired exactly once per NEW user, at the first render where Clerk reports the
-// freshly-created session. Discriminator: the account was created within the
-// last hour AND this is still the first session (Clerk stamps lastSignInAt at
-// — or within moments of — sign-up; depending on version it can also still be
-// null right after signup, while a later, separate sign-in moves it far past
-// createdAt). The recency window keeps pre-existing users who signed up once
-// and never returned (lastSignInAt forever ≈ createdAt) from emitting a
-// months-late signup event on their next visit.
-//
-// Exactly-once: a per-user localStorage guard persists across the many page
-// loads of the first session (activate → checkout → welcome), and an in-memory
-// set backstops private-browsing modes where localStorage throws (and React
-// StrictMode's double effect run). Both guards are claimed BEFORE capture —
-// same claim-then-emit pattern as captureBoxCreatedOnce in instance-service.
-// ---------------------------------------------------------------------------
-const SIGNUP_COMPLETED_GUARD_KEY_PREFIX = 'hermes:signup_completed:';
-const SIGNUP_RECENCY_WINDOW_MS = 60 * 60 * 1000; // 1 hour
-const SIGNUP_FIRST_SESSION_DELTA_MS = 5 * 60 * 1000; // 5 minutes
-const signupCompletedEmittedUserIds = new Set<string>();
-
-type ClerkSignupUser = {
-  id: string;
-  createdAt: Date | null;
-  lastSignInAt: Date | null;
-  // Set by /sign-up: the "How did you hear about Hivra?" answer and the
-  // first-touch stash (lib/signup/heard-about.ts).
-  unsafeMetadata?: unknown;
-  externalAccounts?: ReadonlyArray<{ provider?: string | null }> | null;
-  primaryEmailAddress?: unknown;
-};
-
-function isFreshClerkSignup(user: ClerkSignupUser): boolean {
-  const createdAt = user.createdAt?.getTime();
-  if (!createdAt) return false;
-  if (Date.now() - createdAt > SIGNUP_RECENCY_WINDOW_MS) return false;
-  const lastSignInAt = user.lastSignInAt?.getTime();
-  return (
-    lastSignInAt == null ||
-    Math.abs(lastSignInAt - createdAt) <= SIGNUP_FIRST_SESSION_DELTA_MS
-  );
-}
-
-// Fold the first-touch attribution stash (UTM set + external referrer +
-// landing page — see captureSignupAttribution) into the signup event so the
-// conversion carries its acquisition source without a person-property join.
-// /sign-up also saved it on the Clerk user, which covers a browser whose stash
-// is gone by the time the first signed-in page loads.
-function readSignupAttributionForEvent(unsafeMetadata: unknown): Record<string, string> {
-  const stored = readStoredSignupAttribution()
-  if (Object.keys(stored).length > 0) return stored
-  return cleanSignupAttribution(
-    (unsafeMetadata as { signup_attribution?: unknown } | null | undefined)?.signup_attribution
-  )
-}
-
-// GA4's sign_up `method`: the OAuth provider, or email. Never an address.
-function signupMethod(user: ClerkSignupUser): string {
-  const provider = user.externalAccounts?.find((account) => typeof account?.provider === 'string')?.provider
-  if (provider) return provider.replace(/^oauth_/, '')
-  return user.primaryEmailAddress ? 'email' : 'clerk'
-}
-
-function maybeCaptureSignupCompleted(user: ClerkSignupUser): void {
-  if (!isFreshClerkSignup(user)) return;
-  if (signupCompletedEmittedUserIds.has(user.id)) return;
-  const guardKey = SIGNUP_COMPLETED_GUARD_KEY_PREFIX + user.id;
-  try {
-    if (window.localStorage.getItem(guardKey)) return;
-  } catch {
-    // localStorage unavailable — the in-memory set still prevents duplicate
-    // emits within this page load; cross-load duplicates are acceptable for a
-    // best-effort conversion event.
-  }
-  // Claim both guards BEFORE capturing so a re-render or StrictMode double
-  // effect run can never emit twice.
-  signupCompletedEmittedUserIds.add(user.id);
-  try {
-    window.localStorage.setItem(guardKey, String(Date.now()));
-  } catch {
-    // Best-effort.
-  }
-  const heardAbout = readHeardAboutAnswer(user.unsafeMetadata);
-  const method = signupMethod(user);
-  captureClient('signup_completed', {
-    ...readSignupAttributionForEvent(user.unsafeMetadata),
-    ...(heardAbout ?? {}),
-    signup_method: method,
-    signup_created_at: user.createdAt ? user.createdAt.toISOString() : null,
-    // The self-reported source stays on the person, so any later event or
-    // cohort can break down by it. First answer wins.
-    ...(heardAbout ? { $set_once: heardAbout } : {}),
-  });
-  // GA4's recommended sign-up event, so Google Analytics can attribute
-  // sign-ups to the organic landing page. Mark `sign_up` as a key event in the
-  // GA4 property. No personal data in the params: heard_about is one of a fixed
-  // list of values (the free-text detail stays out of GA). When GA stays off
-  // signed-in pages, the server sends the same event instead.
-  if (isGaPublicPagesOnly()) {
-    sendGaSignUpFromServer();
-    return;
-  }
-  sendGaEvent('sign_up', {
-    method,
-    ...(heardAbout ? { heard_about: heardAbout.heard_about } : {}),
-  });
-}
-
-export function PostHogIdentify() {
-  const { isLoaded, isSignedIn, user } = useUser();
-
-  // Identity stitching at the Clerk auth boundary.
-  //
-  // Signed in → identify(clerkUserId): posthog-js sends $identify with the
-  // current anonymous distinct_id as $anon_distinct_id, merging the pre-auth
-  // anonymous person (landing + /get-started pageviews) into the identified
-  // one. identifyUserClient no-ops when posthog already carries this user's
-  // id, so remounts across layouts don't spam.
-  //
-  // Signed OUT → resetIfIdentifiedClient(): clears identity only when posthog
-  // is actually identified. It must NOT reset anonymous visitors — the old
-  // unconditional reset here regenerated the anon distinct_id for every
-  // pre-auth visitor entering sign-up/sign-in/get-started/checkout, so the
-  // later identify() merged a nearly-empty anon person and orphaned the real
-  // pre-auth history (2026-07 audit: 75% of activate-page persons had no
-  // pre-auth pageviews; the strict funnel collapsed 1716→368→4→2).
-  useEffect(() => {
-    if (!isLoaded || !posthog) return;
-    if (isSignedIn && user) {
-      identifyUserClient(user.id, {
-        email: user.primaryEmailAddress?.emailAddress,
-        name: user.fullName
-      });
-      maybeCaptureSignupCompleted(user);
-    } else if (!isSignedIn) {
-      resetIfIdentifiedClient();
-    }
-  }, [isLoaded, isSignedIn, user]);
-
-  return null;
 }

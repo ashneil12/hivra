@@ -201,7 +201,7 @@ describe("blog claims", () => {
   });
 
   it("states the money-back guarantee for card payments only, and the checkout screen names the same 7-day guarantee", () => {
-    const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "i18n.ts"), "utf8");
+    const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "i18n", "en.ts"), "utf8");
     expect(MONEY_BACK_GUARANTEE).toBe("7-day money-back guarantee on card payments");
     // This used to assert the full sentence in i18n.ts, but only the retired
     // landing-page pricing block carried it (deleted with that block, which no

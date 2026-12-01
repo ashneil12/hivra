@@ -9,7 +9,7 @@ import {
   appendWebUILocaleSearchParams,
   normalizeLocale,
   type Locale,
-} from '@/lib/i18n';
+} from '@/lib/i18n-core';
 import { trackIframeError, trackIframeLoaded, trackIframeStopped } from '@/lib/telemetry/iframe-events';
 import { isSafeHttpNavigationUrl } from '@/lib/safe-http-url';
 import {

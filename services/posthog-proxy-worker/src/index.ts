@@ -54,12 +54,20 @@ async function retrieveStatic(
   pathWithSearch: string,
   ctx: ExecutionContext,
 ): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return forward(request, assetHost, pathWithSearch);
+  }
   const cache = caches.default;
-  let response = await cache.match(request);
+  // Normalize cache key to a cookie-free GET URL so first-party cookies and
+  // varying request headers do not fragment or bypass the Cloudflare edge cache.
+  const cacheKey = new Request(request.url, { method: "GET" });
+  let response = await cache.match(cacheKey);
   if (!response) {
     response = await forward(request, assetHost, pathWithSearch);
-    if (response.ok) {
-      ctx.waitUntil(cache.put(request, response.clone()));
+    if (response.ok && request.method === "GET") {
+      const cacheable = new Response(response.clone().body, response);
+      cacheable.headers.delete("set-cookie");
+      ctx.waitUntil(cache.put(cacheKey, cacheable));
     }
   }
   return response;

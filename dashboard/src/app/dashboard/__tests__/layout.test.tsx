@@ -52,7 +52,7 @@ jest.mock("@/components/i18n/LocaleProvider", () => ({
   ),
 }));
 
-jest.mock("@/app/providers/PostHogProvider", () => ({
+jest.mock("@/app/providers/PostHogIdentify", () => ({
   PostHogIdentify: () => null,
 }));
 
