@@ -711,6 +711,9 @@ export function LaunchJourney(
   const [now, setNow] = useState(() => Date.now());
   const [reconciling, setReconciling] = useState(false);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
+  // Shared Memory (Canary): best-effort check for personal auto-join default.
+  const [sharedMemoryAutoJoin, setSharedMemoryAutoJoin] = useState(false);
+  const [sharedMemoryEnabled, setSharedMemoryEnabled] = useState(true);
   // The prepared desktop computer (Omarchy) is offered only where this
   // deployment holds a slot it can claim. The page reads that from the same
   // server configuration the claim route uses, so the tile cannot appear where
@@ -1092,6 +1095,34 @@ export function LaunchJourney(
       .catch(() => { /* No saved keys to offer; pasting still works. */ });
     return () => { active = false; };
   }, []);
+
+  // Best-effort check for account Shared Memory opt-in (agents only, never bare computers).
+  const isAgentLaunch = draft?.resourceKind === "agent";
+  useEffect(() => {
+    if (!isAgentLaunch) return;
+    let active = true;
+    fetch("/api/account/shared-memory", { cache: "no-store", credentials: "same-origin" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((body: {
+        success?: boolean;
+        data?: {
+          enabled?: boolean;
+          optedIn?: boolean;
+          config?: { autoJoinPersonalDefault?: boolean } | null;
+        };
+      } | null) => {
+        if (!active) return;
+        const autoJoin = Boolean(
+          body?.success === true
+            && body.data?.enabled === true
+            && body.data?.optedIn === true
+            && body.data?.config?.autoJoinPersonalDefault === true,
+        );
+        if (autoJoin) setSharedMemoryAutoJoin(true);
+      })
+      .catch(() => { /* Silent if offline or unmocked. */ });
+    return () => { active = false; };
+  }, [isAgentLaunch]);
 
   // Until the owner chooses, Hermes runs on Hivra credits when they have
   // some, and every other agent signs in inside itself after it opens.
@@ -1561,6 +1592,7 @@ export function LaunchJourney(
     autoNameRef.current = existingNames ? null : { launchRequestId: fresh.launchRequestId, name };
     setWhereExpanded(false);
     setCustomizeOpen(false);
+    setSharedMemoryEnabled(true);
     // A DigitalOcean team stays chosen across agents it runs, and the team a
     // DigitalOcean card handed over is chosen for the first one.
     const keptTeam = digitalOceanTeamFor(profileId, draft.capacity.mode === "digitalocean"
@@ -1712,6 +1744,7 @@ export function LaunchJourney(
     clearLaunchDraft(storageOwner);
     writeLaunchDraft(next, storageOwner);
     setRestoredDestinationFor(null);
+    setSharedMemoryEnabled(true);
     destination.setMode("hivra-managed");
     setDraft(next);
     writeStageHistory(next.stage, "replace");
@@ -1863,6 +1896,9 @@ export function LaunchJourney(
         onObserved: setObservation,
         digitalOceanTarget,
         selfManagedTarget: destination.selectedTarget,
+        ...(submitting.resourceKind === "agent" && sharedMemoryAutoJoin && !sharedMemoryEnabled
+          ? { sharedMemoryOptOut: true }
+          : {}),
         onKeySaved: (vaultKeyId, saved) => {
           savedKeyId = vaultKeyId;
           setSavedKeys(keys => [...keys.filter(key => key.provider !== saved.provider), saved]);
@@ -2574,6 +2610,23 @@ export function LaunchJourney(
             {hermesMemoryKey && draft.sendMemoryKey && !digitalOceanLane
               ? <div><dt>Memory</dt><dd>Honcho, with your saved key {savedKeyHint(hermesMemoryKey)}, sent to {draft.name.trim()}&apos;s computer</dd></div>
               : null}
+            {draft.resourceKind === "agent" && !digitalOceanLane && sharedMemoryAutoJoin ? (
+              <div>
+                <dt>Shared Memory</dt>
+                <dd>
+                  <label className={styles.browserChoice}>
+                    <input
+                      type="checkbox"
+                      checked={sharedMemoryEnabled}
+                      onChange={event => setSharedMemoryEnabled(event.target.checked)}
+                    />
+                    <span>
+                      <strong>Connect to Shared Memory (uncheck to keep this agent isolated)</strong>
+                    </span>
+                  </label>
+                </dd>
+              </div>
+            ) : null}
             {draft.template ? <div><dt>Template</dt><dd>{draft.template.name ?? "Saved template"}<small>{digitalOceanLane
               ? "Not applied on DigitalOcean: its sandbox starts from DigitalOcean's own setup."
               : "Its focus, personality and skills are applied when it launches."}</small></dd></div> : null}

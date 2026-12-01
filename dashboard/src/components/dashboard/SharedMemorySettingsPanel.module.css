@@ -1,0 +1,469 @@
+/*
+ * Shared Memory Settings Panel (Tier A hivra_pg + Tier B gbrain).
+ * Matches Hivra's etched-ledger Settings aesthetic: 0px radius, 1px hairlines,
+ * ink text, mono uppercase labels, 44px touch targets, truthful observed state.
+ */
+
+.root {
+  display: grid;
+  gap: 1.5rem;
+  min-width: 0;
+  color: var(--ink-black);
+}
+
+.section {
+  min-width: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--etched-border);
+  padding: 1.25rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--etched-border);
+}
+
+.sectionTitleGroup {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.eyebrow {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.heading {
+  margin: 0;
+  font-family: var(--font-grotesk), "Space Grotesk", var(--font-outfit), system-ui, sans-serif;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.subcopy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  max-width: 44rem;
+}
+
+.badgeRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-elevated);
+  color: var(--ink-black);
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.badgeActive {
+  border-color: rgba(22, 163, 74, 0.5);
+  color: #16a34a;
+}
+
+.badgePaused {
+  border-color: rgba(224, 160, 56, 0.55);
+  color: #b7791f;
+}
+
+.badgeDanger {
+  border-color: var(--red, #ef4444);
+  color: var(--red, #ef4444);
+}
+
+.disclosure {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-elevated);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-black);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.disclosure p {
+  margin: 0;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.checkboxRow input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--ink-black);
+  flex: 0 0 auto;
+}
+
+.actionsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.primaryButton,
+.secondaryButton,
+.dangerButton,
+.linkButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  border-radius: 0;
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.primaryButton {
+  border: 1px solid var(--ink-black);
+  background: var(--ink-black);
+  color: var(--bg-surface);
+}
+
+.primaryButton:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.secondaryButton,
+.linkButton {
+  border: 1px solid var(--etched-border);
+  background: transparent;
+  color: var(--ink-black);
+}
+
+.secondaryButton:hover:not(:disabled),
+.linkButton:hover {
+  border-color: var(--ink-black);
+  background: var(--bg-elevated);
+}
+
+.dangerButton {
+  border: 1px solid var(--red, #ef4444);
+  background: transparent;
+  color: var(--red, #ef4444);
+}
+
+.dangerButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red, #ef4444) 10%, var(--bg-surface));
+}
+
+.smallButton {
+  min-height: 36px;
+  padding: 0.35rem 0.7rem;
+  font-size: 10px;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.dangerButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.statusBar {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.metaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+}
+
+.metaItem {
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-elevated);
+  display: grid;
+  gap: 0.25rem;
+}
+
+.metaLabel {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.metaValue {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-black);
+  overflow-wrap: anywhere;
+}
+
+.bannerError {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--red, #ef4444);
+  border-left-width: 3px;
+  background: color-mix(in srgb, var(--red, #ef4444) 8%, var(--bg-surface));
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-black);
+}
+
+.bannerInfo {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--etched-border);
+  border-left: 3px solid var(--ink-black);
+  background: var(--bg-elevated);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-black);
+}
+
+.searchBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.input,
+.textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--etched-border);
+  border-radius: 0;
+  background: var(--bg-surface);
+  color: var(--ink-black);
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.searchInput {
+  flex: 1 1 220px;
+  min-height: 44px;
+}
+
+.textarea {
+  resize: vertical;
+  min-height: 110px;
+}
+
+.inlineForm {
+  padding: 1rem;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-elevated);
+  display: grid;
+  gap: 0.85rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.fieldLabel {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.explorerLayout {
+  display: grid;
+  gap: 1rem;
+}
+
+.pageList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--etched-border);
+}
+
+.pageList > li + li {
+  border-top: 1px solid var(--etched-border);
+}
+
+.pageRowButton {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.pageRowButton:hover {
+  background: var(--bg-elevated);
+}
+
+.pageRowButton[data-selected="true"] {
+  background: var(--bg-elevated);
+  box-shadow: inset 3px 0 0 var(--ink-black);
+}
+
+.pageRowTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.pageTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-black);
+}
+
+.pageMeta {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.detailDrawer {
+  border: 1px solid var(--ink-black);
+  background: var(--bg-elevated);
+  padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.detailHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--etched-border);
+}
+
+.markdownBody {
+  margin: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.revisionList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--etched-border);
+  background: var(--bg-surface);
+}
+
+.revisionRow {
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.revisionRow + .revisionRow {
+  border-top: 1px solid var(--etched-border);
+}
+
+.principalList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--etched-border);
+}
+
+.principalRow {
+  padding: 0.85rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.principalRow + .principalRow {
+  border-top: 1px solid var(--etched-border);
+}
+
+.principalInfo {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.principalId {
+  font-family: var(--font-mono), "Space Mono", monospace;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dangerSection {
+  border-color: var(--red, #ef4444);
+}
+
+.emptyState {
+  padding: 1rem;
+  border: 1px dashed var(--etched-border);
+  font-size: 13px;
+  color: var(--text-secondary);
+}

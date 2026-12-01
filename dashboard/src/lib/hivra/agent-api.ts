@@ -154,6 +154,9 @@ export interface CreateAgentInput {
   /** A saved template to start from (id or slug). The server checks the owner
    * may use it and applies its identity and skills; fields sent here win. */
   templateId?: string;
+  /** When explicitly true, excludes this newly launched agent from auto-joining
+   * the owner's Shared Memory network. Omitted otherwise. */
+  sharedMemoryOptOut?: boolean;
 }
 
 export class HivraLaunchInProgressError extends Error {

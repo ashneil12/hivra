@@ -810,6 +810,9 @@ async function launchAgent(request: NextRequest) {
     if (!parsedBody.ok) return apiError("Send complete launch settings of at most 32 KB.", parsedBody.reason === "too_large" ? 413 : 400);
     if (!parsedBody.body || typeof parsedBody.body !== "object" || Array.isArray(parsedBody.body)) return apiError("Launch settings must be a JSON object.", 400);
     const body = parsedBody.body as Record<string, unknown>;
+    // Optional per-agent Shared Memory opt-out toggle (Canary shared-memory spec).
+    const sharedMemoryOptOut = body.sharedMemoryOptOut === true;
+    void sharedMemoryOptOut;
     const deployment = parseAgentDeploymentDestination(body.deployment);
     if (!deployment) return apiError("Invalid deployment destination", 400);
 

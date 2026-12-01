@@ -36,6 +36,8 @@ import { advanceProviderAgentUpkeep, providerAgentUpkeepApplies } from "@/lib/hi
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { computerContractPlanFor } from "@/lib/agent-computers/computer-contract-input";
 import { getAccountMemory } from "@/lib/account-memory";
+import { isAgentNetworkEnabled } from "@/lib/agent-network/flag";
+import { getOrgBrainConfig } from "@/lib/agent-network/brain-store";
 import { bankrSkillsDirForType, seedBankrSkillsOntoBox } from "@/lib/hivra/bankr-skills-seed";
 import { installCuratedSkillsOnBox } from "@/lib/hivra/skill-install";
 import { coerceSkillIds } from "@/lib/hivra/template-skills";
@@ -215,6 +217,29 @@ async function maybeSeedBootstrap(
   // (read-only). Best-effort — getAccountMemory never throws (returns "" on any
   // failure), so a memory lookup miss can't block the one-time identity seed.
   const sharedMemory = await getAccountMemory(userId);
+  let sharedMemoryLinkEnabled = false;
+  if (isAgentNetworkEnabled()) {
+    try {
+      const { data: personalOrg } = await supabaseAdmin
+        .from("hivra_orgs")
+        .select("id")
+        .eq("kind", "personal")
+        .eq("personal_owner_user_id", userId)
+        .maybeSingle();
+      if (personalOrg?.id) {
+        const brainConfig = await getOrgBrainConfig(supabaseAdmin, String(personalOrg.id));
+        if (
+          brainConfig?.sharedMemoryOptedInAt &&
+          !brainConfig.sharedMemoryOptedOutAt &&
+          brainConfig.autoJoinPersonalDefault
+        ) {
+          sharedMemoryLinkEnabled = true;
+        }
+      }
+    } catch {
+      // Best-effort: never block agent bootstrap when shared memory config is unavailable.
+    }
+  }
   const res = await seedAgentBox(
     {
       id: String(agent.id),
@@ -231,6 +256,7 @@ async function maybeSeedBootstrap(
       soulPromptId: (agent.soul_prompt_id as string | null) ?? null,
       llm,
       sharedMemory,
+      ...(sharedMemoryLinkEnabled ? { sharedMemoryLinkEnabled: true } : {}),
     },
     env,
   );
