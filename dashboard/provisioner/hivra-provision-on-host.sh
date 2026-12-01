@@ -92,7 +92,7 @@ launch_stage() {
     local duration=$((10#$elapsed - 10#$LAUNCH_STAGE_CLOCK))
     if [ "${2:-}" != hermes_only ]; then
       printf 'HIVRA_LAUNCH_STAGE %s %s %d\n' "$OPERATION_ID" "$1" "$duration" >&2
-      notify_provision_callback "$1"
+      ! declare -F notify_provision_callback >/dev/null 2>&1 || notify_provision_callback "$1"
     fi
     if [ "$AGENT_KIND" = hermes ]; then
       printf 'HIVRA_HERMES_STAGE %s %d\n' "$1" "$duration" >&2

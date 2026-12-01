@@ -284,8 +284,8 @@
     },
     {
       "path": "hivra-provision-on-host.sh",
-      "bytes": 47567,
-      "sha256": "480b5fc649a9fedff7cf6c90f8d013a691e4b143859f79894fce05c281d6cd20"
+      "bytes": 47625,
+      "sha256": "038359a9bf9a40f474970fba3e515930cff619507a19a4733e626263346c2e22"
     },
     {
       "path": "hivra-start-on-host.sh",

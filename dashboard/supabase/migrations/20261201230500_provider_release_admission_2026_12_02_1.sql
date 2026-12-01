@@ -6,9 +6,9 @@ declare
   anchor text;
   suffix text;
   prior_seal text := '(p_identity->''bundle''->>''bundleSha256''=''ad50296fea750aedbaf24cc9341448b0667f244d4769cb1d741bc34639d46344'' and p_identity->''bundle''->>''provisionerVersion''=''2026.12.01.2'')';
-  next_seal text := '(p_identity->''bundle''->>''bundleSha256''=''76fd02772ac2c98d348796054c18b03876a768eb4b3e34773c7bb9d46cfbfef4'' and p_identity->''bundle''->>''provisionerVersion''=''2026.12.02.1'')';
+  next_seal text := '(p_identity->''bundle''->>''bundleSha256''=''b3240b7026ac266075099b3edffccc75a31b0faeeeaf52dab70134c3aee162ab'' and p_identity->''bundle''->>''provisionerVersion''=''2026.12.02.1'')';
   prior_closure_guard text := 'and p_identity->''nativeCleanup''->>''closureSha256''=case when p_identity->''bundle''->>''bundleSha256''=''ad50296fea750aedbaf24cc9341448b0667f244d4769cb1d741bc34639d46344'' then ''225b34037e063c52dcf7d25f76991fc2026aacb30165aaaf2ec58261766f98fe'' else ''ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91'' end';
-  next_closure_guard text := 'and p_identity->''nativeCleanup''->>''closureSha256''=case when p_identity->''bundle''->>''bundleSha256'' in (''ad50296fea750aedbaf24cc9341448b0667f244d4769cb1d741bc34639d46344'',''76fd02772ac2c98d348796054c18b03876a768eb4b3e34773c7bb9d46cfbfef4'') then ''225b34037e063c52dcf7d25f76991fc2026aacb30165aaaf2ec58261766f98fe'' else ''ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91'' end';
+  next_closure_guard text := 'and p_identity->''nativeCleanup''->>''closureSha256''=case when p_identity->''bundle''->>''bundleSha256'' in (''ad50296fea750aedbaf24cc9341448b0667f244d4769cb1d741bc34639d46344'',''b3240b7026ac266075099b3edffccc75a31b0faeeeaf52dab70134c3aee162ab'') then ''225b34037e063c52dcf7d25f76991fc2026aacb30165aaaf2ec58261766f98fe'' else ''ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91'' end';
 begin
   for signature, anchor, suffix in select * from (values
     ('public.admit_prepared_provider_computer(text,uuid,bigint,uuid,uuid,text,uuid,uuid,jsonb)',
