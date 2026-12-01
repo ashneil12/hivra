@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
-const migration = readFileSync(path.join(__dirname, "../../supabase/migrations/20261201005500_provider_release_admission_2026_12_01_1.sql"), "utf8");
-const previousVersion = "2026.11.29.5";
-const previousDigest = "558f99c2f61d789283c2704a4f10bfcbcc09d3544c5e98000fee60e25d1f2fce";
-const candidateVersion = "2026.12.01.1";
-const candidateDigest = "d6fb4109ae9fcf8698045355de61c979caf3eac969a5a801ce47ee6c061a995d";
+const migration = readFileSync(path.join(__dirname, "../../supabase/migrations/20261201202000_provider_release_admission_2026_12_01_2.sql"), "utf8");
+const previousVersion = "2026.12.01.1";
+const previousDigest = "d6fb4109ae9fcf8698045355de61c979caf3eac969a5a801ce47ee6c061a995d";
+const candidateVersion = "2026.12.01.2";
+const candidateDigest = "4405fff2d416bc8bd24f54c9616011542acc5b4fe69df8343ce61d31f9f33c12";
 const olderVersion = "2026.11.15.8";
 const olderDigest = "697c6313094ef71186f966402e32524d8ae9f49c0f1b86d4d9d918dac8e0d499";
 const prepared = "public.admit_prepared_provider_computer";
@@ -32,7 +32,7 @@ beforeEach(async () => {
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
     create function ${preparedSignature} returns boolean language sql security definer set search_path=public,pg_temp as $$
-      select $1 in ('2026.11.27.3','${previousVersion}','${olderVersion}');
+      select $1 in ('2026.11.29.5','${previousVersion}','${olderVersion}');
     $$;
     ${guard(native, `${pair(previousVersion, previousDigest)} or ${pair(olderVersion, olderDigest)}`)}
     ${guard(desktop, `${pair(previousVersion, previousDigest)} or ${pair(olderVersion, olderDigest)}`)}

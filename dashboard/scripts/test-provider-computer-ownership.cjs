@@ -1054,7 +1054,24 @@ async function main() {
     });
     await db.exec(perfRuntime);
     assert.deepEqual(await admissionDefinitions(), admittedPerfRuntime, "re-applying the guest runtime performance admission changes nothing");
-    await assertProductionHotfixAdmitted("after the guest runtime performance admission");
+    const harnessCveFix = migration("20261201202000_provider_release_admission_2026_12_01_2.sql");
+    const harnessCveFixRelease = require("../provisioner-releases/2026.12.01.2.json");
+    const harnessCveFixRows = harnessCveFixRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const harnessCveFixDigest = createHash("sha256").update(JSON.stringify(harnessCveFixRows)).digest("hex");
+    await db.exec(harnessCveFix);
+    const admittedHarnessCveFix = await admissionDefinitions();
+    admittedHarnessCveFix.forEach((definition, index) => {
+      for (const version of [perfRuntimeRelease.version, harnessCveFixRelease.version]) assert.equal(occurrences(definition, `'${version}'`), 1);
+      if (admissionFunctions[index].includes("identity_valid")) {
+        assert.equal(occurrences(definition, `'bundleSha256'='${perfRuntimeDigest}' and p_identity->'bundle'->>'provisionerVersion'='${perfRuntimeRelease.version}'`), 1);
+        assert.equal(occurrences(definition, `'bundleSha256'='${harnessCveFixDigest}' and p_identity->'bundle'->>'provisionerVersion'='${harnessCveFixRelease.version}'`), 1);
+      }
+    });
+    await db.exec(harnessCveFix);
+    assert.deepEqual(await admissionDefinitions(), admittedHarnessCveFix, "re-applying the deepseek-harness CVE security admission changes nothing");
+    await assertProductionHotfixAdmitted("after the deepseek-harness CVE security admission");
     const connection = "11111111-1111-4111-8111-111111111111";
     const order = "22222222-2222-4222-8222-222222222222";
     const attempt = "33333333-3333-4333-8333-333333333333";
