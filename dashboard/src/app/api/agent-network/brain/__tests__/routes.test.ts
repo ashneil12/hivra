@@ -12,7 +12,6 @@ import {
 } from "@/lib/agent-network/brain-token";
 import { agentKeyProofMessage } from "@/lib/agent-network/agent-key";
 
-const mockIsAgentNetworkEnabled = jest.fn<boolean, []>();
 const mockIssueBrainNonce = jest.fn();
 const mockConsumeBrainNonce = jest.fn();
 const mockGetOrgBrainConfig = jest.fn();

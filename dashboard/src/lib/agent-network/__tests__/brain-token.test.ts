@@ -111,7 +111,7 @@ describe("brain-token", () => {
         reason: "not_yet_valid",
       });
 
-      const [prefix, payload, sig] = token.split(".");
+      const [prefix, , sig] = token.split(".");
       const tamperedPayload = Buffer.from(
         JSON.stringify({
           iss: "hivra",

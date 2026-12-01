@@ -12,7 +12,6 @@ import { buildBootstrapContent } from "@/lib/hivra/agent-bootstrap";
 
 const mockAuth = jest.fn();
 const mockIsSameOriginMutationRequest = jest.fn();
-const mockIsAgentNetworkEnabled = jest.fn<boolean, []>();
 const mockIsLocalAuthMode = jest.fn<boolean, []>();
 const mockResolveEffectiveSubscription = jest.fn();
 
