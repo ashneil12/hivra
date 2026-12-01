@@ -419,8 +419,10 @@ describe("/pricing questions", () => {
     expect(screen.getByText("Do I need to buy $HIVRA?")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "token information" })).toHaveAttribute("href", "/token");
     const tokenAnswer = PRICING_FAQ.find((item) => item.q === "Do I need to buy $HIVRA?")?.a ?? "";
-    expect(tokenAnswer).toContain("$299 for Pro (2 vCPU and 4 GB)");
-    expect(tokenAnswer).toContain("$599 for Power (4 vCPU and 8 GB)");
+    expect(tokenAnswer).toContain("Starter ($5) includes 500 MB storage");
+    expect(tokenAnswer).toContain("Builder ($25) includes 2 GB storage");
+    expect(tokenAnswer).toContain("Pro ($299) includes 2 vCPU, 4 GB RAM and 40 GB SSD");
+    expect(tokenAnswer).toContain("Power ($599) includes 4 vCPU, 8 GB RAM and 100 GB SSD");
     expect(tokenAnswer).toContain("live market price");
     expect(tokenAnswer).toContain("keep the amount locked when they qualified");
     const faq = faqGraph(container);

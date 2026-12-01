@@ -63,8 +63,8 @@ describe("/pricing prices and sizes", () => {
   it("pins the prices and sizes to the date they were checked", () => {
     // If a price or size in PLANS changes, this fails: update PRICING_ROWS'
     // expectations here and move PRICES_AS_OF to the day it was checked.
-    expect(PRICES_AS_OF).toBe("2026-10-20");
-    expect(formatPricesAsOf()).toBe("20 October 2026");
+    expect(PRICES_AS_OF).toBe("2026-12-01");
+    expect(formatPricesAsOf()).toBe("1 December 2026");
     expect(PRICING_ROWS.map(({ key, option, vcpu, ram, price }) => ({ key, option, vcpu, ram, price }))).toEqual([
       { key: "self-host", option: "Self-host", vcpu: "Your server", ram: "Your server", price: "$0" },
       { key: "operator", option: "Hivra Cloud, 2 vCPU and 4 GB", vcpu: "2", ram: "4 GB", price: "$9.99" },
@@ -106,7 +106,7 @@ describe("/pricing comparison table", () => {
       { header: "Hivra software", cells: ["Free", "Included", "Included"] },
       { header: "Monthly Hivra Cloud price", cells: ["$0", "$9.99", "$19.99"] },
       { header: "CPU and memory", cells: ["Your server", "2 vCPU and 4 GB", "4 vCPU and 8 GB"] },
-      { header: "Disk storage", cells: ["Your server", "Persistent storage; no plan-level disk allowance published", "Persistent storage; no plan-level disk allowance published"] },
+      { header: "Disk storage", cells: ["Your server", "40 GB SSD", "100 GB SSD"] },
       { header: "Who operates the server?", cells: ["You", "Hivra", "Hivra"] },
       { header: "Browser access", cells: ["According to your setup", "Yes", "Yes"] },
       { header: "Remains available when your laptop closes", cells: ["If your server stays on", "Yes", "Yes"] },
@@ -138,8 +138,8 @@ describe("/pricing comparison table", () => {
     expect(within(anchor).getByRole("heading", { level: 2, name: "Compare your options" })).toBeInTheDocument();
     expect(within(anchor).getByRole("table")).toBeInTheDocument();
     const asOf = screen.getByText(/^Prices as of/);
-    expect(asOf).toHaveTextContent("Prices as of 20 October 2026.");
-    expect(asOf.querySelector("time")).toHaveAttribute("datetime", "2026-10-20");
+    expect(asOf).toHaveTextContent("Prices as of 1 December 2026.");
+    expect(asOf.querySelector("time")).toHaveAttribute("datetime", "2026-12-01");
     expect(anchor).toContainElement(asOf);
   });
 

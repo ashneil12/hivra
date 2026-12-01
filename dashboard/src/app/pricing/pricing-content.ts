@@ -38,6 +38,7 @@ export interface HostedSize {
   monthlyCents: number;
   cpu: number;
   ramGb: number;
+  storageGb: number;
   body: string;
   /** Carries this paid plan through checkout (lib/public-start.ts allows it). */
   href: string;
@@ -45,7 +46,16 @@ export interface HostedSize {
 
 function hostedSize(planKey: HostedSize["planKey"], price: string, body: string): HostedSize {
   const plan = PLANS[planKey];
-  return { planKey, price, monthlyCents: plan.price, cpu: plan.totalCpu, ramGb: plan.totalRam / 1024, body, href: `/get-started?plan=${planKey}` };
+  return {
+    planKey,
+    price,
+    monthlyCents: plan.price,
+    cpu: plan.totalCpu,
+    ramGb: plan.totalRam / 1024,
+    storageGb: plan.totalStorageGb,
+    body,
+    href: `/get-started?plan=${planKey}`,
+  };
 }
 
 export const HOSTED_SIZES: HostedSize[] = [
@@ -53,7 +63,7 @@ export const HOSTED_SIZES: HostedSize[] = [
   hostedSize("fleet", LARGER_PLAN_PRICE, "The same, with twice the CPU and memory, for bigger builds and heavier workloads."),
 ];
 
-export const HOSTED_DISK = "Persistent storage; no plan-level disk allowance published";
+export const HOSTED_DISK = `${PLANS.operator.totalStorageGb} GB SSD on the entry plan; ${PLANS.fleet.totalStorageGb} GB SSD on the larger plan`;
 export const HOSTED_AI = "No recurring AI credit included. Bring a supported account or key, or pay with Hivra credits.";
 
 export function hostedSizes(entryMonthlyCents?: number): HostedSize[] {
@@ -90,7 +100,7 @@ export const PRICING_ACTIONS = {
  * with the expected rows in __tests__/pricing-table.test.tsx, which fails when
  * PLANS and this date drift apart.
  */
-export const PRICES_AS_OF = "2026-10-20";
+export const PRICES_AS_OF = "2026-12-01";
 
 /** "20 October 2026": spelled out, UTC, the same on every server. */
 export function formatPricesAsOf(iso: string = PRICES_AS_OF): string {
@@ -198,6 +208,7 @@ export function buildHostedProducts(siteUrl: string, entryMonthlyCents?: number)
     additionalProperty: [
       { "@type": "PropertyValue", name: "vCPU", value: size.cpu },
       { "@type": "PropertyValue", name: "RAM", value: size.ramGb, unitText: "GB" },
+      { "@type": "PropertyValue", name: "Storage", value: size.storageGb, unitText: "GB" },
     ],
     offers: offers[index],
   }));
@@ -272,7 +283,7 @@ export const PRICING_COMPARISON = {
     { label: "Monthly Hivra Cloud price", cells: ["$0", ENTRY.price, LARGER.price] },
     // "and", not the md's slash: copy-rules.ts reads "$19.99" only with "4 vCPU and 8 GB" in the same sentence.
     { label: "CPU and memory", cells: ["Your server", `${ENTRY.cpu} and ${ENTRY.ram}`, `${LARGER.cpu} and ${LARGER.ram}`] },
-    { label: "Disk storage", cells: ["Your server", HOSTED_DISK, HOSTED_DISK] },
+    { label: "Disk storage", cells: ["Your server", `${PLANS.operator.totalStorageGb} GB SSD`, `${PLANS.fleet.totalStorageGb} GB SSD`] },
     { label: "Who operates the server?", cells: ["You", "Hivra", "Hivra"] },
     { label: "Browser access", cells: ["According to your setup", "Yes", "Yes"] },
     { label: "Remains available when your laptop closes", cells: ["If your server stays on", "Yes", "Yes"] },
@@ -390,7 +401,7 @@ export const PRICING_FAQ: PricingFaqItem[] = [
   },
   {
     q: "Do I need to buy $HIVRA?",
-    a: `No. Self-hosting and card-paid cloud access do not require it. Where holder access is enabled, qualified holders can launch supported computers without a subscription, subject to capacity. A new holder qualification is valued at $${HOLDER_TIER_TERMS.pro.usd} for Pro (${HOLDER_TIER_TERMS.pro.cpu} vCPU and ${HOLDER_TIER_TERMS.pro.ramGb} GB) or $${HOLDER_TIER_TERMS.power.usd} for Power (${HOLDER_TIER_TERMS.power.cpu} vCPU and ${HOLDER_TIER_TERMS.power.ramGb} GB), converted to token amount at the live market price. Accounts that already qualified keep the amount locked when they qualified. See the token information if you want to understand the separate token ecosystem.`,
+    a: `No. Self-hosting and card-paid cloud access do not require it. Where holder access is enabled, qualified holders can unlock cloud access without a subscription, subject to capacity. Starter ($5) includes 500 MB storage for a personal cloud agent, Builder ($25) includes 2 GB storage for personal cloud agents and home-machine relay, Pro ($${HOLDER_TIER_TERMS.pro.usd}) includes ${HOLDER_TIER_TERMS.pro.cpu} vCPU, ${HOLDER_TIER_TERMS.pro.ramGb} GB RAM and ${HOLDER_TIER_TERMS.pro.storageGb} GB SSD, and Power ($${HOLDER_TIER_TERMS.power.usd}) includes ${HOLDER_TIER_TERMS.power.cpu} vCPU, ${HOLDER_TIER_TERMS.power.ramGb} GB RAM and ${HOLDER_TIER_TERMS.power.storageGb} GB SSD, converted to token amount at the live market price. Accounts that already qualified keep the amount locked when they qualified. See the token information if you want to understand the separate token ecosystem.`,
     links: [{ text: "token information", href: "/token" }],
     tokenOnly: true,
   },
