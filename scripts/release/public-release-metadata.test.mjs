@@ -395,7 +395,8 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
   ], 'the 4-hour CVE scan workflow only uses the reviewed checkout and setup-node actions');
-  assert.equal(actionCount, 48, 'review the complete workflow action inventory when it changes');
+  // 49: self-host-image.yml adds one pinned actions/checkout.
+  assert.equal(actionCount, 49, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {

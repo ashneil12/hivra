@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  createServiceRoleJwt,
+  ensureSelfHostEnvFile,
+  parseEnvText,
+} from "./generate-secrets.mjs";
+
+test("createServiceRoleJwt produces a valid HS256 JWT with service_role claim", () => {
+  const secret = "a".repeat(64);
+  const token = createServiceRoleJwt(secret, 1700000000);
+  const parts = token.split(".");
+  assert.equal(parts.length, 3);
+
+  const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+  const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  assert.deepEqual(header, { alg: "HS256", typ: "JWT" });
+  assert.deepEqual(payload, {
+    role: "service_role",
+    iss: "hivra-self-host",
+    iat: 1700000000,
+  });
+
+  const expectedSig = createHmac("sha256", secret)
+    .update(`${parts[0]}.${parts[1]}`)
+    .digest("base64url");
+  assert.equal(parts[2], expectedSig);
+});
+
+test("ensureSelfHostEnvFile creates 0600 secrets and preserves them on re-run", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-secrets-test-"));
+  try {
+    const envFile = path.join(dir, ".env");
+    const first = ensureSelfHostEnvFile({ envFile, port: 3100 });
+    assert.equal(first.appUrl, "http://127.0.0.1:3100");
+    assert.equal(first.preserved, false);
+    assert.ok(first.generatedKeys.includes("POSTGRES_PASSWORD"));
+    assert.ok(first.generatedKeys.includes("SUPABASE_SERVICE_ROLE_KEY"));
+    assert.equal(statSync(envFile).mode & 0o777, 0o600);
+
+    const parsedFirst = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.notEqual(parsedFirst.HIVRA_LOCAL_JWT_SECRET, parsedFirst.POSTGREST_JWT_SECRET);
+    assert.equal(parsedFirst.HIVRA_PORT, "3100");
+    assert.equal(parsedFirst.HIVRA_CADDY_ADDRESS, ":80");
+
+    const second = ensureSelfHostEnvFile({ envFile, port: 3100, domain: "hivra.example.com" });
+    assert.equal(second.preserved, true);
+    assert.equal(second.appUrl, "https://hivra.example.com");
+
+    const parsedSecond = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(parsedSecond.POSTGRES_PASSWORD, parsedFirst.POSTGRES_PASSWORD);
+    assert.equal(parsedSecond.POSTGREST_JWT_SECRET, parsedFirst.POSTGREST_JWT_SECRET);
+    assert.equal(parsedSecond.SUPABASE_SERVICE_ROLE_KEY, parsedFirst.SUPABASE_SERVICE_ROLE_KEY);
+    assert.equal(parsedSecond.HIVRA_LOCAL_JWT_SECRET, parsedFirst.HIVRA_LOCAL_JWT_SECRET);
+    assert.equal(parsedSecond.HIVRA_CADDY_ADDRESS, "hivra.example.com");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -160,4 +160,42 @@ describe("POST /api/upload-avatar", () => {
     const uploadOptions = uploadMock.mock.calls[0]?.[2];
     expect(uploadOptions?.contentType).toBe("image/png");
   });
+
+  it("writes avatars to local disk in local-auth mode without touching Supabase Storage", async () => {
+    const fs = require("node:fs") as typeof import("node:fs");
+    const os = require("node:os") as typeof import("node:os");
+    const path = require("node:path") as typeof import("node:path");
+    const { v4 } = require("uuid") as { v4: jest.Mock };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-upload-avatar-"));
+    const prevAuthMode = process.env.HIVRA_AUTH_MODE;
+    const prevAvatarDir = process.env.HIVRA_LOCAL_AVATAR_DIR;
+
+    try {
+      process.env.HIVRA_AUTH_MODE = "local";
+      process.env.HIVRA_LOCAL_AVATAR_DIR = tempDir;
+      v4.mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+
+      const formData = new FormData();
+      formData.set("file", new File([PNG_SIGNATURE], "avatar.png", { type: "image/png" }));
+
+      const response = await POST({
+        formData: jest.fn().mockResolvedValue(formData),
+      } as unknown as Request);
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toEqual({
+        success: true,
+        url: "/api/self-host/avatars/00000000-0000-4000-8000-000000000002.png",
+      });
+      expect(mockedStorage.listBuckets).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(tempDir, "00000000-0000-4000-8000-000000000002.png"))).toBe(true);
+    } finally {
+      if (prevAuthMode === undefined) delete process.env.HIVRA_AUTH_MODE;
+      else process.env.HIVRA_AUTH_MODE = prevAuthMode;
+      if (prevAvatarDir === undefined) delete process.env.HIVRA_LOCAL_AVATAR_DIR;
+      else process.env.HIVRA_LOCAL_AVATAR_DIR = prevAvatarDir;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

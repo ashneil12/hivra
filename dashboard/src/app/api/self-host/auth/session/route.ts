@@ -25,7 +25,10 @@ export async function GET(request: Request) {
     // the body, where page scripts could read it; server routes accept the cookie.
     return NextResponse.json({
       authenticated: true,
-      user: createLocalOperatorUser(state.publicMetadata),
+      user: createLocalOperatorUser(state.publicMetadata, {
+        email: state.email,
+        name: state.displayName,
+      }),
     });
   } catch (error) {
     return NextResponse.json(

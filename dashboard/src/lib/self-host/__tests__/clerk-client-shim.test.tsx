@@ -127,4 +127,25 @@ describe("local operator sign-in redirect", () => {
 
     expect(assign).toHaveBeenCalledWith("/dashboard/computers?launch=1");
   });
+
+  it("renders the first-run operator setup form when /api/self-host/auth/setup reports needsSetup", async () => {
+    const { SignIn } = jest.requireActual("@/lib/self-host/clerk-client-shim") as {
+      SignIn: React.ComponentType<Record<string, unknown>>;
+    };
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ needsSetup: true, source: "unconfigured" }),
+    } as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<SignIn />);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/self-host/auth/setup", { cache: "no-store" });
+    expect(await screen.findByText("Create your Hivra operator.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Operator name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Confirm password")).toBeInTheDocument();
+  });
 });
