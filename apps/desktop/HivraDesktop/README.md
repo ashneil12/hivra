@@ -25,6 +25,7 @@ The app adds what a browser tab can't:
   written by Tauri's runtime registration, so the app rewrites simple safe
   paths unquoted and reapplies the MIME default; unusual paths keep the
   specification-compliant form.
+- **1-button Host Mode & Coding-Agent Auto-Connect.** Handles `hivra://host/enable` (lid-closed Host Mode + outbound HTTPS remote terminal and screen capture) and `hivra://agents/connect` (redeems a 1-time code and auto-wires T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity).
 - **External links and pop-ups.** Clicking a `target="_blank"` link on the
   connection's own origin stays inside the Hivra window. External `http://` and
   `https://` links open in the system's default browser. `about:blank` pop-ups
