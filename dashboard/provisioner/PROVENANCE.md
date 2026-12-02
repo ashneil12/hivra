@@ -110,3 +110,5 @@ Release `2026.12.02.1` collapses sequential `qm set` calls, adds verified LVM-th
 Release `2026.12.02.2` switches signed host-to-dashboard progress/ready push callbacks to `X-Hivra-Callback-Token` so Clerk Bearer JWT middleware never intercepts callback tokens.
 
 Release `2026.12.02.3` widens the guest loopback catalog-app port range from `3200..3999` to `3200..4999` in `hivra-catalog-app.py` and `hivra-chat/server.js` so the universal catalog scales cleanly past 1,000 verified apps.
+
+Release `2026.12.02.4` hardens guest direct sign-in password hashing to salted `scrypt` (refusing legacy unsalted SHA-256 records), replaces `bearerAuthed` regex matching with linear parsing, and uses static terminal-session patterns and HTML5 script end-tag matching in `hivra-chat/server.js`.

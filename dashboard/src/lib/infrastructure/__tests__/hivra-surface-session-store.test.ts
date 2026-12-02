@@ -421,6 +421,69 @@ describe("Hivra surface sign-ins across a gateway restart", () => {
       expect(gateway.stderr()).toContain("surface sign-in store");
     },
   );
+
+  it("persists direct sign-in passwords as salted scrypt records and refuses legacy SHA-256 files", async () => {
+    const signinPath = path.join(hivraDir(), "signin-password");
+    const first = await start();
+    const authHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+    const sample = "a-direct-signin-password";
+
+    const set1 = await request(first.port, "/api/signin-password", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ password: sample }),
+    });
+    expect(set1.status).toBe(200);
+    expect(JSON.parse(set1.body)).toMatchObject({ ok: true, set: true, persisted: true });
+    const saved1 = fs.readFileSync(signinPath, "utf8").trim();
+    expect(saved1).toMatch(/^scrypt\$N=16384,r=8,p=1\$[a-f0-9]{32}\$[a-f0-9]{64}$/);
+    expect(fs.statSync(signinPath).mode & 0o777).toBe(0o600);
+
+    const set2 = await request(first.port, "/api/signin-password", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ password: sample }),
+    });
+    expect(set2.status).toBe(200);
+    const saved2 = fs.readFileSync(signinPath, "utf8").trim();
+    expect(saved2).toMatch(/^scrypt\$N=16384,r=8,p=1\$[a-f0-9]{32}\$[a-f0-9]{64}$/);
+    expect(saved2).not.toBe(saved1);
+    await stop(first);
+
+    const second = await start();
+    const okLogin = await request(second.port, "/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ password: sample, next: "/aeon/" }).toString(),
+    });
+    expect(okLogin.status).toBe(303);
+    expect(okLogin.headers["set-cookie"]?.[0]).toMatch(new RegExp(`^${AUTH_COOKIE}=[a-f0-9]{64};`));
+
+    const wrongLogin = await request(second.port, "/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ password: "a-wrong-signin-password", next: "/aeon/" }).toString(),
+    });
+    expect(wrongLogin.status).toBe(401);
+    await stop(second);
+
+    writeStore(`${"a".repeat(64)}\n`, signinPath);
+
+    const third = await start();
+    const status = await request(third.port, "/api/signin-password", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(status.status).toBe(200);
+    expect(JSON.parse(status.body)).toEqual({ set: false });
+    const refusedLogin = await request(third.port, "/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ password: sample, next: "/aeon/" }).toString(),
+    });
+    expect(refusedLogin.status).toBe(401);
+    expect(third.stderr()).toContain("legacy hash format");
+    await stop(third);
+  }, 15_000);
 });
 
 describe("Hivra file browser and the saved surface sign-ins", () => {

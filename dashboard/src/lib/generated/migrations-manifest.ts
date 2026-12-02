@@ -593,4 +593,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261202180000", name: "lan_host_remote_control" },
   { version: "20261202181500", name: "provider_release_admission_2026_12_02_3" },
   { version: "20261202213000", name: "cli_hub_tokens" },
+  { version: "20261202224500", name: "provider_release_admission_2026_12_02_4" },
 ];
