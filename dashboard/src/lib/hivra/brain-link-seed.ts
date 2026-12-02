@@ -58,6 +58,7 @@ export interface BrainMcpRuntimeConfig {
   };
   settingsPath?: string;
   sessionStartHook?: ClaudeSessionStartHookEntry;
+  lifecycleHooks?: Record<"SessionStart" | "Stop" | "PreCompact" | "SessionEnd", ClaudeSessionStartHookEntry>;
   tomlSection?: string;
   yamlBlock?: string;
 }
@@ -113,6 +114,24 @@ export function buildBrainMcpConfigForRuntime(
               timeout: 3,
             },
           ],
+        },
+        lifecycleHooks: {
+          SessionStart: {
+            matcher: "",
+            hooks: [{ type: "command", command: `${bin} hook session-start`, timeout: 3 }],
+          },
+          Stop: {
+            matcher: "",
+            hooks: [{ type: "command", command: `${bin} hook turn-stop`, timeout: 5 }],
+          },
+          PreCompact: {
+            matcher: "",
+            hooks: [{ type: "command", command: `${bin} hook pre-compact`, timeout: 5 }],
+          },
+          SessionEnd: {
+            matcher: "",
+            hooks: [{ type: "command", command: `${bin} hook session-end`, timeout: 5 }],
+          },
         },
       };
 
@@ -188,7 +207,12 @@ const HOME = spec.homeDir || process.env.HOME || "/home/bux";
 const op = spec.op === "remove" ? "remove" : "install";
 const serverName = String(spec.serverName || "hivra_shared_memory");
 const linkBin = String(spec.linkBinPath || "hivra-agent-link");
-const hookCommand = linkBin + " hook session-start";
+const claudeHookSpecs = [
+  { event: "SessionStart", subcommand: "hook session-start", timeout: 3 },
+  { event: "Stop", subcommand: "hook turn-stop", timeout: 5 },
+  { event: "PreCompact", subcommand: "hook pre-compact", timeout: 5 },
+  { event: "SessionEnd", subcommand: "hook session-end", timeout: 5 },
+];
 
 function atomicWrite(filePath, content, mode) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -251,34 +275,33 @@ if (spec.runtime === "claude-code") {
   if (!settings.hooks || typeof settings.hooks !== "object") {
     settings.hooks = {};
   }
-  const existingSessionStart = Array.isArray(settings.hooks.SessionStart)
-    ? settings.hooks.SessionStart
-    : [];
-
-  const filtered = existingSessionStart.filter((entry) => {
-    if (!entry || !Array.isArray(entry.hooks)) return true;
-    return !entry.hooks.some(
-      (h) => h && typeof h.command === "string" && h.command.includes("hook session-start"),
-    );
-  });
-
-  if (op === "install") {
-    filtered.push({
-      matcher: "",
-      hooks: [
-        {
-          type: "command",
-          command: hookCommand,
-          timeout: 3,
-        },
-      ],
+  for (const specHook of claudeHookSpecs) {
+    const existingList = Array.isArray(settings.hooks[specHook.event])
+      ? settings.hooks[specHook.event]
+      : [];
+    const filtered = existingList.filter((entry) => {
+      if (!entry || !Array.isArray(entry.hooks)) return true;
+      return !entry.hooks.some(
+        (h) => h && typeof h.command === "string" && h.command.includes(specHook.subcommand),
+      );
     });
-  }
-
-  if (filtered.length > 0) {
-    settings.hooks.SessionStart = filtered;
-  } else {
-    delete settings.hooks.SessionStart;
+    if (op === "install") {
+      filtered.push({
+        matcher: "",
+        hooks: [
+          {
+            type: "command",
+            command: linkBin + " " + specHook.subcommand,
+            timeout: specHook.timeout,
+          },
+        ],
+      });
+    }
+    if (filtered.length > 0) {
+      settings.hooks[specHook.event] = filtered;
+    } else {
+      delete settings.hooks[specHook.event];
+    }
   }
 
   atomicWrite(settingsPath, JSON.stringify(settings, null, 2) + "\n", 0o600);
@@ -295,6 +318,11 @@ if (spec.runtime === "codex") {
     text = fs.readFileSync(tomlPath, "utf8");
   } catch (e) {}
 
+  const notifyBegin = "# BEGIN HIVRA_SHARED_MEMORY_NOTIFY";
+  const notifyEnd = "# END HIVRA_SHARED_MEMORY_NOTIFY";
+  const notifyRe = new RegExp("\\n?" + notifyBegin + "[\\s\\S]*?" + notifyEnd + "\\n?", "g");
+  text = text.replace(notifyRe, "\n");
+
   const re = new RegExp(
     "^\\[mcp_servers\\." + serverName + "(?:\\.[A-Za-z0-9_]+)?\\][^]*?(?=^\\[|$(?![^]))",
     "gm",
@@ -302,6 +330,17 @@ if (spec.runtime === "codex") {
   text = text.replace(re, "");
 
   if (op === "install") {
+    const topSection = text.split(/^\[/m)[0] || "";
+    if (!/^\s*notify\s*=/m.test(topSection)) {
+      const notifyBlock =
+        notifyBegin +
+        "\nnotify = [" +
+        JSON.stringify(linkBin) +
+        ', "hook", "codex-notify"]\n' +
+        notifyEnd +
+        "\n\n";
+      text = notifyBlock + text.replace(/^\n+/, "");
+    }
     const block =
       "[mcp_servers." +
       serverName +
@@ -390,6 +429,7 @@ const AGENT_LINK_RUNTIME_REL_PATHS: ReadonlyArray<{ relPath: string; executable?
   { relPath: "src/gateway-client.mjs" },
   { relPath: "src/mcp-stdio.mjs" },
   { relPath: "src/session-hook.mjs" },
+  { relPath: "src/capture-hook.mjs" },
   { relPath: "src/cli.mjs" },
 ];
 

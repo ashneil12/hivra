@@ -1,6 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { isLocalAuthMode } from "@/lib/self-host/config";
+
 import { cosineSimilarity, generateTextEmbedding } from "./brain-embeddings";
+import {
+  polishLessonDraftWithLlm,
+  resolveOrgSummarizerRuntimeConfig,
+} from "./brain-summarizer";
 import { detectSensitiveMemoryContent, slugifyMemoryTitle } from "./brain-markdown";
 import {
   createBrainProposal,
@@ -213,6 +219,9 @@ export async function runBrainCuratorScan(
   }
 
   // 3. Scan episodic views for mistake/failure episodes and propose safe lessons.
+  const summarizerConfig = await resolveOrgSummarizerRuntimeConfig(db, orgId, {
+    allowLoopback: isLocalAuthMode(),
+  }).catch(() => null);
   let scannedEpisodes = 0;
   for (const principalId of principals) {
     const view = await getBrainEpisodeView(db, { orgId, principalId, limit: 24 });
@@ -222,12 +231,23 @@ export async function runBrainCuratorScan(
     if (mistakeEpisodes.length === 0) continue;
 
     const lead = mistakeEpisodes[0];
-    const lessonTitle = `Lesson: ${lead.summaryLine.slice(0, 80)}`;
+    let lessonTitle = `Lesson: ${lead.summaryLine.slice(0, 80)}`;
     const lessonSlug = `lessons/${slugifyMemoryTitle(lead.summaryLine.slice(0, 60) || "episode-lesson")}`;
-    const lessonBody = mistakeEpisodes
+    let lessonBody = mistakeEpisodes
       .slice(0, 3)
       .map((ep) => `- ${ep.rawContent?.trim() || ep.summaryLine}`)
       .join("\n");
+
+    if (summarizerConfig) {
+      const polished = await polishLessonDraftWithLlm(summarizerConfig, {
+        title: lessonTitle,
+        bullets: lessonBody,
+      }).catch(() => null);
+      if (polished) {
+        lessonTitle = polished.title;
+        lessonBody = polished.bodyMd;
+      }
+    }
 
     const safety = isSafeLessonProposal(lessonTitle, lessonBody);
     if (!safety.safe) continue;

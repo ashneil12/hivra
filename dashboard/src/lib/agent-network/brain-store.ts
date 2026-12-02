@@ -21,6 +21,9 @@ import type {
   BrainPutMode,
   BrainReviewProposal,
   BrainSearchHit,
+  BrainSummarizerConfig,
+  BrainSummarizerProvider,
+  BrainSummarizerSecretRecord,
   ExternalClientKind,
   OrgBrainConfig,
   WorkflowStatus,
@@ -89,6 +92,11 @@ interface OrgBrainConfigRow {
   gbrain_instance_id: string | null;
   gbrain_pool_profile: Record<string, unknown> | null;
   max_pages: number | string;
+  summarizer_provider?: BrainSummarizerProvider | null;
+  summarizer_model?: string | null;
+  summarizer_base_url?: string | null;
+  summarizer_api_key_encrypted?: string | null;
+  summarizer_updated_at?: string | null;
   updated_at: string;
 }
 
@@ -185,6 +193,13 @@ export function mapOrgBrainConfigRow(row: OrgBrainConfigRow): OrgBrainConfig {
     gbrainInstanceId: row.gbrain_instance_id ?? null,
     gbrainPoolProfile: row.gbrain_pool_profile ?? {},
     maxPages: Number(row.max_pages),
+    summarizer: {
+      provider: row.summarizer_provider ?? "off",
+      model: row.summarizer_model ?? null,
+      baseUrl: row.summarizer_base_url ?? null,
+      hasApiKey: Boolean(row.summarizer_api_key_encrypted),
+      updatedAt: row.summarizer_updated_at ?? null,
+    },
     updatedAt: row.updated_at,
   };
 }
@@ -863,6 +878,101 @@ export async function zoomBrainEpisode(
     node: mapBrainEpisodeRow(row.node),
     children: Array.isArray(row.children) ? row.children.map(mapBrainEpisodeRow) : [],
   };
+}
+
+export async function getOrgBrainSummarizerSecretConfig(
+  db: SupabaseClient,
+  orgId: string
+): Promise<BrainSummarizerSecretRecord> {
+  const { data, error } = await db
+    .from("hivra_org_brain_config")
+    .select(
+      "summarizer_provider, summarizer_model, summarizer_base_url, summarizer_api_key_encrypted, summarizer_updated_at"
+    )
+    .eq("org_id", orgId)
+    .maybeSingle();
+  if (error) fail("load brain summarizer config", error as RpcError);
+  const row = (data ?? null) as Partial<OrgBrainConfigRow> | null;
+  return {
+    provider: row?.summarizer_provider ?? "off",
+    model: row?.summarizer_model ?? null,
+    baseUrl: row?.summarizer_base_url ?? null,
+    hasApiKey: Boolean(row?.summarizer_api_key_encrypted),
+    apiKeyEncrypted: row?.summarizer_api_key_encrypted ?? null,
+    updatedAt: row?.summarizer_updated_at ?? null,
+  };
+}
+
+export async function setOrgBrainSummarizerConfig(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    provider: BrainSummarizerProvider;
+    model?: string | null;
+    baseUrl?: string | null;
+    apiKeyEncrypted?: string | null;
+    clearApiKey?: boolean;
+    actorUserId?: string | null;
+  }
+): Promise<BrainSummarizerConfig> {
+  const row = await rpc<OrgBrainConfigRow>(
+    db,
+    "hivra_brain_set_summarizer_config",
+    {
+      p_org_id: input.orgId,
+      p_provider: input.provider,
+      p_model: input.model ?? null,
+      p_base_url: input.baseUrl ?? null,
+      p_api_key_encrypted: input.apiKeyEncrypted ?? null,
+      p_clear_api_key: Boolean(input.clearApiKey),
+      p_actor_user_id: input.actorUserId ?? null,
+    },
+    "set org brain summarizer config"
+  );
+  return mapOrgBrainConfigRow(row).summarizer!;
+}
+
+export async function updateBrainEpisodeSummary(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    episodeId: string;
+    summaryLine: string;
+    metadataPatch?: Record<string, unknown>;
+  }
+): Promise<BrainEpisodeNode> {
+  const row = await rpc<BrainEpisodeRow>(
+    db,
+    "hivra_brain_update_episode_summary",
+    {
+      p_org_id: input.orgId,
+      p_episode_id: input.episodeId,
+      p_summary_line: input.summaryLine,
+      p_metadata_patch: input.metadataPatch ?? {},
+    },
+    "update brain episode summary"
+  );
+  return mapBrainEpisodeRow(row);
+}
+
+export async function listUnsummarizedParentEpisodes(
+  db: SupabaseClient,
+  input: { orgId: string; principalId?: string; limit?: number }
+): Promise<BrainEpisodeNode[]> {
+  let query = db
+    .from("hivra_brain_episodes")
+    .select("*")
+    .eq("org_id", input.orgId)
+    .gte("level", 1)
+    .is("metadata->>summarizedBy", null)
+    .order("created_at", { ascending: false })
+    .limit(Math.max(1, Math.min(input.limit ?? 10, 50)));
+  if (input.principalId) {
+    query = query.eq("principal_id", input.principalId);
+  }
+  const { data, error } = await query;
+  if (error) fail("list unsummarized parent episodes", error as RpcError);
+  return ((data ?? []) as BrainEpisodeRow[]).map(mapBrainEpisodeRow);
 }
 
 export async function listBrainEpisodePrincipals(

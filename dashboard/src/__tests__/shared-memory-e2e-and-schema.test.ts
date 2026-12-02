@@ -24,7 +24,11 @@ describe("shared memory schema, agent-link, and end-to-end suites", () => {
   it("passes the zero-dependency hivra-agent-link and hivra-mem CLI test suite", () => {
     const output = execFileSync(
       process.execPath,
-      ["--test", path.resolve(__dirname, "../../../services/hivra-agent-link/test/link.test.mjs")],
+      [
+        "--test",
+        path.resolve(__dirname, "../../../services/hivra-agent-link/test/link.test.mjs"),
+        path.resolve(__dirname, "../../../services/hivra-agent-link/test/capture-hook.test.mjs"),
+      ],
       { encoding: "utf8", timeout: 60_000 },
     );
     expect(output).toContain("fail 0");
