@@ -584,4 +584,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261202003000", name: "provider_release_admission_2026_12_02_2" },
   { version: "20261202010000", name: "lan_host_nodes" },
   { version: "20261202020000", name: "shared_memory_local_cli_summarizer" },
+  { version: "20261202030000", name: "shared_memory_local_cli_default_and_embeddings" },
 ];

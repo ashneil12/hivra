@@ -2,7 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { PlanKey } from "@/lib/subscription/plans";
 
-import { generateTextEmbedding } from "./brain-embeddings";
+import {
+  generateTextEmbedding,
+  resolveOrgEmbeddingRuntimeConfig,
+} from "./brain-embeddings";
 import { upgradeUnsummarizedParentEpisodes } from "./brain-summarizer";
 import { AgentNetworkError } from "./store";
 import {
@@ -280,7 +283,10 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
 
     async recall(input) {
       try {
-        const { vector } = await generateTextEmbedding(input.query);
+        const embOverride = await resolveOrgEmbeddingRuntimeConfig(db, input.orgId, {
+          allowLoopback: isLocalAuthMode(),
+        }).catch(() => null);
+        const { vector } = await generateTextEmbedding(input.query, embOverride);
         return await searchBrainPagesHybrid(db, {
           orgId: input.orgId,
           sources: input.sources,
@@ -319,7 +325,10 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
 
       // Best-effort embedding generation so hybrid search stays warm without breaking writes.
       try {
-        const { model, vector } = await generateTextEmbedding(`${page.title}\n${page.bodyMd}`);
+        const embOverride = await resolveOrgEmbeddingRuntimeConfig(db, input.orgId, {
+          allowLoopback: isLocalAuthMode(),
+        }).catch(() => null);
+        const { model, vector } = await generateTextEmbedding(`${page.title}\n${page.bodyMd}`, embOverride);
         await upsertBrainPageEmbedding(db, {
           orgId: input.orgId,
           pageId: page.id,

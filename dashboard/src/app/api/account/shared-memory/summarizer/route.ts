@@ -7,7 +7,16 @@ import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import {
+  EMBEDDING_MODEL_PRESETS,
+  generateTextEmbedding,
+  isEmbeddingLoopbackUrl,
+  reindexOrgBrainEmbeddings,
+  validateEmbeddingBaseUrl,
+} from "@/lib/agent-network/brain-embeddings";
+import {
+  getOrgBrainEmbeddingSecretConfig,
   getOrgBrainSummarizerSecretConfig,
+  setOrgBrainEmbeddingConfig,
   setOrgBrainSummarizerConfig,
 } from "@/lib/agent-network/brain-store";
 import {
@@ -17,7 +26,10 @@ import {
   upgradeUnsummarizedParentEpisodes,
   validateSummarizerBaseUrl,
 } from "@/lib/agent-network/brain-summarizer";
-import type { BrainSummarizerProvider } from "@/lib/agent-network/brain-types";
+import type {
+  BrainEmbeddingProvider,
+  BrainSummarizerProvider,
+} from "@/lib/agent-network/brain-types";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { isLocalAuthMode } from "@/lib/self-host/config";
@@ -29,6 +41,12 @@ const VALID_PROVIDERS = new Set<BrainSummarizerProvider>([
   "openrouter",
   "openai_compatible",
   "anthropic",
+]);
+
+const VALID_EMBEDDING_PROVIDERS = new Set<BrainEmbeddingProvider>([
+  "local",
+  "openrouter",
+  "openai_compatible",
 ]);
 
 async function resolvePersonalOrgId(userId: string): Promise<string | null> {
@@ -53,18 +71,29 @@ export async function GET() {
     if (!orgId) {
       return apiSuccess({
         summarizer: {
-          provider: "off" as BrainSummarizerProvider,
+          provider: "local_cli" as BrainSummarizerProvider,
+          model: "auto",
+          baseUrl: null,
+          hasApiKey: false,
+          updatedAt: null,
+        },
+        embedding: {
+          provider: "local" as BrainEmbeddingProvider,
           model: null,
           baseUrl: null,
           hasApiKey: false,
           updatedAt: null,
         },
         presets: SUMMARIZER_MODEL_PRESETS,
+        embeddingPresets: EMBEDDING_MODEL_PRESETS,
         allowLoopback,
       });
     }
 
-    const secretRec = await getOrgBrainSummarizerSecretConfig(supabaseAdmin, orgId);
+    const [secretRec, embRec] = await Promise.all([
+      getOrgBrainSummarizerSecretConfig(supabaseAdmin, orgId),
+      getOrgBrainEmbeddingSecretConfig(supabaseAdmin, orgId),
+    ]);
     return apiSuccess({
       summarizer: {
         provider: secretRec.provider,
@@ -73,7 +102,15 @@ export async function GET() {
         hasApiKey: secretRec.hasApiKey,
         updatedAt: secretRec.updatedAt,
       },
+      embedding: {
+        provider: embRec.provider,
+        model: embRec.model,
+        baseUrl: embRec.baseUrl,
+        hasApiKey: embRec.hasApiKey,
+        updatedAt: embRec.updatedAt,
+      },
       presets: SUMMARIZER_MODEL_PRESETS,
+      embeddingPresets: EMBEDDING_MODEL_PRESETS,
       allowLoopback,
     });
   } catch (err) {
@@ -113,6 +150,96 @@ export async function POST(req: NextRequest) {
         allowLoopback,
       });
       return apiSuccess({ action, ...result });
+    }
+
+    if (action === "reindex_embeddings") {
+      const result = await reindexOrgBrainEmbeddings(supabaseAdmin, orgId, {
+        maxPages: 50,
+        allowLoopback,
+      });
+      return apiSuccess({ action, ...result });
+    }
+
+    if (action === "save_embedding" || action === "test_embedding") {
+      const rawEmbProvider =
+        typeof record.provider === "string" ? record.provider.trim().toLowerCase() : "local";
+      if (!VALID_EMBEDDING_PROVIDERS.has(rawEmbProvider as BrainEmbeddingProvider)) {
+        return apiError("Invalid embedding provider", 400);
+      }
+      const embProvider = rawEmbProvider as BrainEmbeddingProvider;
+      const embModel = typeof record.model === "string" ? record.model.trim().slice(0, 160) : "";
+      const rawEmbBaseUrl = typeof record.baseUrl === "string" ? record.baseUrl.trim() : "";
+      const rawEmbApiKey = typeof record.apiKey === "string" ? record.apiKey.trim() : "";
+      const clearEmbKey = record.clearApiKey === true;
+
+      let normalizedEmbBaseUrl: string | null = null;
+      if (embProvider === "openai_compatible") {
+        const urlCheck = validateEmbeddingBaseUrl(rawEmbBaseUrl, { allowLoopback });
+        if (!urlCheck.ok) return apiError(urlCheck.error, 400);
+        normalizedEmbBaseUrl = urlCheck.normalized;
+      }
+
+      if (action === "save_embedding") {
+        if (embProvider !== "local" && !embModel) {
+          return apiError("Choose or enter an embedding model ID.", 400);
+        }
+        const apiKeyEncrypted =
+          embProvider !== "local" && !clearEmbKey && rawEmbApiKey ? encryptSecret(rawEmbApiKey) : null;
+        const saved = await setOrgBrainEmbeddingConfig(supabaseAdmin, {
+          orgId,
+          provider: embProvider,
+          model: embProvider === "local" ? null : embModel,
+          baseUrl: embProvider === "openai_compatible" ? normalizedEmbBaseUrl : null,
+          apiKeyEncrypted,
+          clearApiKey: clearEmbKey,
+          actorUserId: userId,
+        });
+        return apiSuccess({ action, embedding: saved });
+      }
+
+      // action === "test_embedding"
+      const startedAt = Date.now();
+      if (embProvider === "local") {
+        const local = await generateTextEmbedding("Shared memory hybrid search connectivity check.");
+        return apiSuccess({
+          action,
+          ok: true,
+          provider: embProvider,
+          model: local.model,
+          dimensions: local.vector.length,
+          latencyMs: Date.now() - startedAt,
+        });
+      }
+      if (!embModel) {
+        return apiError("Model ID is required to test embeddings.", 400);
+      }
+      let effectiveKey: string | null = rawEmbApiKey || null;
+      if (!effectiveKey && !clearEmbKey) {
+        const stored = await getOrgBrainEmbeddingSecretConfig(supabaseAdmin, orgId);
+        if (stored.apiKeyEncrypted) effectiveKey = decryptSecret(stored.apiKeyEncrypted);
+      }
+      const loopback =
+        embProvider === "openai_compatible" &&
+        Boolean(normalizedEmbBaseUrl && isEmbeddingLoopbackUrl(normalizedEmbBaseUrl));
+      if (!effectiveKey && !loopback) {
+        return apiError("Provide or save an API key before testing this embedding provider.", 400);
+      }
+      const resEmb = await generateTextEmbedding("Shared memory hybrid search connectivity check.", {
+        provider: embProvider,
+        model: embModel,
+        baseUrl: normalizedEmbBaseUrl,
+        apiKey: effectiveKey,
+        allowLoopback,
+        timeoutMs: 8_000,
+      });
+      return apiSuccess({
+        action,
+        ok: true,
+        provider: embProvider,
+        model: resEmb.model,
+        dimensions: resEmb.vector.length,
+        latencyMs: Date.now() - startedAt,
+      });
     }
 
     const rawProvider = typeof record.provider === "string" ? record.provider.trim().toLowerCase() : "off";

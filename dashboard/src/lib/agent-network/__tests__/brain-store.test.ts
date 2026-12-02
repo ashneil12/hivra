@@ -110,7 +110,14 @@ describe("brain-store mappers", () => {
       gbrainPoolProfile: {},
       maxPages: 2000,
       summarizer: {
-        provider: "off",
+        provider: "local_cli",
+        model: "auto",
+        baseUrl: null,
+        hasApiKey: false,
+        updatedAt: null,
+      },
+      embedding: {
+        provider: "local",
         model: null,
         baseUrl: null,
         hasApiKey: false,
