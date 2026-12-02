@@ -303,6 +303,7 @@ export function buildIsolatedDockerExecArgs({
   maxCpu = 2,
   maxMemoryGb = 4,
   envFilePath = null,
+  containerName = null,
 } = {}) {
   const realWorkspace = assertWithinWorkspace(workspaceRoot || process.cwd());
   const effectiveCwd = cwd ? assertWithinWorkspace(realWorkspace, cwd) : realWorkspace;
@@ -336,6 +337,10 @@ export function buildIsolatedDockerExecArgs({
     "-w",
     containerWorkdir,
   ];
+
+  if (typeof containerName === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$/.test(containerName.trim())) {
+    args.push("--name", containerName.trim());
+  }
 
   if (typeof envFilePath === "string" && envFilePath.trim()) {
     args.push("--env-file", envFilePath.trim());

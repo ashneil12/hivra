@@ -102,7 +102,7 @@ describe("cli-auth", () => {
       headers: { authorization: "Bearer hvu_valid_secret" },
     });
     const resolved = await resolveHubUserId(okReq);
-    expect(resolved).toEqual({ userId: "user_cli_1", authMethod: "cli_token", scopes: ["computers:exec"] });
+    expect(resolved).toEqual({ userId: "user_cli_1", authMethod: "cli_token", scopes: ["computers:exec"], tokenId: "00000000-0000-4000-8000-000000000010" });
     expect(mockAuth).not.toHaveBeenCalled();
 
     // Invalid hvu_ token must NOT fall through to browser session cookies.

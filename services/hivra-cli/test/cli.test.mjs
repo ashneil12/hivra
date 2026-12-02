@@ -21,7 +21,8 @@ import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
 import { HostJobManager } from "../src/job-manager.mjs";
-import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
+import { runDoctor } from "../src/doctor.mjs";
+import { detectGpuInfo, detectInstalledTools, parseListeningServices, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
 import {
   assertWithinWorkspace,
@@ -1036,6 +1037,145 @@ test("writeEphemeralEnvFile creates 0600 env file and applyAgentSubnet is idempo
     assert.equal(res.ok, true);
     assert.ok(res.results.every((r) => r.status === "already_exists"));
     assert.equal(executed.some((c) => c[0] === "iptables" && c[1] === "-I"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("parseListeningServices parses macOS lsof, Linux ss, and Windows netstat and tags AI/dev ports", () => {
+  const macOut = [
+    "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME",
+    "ollama 4102 ash 3u IPv4 0x1 0t0 TCP 127.0.0.1:11434 (LISTEN)",
+    "node 5120 ash 12u IPv6 0x2 0t0 TCP *:3000 (LISTEN)",
+  ].join("\n");
+  const macSvcs = parseListeningServices(macOut, "darwin");
+  assert.equal(macSvcs.length, 2);
+  assert.equal(macSvcs.find((s) => s.port === 11434)?.label, "Ollama");
+  assert.equal(macSvcs.find((s) => s.port === 3000)?.label, "Next.js / Node Dev");
+
+  const linuxOut = [
+    "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process",
+    'LISTEN 0 4096 127.0.0.1:1234 0.0.0.0:* users:(("lms",pid=888,fd=7))',
+    'LISTEN 0 128 0.0.0.0:5432 0.0.0.0:* users:(("postgres",pid=999,fd=5))',
+  ].join("\n");
+  const linuxSvcs = parseListeningServices(linuxOut, "linux");
+  assert.equal(linuxSvcs.length, 2);
+  assert.equal(linuxSvcs.find((s) => s.port === 1234)?.label, "LM Studio");
+  assert.equal(linuxSvcs.find((s) => s.port === 5432)?.label, "PostgreSQL");
+
+  const winOut = [
+    "  Proto  Local Address          Foreign Address        State           PID",
+    "  TCP    127.0.0.1:5173         0.0.0.0:0              LISTENING       7070",
+  ].join("\r\n");
+  const winSvcs = parseListeningServices(winOut, "win32");
+  assert.equal(winSvcs.length, 1);
+  assert.equal(winSvcs[0].label, "Vite Dev");
+  assert.equal(winSvcs[0].pid, 7070);
+});
+
+test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_list_host_services) work end to end", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-doctor-test-"));
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_doctor_test_token" }, dir);
+    const fetchImpl = async (url, init = {}) => {
+      const target = String(url);
+      if (target.endsWith("/api/cli/sessions")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              authMethod: "cli_token",
+              tokenId: "00000000-0000-4000-8000-0000000000aa",
+              scopes: ["hosts:read", "hosts:write", "computers:read"],
+              sessions: [{ id: "00000000-0000-4000-8000-0000000000aa", label: "Dev" }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              computers: [{ id: "00000000-0000-4000-8000-0000000000bb", name: "sb-1", status: "running" }],
+              lanHosts: [{ id: "00000000-0000-4000-8000-0000000000cc", name: "Spare Mac", status: "online" }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.endsWith("/api/infrastructure/lan-hosts")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { hosts: [{ id: "00000000-0000-4000-8000-0000000000cc", name: "Spare Mac", status: "online" }] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.includes("/commands") && init.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { command: { id: "00000000-0000-4000-8000-0000000000dd", kind: "service_list", status: "queued" } },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.includes("/commands")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              commands: [
+                {
+                  id: "00000000-0000-4000-8000-0000000000dd",
+                  kind: "service_list",
+                  status: "completed",
+                  resultJson: { services: [{ port: 11434, bindAddress: "127.0.0.1", label: "Ollama", pid: 42 }] },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new Error("unreachable");
+    };
+
+    const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
+    assert.equal(listRes.result.tools.length, 22);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_list_host_services"));
+
+    const report = await runDoctor({
+      cliDir: dir,
+      fetchImpl,
+      execImpl: () => { throw new Error("no docker"); },
+      homeDir: dir,
+      env: {},
+    });
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.find((c) => c.id === "hub-auth")?.status, "pass");
+    assert.equal(report.checks.find((c) => c.id === "fleet")?.status, "pass");
+
+    const svcMcp = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_list_host_services", arguments: { host: "Spare Mac" } } },
+      { cliDir: dir, fetchImpl },
+    );
+    const svcParsed = JSON.parse(svcMcp.result.content[0].text);
+    assert.equal(svcParsed.command.resultJson.services[0].label, "Ollama");
+
+    let cliOut = "";
+    const code = await runCli(["doctor", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(cliOut).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

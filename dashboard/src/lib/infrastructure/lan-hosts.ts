@@ -634,8 +634,32 @@ export async function claimLanHostWithToken(
 }
 
 
-function mapCommandRow(row: Record<string, unknown>): LanHostCommandSummary {
+export function redactHostCommandPayload(kind: string, command: string): { command: string; redacted: boolean } {
+  if (kind !== "job_start" || !command || !command.trim().startsWith("{")) {
+    return { command, redacted: false };
+  }
+  try {
+    const parsed = JSON.parse(command) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || !parsed.env || typeof parsed.env !== "object") {
+      return { command, redacted: false };
+    }
+    const envKeys = Object.keys(parsed.env as Record<string, unknown>);
+    if (envKeys.length === 0) return { command, redacted: false };
+    const rest: Record<string, unknown> = { ...parsed };
+    delete rest.env;
+    rest.envRedactedKeys = envKeys;
+    return { command: JSON.stringify(rest), redacted: true };
+  } catch {
+    return { command, redacted: false };
+  }
+}
+
+function mapCommandRow(
+  row: Record<string, unknown>,
+  options: { redactSecrets?: boolean } = {},
+): LanHostCommandSummary {
   const kindParsed = LanHostCommandKindSchema.safeParse(row.kind);
+  const kind = kindParsed.success ? kindParsed.data : "shell";
   const rawStatus = String(row.status ?? "queued");
   const status =
     rawStatus === "running" ||
@@ -645,12 +669,17 @@ function mapCommandRow(row: Record<string, unknown>): LanHostCommandSummary {
     rawStatus === "cancelled"
       ? rawStatus
       : "queued";
+  const rawCommand = String(row.command ?? "");
+  const command =
+    options.redactSecrets === false
+      ? rawCommand
+      : redactHostCommandPayload(kind, rawCommand).command;
 
   return {
     id: String(row.id),
     hostNodeId: String(row.host_node_id),
-    kind: kindParsed.success ? kindParsed.data : "shell",
-    command: String(row.command ?? ""),
+    kind,
+    command,
     cwd: typeof row.cwd === "string" ? row.cwd : null,
     timeoutSeconds: typeof row.timeout_seconds === "number" ? row.timeout_seconds : 60,
     status,
@@ -737,7 +766,15 @@ export async function queueLanHostCommand(
   if (options?.isAgentCaller && !settings.allowAgents) {
     throw new Error("Coding-agent access is paused on this host (enable allowAgents in Host Settings).");
   }
-  if (input.kind === "shell" && !settings.allowRemoteCommands) {
+  if (
+    (input.kind === "shell" ||
+      input.kind === "file_read" ||
+      input.kind === "file_write" ||
+      input.kind === "job_start" ||
+      input.kind === "job_kill" ||
+      input.kind === "service_list") &&
+    !settings.allowRemoteCommands
+  ) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
   }
   if ((input.kind === "screenshot" || input.kind === "input") && !settings.allowScreenStream) {
@@ -854,11 +891,21 @@ export async function pollLanHostCommand(
     return { ok: true, hostId, settings, command: null };
   }
 
+  const claimedRow = claimed as Record<string, unknown>;
+  const scrubbed = redactHostCommandPayload(String(claimedRow.kind ?? ""), String(claimedRow.command ?? ""));
+  if (scrubbed.redacted) {
+    void supabaseAdmin
+      .from("hivra_host_commands")
+      .update({ command: scrubbed.command })
+      .eq("id", nextId)
+      .then(() => undefined, () => undefined);
+  }
+
   return {
     ok: true,
     hostId,
     settings,
-    command: mapCommandRow(claimed as Record<string, unknown>),
+    command: mapCommandRow(claimedRow, { redactSecrets: false }),
   };
 }
 

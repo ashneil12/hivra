@@ -86,9 +86,13 @@ export async function PATCH(
       const weakensSecurity =
         p.allowAgents === true ||
         p.allowRemoteCommands === true ||
+        p.allowScreenStream === true ||
+        p.lanDiscoverable === true ||
         p.agentIsolationMode === "host" ||
         p.agentEgressPolicy === "lan-allowed" ||
-        p.workspaceRoot !== undefined;
+        p.workspaceRoot !== undefined ||
+        p.maxAgentCpu !== undefined ||
+        p.maxAgentMemoryGb !== undefined;
       if (weakensSecurity) {
         return noStore(
           apiError(

@@ -1,34 +1,36 @@
 # `@hivra/cli`
 
-Zero-dependency Node.js (20+ ESM) CLI, spare-laptop Host Mode daemon, UDP LAN auto-discovery, coding-agent MCP auto-installer, and 11-tool stdio MCP server for Hivra.
+Zero-dependency Node.js (20+ ESM) CLI, isolated spare-laptop Host Mode daemon (Docker agent subnet + workspace jail + async background jobs + local AI/GPU & listening service discovery), UDP LAN auto-discovery, coding-agent MCP auto-installer, `hivra doctor` diagnostics, and 22-tool stdio MCP server for Hivra.
 
 ## Quick start
 
 ```bash
-# 1. Sign in to Hivra Cloud or your self-hosted Hivra hub via browser approval (PKCE)
+# 1. Sign in via browser approval (PKCE) and run end-to-end diagnostics
 node services/hivra-cli/bin/hivra.mjs login --url https://hivra.cloud
-
-# 2. Auto-detect and wire T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity
 node services/hivra-cli/bin/hivra.mjs agents install
-node services/hivra-cli/bin/hivra.mjs agents status
+node services/hivra-cli/bin/hivra.mjs doctor
 
-# 3. Turn a spare Windows, Mac, or Linux laptop into a lid-closed Hivra Host
-node services/hivra-cli/bin/hivra.mjs host enable --lid-closed
+# 2. Spin up & manage on-demand cloud sandboxes for subagents
+node services/hivra-cli/bin/hivra.mjs computers launch --name subagent-1 --cpu 2 --ram 4
+node services/hivra-cli/bin/hivra.mjs exec --computer subagent-1 "uname -a"
+node services/hivra-cli/bin/hivra.mjs computers delete subagent-1
 
-# 4. Discover & pair nearby Hivra Hosts on Wi-Fi/LAN (or use 1-button Host Mode in the app)
-node services/hivra-cli/bin/hivra.mjs discover
-node services/hivra-cli/bin/hivra.mjs hosts pair 192.168.1.42 --code ABCD-1234
+# 3. Turn a spare laptop into an isolated lid-closed Hivra Host
+node services/hivra-cli/bin/hivra.mjs host subnet apply --egress internet-no-lan
+node services/hivra-cli/bin/hivra.mjs host enable --lid-closed --isolation docker-subnet --egress internet-no-lan --workspace ~/agent-work
 
-# 5. Run commands on a paired home laptop OR a Hivra Cloud computer
+# 4. Run commands, transfer files, manage background jobs & discover local AI/dev services
 node services/hivra-cli/bin/hivra.mjs exec "Spare Laptop" "uname -a"
-node services/hivra-cli/bin/hivra.mjs exec --computer "my-cloud-box" "uname -a"
-node services/hivra-cli/bin/hivra.mjs screen "Spare Laptop" --json
+node services/hivra-cli/bin/hivra.mjs files write "Spare Laptop" hello.txt "ok"
+node services/hivra-cli/bin/hivra.mjs jobs start "Spare Laptop" "npm run build"
+node services/hivra-cli/bin/hivra.mjs services "Spare Laptop"
+node services/hivra-cli/bin/hivra.mjs auth keys
 
-# 6. Run the 11-tool stdio MCP server directly
+# 5. Run the 22-tool stdio MCP server directly
 node services/hivra-cli/bin/hivra.mjs mcp
 ```
 
-See [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the complete MCP tool reference and 1-click desktop app setup.
+See [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the complete 22-tool MCP reference and 1-click desktop app setup.
 
 ## Testing
 

@@ -386,6 +386,48 @@ describe("/api/cli/* routes", () => {
     );
     expect(delRes.status).toBe(200);
     expect((await delRes.json()).data.revoked).toBe(true);
+
+    // Token without hosts:read or computers:read gets 403 on GET /api/cli/sessions
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      tokenId: "00000000-0000-4000-8000-000000000088",
+      scopes: ["computers:exec"],
+    });
+    const noScopeSessions = await getSessions(new NextRequest("https://hivra.cloud/api/cli/sessions"));
+    expect(noScopeSessions.status).toBe(403);
+
+    // cli_token cannot revoke a DIFFERENT key (403), only itself (200)
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      tokenId: "00000000-0000-4000-8000-000000000011",
+      scopes: ["hosts:write"],
+    });
+    const otherRevoke = await deleteSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions/00000000-0000-4000-8000-000000000088", {
+        method: "DELETE",
+        headers: { authorization: "Bearer hvu_other" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
+    );
+    expect(otherRevoke.status).toBe(403);
+
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      tokenId: "00000000-0000-4000-8000-000000000088",
+      scopes: ["hosts:write"],
+    });
+    mockRevokeCliHubToken.mockResolvedValueOnce(true);
+    const selfRevoke = await deleteSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions/00000000-0000-4000-8000-000000000088", {
+        method: "DELETE",
+        headers: { authorization: "Bearer hvu_self" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
+    );
+    expect(selfRevoke.status).toBe(200);
   });
 
   it("blocks cli_token from self-unpausing agents or weakening isolation on PATCH /api/infrastructure/lan-hosts/[id]", async () => {
@@ -393,9 +435,13 @@ describe("/api/cli/* routes", () => {
     const weakeningPayloads = [
       { allowAgents: true },
       { allowRemoteCommands: true },
+      { allowScreenStream: true },
+      { lanDiscoverable: true },
       { agentIsolationMode: "host" },
       { agentEgressPolicy: "lan-allowed" },
       { workspaceRoot: "/etc" },
+      { maxAgentCpu: 8 },
+      { maxAgentMemoryGb: 16 },
     ];
     for (const payload of weakeningPayloads) {
       mockResolveHubUserId.mockResolvedValueOnce({

@@ -1513,7 +1513,12 @@ export function LanHostsSection() {
                                       {j.status === "running" ? (
                                         <button
                                           type="button"
-                                          onClick={() => void queueCommand(host.id, { kind: "job_kill", command: JSON.stringify({ jobId: j.id }), timeoutSeconds: 15 })}
+                                          onClick={async () => {
+                                            await queueCommand(host.id, { kind: "job_kill", command: JSON.stringify({ jobId: j.id }), timeoutSeconds: 15 });
+                                            setTimeout(() => {
+                                              void queueCommand(host.id, { kind: "job_status", command: "{}", timeoutSeconds: 15 });
+                                            }, 400);
+                                          }}
                                           style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}
                                         >
                                           Kill
@@ -1525,9 +1530,61 @@ export function LanHostsSection() {
                               </div>
                             );
                           })()}
+                          {(() => {
+                            const logsCmd = commands.find(
+                              (c) => c.kind === "job_logs" && (c.status === "completed" || c.status === "failed"),
+                            );
+                            if (!logsCmd) return null;
+                            const logJob = logsCmd.resultJson?.job as { id?: string; status?: string } | undefined;
+                            const logText = [logsCmd.stdout, logsCmd.stderr].filter(Boolean).join("\n").trim();
+                            return (
+                              <div style={{ border: "1px solid var(--etched-border, rgba(0,0,0,0.12))", padding: 10, display: "grid", gap: 6 }}>
+                                <div style={{ fontWeight: 600 }}>
+                                  Job Logs {logJob?.id ? `(${logJob.id} · ${logJob.status ?? ""})` : ""}
+                                </div>
+                                <pre style={{ margin: 0, maxHeight: 220, overflow: "auto", fontSize: 11, whiteSpace: "pre-wrap", fontFamily: "monospace" }}>
+                                  {logText || "(no output yet)"}
+                                </pre>
+                              </div>
+                            );
+                          })()}
+                          <div style={{ borderTop: "1px solid var(--etched-border, rgba(0,0,0,0.12))", paddingTop: 10, display: "grid", gap: 8 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <div style={{ fontWeight: 600 }}>Listening Local Services (AI & Dev Ports)</div>
+                              <button
+                                type="button"
+                                disabled={sendingCommand}
+                                onClick={() => void queueCommand(host.id, { kind: "service_list", command: "{}", timeoutSeconds: 15 })}
+                                style={{ padding: "5px 10px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+                              >
+                                Scan Listening Services
+                              </button>
+                            </div>
+                            {(() => {
+                              const svcCmd = commands.find(
+                                (c) => c.kind === "service_list" && c.status === "completed" && Array.isArray(c.resultJson?.services),
+                              );
+                              const services = (svcCmd?.resultJson?.services as Array<{ port: number; bindAddress: string; pid?: number | null; process?: string | null; label?: string | null }> | undefined) ?? [];
+                              if (services.length === 0) {
+                                return <p style={{ margin: 0, opacity: 0.72 }}>Click Scan Listening Services to discover Ollama, LM Studio, vLLM, or dev servers on this host.</p>;
+                              }
+                              return (
+                                <div style={{ display: "grid", gap: 4 }}>
+                                  {services.map((s) => (
+                                    <div
+                                      key={`${s.bindAddress}:${s.port}:${s.pid ?? ""}`}
+                                      style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 8px", border: "1px solid var(--etched-border, rgba(0,0,0,0.1))", fontFamily: "monospace", fontSize: 11 }}
+                                    >
+                                      <span>:{s.port} ({s.bindAddress})</span>
+                                      <span>{s.label || s.process || "service"}{s.pid ? ` · pid ${s.pid}` : ""}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+                          </div>
                         </div>
                       ) : null}
-
                       {activeTab === "screen" ? (
                         <div style={{ display: "grid", gap: 10 }}>
                           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

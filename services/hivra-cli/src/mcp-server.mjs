@@ -1,6 +1,7 @@
 import readline from "node:readline";
 
 import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
+import { runDoctor } from "./doctor.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
 import { planPowerPolicy } from "./power-policy.mjs";
@@ -271,6 +272,29 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_doctor",
+    description:
+      "Run end-to-end diagnostics checking Hivra Hub auth and active scopes, cloud & paired-host fleet readiness, 6 coding-agent MCP configs, Docker agent subnet health, and local GPU/Ollama/LM Studio/vLLM runtimes.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_host_services",
+    description:
+      "Discover listening local TCP services and dev/AI servers (Ollama, LM Studio, vLLM, Next.js, Vite, Postgres, Redis) on a paired Hivra Host.",
+    inputSchema: {
+      type: "object",
+      required: ["host"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_connect_hetzner",
     description: "Connect a Hetzner Cloud project API token read from a local environment variable name (never pass raw tokens in tool arguments).",
     inputSchema: {
@@ -520,6 +544,18 @@ export async function callHubTool(
         }
         const updated = await client.updateHostSettings(target.id, patch);
         return toolResult(updated);
+      }
+
+      case "hivra_doctor": {
+        const report = await runDoctor({ cliDir, fetchImpl });
+        return toolResult(report);
+      }
+
+      case "hivra_list_host_services": {
+        const hostName = String(args?.host || "").trim();
+        if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
+        const res = await client.listHostServices(hostName);
+        return toolResult(res);
       }
 
       case "hivra_connect_hetzner": {

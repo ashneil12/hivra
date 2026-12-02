@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { runDoctor } from "./doctor.mjs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
@@ -74,6 +75,7 @@ function helpText() {
     "  hivra agents install [--hub <url> --code <hvx_...>] [--agent t3-code,claude-code,codex,cursor,windsurf,antigravity|all] [--config <path>] [--dry-run] [--json]",
     "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
     "  hivra status [--json]",
+    "  hivra doctor [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
     "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
     "  hivra host disable [--restore-power] [--dry-run] [--json]",
@@ -88,6 +90,7 @@ function helpText() {
     "  hivra files write <host-name-or-id> <local-file> <remote-path> [--json]",
     "  hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2] [--json]",
     "  hivra jobs list|logs|kill <host-name-or-id> [job-id] [--tail 200] [--json]",
+    "  hivra services [list] <host-name-or-id> [--json]",
     "  hivra auth keys|revoke <key-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
@@ -589,6 +592,41 @@ export async function runCli(
       return res.command?.status === "completed" ? 0 : 1;
     }
     throw new Error("Usage: hivra jobs <start|list|logs|kill> ...");
+  }
+
+  if (cmd === "doctor") {
+    const report = await runDoctor({ cliDir: stateDir, fetchImpl });
+    if (json) {
+      emit(report, { json: true, stdout });
+    } else {
+      stdout.write(`Hivra Doctor: ${report.summary.passed} pass, ${report.summary.warned} warn, ${report.summary.failed} fail\n`);
+      for (const c of report.checks) {
+        const icon = c.status === "pass" ? "[PASS]" : c.status === "warn" ? "[WARN]" : "[FAIL]";
+        stdout.write(`${icon} ${c.name}: ${c.detail}\n`);
+        if (c.fix) stdout.write(`       Fix: ${c.fix}\n`);
+      }
+    }
+    return report.ok ? 0 : 1;
+  }
+
+  if (cmd === "services") {
+    const targetHost = sub === "list" ? positionals[2] : positionals[1];
+    if (!targetHost) throw new Error("Usage: hivra services [list] <host-name-or-id> [--json]");
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const res = await client.listHostServices(targetHost);
+    if (json) {
+      emit(res, { json: true, stdout });
+    } else {
+      const svcs = Array.isArray(res.command?.resultJson?.services) ? res.command.resultJson.services : [];
+      if (svcs.length === 0) {
+        stdout.write("No listening TCP services reported.\n");
+      } else {
+        for (const s of svcs) {
+          stdout.write(`:${s.port}  ${s.bindAddress}  ${s.label || s.process || "service"}${s.pid ? ` (pid ${s.pid})` : ""}\n`);
+        }
+      }
+    }
+    return res.command?.status === "completed" ? 0 : 1;
   }
 
   if (cmd === "auth") {

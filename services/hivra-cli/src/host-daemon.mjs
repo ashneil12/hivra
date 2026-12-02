@@ -8,6 +8,7 @@ import path from "node:path";
 
 import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import { HostJobManager } from "./job-manager.mjs";
+import { listListeningServices } from "./local-runtimes.mjs";
 import {
   collectLocalCapabilities,
   collectLocalCapabilitiesAsync,
@@ -521,6 +522,19 @@ export async function startHostDaemon({
           } catch (err) {
             result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
           }
+        } else if (cmd.kind === "service_list") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote service discovery disabled in host settings." };
+          } else {
+            const services = listListeningServices();
+            result = {
+              status: "completed",
+              exitCode: 0,
+              stdout: services.map((s) => `:${s.port} ${s.label || s.process || "service"}`).join("\n"),
+              stderr: "",
+              resultJson: { services },
+            };
+          }
         } else if (cmd.kind === "desktop_stream_info") {
           result = {
             status: "completed",
@@ -560,12 +574,18 @@ export async function startHostDaemon({
     }
   };
 
+  let heartbeatCount = 0;
   const scheduleHeartbeats = () => {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (pollTimer) clearInterval(pollTimer);
     if (!identity.pairedHubUrl || !identity.heartbeatToken) return;
     heartbeatTimer = setInterval(() => {
-      void sendHeartbeat();
+      heartbeatCount += 1;
+      if (heartbeatCount % 3 === 0) {
+        void refreshCapabilitiesAsync().then(() => sendHeartbeat());
+      } else {
+        void sendHeartbeat();
+      }
     }, heartbeatIntervalMs);
     heartbeatTimer.unref();
     pollTimer = setInterval(() => {

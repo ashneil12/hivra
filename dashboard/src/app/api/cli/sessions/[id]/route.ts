@@ -46,6 +46,12 @@ export async function DELETE(
     const { id } = await context.params;
     if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid key ID.", 400));
 
+    if (resolved.authMethod === "cli_token" && resolved.tokenId !== id) {
+      return noStore(
+        apiError("CLI tokens can only revoke themselves; revoke other keys from the Hivra dashboard.", 403),
+      );
+    }
+
     const revoked = await revokeCliHubToken(resolved.userId, id);
     if (!revoked) return noStore(apiError("Key not found or already revoked.", 404));
 

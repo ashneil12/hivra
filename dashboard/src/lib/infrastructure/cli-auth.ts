@@ -91,6 +91,7 @@ export interface ResolvedHubUser {
   userId: string;
   authMethod: "session" | "cli_token";
   scopes?: string[];
+  tokenId?: string;
 }
 
 export function hashCliSecret(raw: string): string {
@@ -261,6 +262,7 @@ export async function resolveHubUserId(
       userId: authed.userId,
       authMethod: "cli_token",
       scopes: authed.scopes,
+      tokenId: authed.tokenId,
     };
   }
 

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import os from "node:os";
@@ -49,22 +49,33 @@ export class HostJobManager {
     let spawnCwd;
     let spawnEnv;
     let tempEnvFile = null;
+    let containerName = null;
 
     if (hostSettings.agentIsolationMode === "docker-subnet") {
+      containerName = `hivra-${id}`;
       tempEnvFile = writeEphemeralEnvFile(envVars, os.tmpdir());
-      spawnBin = "docker";
-      spawnArgs = buildIsolatedDockerExecArgs({
-        workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
-        cwd,
-        command: cleanCmd,
-        networkName: DEFAULT_AGENT_NETWORK_NAME,
-        egressPolicy: hostSettings.agentEgressPolicy || "internet-no-lan",
-        maxCpu: hostSettings.maxAgentCpu || 2,
-        maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
-        envFilePath: tempEnvFile,
-      });
-      spawnCwd = undefined;
-      spawnEnv = process.env;
+      try {
+        spawnBin = "docker";
+        spawnArgs = buildIsolatedDockerExecArgs({
+          workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
+          cwd,
+          command: cleanCmd,
+          networkName: DEFAULT_AGENT_NETWORK_NAME,
+          egressPolicy: hostSettings.agentEgressPolicy || "internet-no-lan",
+          maxCpu: hostSettings.maxAgentCpu || 2,
+          maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
+          envFilePath: tempEnvFile,
+          containerName,
+        });
+        spawnCwd = undefined;
+        spawnEnv = process.env;
+      } catch (err) {
+        if (tempEnvFile) {
+          try { rmSync(tempEnvFile, { force: true }); } catch {}
+          tempEnvFile = null;
+        }
+        throw err;
+      }
     } else {
       spawnCwd = workspaceRoot ? assertWithinWorkspace(workspaceRoot, cwd || "") : (cwd || undefined);
       spawnBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
@@ -92,6 +103,7 @@ export class HostJobManager {
       startedAtMs: Date.now(),
       startedAt: new Date().toISOString(),
       completedAt: null,
+      containerName,
       exited: false,
       sigkillTimer: null,
       child,
@@ -215,6 +227,11 @@ export class HostJobManager {
         }
       }, 2000);
       job.sigkillTimer.unref?.();
+      if (job.containerName) {
+        try {
+          execFile("docker", ["rm", "-f", job.containerName], { timeout: 5_000 }, () => {});
+        } catch {}
+      }
       job.child.stdout?.destroy();
       job.child.stderr?.destroy();
       job.child.unref?.();

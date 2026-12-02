@@ -240,4 +240,77 @@ describe("LanHostsSection", () => {
       expect(screen.queryByText("Claude Code Laptop")).toBeNull();
     });
   });
+
+  it("renders job logs and discovered listening services inside the Jobs & Services tab", async () => {
+    const sampleHost = {
+      id: "00000000-0000-4000-8000-000000000003",
+      nodeId: "node-jobs-1",
+      name: "GPU Rig",
+      hostname: "gpu.local",
+      platform: "linux",
+      arch: "x64",
+      lanAddresses: ["192.168.1.99"],
+      daemonPort: 45821,
+      sshPort: 22,
+      status: "online",
+      lastSeenAt: "2026-12-02T00:00:00.000Z",
+      capabilities: { cpuCount: 16, memoryGb: 64, lidClosedAwake: true },
+    };
+    const commandsPayload = {
+      success: true,
+      data: {
+        commands: [
+          {
+            id: "00000000-0000-4000-8000-000000000101",
+            hostNodeId: sampleHost.id,
+            kind: "job_logs",
+            command: '{"jobId":"job-abc123"}',
+            status: "completed",
+            exitCode: 0,
+            stdout: "BUILD_STEP_OK_LINE",
+            stderr: "",
+            resultJson: { job: { id: "job-abc123", status: "completed" } },
+            createdAt: "2026-12-02T00:00:00.000Z",
+          },
+          {
+            id: "00000000-0000-4000-8000-000000000102",
+            hostNodeId: sampleHost.id,
+            kind: "service_list",
+            command: "{}",
+            status: "completed",
+            exitCode: 0,
+            stdout: ":11434 Ollama",
+            stderr: "",
+            resultJson: {
+              services: [{ port: 11434, bindAddress: "127.0.0.1", label: "Ollama", pid: 4102 }],
+            },
+            createdAt: "2026-12-02T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { hosts: [sampleHost], localDiscoverySupported: false } }),
+      })
+      .mockResolvedValue({
+        ok: true,
+        json: async () => commandsPayload,
+      });
+
+    render(<LanHostsSection />);
+    await waitFor(() => {
+      expect(screen.getByText("GPU Rig")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /open computer/i }));
+    const jobsTab = await screen.findByRole("button", { name: /jobs & services/i });
+    fireEvent.click(jobsTab);
+
+    await waitFor(() => {
+      expect(screen.getByText(/BUILD_STEP_OK_LINE/)).toBeTruthy();
+    });
+    expect(screen.getByText(":11434 (127.0.0.1)")).toBeTruthy();
+    expect(screen.getByText(/Ollama · pid 4102/)).toBeTruthy();
+  });
 });

@@ -527,6 +527,15 @@ export class HubClient {
     });
   }
 
+  async listHostServices(hostNameOrId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "service_list",
+      command: "{}",
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
   async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, waitMs = 30_000 } = {}) {
     const host = await this.resolveHostId(hostNameOrId);
     const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds });
