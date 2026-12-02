@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   Bell,
@@ -231,12 +231,15 @@ function formatUsdFromMicro(microUsd: number): string {
 }
 
 function BubbleGroup({ message, agentName }: { message: Message; agentName: string }) {
-  const allBubbles =
-    message.role === "assistant"
-      ? message.bubbles && message.bubbles.length > 0
-        ? message.bubbles
-        : splitIntoBubbles(message.content)
-      : [message.content];
+  const allBubbles = useMemo(
+    () =>
+      message.role === "assistant"
+        ? message.bubbles && message.bubbles.length > 0
+          ? message.bubbles
+          : splitIntoBubbles(message.content)
+        : [message.content],
+    [message.role, message.bubbles, message.content],
+  );
 
   const shouldStagger = Boolean(
     message.animate &&
