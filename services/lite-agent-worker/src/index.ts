@@ -953,7 +953,12 @@ export class LiteAgent extends DurableObject<Env> {
     const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
     const sharedMemoryBackend: BrainBackend | "memory_worker" | null =
       brainBackend ?? (resolveMemoryConfig(this.env) !== null ? "memory_worker" : null);
-    const cleanOrigin = workerOrigin?.replace(/\/+$/, "");
+    let cleanOrigin = workerOrigin;
+    if (cleanOrigin) {
+      let end = cleanOrigin.length;
+      while (end > 0 && cleanOrigin.charCodeAt(end - 1) === 47) end -= 1;
+      cleanOrigin = cleanOrigin.slice(0, end);
+    }
     return {
       id: agentId,
       name: this.get("name") ?? "",
