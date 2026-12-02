@@ -84,7 +84,7 @@ const HivraLaunchIntentSchema = z.object({
     && value.managedVenice === false
     && value.desktopControlOrigin !== null;
   if (!validCodex && !validUbuntu) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Launch kind and runtime do not match." });
+    context.addIssue({ code: "custom", message: "Launch kind and runtime do not match." });
   }
 });
 export type HivraLaunchIntent = z.infer<typeof HivraLaunchIntentSchema>;

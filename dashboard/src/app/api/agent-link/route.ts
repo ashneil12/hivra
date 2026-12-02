@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
     if (!limit.success) return refuse("Too many commands. Wait a minute.", 429, "agent_link_rate_limited");
     const length = Number(req.headers.get("content-length") ?? "0");
     if (length > BODY_LIMIT) return refuse("The request is too large.", 413, "agent_link_body_too_large");
-    let parsed: z.SafeParseReturnType<unknown, z.infer<typeof Body>>;
+    let parsed: z.ZodSafeParseResult<z.infer<typeof Body>>;
     try {
       const text = await req.text();
       if (Buffer.byteLength(text) > BODY_LIMIT) return refuse("The request is too large.", 413, "agent_link_body_too_large");

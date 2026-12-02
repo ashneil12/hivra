@@ -35,10 +35,10 @@ const schema = z.object({
 }).strict().superRefine((receipt, context) => {
   const suspending = receipt.action === "agent-input-suspended";
   if (receipt.agentInputSuspended !== suspending) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Input state does not match action." });
+    context.addIssue({ code: "custom", message: "Input state does not match action." });
   }
   if (receipt.controllerCount !== (suspending ? 1 : 0)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Controller count does not match action." });
+    context.addIssue({ code: "custom", message: "Controller count does not match action." });
   }
 });
 

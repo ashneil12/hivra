@@ -14,7 +14,7 @@ const CERTIFICATE_FINGERPRINT = /^sha256:[a-f0-9]{64}$/;
 const Config = z.object({
   version: z.literal(1),
   computerId: z.string().regex(UUID),
-  guestPrivateIpv4: z.string().ip({ version: "v4" }),
+  guestPrivateIpv4: z.ipv4(),
   gatewaySourceCidr: z.string().regex(IPV4_32),
   gatewayOrigin: z.string().url(),
   connectionName: z.string().min(1).max(128),

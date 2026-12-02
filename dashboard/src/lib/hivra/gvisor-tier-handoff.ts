@@ -43,7 +43,7 @@ export const GvisorTierHandoff = z.object({
       || (value.phase === "running") !== Boolean(health)))
     || (archive && (!same(archive, "source") || archive.archive.sha256 !== archive.checkpointDigest))
     || (health && (!same(health, "destination") || health.checkpointDigest !== archive?.checkpointDigest))) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid managed workspace handoff evidence" });
+    ctx.addIssue({ code: "custom", message: "Invalid managed workspace handoff evidence" });
   }
 });
 export type GvisorTierHandoff = z.infer<typeof GvisorTierHandoff>;

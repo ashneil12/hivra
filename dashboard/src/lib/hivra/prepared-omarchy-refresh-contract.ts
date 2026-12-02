@@ -8,7 +8,7 @@ export const PreparedDesktopSlotSchema = z.object({
   host: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   node: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   vmid: z.number().int().min(100).max(999999999),
-  ip: z.string().ip({ version: "v4" }),
+  ip: z.ipv4(),
   claim: UUID,
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/).optional(),
 }).strict();
