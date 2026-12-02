@@ -450,6 +450,27 @@ function SettingsDrawer({
       onChange(next);
     }, done);
 
+  const brainActive = agent.sharedMemoryBackend === "gbrain" || agent.sharedMemoryBackend === "hivra_pg";
+
+  const toggleSharedMemory = (enable: boolean) =>
+    run(async () => {
+      const res = await fetch("/api/account/shared-memory", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          enable
+            ? { action: "opt_in", autoJoinPersonalDefault: true }
+            : { action: "opt_out", pauseOnly: true },
+        ),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+      if (!res.ok) {
+        throw new Error(typeof data.error === "string" ? data.error : "Could not update shared memory.");
+      }
+      const { agent: next } = await api<{ agent: Agent }>("GET", `/agents/${agent.id}`);
+      onChange(next);
+    }, enable ? "Shared memory is on." : "Shared memory is off.");
+
   const createSchedule = (title: string, prompt: string, intervalMinutes: number, channel: "web" | "telegram" | "discord" | "webhook") =>
     run(async () => {
       await api("POST", `/agents/${agent.id}/schedules`, { title, prompt, intervalMinutes, channel });
@@ -510,10 +531,59 @@ function SettingsDrawer({
             </button>
           </section>
 
-          <section style={{ display: "grid", gap: 8 }}>
+          <section style={{ display: "grid", gap: 10 }}>
             <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Brain size={14} /> What it remembers
             </strong>
+            <div
+              style={{
+                border: "1px solid var(--etched-border)",
+                borderRadius: 10,
+                padding: "0.75rem 0.85rem",
+                display: "grid",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <strong style={{ fontSize: 12.5 }}>
+                  {agent.sharedMemoryBackend === "gbrain"
+                    ? "Connected to GBrain"
+                    : agent.sharedMemoryBackend === "hivra_pg"
+                      ? "Connected to shared memory"
+                      : "Shared memory is off"}
+                </strong>
+              </div>
+              <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 }}>
+                Share memories across your personal agent, cloud agents, and GBrain.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                {brainActive ? (
+                  <button
+                    type="button"
+                    style={{ ...BUTTON, minHeight: 30, padding: "0 10px", fontSize: 12 }}
+                    disabled={busy}
+                    onClick={() => void toggleSharedMemory(false)}
+                  >
+                    Turn off
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    style={{ ...PRIMARY, minHeight: 30, padding: "0 12px", fontSize: 12 }}
+                    disabled={busy}
+                    onClick={() => void toggleSharedMemory(true)}
+                  >
+                    Turn on shared memory
+                  </button>
+                )}
+                <Link
+                  href="/dashboard/settings/memory"
+                  style={{ fontSize: 12, color: "var(--text-secondary)", textDecoration: "underline" }}
+                >
+                  GBrain &amp; memory settings
+                </Link>
+              </div>
+            </div>
             {agent.notes.length === 0 ? (
               <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Nothing saved yet. Tell it what matters to you in chat and it keeps it.</p>
             ) : (
@@ -1307,34 +1377,29 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <Cloud size={13} /> Always ready
               </span>
-              {agent.sharedMemoryConnected || agent.sharedMemoryBackend ? (
-                <Link
-                  href="/dashboard/settings/memory"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                    color: "var(--text-secondary)",
-                    textDecoration: "none",
-                  }}
-                >
-                  <Brain size={13} />{" "}
-                  {agent.sharedMemoryBackend === "gbrain" ? "GBrain connected" : "Shared memory"}
-                </Link>
-              ) : (
-                <Link
-                  href="/dashboard/settings/memory"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                    color: "var(--text-secondary)",
-                    textDecoration: "underline",
-                  }}
-                >
-                  <Brain size={13} /> Connect GBrain
-                </Link>
-              )}
+              <button
+                type="button"
+                onClick={() => setDrawerTab((t) => (t === "agent" ? null : "agent"))}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "1px 8px",
+                  borderRadius: 999,
+                  border: "1px solid var(--etched-border)",
+                  background: "transparent",
+                  color: "var(--text-secondary)",
+                  fontSize: 11.5,
+                  cursor: "pointer",
+                }}
+              >
+                <Brain size={12} />{" "}
+                {agent.sharedMemoryBackend === "gbrain"
+                  ? "GBrain on"
+                  : agent.sharedMemoryBackend === "hivra_pg"
+                    ? "Shared memory on"
+                    : "Shared memory: Off"}
+              </button>
               {agent.channels?.telegramConnected && <span>Telegram</span>}
               {agent.channels?.discordConnected && <span>Discord</span>}
             </span>
