@@ -4,12 +4,8 @@ export const revalidate = 0;
 
 import { NextResponse, type NextRequest } from "next/server";
 
-import {
-  createGbrainHttpBrainAdapter,
-  createHivraPostgresBrainAdapter,
-  type BrainBackendAdapter,
-} from "@/lib/agent-network/brain-adapter";
 import { handleBrainMcpRequest } from "@/lib/agent-network/brain-mcp";
+import { resolveBrainBackendAdapter } from "@/lib/agent-network/brain-runtime";
 import { getOrgBrainConfig } from "@/lib/agent-network/brain-store";
 import {
   extractBearerBrainToken,
@@ -62,25 +58,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const config = await getOrgBrainConfig(db, orgId);
-    let adapter: BrainBackendAdapter;
-
-    if (config?.backend === "gbrain" && config.gbrainEndpoint) {
-      const serverToken =
-        process.env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() ||
-        (typeof config.gbrainPoolProfile?.bearerToken === "string"
-          ? config.gbrainPoolProfile.bearerToken.trim()
-          : "");
-      if (!serverToken) {
-        return jsonNoStore({ error: "gbrain backend credentials are not configured" }, 503);
-      }
-      adapter = createGbrainHttpBrainAdapter({
-        endpoint: config.gbrainEndpoint,
-        bearerToken: serverToken,
-        overlayDb: db,
-      });
-    } else {
-      adapter = createHivraPostgresBrainAdapter(db);
-    }
+    const { adapter } = resolveBrainBackendAdapter(db, config);
 
     const response = await handleBrainMcpRequest(rpcBody, {
       orgId,

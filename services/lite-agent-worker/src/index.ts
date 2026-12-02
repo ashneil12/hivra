@@ -19,6 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { BUBBLE_BREAK, splitIntoBubbles, toTelegramHtml } from "./bubbles";
+import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend } from "./brain";
 import { callMemoryApi, mintMemoryKey, resolveMemoryConfig } from "./memory";
 
 export interface Env {
@@ -32,6 +33,7 @@ export interface Env {
   LITE_DAILY_MESSAGES?: string;
   MEMORY_WORKER_URL?: string;
   MEMORY_WORKER_SECRET?: string;
+  BRAIN_BRIDGE_URL?: string;
   [secret: string]: unknown;
 }
 
@@ -282,6 +284,99 @@ const SHARED_MEMORY_TOOLS = [
   },
 ] as const;
 
+const BRAIN_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "remember",
+      description:
+        "Create or update a page in Hivra Shared Memory / GBrain shared across all of the owner's agents. Never store passwords, API keys, or tokens.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short page title (e.g. 'Work Preferences' or 'Project Hivra')." },
+          note: { type: "string", description: "Markdown content or concise fact to save." },
+          slug: { type: "string", description: "Optional slug to update an existing page." },
+          mode: { type: "string", enum: ["replace", "append"], description: "'replace' updates truth; 'append' adds a dated entry." },
+          pinned: { type: "boolean", description: "Pin this page so it always appears in wake-up briefs." },
+        },
+        required: ["note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "recall",
+      description: "Search Hivra Shared Memory / GBrain by keyword, topic, or question.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "What to search for." },
+          limit: { type: "integer", description: "Max results (1-25)." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_read",
+      description: "Read the full compiled Markdown of a shared memory page by slug.",
+      parameters: {
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "Page slug returned by wake-up brief, recall, or memory_list." },
+          source: { type: "string", description: "Optional scope (defaults to 'org')." },
+        },
+        required: ["slug"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_list",
+      description: "List recent shared memory pages across Hivra Shared Memory / GBrain.",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", description: "Optional scope ('org' or 'agent/<id>')." },
+          limit: { type: "integer", description: "Max pages to return." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "zoom",
+      description: "Zoom into an episodic memory node by id to read its underlying details.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Episodic node id." } },
+        required: ["id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "forget",
+      description: "Soft-delete an outdated shared memory page by its slug.",
+      parameters: {
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "The page slug to forget." },
+          source: { type: "string", description: "Optional scope (defaults to 'org')." },
+        },
+        required: ["slug"],
+      },
+    },
+  },
+] as const;
+
 const COORDINATOR_TOOLS = [
   {
     type: "function",
@@ -508,6 +603,7 @@ export interface AgentView {
   usesOwnKey: boolean;
   ownKeyModel: string | null;
   sharedMemoryConnected: boolean;
+  sharedMemoryBackend: BrainBackend | "memory_worker" | null;
   channels: {
     telegramConnected: boolean;
     whatsappConnected: boolean;
@@ -576,17 +672,27 @@ export class LiteAgent extends DurableObject<Env> {
     if (this.get("owner") !== owner) throw new HttpError(404, "agent_not_found");
   }
 
-  init(owner: string, name: string, persona: string, createdAt: string): void {
+  init(owner: string, name: string, persona: string, createdAt: string, agentId?: string): void {
     if (this.get("owner")) throw new HttpError(409, "agent_exists");
     this.set("owner", owner);
     this.set("name", name);
     this.set("persona", persona);
     this.set("created_at", createdAt);
+    if (agentId) this.set("agent_id", agentId);
+  }
+
+  private cachedBrainBackend(): BrainBackend | null {
+    const raw = this.get("brain_backend");
+    return raw === "gbrain" || raw === "hivra_pg" ? raw : null;
   }
 
   view(owner: string, agentId: string): AgentView {
     this.assertOwner(owner);
+    if (!this.get("agent_id")) this.set("agent_id", agentId);
     const ownKey = this.ownKey();
+    const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
+    const sharedMemoryBackend: BrainBackend | "memory_worker" | null =
+      brainBackend ?? (resolveMemoryConfig(this.env) !== null ? "memory_worker" : null);
     return {
       id: agentId,
       name: this.get("name") ?? "",
@@ -594,7 +700,8 @@ export class LiteAgent extends DurableObject<Env> {
       createdAt: this.get("created_at") ?? "",
       usesOwnKey: ownKey !== null,
       ownKeyModel: ownKey?.model ?? null,
-      sharedMemoryConnected: resolveMemoryConfig(this.env) !== null,
+      sharedMemoryConnected: sharedMemoryBackend !== null,
+      sharedMemoryBackend,
       channels: {
         telegramConnected: this.telegramConfig() !== null,
         whatsappConnected: this.whatsappConfig() !== null,
@@ -910,21 +1017,70 @@ export class LiteAgent extends DurableObject<Env> {
     }
   }
 
-  private async systemPrompt(owner: string): Promise<string> {
+  private async systemPrompt(
+    owner: string,
+  ): Promise<{ prompt: string; memoryMode: "brain" | "memory_worker" | "local" }> {
     const name = this.get("name") || "your agent";
     const persona = this.get("persona");
+    const agentId = this.get("agent_id");
+    const brainConfig = agentId ? resolveBrainConfig(this.env) : null;
     const memConfig = resolveMemoryConfig(this.env);
+
+    let brainBrief: string | null = null;
+    let brainBackend: BrainBackend | null = null;
+    if (brainConfig && agentId) {
+      try {
+        const res = await callBrainBridge(brainConfig, {
+          account: owner,
+          agentId,
+          tool: "memory_brief",
+          args: { limit: 12 },
+        });
+        if (res.optedIn) {
+          brainBackend = res.backend ?? "hivra_pg";
+          this.set("brain_backend", brainBackend);
+          brainBrief = extractBrainToolText(res.rpc);
+        } else {
+          this.set("brain_backend", "");
+        }
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "lite_brain_brief_failed", error: String(error) }));
+      }
+    }
+
+    const memoryMode: "brain" | "memory_worker" | "local" = brainBackend
+      ? "brain"
+      : memConfig
+        ? "memory_worker"
+        : "local";
+
+    const memoryInstruction =
+      memoryMode === "brain"
+        ? brainBackend === "gbrain"
+          ? "You are connected to the owner's GBrain shared memory across all their Hivra agents. Use `remember`, `recall`, `memory_read`, `memory_list`, `zoom`, and `forget`."
+          : "You are connected to Hivra Shared Memory across all of the owner's agents. Use `remember`, `recall`, `memory_read`, `memory_list`, `zoom`, and `forget`."
+        : memoryMode === "memory_worker"
+          ? "You have shared long-term memory (UniiChat + OptMem) shared across the owner's Hivra agents. Use `remember`, `recall`, `zoom`, `summarize`, and `forget`."
+          : "You have a long-term memory. When the person tells you something lasting about themselves or their work, call `remember`. When a note is wrong, call `forget`.";
+
     const lines = [
       `You are ${name}, a personal AI agent living in the cloud on Hivra. Today is ${utcDay()} (UTC).`,
       "Be warm, direct and useful. Keep replies natural and concise like texting a capable friend.",
       `When replying with multiple short conversational thoughts, separate 2 to 4 natural beats with ${BUBBLE_BREAK}. Never use ${BUBBLE_BREAK} inside code blocks, tables, or lists.`,
       "Stay fast and non-blocking: for slow or multi-step work, call `dispatch_task` to hand it to a background worker and reply immediately so the user can keep chatting.",
-      memConfig
-        ? "You have shared long-term memory (UniiChat + OptMem) shared across the owner's Hivra agents. Use `remember`, `recall`, `zoom`, `summarize`, and `forget`."
-        : "You have a long-term memory. When the person tells you something lasting about themselves or their work, call `remember`. When a note is wrong, call `forget`.",
+      memoryInstruction,
       "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
     ];
     if (persona) lines.push("", "Your personality and instructions from your owner:", persona);
+
+    if (memoryMode === "brain") {
+      lines.push(
+        "",
+        brainBackend === "gbrain" ? "Shared GBrain memory brief:" : "Shared memory brief:",
+        brainBrief || "No shared memory pages saved yet.",
+      );
+      return { prompt: lines.join("\n"), memoryMode };
+    }
 
     if (memConfig) {
       const memKey = await this.ensureMemoryKey(owner);
@@ -932,7 +1088,7 @@ export class LiteAgent extends DurableObject<Env> {
         try {
           const wake = await callMemoryApi(memConfig, memKey, "GET", "/v1/wake");
           lines.push("", "Shared memory view (wake):", typeof wake === "string" ? wake : JSON.stringify(wake));
-          return lines.join("\n");
+          return { prompt: lines.join("\n"), memoryMode: "memory_worker" };
         } catch (error) {
           console.warn(JSON.stringify({ event: "lite_memory_wake_failed", error: String(error) }));
         }
@@ -942,13 +1098,18 @@ export class LiteAgent extends DurableObject<Env> {
     const notes = this.sql.exec<{ id: number; text: string }>(`SELECT id, text FROM notes ORDER BY id`).toArray();
     lines.push("", notes.length ? "What you remember:" : "You have no memories saved yet.");
     for (const note of notes) lines.push(`${note.id}. ${note.text}`);
-    return lines.join("\n");
+    return { prompt: lines.join("\n"), memoryMode: "local" };
   }
 
   private async runTool(
     owner: string,
     call: ToolCall,
-    ctx: { sessionId: string; provider: ModelProvider; maxConcurrentTasks: number },
+    ctx: {
+      sessionId: string;
+      provider: ModelProvider;
+      maxConcurrentTasks: number;
+      memoryMode: "brain" | "memory_worker" | "local";
+    },
   ): Promise<string> {
     let args: Record<string, unknown> = {};
     try {
@@ -995,6 +1156,97 @@ export class LiteAgent extends DurableObject<Env> {
         this.scheduleBackgroundTask(taskId, ctx.provider);
       }
       return JSON.stringify({ taskId, status, title });
+    }
+
+    if (ctx.memoryMode === "brain") {
+      const brainConfig = resolveBrainConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (brainConfig && agentId) {
+        try {
+          if (call.function.name === "remember") {
+            const content = typeof args.note === "string" ? args.note.trim().slice(0, 4000) : "";
+            if (!content) return "error: note is empty";
+            const rawTitle = typeof args.title === "string" ? args.title.trim().slice(0, 120) : "";
+            const title = rawTitle || content.split(/\r?\n/)[0].slice(0, 80);
+            const slug = typeof args.slug === "string" && args.slug.trim() ? args.slug.trim() : undefined;
+            const mode = args.mode === "append" ? "append" : "replace";
+            const pinned = args.pinned === true ? true : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_remember",
+              args: {
+                title,
+                content,
+                mode,
+                ...(slug ? { slug } : {}),
+                ...(pinned !== undefined ? { pinned } : {}),
+              },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "recall") {
+            const query = typeof args.query === "string" ? args.query.trim() : "";
+            if (!query) return "error: query is empty";
+            const limit = Number.isInteger(args.limit) ? Math.min(25, Math.max(1, Number(args.limit))) : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_recall",
+              args: { query, ...(limit ? { limit } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "memory_read") {
+            const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+            if (!slug) return "error: slug is required";
+            const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_read",
+              args: { slug, ...(source ? { source } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "memory_list") {
+            const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
+            const limit = Number.isInteger(args.limit) ? Math.min(50, Math.max(1, Number(args.limit))) : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_list",
+              args: { ...(source ? { source } : {}), ...(limit ? { limit } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "zoom") {
+            const nodeId = typeof args.id === "string" || typeof args.id === "number" ? String(args.id).trim() : "";
+            if (!nodeId) return "error: id is required";
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_zoom",
+              args: { node_id: nodeId },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "forget") {
+            const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+            if (!slug) return "error: slug is required";
+            const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_forget",
+              args: { slug, ...(source ? { source } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+        } catch (error) {
+          return `error: shared brain call failed (${String(error)})`;
+        }
+      }
     }
 
     const memConfig = resolveMemoryConfig(this.env);
@@ -1168,9 +1420,15 @@ export class LiteAgent extends DurableObject<Env> {
     history: Array<{ role: "user" | "assistant"; content: string }>,
     ctx: { sessionId: string; maxConcurrentTasks: number },
   ): Promise<string> {
-    const baseTools = resolveMemoryConfig(this.env) ? SHARED_MEMORY_TOOLS : TOOLS;
+    const { prompt, memoryMode } = await this.systemPrompt(owner);
+    const baseTools =
+      memoryMode === "brain"
+        ? BRAIN_TOOLS
+        : memoryMode === "memory_worker"
+          ? SHARED_MEMORY_TOOLS
+          : TOOLS;
     const toolDefs = [...baseTools, ...COORDINATOR_TOOLS];
-    const messages: ChatMessage[] = [{ role: "system", content: await this.systemPrompt(owner) }, ...history];
+    const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const withTools = round < MAX_TOOL_ROUNDS;
       const choice = await callModel(provider, messages, withTools, false, toolDefs);
@@ -1188,6 +1446,7 @@ export class LiteAgent extends DurableObject<Env> {
             sessionId: ctx.sessionId,
             provider,
             maxConcurrentTasks: ctx.maxConcurrentTasks,
+            memoryMode,
           }),
         });
       }
@@ -1969,7 +2228,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (!added.ok) throw new HttpError(409, "agent_limit", { limit: added.limit });
     const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(id));
     try {
-      await agent.init(owner, name, persona, createdAt);
+      await agent.init(owner, name, persona, createdAt, id);
     } catch (error) {
       await account.removeAgent(id);
       throw error;

@@ -6,6 +6,7 @@ export const maxDuration = 120;
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 
+import { resolveUserSharedMemoryBackend } from "@/lib/agent-network/lite-brain-bridge";
 import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/authenticated-rate-limit";
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import { readCanaryLiteManagedQaConfig, readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
@@ -13,6 +14,7 @@ import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
 import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
 import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
 import { log } from "@/lib/logger";
+import { supabaseAdmin } from "@/lib/supabase";
 
 /**
  * The browser's only way to the Lite agent Worker. It signs each allow-listed
@@ -96,7 +98,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
         failureType: typeof (result.body as { error?: unknown })?.error === "string" ? (result.body as { error: string }).error : "worker_error",
       });
     }
-    const responseBody =
+    let responseBody: unknown =
       entitlement &&
       method === "GET" &&
       workerPath === "/v1/me" &&
@@ -113,6 +115,37 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
             entitlement,
           }
         : result.body;
+
+    if (
+      method === "GET" &&
+      /^\/v1\/agents\/[^/]+$/.test(workerPath) &&
+      result.status === 200 &&
+      supabaseAdmin &&
+      responseBody &&
+      typeof responseBody === "object" &&
+      !Array.isArray(responseBody) &&
+      "agent" in responseBody &&
+      (responseBody as { agent?: unknown }).agent &&
+      typeof (responseBody as { agent?: unknown }).agent === "object"
+    ) {
+      try {
+        const brainBackend = await resolveUserSharedMemoryBackend(supabaseAdmin, userId);
+        if (brainBackend) {
+          const agentObj = (responseBody as { agent: Record<string, unknown> }).agent;
+          responseBody = {
+            ...(responseBody as Record<string, unknown>),
+            agent: {
+              ...agentObj,
+              sharedMemoryConnected: true,
+              sharedMemoryBackend: brainBackend,
+            },
+          };
+        }
+      } catch {
+        // Keep worker response if org brain config lookup fails.
+      }
+    }
+
     return NextResponse.json(responseBody, { status: result.status, headers: { "cache-control": "no-store" } });
   } catch (error) {
     log.error("lite agent worker unreachable", error, {

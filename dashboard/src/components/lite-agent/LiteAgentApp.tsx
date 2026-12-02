@@ -66,6 +66,7 @@ interface Agent {
   usesOwnKey: boolean;
   ownKeyModel: string | null;
   sharedMemoryConnected?: boolean;
+  sharedMemoryBackend?: "gbrain" | "hivra_pg" | "memory_worker" | null;
   channels?: {
     telegramConnected: boolean;
     whatsappConnected: boolean;
@@ -1306,10 +1307,33 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <Cloud size={13} /> Always ready
               </span>
-              {agent.sharedMemoryConnected && (
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Brain size={13} /> Shared memory
-                </span>
+              {agent.sharedMemoryConnected || agent.sharedMemoryBackend ? (
+                <Link
+                  href="/dashboard/settings/memory"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    color: "var(--text-secondary)",
+                    textDecoration: "none",
+                  }}
+                >
+                  <Brain size={13} />{" "}
+                  {agent.sharedMemoryBackend === "gbrain" ? "GBrain connected" : "Shared memory"}
+                </Link>
+              ) : (
+                <Link
+                  href="/dashboard/settings/memory"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    color: "var(--text-secondary)",
+                    textDecoration: "underline",
+                  }}
+                >
+                  <Brain size={13} /> Connect GBrain
+                </Link>
               )}
               {agent.channels?.telegramConnected && <span>Telegram</span>}
               {agent.channels?.discordConnected && <span>Discord</span>}
