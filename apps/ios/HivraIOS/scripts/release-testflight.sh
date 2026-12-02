@@ -4,9 +4,10 @@ set -euo pipefail
 # Build a Release archive of Hivra iOS and upload to TestFlight via App Store Connect API key.
 #
 # Required env vars:
-#   ASC_KEY_PATH   Path to AuthKey_<KEYID>.p8
-#   ASC_KEY_ID     App Store Connect API Key ID
-#   ASC_ISSUER_ID  App Store Connect API Issuer ID
+#   ASC_KEY_PATH                      Path to AuthKey_<KEYID>.p8
+#   ASC_KEY_ID                        App Store Connect API Key ID
+#   ASC_ISSUER_ID                     App Store Connect API Issuer ID
+#   CLERK_PUBLISHABLE_KEY_PRODUCTION  Production Clerk publishable key embedded in Info.plist
 #
 # Optional flags:
 #   --archive-only Build and verify the Release .xcarchive without uploading to TestFlight.
@@ -22,8 +23,8 @@ for arg in "$@"; do
   esac
 done
 
-if [[ -z "${ASC_KEY_PATH:-}" || -z "${ASC_KEY_ID:-}" || -z "${ASC_ISSUER_ID:-}" ]]; then
-  echo "Usage: ASC_KEY_PATH=... ASC_KEY_ID=... ASC_ISSUER_ID=... $0 [--archive-only]" >&2
+if [[ -z "${ASC_KEY_PATH:-}" || -z "${ASC_KEY_ID:-}" || -z "${ASC_ISSUER_ID:-}" || -z "${CLERK_PUBLISHABLE_KEY_PRODUCTION:-}" ]]; then
+  echo "Usage: ASC_KEY_PATH=... ASC_KEY_ID=... ASC_ISSUER_ID=... CLERK_PUBLISHABLE_KEY_PRODUCTION=... $0 [--archive-only]" >&2
   exit 2
 fi
 
@@ -51,6 +52,7 @@ xcodebuild archive \
   -authenticationKeyPath "$ASC_KEY_PATH" \
   -authenticationKeyID "$ASC_KEY_ID" \
   -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+  CLERK_PUBLISHABLE_KEY_PRODUCTION="$CLERK_PUBLISHABLE_KEY_PRODUCTION" \
   | tail -n 60
 
 APP_PATH="build/HivraIOS.xcarchive/Products/Applications/Hivra.app"
