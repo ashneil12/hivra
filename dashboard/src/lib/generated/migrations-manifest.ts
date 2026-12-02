@@ -387,4 +387,6 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261007120000", name: "hermes_releases" },
   { version: "20261007130000", name: "provider_release_admission_2026_10_07_1" },
   { version: "20261008100000", name: "agent_network_identity_policy" },
+  { version: "20261130120000", name: "mobile_apns_push_tokens" },
+  { version: "20261202120000", name: "web_push_subscriptions" },
 ];

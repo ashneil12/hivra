@@ -4,7 +4,7 @@
 @media (max-width: 767px) {
   /* Pages read --dashboard-page-safe-top: the header already clears the inset. */
   .withMobileHeader { padding-top: calc(56px + env(safe-area-inset-top, 0px)); --dashboard-mobile-header-height: calc(56px + env(safe-area-inset-top, 0px)); --dashboard-page-safe-top: 0px; }
-  .mobileHeader { position: absolute; inset: 0 0 auto; z-index: 60; display: flex; align-items: center; justify-content: space-between; height: calc(56px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(18px, env(safe-area-inset-left, 0px)); background: var(--vellum-bg); border-bottom: 1px solid var(--etched-border); }
+  .mobileHeader { position: absolute; inset: 0 0 auto; z-index: 60; display: flex; align-items: center; justify-content: space-between; height: calc(56px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(18px, env(safe-area-inset-left, 0px)); background: color-mix(in srgb, var(--vellum-bg) 86%, transparent); -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); border-bottom: 1px solid var(--etched-border); user-select: none; -webkit-user-select: none; }
   .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink-black); text-decoration: none; }
   .brandMark { font-family: var(--font-grotesk), 'Space Grotesk', sans-serif; font-size: 25px; font-weight: 700; font-style: italic; letter-spacing: -2px; }
   .brandName { font-family: var(--font-mono), 'Space Mono', monospace; font-size: 11px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; }

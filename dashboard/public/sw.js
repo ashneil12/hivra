@@ -15,7 +15,7 @@
 //
 // Scope guard: authenticated pages, APIs, streams, gateway traffic, agent data,
 // signed URLs, cross-origin traffic, and mutations never reach CacheStorage.
-self.HERMES_SW_BUILD = "2026-08-24T00:00Z-workspace-public-shell";
+self.HERMES_SW_BUILD = "2026-12-02T00:00Z-pwa-push-app";
 
 // Cache name is keyed off the build marker so a deploy that bumps
 // HERMES_SW_BUILD lands in a fresh cache and the old one is purged on activate.
@@ -180,4 +180,145 @@ self.addEventListener("fetch", (event) => {
 
   // Everything else (API calls, signed-in HTML fragments, etc.): default
   // network handling — no respondWith, nothing cached.
+});
+
+// Allow the app UI to trigger immediate activation of a newly deployed worker.
+self.addEventListener("message", (event) => {
+  if (event && event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
+
+function sanitizeNotificationPath(rawUrl) {
+  if (typeof rawUrl !== "string") {
+    return "/dashboard";
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+    return "/dashboard";
+  }
+  return trimmed;
+}
+
+// Web Push notifications (iOS 16.4+ Home Screen PWA, Android Chrome, Desktop).
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    (async () => {
+      let payload = {};
+      try {
+        payload = event.data ? event.data.json() : {};
+      } catch {
+        const text = event.data ? event.data.text() : "";
+        payload = { title: "Hivra", body: text };
+      }
+
+      const title = typeof payload.title === "string" && payload.title.trim()
+        ? payload.title.trim()
+        : "Hivra";
+      const body = typeof payload.body === "string" ? payload.body.trim() : "";
+      const url = sanitizeNotificationPath(payload.url);
+      const tag = typeof payload.tag === "string" && payload.tag.trim()
+        ? payload.tag.trim()
+        : "hivra-alert";
+
+      if (
+        typeof payload.badgeCount === "number" &&
+        self.navigator &&
+        typeof self.navigator.setAppBadge === "function"
+      ) {
+        try {
+          if (payload.badgeCount > 0) {
+            await self.navigator.setAppBadge(payload.badgeCount);
+          } else if (typeof self.navigator.clearAppBadge === "function") {
+            await self.navigator.clearAppBadge();
+          }
+        } catch {
+          // Badge API is best-effort.
+        }
+      }
+
+      if (self.registration && typeof self.registration.showNotification === "function") {
+        await self.registration.showNotification(title, {
+          body,
+          icon: "/brand/hivra-icon-192.png",
+          badge: "/brand/hivra-icon-192.png",
+          tag,
+          renotify: true,
+          data: { url },
+        });
+      }
+    })()
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  if (event.notification && typeof event.notification.close === "function") {
+    event.notification.close();
+  }
+
+  const targetPath = sanitizeNotificationPath(
+    event.notification && event.notification.data && event.notification.data.url
+  );
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      if (self.clients && typeof self.clients.matchAll === "function") {
+        const windowClients = await self.clients.matchAll({
+          type: "window",
+          includeUncontrolled: true,
+        });
+        for (const client of windowClients) {
+          try {
+            if (new URL(client.url).origin !== self.location.origin) {
+              continue;
+            }
+            if (typeof client.navigate === "function") {
+              await client.navigate(targetUrl);
+            }
+            if (typeof client.focus === "function") {
+              await client.focus();
+            }
+            return;
+          } catch {
+            // Fall through to openWindow if focusing/navigating fails.
+          }
+        }
+      }
+      if (self.clients && typeof self.clients.openWindow === "function") {
+        await self.clients.openWindow(targetUrl);
+      }
+    })()
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  if (!self.registration || !self.registration.pushManager) {
+    return;
+  }
+  event.waitUntil(
+    (async () => {
+      try {
+        const options =
+          event.oldSubscription && event.oldSubscription.options
+            ? event.oldSubscription.options
+            : { userVisibleOnly: true };
+        const fresh = await self.registration.pushManager.subscribe(options);
+        const serialized = fresh.toJSON ? fresh.toJSON() : null;
+        if (!serialized || !serialized.endpoint || !serialized.keys) {
+          return;
+        }
+        await fetch("/api/pwa/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            endpoint: serialized.endpoint,
+            keys: serialized.keys,
+          }),
+        });
+      } catch {
+        // Best-effort renewal; next foreground visit re-syncs subscription.
+      }
+    })()
+  );
 });

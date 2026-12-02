@@ -15,6 +15,7 @@ import {
   mobileNavigationCopy,
 } from '@/lib/dashboard-navigation';
 import { isWorkspaceShellNavigationEnabled } from '@/lib/flags/workspace-shell';
+import { triggerHaptic } from '@/lib/pwa/web-push-client';
 import { MobileMoreSheet } from './MobileMoreSheet';
 
 interface PwaBottomNavigationProps {
@@ -60,6 +61,9 @@ const NAV_STYLES = `
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 100ms ease, color 120ms ease;
   }
   .hermes-pwa-bottom-nav__tab[data-active='true'] {
     color: var(--ink-black);
@@ -68,6 +72,7 @@ const NAV_STYLES = `
   }
   .hermes-pwa-bottom-nav :is(a, button):active {
     background: var(--hivra-red-soft);
+    transform: scale(0.95);
     transition: none;
   }
   .hermes-pwa-bottom-nav :is(a, button):focus-visible {
@@ -152,7 +157,9 @@ export function PwaBottomNavigation({
         gap: 0,
         padding: '3px max(4px, env(safe-area-inset-left, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(4px, env(safe-area-inset-right, 0px))',
         borderTop: '1px solid var(--etched-border)',
-        background: 'var(--bg-surface)',
+        background: 'color-mix(in srgb, var(--bg-surface) 88%, transparent)',
+        WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+        backdropFilter: 'blur(20px) saturate(180%)',
       }}
     >
       <style>{NAV_STYLES}</style>
@@ -171,6 +178,7 @@ export function PwaBottomNavigation({
             aria-current={active ? 'page' : undefined}
             data-active={active}
             className={TAB_CLASS}
+            onClick={() => triggerHaptic('light')}
           >
             <span className={`hermes-pwa-bottom-nav__icon${launch ? ' hermes-pwa-bottom-nav__icon--launch' : ''}`} aria-hidden="true">
               <Icon size={18} strokeWidth={active || launch ? 2.4 : 2} />
@@ -188,7 +196,10 @@ export function PwaBottomNavigation({
         aria-label={attentionCount > 0 ? `${text.more}, ${attentionCount} need attention` : text.more}
         data-active={moreActive}
         className={TAB_CLASS}
-        onClick={() => setMoreOpen(true)}
+        onClick={() => {
+          triggerHaptic('light');
+          setMoreOpen(true);
+        }}
       >
         <span className="hermes-pwa-bottom-nav__icon" aria-hidden="true">
           <Menu size={18} strokeWidth={moreActive ? 2.4 : 2} />

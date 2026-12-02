@@ -7,6 +7,7 @@ import Link from '@/components/ui/NavigationLink';
 import { UserButton } from '@clerk/nextjs';
 import styles from './ClientLayoutWrapper.module.css';
 import { DashboardSidebar } from './DashboardSidebar';
+import { PwaAppExperience } from '@/components/pwa/PwaAppExperience';
 import { PwaBottomNavigation } from '@/components/pwa/PwaBottomNavigation';
 import { WorkspaceModalLayerProvider } from '@/components/workspace/WorkspaceModalLayerContext';
 import InteractiveBackground from '@/components/InteractiveBackground';
@@ -165,6 +166,10 @@ export function ClientLayoutWrapper({
           {nativeWorkspace && pathname === '/dashboard/settings' && <NativeAccountHeader userName={userName} />}
           {children}
         </main>
+
+        {!nativeWorkspace && (
+          <PwaAppExperience attentionCount={attentionCount} />
+        )}
 
         {showPwaBottomNavigation && (
           <PwaBottomNavigation

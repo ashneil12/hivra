@@ -40,6 +40,11 @@ import {
   type ApnsTarget,
   type ApnsTransport,
 } from "@/lib/push/apns-push";
+import {
+  sendWebPushToUser,
+  type WebPushConfig,
+  type WebPushTransport,
+} from "@/lib/push/web-push";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const LOG_SOURCE = "expo-push";
@@ -144,6 +149,8 @@ export async function sendMobilePushToUser(
     transport?: ExpoPushTransport;
     apnsTransport?: ApnsTransport;
     apnsConfig?: ApnsConfig | null;
+    webPushTransport?: WebPushTransport;
+    webPushConfig?: WebPushConfig | null;
   }
 ): Promise<MobilePushSummary> {
   try {
@@ -191,11 +198,34 @@ export async function sendMobilePushToUser(
       }
     }
 
-    const totalTargets = expoTokens.length + apnsTargets.length;
-    if (totalTargets === 0) return emptySummary(true);
+    const webPushPromise = sendWebPushToUser(
+      {
+        userId: input.userId,
+        title: input.title,
+        body: input.body,
+        url: input.url,
+        data: input.data,
+      },
+      {
+        config: opts?.webPushConfig,
+        transport: opts?.webPushTransport,
+      },
+    );
+
+    const totalMobileTargets = expoTokens.length + apnsTargets.length;
+    if (totalMobileTargets === 0) {
+      const webRes = await webPushPromise;
+      return {
+        attempted: webRes.attempted,
+        sent: webRes.sent,
+        failed: webRes.failed,
+        pruned: webRes.pruned,
+        skippedNoTokens: webRes.skippedNoTokens,
+      };
+    }
 
     const summary: MobilePushSummary = {
-      attempted: totalTargets,
+      attempted: totalMobileTargets,
       sent: 0,
       failed: 0,
       pruned: 0,
@@ -301,6 +331,14 @@ export async function sendMobilePushToUser(
     if (deadTokens.size > 0) {
       summary.pruned = deadTokens.size;
       await pruneTokens([...deadTokens], input.userId);
+    }
+
+    const webRes = await webPushPromise;
+    if (!webRes.skippedNoTokens) {
+      summary.attempted += webRes.attempted;
+      summary.sent += webRes.sent;
+      summary.failed += webRes.failed;
+      summary.pruned += webRes.pruned;
     }
 
     return summary;

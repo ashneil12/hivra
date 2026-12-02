@@ -53,6 +53,7 @@ describe("MobileMoreSheet", () => {
       "Help",
       "Manage account",
       "Sign out",
+      "Push notificationsManage",
       "Theme: DarkSwitch to light",
     ]);
     expect(within(sheet).getByRole("button", { name: "Close menu" })).toBeInTheDocument();

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, Monitor, Smartphone } from 'lucide-react';
 import { DashboardPageShell } from '@/components/layout/DashboardPageShell';
 import { PwaInstallPrompt } from '@/components/pwa/PwaInstallPrompt';
+import { PwaNotificationsCard } from '@/components/pwa/PwaNotificationsCard';
 import styles from '../Settings.module.css';
 
 export default function ApplicationsPage() {
@@ -26,6 +27,7 @@ export default function ApplicationsPage() {
           <h2 id="web-app-heading">Add the Hivra web app</h2>
           <p>Supported browsers can add this workspace to your Dock, desktop or Home Screen. Installation options depend on your browser and device.</p>
           <div className={styles.installation}><PwaInstallPrompt expanded /></div>
+          <div className={styles.installation}><PwaNotificationsCard /></div>
           <p>If an install option is not shown here, check your browser menu. You can also bookmark Hivra and continue in the browser.</p>
         </section>
 

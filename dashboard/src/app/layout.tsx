@@ -59,8 +59,8 @@ const CLIENT_RELEASE_FINGERPRINT =
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f5f0e8" },
-    { media: "(prefers-color-scheme: dark)", color: "#1a1a18" },
+    { media: "(prefers-color-scheme: light)", color: "#fdfcf9" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d0d0d" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -106,6 +106,7 @@ export const metadata: Metadata = {
     email: false,
   },
   appleWebApp: {
+    capable: true,
     title: "Hivra",
     // Opaque bar with theme-appropriate glyphs. black-translucent drew white
     // glyphs over the light header, unreadable in the installed app.
