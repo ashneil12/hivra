@@ -1067,7 +1067,7 @@ async function main() {
     mcpA.notify("notifications/initialized");
 
     const toolsListA = await mcpA.send("tools/list", {});
-    assert.equal(toolsListA.result?.tools?.length, 11, "Scenario 3: 11 memory_* tools exposed");
+    assert.equal(toolsListA.result?.tools?.length, 12, "Scenario 3: 12 memory_* tools exposed");
 
     const REV1_CONTENT = "Canary deploys automatically on merge to canary branch. [[runbooks/canary]]";
     const remA = await mcpA.send("tools/call", {

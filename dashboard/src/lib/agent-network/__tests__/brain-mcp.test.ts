@@ -199,6 +199,7 @@ describe("brain-mcp", () => {
       "memory_log_episode",
       "memory_zoom",
       "memory_propose_lesson",
+      "memory_upgrade_episode_summary",
     ]);
 
     const unknown = await handleBrainMcpRequest(
@@ -595,5 +596,96 @@ describe("brain-mcp", () => {
     const degResult = degraded.result as { isError?: boolean; structuredContent: { episodes: unknown[] } };
     expect(degResult.isError).toBeFalsy();
     expect(degResult.structuredContent.episodes).toEqual([]);
+  });
+
+  it("hands off pending local_cli summaries from memory_log_episode and upgrades via memory_upgrade_episode_summary", async () => {
+    const { adapter } = makeMockAdapter();
+    adapter.logEpisode = async () => ({
+      id: "ep-leaf-4",
+      orgId: ORG,
+      principalId: ALICE,
+      parentId: null,
+      level: 0,
+      seq: 4,
+      summaryLine: "Leaf 4",
+      rawContent: "Raw 4",
+      childCount: 0,
+      tags: ["auto-capture"],
+      metadata: {},
+      createdAt: "2026-12-02T00:00:00Z",
+    });
+    adapter.getPendingLocalCliSummaries = async () => ({
+      enabled: true,
+      preferredCli: "claude",
+      model: "haiku",
+      pendingParents: [
+        {
+          id: "ep-parent-1",
+          level: 1,
+          tags: ["auto-capture", "mistake"],
+          child1Summary: "Broke proxy regex",
+          child2Summary: "Fixed proxy regex and added test",
+        },
+      ],
+    });
+    adapter.upgradeEpisodeSummary = async (input) => ({
+      id: input.episodeId,
+      orgId: input.orgId,
+      principalId: input.principalId,
+      parentId: null,
+      level: 1,
+      seq: 1,
+      summaryLine: input.summaryLine,
+      rawContent: null,
+      childCount: 2,
+      tags: ["auto-capture", ...(input.tags ?? [])],
+      metadata: input.metadataPatch ?? {},
+      createdAt: "2026-12-02T00:00:00Z",
+    });
+
+    const p = policy({ grants: [grant({ source: "org", mode: "write" })] });
+    const ctx = {
+      orgId: ORG,
+      principalId: ALICE,
+      authzStore: makeAuthzStore(p, principal(ALICE)),
+      adapter,
+      appendAudit: () => {},
+      env: ENABLED_ENV,
+    };
+
+    const logged = await handleBrainMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/call",
+        params: { name: "memory_log_episode", arguments: { content: "Fixed proxy regex and verified tests." } },
+      },
+      ctx
+    );
+    const loggedSc = (logged.result as { structuredContent: { localCliSummarizer?: { preferredCli: string; pendingParents: unknown[] } } }).structuredContent;
+    expect(loggedSc.localCliSummarizer?.preferredCli).toBe("claude");
+    expect(loggedSc.localCliSummarizer?.pendingParents).toHaveLength(1);
+
+    const upgraded = await handleBrainMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 102,
+        method: "tools/call",
+        params: {
+          name: "memory_upgrade_episode_summary",
+          arguments: {
+            episode_id: "ep-parent-1",
+            summary: "Fixed proxy.ts auth matcher regression and added regression test.",
+            tags: ["auth", "jwt", "middleware"],
+            summarized_by: "claude:haiku",
+          },
+        },
+      },
+      ctx
+    );
+    const upgRes = upgraded.result as { isError?: boolean; structuredContent: { summaryLine: string; tags: string[] } };
+    expect(upgRes.isError).toBeFalsy();
+    expect(upgRes.structuredContent.summaryLine).toContain("proxy.ts");
+    expect(upgRes.structuredContent.tags).toContain("jwt");
   });
 });

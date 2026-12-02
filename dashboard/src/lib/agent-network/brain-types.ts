@@ -36,9 +36,25 @@ export type BrainNoncePurpose = "join" | "token";
 
 export type BrainSummarizerProvider =
   | "off"
+  | "local_cli"
   | "openrouter"
   | "openai_compatible"
   | "anthropic";
+
+export interface LocalCliPendingParentEpisode {
+  id: string;
+  level: number;
+  tags: string[];
+  child1Summary: string;
+  child2Summary: string;
+}
+
+export interface LocalCliSummarizerHandoff {
+  enabled: boolean;
+  preferredCli: "auto" | "claude" | "codex";
+  model: string | null;
+  pendingParents: LocalCliPendingParentEpisode[];
+}
 
 export interface BrainSummarizerConfig {
   provider: BrainSummarizerProvider;

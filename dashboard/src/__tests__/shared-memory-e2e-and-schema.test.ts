@@ -28,6 +28,7 @@ describe("shared memory schema, agent-link, and end-to-end suites", () => {
         "--test",
         path.resolve(__dirname, "../../../services/hivra-agent-link/test/link.test.mjs"),
         path.resolve(__dirname, "../../../services/hivra-agent-link/test/capture-hook.test.mjs"),
+        path.resolve(__dirname, "../../../services/hivra-agent-link/test/local-cli-summarizer.test.mjs"),
       ],
       { encoding: "utf8", timeout: 60_000 },
     );

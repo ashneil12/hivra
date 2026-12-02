@@ -407,7 +407,7 @@ export function SharedMemorySettingsPanel() {
 
   // Optional BYO Small-LLM Summarizer state
   const [summarizerProvider, setSummarizerProvider] = useState<
-    "off" | "openrouter" | "openai_compatible" | "anthropic"
+    "off" | "local_cli" | "openrouter" | "openai_compatible" | "anthropic"
   >("off");
   const [summarizerModel, setSummarizerModel] = useState<string>("");
   const [summarizerBaseUrl, setSummarizerBaseUrl] = useState<string>("");
@@ -417,6 +417,11 @@ export function SharedMemorySettingsPanel() {
   const [summarizerPresets, setSummarizerPresets] = useState<
     Record<string, Array<{ id: string; label: string }>>
   >({
+    local_cli: [
+      { id: "auto", label: "Auto-detect (Claude Haiku / Codex)" },
+      { id: "claude:haiku", label: "Claude Code — Haiku" },
+      { id: "codex:gpt-4o-mini", label: "Codex — gpt-4o-mini" },
+    ],
     openrouter: [
       { id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
       { id: "openai/gpt-4o-mini", label: "GPT-4o Mini" },
@@ -675,7 +680,7 @@ export function SharedMemorySettingsPanel() {
       const raw = await res.json().catch(() => null);
       const data = unwrapPayload<{
         summarizer?: {
-          provider?: "off" | "openrouter" | "openai_compatible" | "anthropic";
+          provider?: "off" | "local_cli" | "openrouter" | "openai_compatible" | "anthropic";
           model?: string | null;
           baseUrl?: string | null;
           hasApiKey?: boolean;
@@ -724,7 +729,7 @@ export function SharedMemorySettingsPanel() {
       }
       const data = unwrapPayload<{
         summarizer?: {
-          provider?: "off" | "openrouter" | "openai_compatible" | "anthropic";
+          provider?: "off" | "local_cli" | "openrouter" | "openai_compatible" | "anthropic";
           model?: string | null;
           baseUrl?: string | null;
           hasApiKey?: boolean;
@@ -3033,7 +3038,9 @@ export function SharedMemorySettingsPanel() {
           <span className={styles.badge}>
             {summarizerProvider === "off"
               ? "Deterministic SQL ($0)"
-              : summarizerProvider + " · " + (summarizerModel || "custom")}
+              : summarizerProvider === "local_cli"
+                ? "Agent Subscription ($0 extra) · " + (summarizerModel || "auto")
+                : summarizerProvider + " · " + (summarizerModel || "custom")}
           </span>
         </div>
 
@@ -3056,6 +3063,7 @@ export function SharedMemorySettingsPanel() {
               onChange={(e) => {
                 const next = e.target.value as
                   | "off"
+                  | "local_cli"
                   | "openrouter"
                   | "openai_compatible"
                   | "anthropic";
@@ -3068,6 +3076,7 @@ export function SharedMemorySettingsPanel() {
               disabled={busyAction !== null}
             >
               <option value="off">Off — Deterministic SQL (default, $0)</option>
+              <option value="local_cli">Agent&apos;s Own Subscription — Claude Haiku / Codex ($0 extra, no API key)</option>
               <option value="openrouter">OpenRouter (any small model)</option>
               <option value="openai_compatible">OpenAI-Compatible / Local Endpoint</option>
               <option value="anthropic">Anthropic</option>
@@ -3122,6 +3131,14 @@ export function SharedMemorySettingsPanel() {
                 </div>
               ) : null}
 
+              {summarizerProvider === "local_cli" ? (
+                <div className={styles.bannerInfo}>
+                  Runs in the background right on your agent box or laptop using your existing
+                  Claude Code or Codex login — no OpenRouter or API key needed. Automatically
+                  compresses merged zoom-tree nodes, adds semantic search tags, and drafts mistake
+                  lessons for your approval.
+                </div>
+              ) : (
               <div className={styles.field}>
                 <label htmlFor="summarizer-api-key" className={styles.fieldLabel}>
                   API Key {summarizerHasSavedKey ? "(saved & encrypted — leave blank to keep)" : ""}
@@ -3148,6 +3165,7 @@ export function SharedMemorySettingsPanel() {
                   </label>
                 ) : null}
               </div>
+              )}
             </>
           ) : null}
 
@@ -3170,16 +3188,18 @@ export function SharedMemorySettingsPanel() {
                 >
                   {busyAction === "summarizer-test" ? "Testing…" : "Test Model"}
                 </button>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={busyAction !== null}
-                  onClick={() => void handleSummarizerAction("upgrade_tree")}
-                >
-                  {busyAction === "summarizer-upgrade_tree"
-                    ? "Upgrading…"
-                    : "Upgrade Existing Tree Nodes"}
-                </button>
+                {summarizerProvider !== "local_cli" ? (
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    disabled={busyAction !== null}
+                    onClick={() => void handleSummarizerAction("upgrade_tree")}
+                  >
+                    {busyAction === "summarizer-upgrade_tree"
+                      ? "Upgrading…"
+                      : "Upgrade Existing Tree Nodes"}
+                  </button>
+                ) : null}
               </>
             ) : null}
           </div>
