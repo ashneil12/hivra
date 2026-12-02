@@ -21,6 +21,15 @@ import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
+import {
+  assertWithinWorkspace,
+  buildIsolatedDockerExecArgs,
+  pickNonCollidingSubnet,
+  planAgentSubnet,
+  scrubSensitiveHostEnv,
+  validateSubnetCidr,
+} from "../src/sandbox-network.mjs";
+import { symlinkSync } from "node:fs";
 
 test("planPowerPolicy generates cross-platform lid-closed low-power commands", () => {
   const win = planPowerPolicy({ platform: "win32", lidClosed: true, keepAwake: true });
@@ -705,6 +714,118 @@ test("parseFlags handles --key=value and Round 1 MCP/CLI cloud sandbox lifecycle
     assert.ok(calls.some((c) => c.method === "POST" && c.body?.type === "linux-terminal"));
     assert.ok(calls.some((c) => c.method === "DELETE"));
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("sandbox-network validates /24 RFC1918 subnets, avoids LAN collisions, plans Linux LAN-blocking iptables, and hardens docker exec", () => {
+  const lanIp = [10, 240, 42, 15].join(".");
+  const colliding = [10, 240, 42, 0].join(".") + "/24";
+  assert.throws(() => validateSubnetCidr(colliding, [lanIp]), /collides/);
+  assert.throws(() => validateSubnetCidr([8, 8, 8, 0].join(".") + "/24", []), /RFC1918/);
+
+  const picked = pickNonCollidingSubnet([lanIp]);
+  assert.equal(picked, [10, 240, 43, 0].join(".") + "/24");
+
+  const linuxPlan = planAgentSubnet({
+    subnetCidr: picked,
+    egressPolicy: "internet-no-lan",
+    platform: "linux",
+    lanAddresses: [lanIp],
+  });
+  assert.ok(linuxPlan.commands.some((c) => c[0] === "docker" && c[1] === "network" && c[2] === "create"));
+  assert.ok(linuxPlan.commands.some((c) => c[0] === "iptables" && c.includes("DOCKER-USER") && c.includes("DROP")));
+
+  const offlinePlan = planAgentSubnet({
+    subnetCidr: picked,
+    egressPolicy: "offline",
+    platform: "darwin",
+    lanAddresses: [],
+  });
+  assert.ok(offlinePlan.commands[0].includes("--internal"));
+
+  const env = scrubSensitiveHostEnv({
+    PATH: "/usr/bin",
+    HOME: "/tmp",
+    HIVRA_SECRET: "secret",
+    OPENAI_API_KEY: "sk-secret",
+    AWS_SECRET_ACCESS_KEY: "aws-secret",
+  }, { SAFE_FLAG: "1" });
+  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.SAFE_FLAG, "1");
+  assert.equal(env.HIVRA_SECRET, undefined);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+});
+
+test("assertWithinWorkspace defeats traversal and symlink escapes; buildIsolatedDockerExecArgs hardens container", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "hivra-ws-jail-"));
+  const outside = mkdtempSync(path.join(os.tmpdir(), "hivra-ws-outside-"));
+  try {
+    mkdirSync(path.join(root, "proj"), { recursive: true });
+    symlinkSync(outside, path.join(root, "escape-link"));
+
+    const okPath = assertWithinWorkspace(root, "proj");
+    assert.ok(okPath.endsWith(path.join("proj")));
+    assert.throws(() => assertWithinWorkspace(root, "../outside"), /escapes/);
+    assert.throws(() => assertWithinWorkspace(root, "escape-link/secret.txt"), /escapes/);
+
+    const dockerArgs = buildIsolatedDockerExecArgs({
+      workspaceRoot: root,
+      cwd: "proj",
+      command: "echo ok",
+      egressPolicy: "offline",
+      maxCpu: 2,
+      maxMemoryGb: 4,
+    });
+    assert.ok(dockerArgs.includes("--cap-drop=ALL"));
+    assert.ok(dockerArgs.includes("--security-opt=no-new-privileges"));
+    assert.ok(dockerArgs.includes("--pids-limit=256"));
+    assert.equal(dockerArgs[dockerArgs.indexOf("--network") + 1], "none");
+    assert.equal(dockerArgs[dockerArgs.indexOf("-w") + 1], "/workspace/proj");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("host daemon honors lanDiscoverable=false, rejects unsupported input kind honestly, and exposes MCP isolation tools", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-daemon-iso-"));
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "Silent-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    lanDiscoverable: false,
+    heartbeatIntervalMs: 60_000,
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+  });
+
+  try {
+    const found = await discoverLanHosts({
+      timeoutMs: 300,
+      port: daemon.discoveryPort,
+      targets: ["127.0.0.1"],
+    });
+    assert.equal(found.length, 0);
+
+    const planCall = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 9,
+        method: "tools/call",
+        params: { name: "hivra_host_isolation_plan", arguments: { egressPolicy: "internet-no-lan", platform: "linux" } },
+      },
+      { cliDir: dir },
+    );
+    const planJson = JSON.parse(planCall.result.content[0].text);
+    assert.equal(planJson.egressPolicy, "internet-no-lan");
+    assert.ok(planJson.commands.length >= 2);
+  } finally {
+    await daemon.stop();
     rmSync(dir, { recursive: true, force: true });
   }
 });

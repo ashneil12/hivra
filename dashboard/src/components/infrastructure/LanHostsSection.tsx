@@ -19,6 +19,12 @@ interface LanHostSettings {
   allowScreenStream: boolean;
   allowAgents: boolean;
   lanDiscoverable: boolean;
+  agentIsolationMode?: "host" | "docker-subnet";
+  agentSubnetCidr?: string;
+  agentEgressPolicy?: "internet-no-lan" | "offline" | "lan-allowed";
+  workspaceRoot?: string;
+  maxAgentCpu?: number;
+  maxAgentMemoryGb?: number;
 }
 
 interface PairedLanHost {
@@ -67,6 +73,12 @@ const DEFAULT_SETTINGS: LanHostSettings = {
   allowScreenStream: true,
   allowAgents: true,
   lanDiscoverable: true,
+  agentIsolationMode: "host",
+  agentSubnetCidr: "10.240.42.0/24",
+  agentEgressPolicy: "internet-no-lan",
+  workspaceRoot: "",
+  maxAgentCpu: 2,
+  maxAgentMemoryGb: 4,
 };
 
 const AGENT_PROMPT =
@@ -1310,7 +1322,7 @@ export function LanHostsSection() {
                       ) : null}
 
                       {activeTab === "settings" ? (
-                        <div style={{ display: "grid", gap: 8, fontSize: 12 }}>
+                        <div style={{ display: "grid", gap: 10, fontSize: 12 }}>
                           {(
                             [
                               ["lidClosedAwake", "Keep awake with lid closed on AC power"],
@@ -1333,6 +1345,87 @@ export function LanHostsSection() {
                               </label>
                             );
                           })}
+                          <div
+                            style={{
+                              marginTop: 4,
+                              paddingTop: 10,
+                              borderTop: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
+                              display: "grid",
+                              gap: 8,
+                            }}
+                          >
+                            <strong>Agent Subnet &amp; Workspace Isolation</strong>
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Execution Isolation</span>
+                                <select
+                                  aria-label="Execution Isolation"
+                                  value={(host.settings ?? DEFAULT_SETTINGS).agentIsolationMode ?? "host"}
+                                  disabled={savingSettings}
+                                  onChange={(e) =>
+                                    saveHostSettings(host.id, {
+                                      agentIsolationMode: e.target.value as "host" | "docker-subnet",
+                                    })
+                                  }
+                                  style={{ padding: "5px 8px", fontSize: 12 }}
+                                >
+                                  <option value="host">Host shell (workspace jail optional)</option>
+                                  <option value="docker-subnet">Dedicated Docker Agent Subnet (isolated)</option>
+                                </select>
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Subnet Egress Policy</span>
+                                <select
+                                  aria-label="Subnet Egress Policy"
+                                  value={(host.settings ?? DEFAULT_SETTINGS).agentEgressPolicy ?? "internet-no-lan"}
+                                  disabled={savingSettings}
+                                  onChange={(e) =>
+                                    saveHostSettings(host.id, {
+                                      agentEgressPolicy: e.target.value as "internet-no-lan" | "offline" | "lan-allowed",
+                                    })
+                                  }
+                                  style={{ padding: "5px 8px", fontSize: 12 }}
+                                >
+                                  <option value="internet-no-lan">Internet only (block home LAN &amp; metadata)</option>
+                                  <option value="offline">Offline / air-gapped (--network=none)</option>
+                                  <option value="lan-allowed">Allow LAN egress</option>
+                                </select>
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Agent Subnet CIDR (/24)</span>
+                                <input
+                                  type="text"
+                                  aria-label="Agent Subnet CIDR"
+                                  defaultValue={(host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr ?? "10.240.42.0/24"}
+                                  disabled={savingSettings}
+                                  onBlur={(e) => {
+                                    const val = e.target.value.trim();
+                                    if (val && val !== (host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr) {
+                                      void saveHostSettings(host.id, { agentSubnetCidr: val });
+                                    }
+                                  }}
+                                  style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                                />
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Workspace Root Jail (optional path)</span>
+                                <input
+                                  type="text"
+                                  aria-label="Workspace Root Jail"
+                                  placeholder="/srv/hivra-workspaces"
+                                  defaultValue={(host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? ""}
+                                  disabled={savingSettings}
+                                  onBlur={(e) => {
+                                    const val = e.target.value.trim();
+                                    if (val !== ((host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? "")) {
+                                      void saveHostSettings(host.id, { workspaceRoot: val });
+                                    }
+                                  }}
+                                  style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                                />
+                              </label>
+                            </div>
+                          </div>
                         </div>
                       ) : null}
                     </div>

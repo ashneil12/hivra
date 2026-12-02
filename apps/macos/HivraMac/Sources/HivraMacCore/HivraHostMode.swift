@@ -142,19 +142,49 @@ public struct HivraHostSettings: Codable, Equatable, Sendable {
     public var allowScreenStream: Bool
     public var allowAgents: Bool
     public var lanDiscoverable: Bool
+    public var agentIsolationMode: String
+    public var agentSubnetCidr: String
+    public var agentEgressPolicy: String
+    public var workspaceRoot: String
 
     public init(
         lidClosedAwake: Bool = true,
         allowRemoteCommands: Bool = true,
         allowScreenStream: Bool = true,
         allowAgents: Bool = true,
-        lanDiscoverable: Bool = true
+        lanDiscoverable: Bool = true,
+        agentIsolationMode: String = "host",
+        agentSubnetCidr: String = "10.240.42.0/24",
+        agentEgressPolicy: String = "internet-no-lan",
+        workspaceRoot: String = ""
     ) {
         self.lidClosedAwake = lidClosedAwake
         self.allowRemoteCommands = allowRemoteCommands
         self.allowScreenStream = allowScreenStream
         self.allowAgents = allowAgents
         self.lanDiscoverable = lanDiscoverable
+        self.agentIsolationMode = agentIsolationMode
+        self.agentSubnetCidr = agentSubnetCidr
+        self.agentEgressPolicy = agentEgressPolicy
+        self.workspaceRoot = workspaceRoot
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case lidClosedAwake, allowRemoteCommands, allowScreenStream, allowAgents, lanDiscoverable
+        case agentIsolationMode, agentSubnetCidr, agentEgressPolicy, workspaceRoot
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.lidClosedAwake = try c.decodeIfPresent(Bool.self, forKey: .lidClosedAwake) ?? true
+        self.allowRemoteCommands = try c.decodeIfPresent(Bool.self, forKey: .allowRemoteCommands) ?? true
+        self.allowScreenStream = try c.decodeIfPresent(Bool.self, forKey: .allowScreenStream) ?? true
+        self.allowAgents = try c.decodeIfPresent(Bool.self, forKey: .allowAgents) ?? true
+        self.lanDiscoverable = try c.decodeIfPresent(Bool.self, forKey: .lanDiscoverable) ?? true
+        self.agentIsolationMode = try c.decodeIfPresent(String.self, forKey: .agentIsolationMode) ?? "host"
+        self.agentSubnetCidr = try c.decodeIfPresent(String.self, forKey: .agentSubnetCidr) ?? "10.240.42.0/24"
+        self.agentEgressPolicy = try c.decodeIfPresent(String.self, forKey: .agentEgressPolicy) ?? "internet-no-lan"
+        self.workspaceRoot = try c.decodeIfPresent(String.self, forKey: .workspaceRoot) ?? ""
     }
 }
 

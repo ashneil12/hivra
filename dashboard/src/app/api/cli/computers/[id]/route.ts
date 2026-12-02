@@ -24,6 +24,8 @@ import {
   readBoundedJson,
 } from "@/app/api/infrastructure/connections/request-security";
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const MutateComputerSchema = z.object({
   action: z.enum(["start", "stop", "resize"]),
   cpu: z.number().min(0.5).max(32).optional(),
@@ -63,6 +65,7 @@ export async function GET(
     if (!supabaseAdmin) return noStore(apiError("Database unavailable.", 500));
 
     const { id } = await context.params;
+    if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
     const { data: row, error } = await supabaseAdmin
       .from("hivra_agents")
       .select("id, name, status, type, computer_substrate, deployment_mode, gvisor_sandbox_id, cpu, ram, created_at")
@@ -76,11 +79,13 @@ export async function GET(
 
     const isGvisor = Boolean(row.gvisor_sandbox_id) || row.computer_substrate === "gvisor";
     let observation: unknown = null;
+    let observationError: string | null = null;
     if (isGvisor) {
       try {
         observation = await observeGvisorComputer(resolved.userId, id);
-      } catch {
+      } catch (obsErr) {
         observation = null;
+        observationError = obsErr instanceof Error ? obsErr.message : "Could not observe sandbox.";
       }
     }
 
@@ -98,6 +103,7 @@ export async function GET(
         createdAt: typeof row.created_at === "string" ? row.created_at : null,
       },
       observation,
+      ...(observationError ? { observationError } : {}),
     }));
   } catch (error) {
     return mapGvisorError(error, "Failed to inspect computer.");
@@ -140,6 +146,7 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
+    if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
     const result = await mutateGvisorComputer(resolved.userId, id, parsed.data);
     return noStore(apiSuccess({ result }));
   } catch (error) {
@@ -174,6 +181,7 @@ export async function DELETE(
     }
 
     const { id } = await context.params;
+    if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
     const result = await mutateGvisorComputer(resolved.userId, id, { action: "delete" });
     return noStore(apiSuccess({ deleted: true, result }));
   } catch (error) {

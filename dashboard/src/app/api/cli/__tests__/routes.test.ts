@@ -337,5 +337,13 @@ describe("/api/cli/* routes", () => {
       { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000077" }) },
     );
     expect(deleted.status).toBe(200);
+
+    // Invalid UUID rejected with 400
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read"] });
+    const badId = await getComputerById(
+      new NextRequest("https://hivra.cloud/api/cli/computers/not-a-uuid"),
+      { params: Promise.resolve({ id: "not-a-uuid" }) },
+    );
+    expect(badId.status).toBe(400);
   });
 });

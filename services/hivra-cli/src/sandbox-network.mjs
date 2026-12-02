@@ -1,0 +1,318 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+import { listLanIpv4Addresses } from "./lan-discovery.mjs";
+
+export const DEFAULT_AGENT_NETWORK_NAME = "hivra-agent-net";
+export const DEFAULT_AGENT_SUBNET_CIDR = "10.240.42.0/24";
+export const DEFAULT_AGENT_IMAGE = "node:22-alpine";
+
+const SENSITIVE_ENV_PREFIXES = [
+  "HIVRA_",
+  "AWS_",
+  "OPENAI_",
+  "ANTHROPIC_",
+  "STRIPE_",
+  "SUPABASE_",
+  "CLERK_",
+  "VENICE_",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "NPM_TOKEN",
+];
+
+function parseIpv4Octets(ip) {
+  const parts = String(ip || "").trim().split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number.parseInt(p, 10) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return null;
+  return nums;
+}
+
+export function isPrivateSubnetCidr24(cidr) {
+  const raw = String(cidr || "").trim();
+  const slashIdx = raw.indexOf("/");
+  if (slashIdx === -1) return false;
+  const ipPart = raw.slice(0, slashIdx);
+  const prefix = raw.slice(slashIdx + 1);
+  if (prefix !== "24") return false;
+  const octets = parseIpv4Octets(ipPart);
+  if (!octets || octets[3] !== 0) return false;
+  const [a, b] = octets;
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+export function subnetCollidesWithAddresses(cidr, addresses = []) {
+  if (!isPrivateSubnetCidr24(cidr)) return true;
+  const [a, b, c] = parseIpv4Octets(cidr.split("/")[0]);
+  for (const addr of addresses) {
+    const octets = parseIpv4Octets(addr);
+    if (octets && octets[0] === a && octets[1] === b && octets[2] === c) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function pickNonCollidingSubnet(lanAddresses = listLanIpv4Addresses()) {
+  for (let third = 42; third < 250; third += 1) {
+    const candidate = `10.240.${third}.0/24`;
+    if (!subnetCollidesWithAddresses(candidate, lanAddresses)) {
+      return candidate;
+    }
+  }
+  return DEFAULT_AGENT_SUBNET_CIDR;
+}
+
+export function validateSubnetCidr(cidr, lanAddresses = listLanIpv4Addresses()) {
+  if (!isPrivateSubnetCidr24(cidr)) {
+    throw new Error("Agent subnet must be an RFC1918 /24 CIDR ending in .0/24 (e.g. 10.240.42.0/24).");
+  }
+  if (subnetCollidesWithAddresses(cidr, lanAddresses)) {
+    throw new Error(`Agent subnet ${cidr} collides with a local LAN interface. Pick another /24 subnet.`);
+  }
+  return cidr.trim();
+}
+
+export function planAgentSubnet({
+  networkName = DEFAULT_AGENT_NETWORK_NAME,
+  subnetCidr = DEFAULT_AGENT_SUBNET_CIDR,
+  egressPolicy = "internet-no-lan",
+  platform = process.platform,
+  lanAddresses = listLanIpv4Addresses(),
+} = {}) {
+  const safeName = /^[a-zA-Z0-9._-]{2,48}$/.test(networkName)
+    ? networkName
+    : DEFAULT_AGENT_NETWORK_NAME;
+  const validatedCidr = validateSubnetCidr(subnetCidr, lanAddresses);
+  const policy = ["internet-no-lan", "offline", "lan-allowed"].includes(egressPolicy)
+    ? egressPolicy
+    : "internet-no-lan";
+
+  const bridgeName = `br-${safeName.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12).toLowerCase()}`;
+  const commands = [];
+  const notes = [];
+
+  if (policy === "offline") {
+    commands.push([
+      "docker",
+      "network",
+      "create",
+      "--driver",
+      "bridge",
+      "--internal",
+      "--subnet",
+      validatedCidr,
+      "--opt",
+      `com.docker.network.bridge.name=${bridgeName}`,
+      safeName,
+    ]);
+    notes.push("Air-gapped internal Docker subnet (--internal): zero internet and zero LAN egress.");
+  } else {
+    commands.push([
+      "docker",
+      "network",
+      "create",
+      "--driver",
+      "bridge",
+      "--subnet",
+      validatedCidr,
+      "--opt",
+      `com.docker.network.bridge.name=${bridgeName}`,
+      safeName,
+    ]);
+    if (policy === "internet-no-lan") {
+      if (platform === "linux") {
+        // Allow intra-subnet communication, block all other RFC1918 + link-local/cloud metadata from agent subnet.
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", validatedCidr, "-j", "ACCEPT"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "169.254.0.0/16", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "192.168.0.0/16", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "172.16.0.0/12", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "10.0.0.0/8", "-j", "DROP"]);
+        notes.push("Linux DOCKER-USER iptables rules block home LAN (RFC1918) and link-local/metadata (169.254.0.0/16) while keeping public internet egress.");
+      } else {
+        notes.push("On macOS/Windows Docker Desktop, the dedicated Docker bridge isolates container networking; use egressPolicy='offline' (--network=none) for strict zero-LAN enforcement without a Linux host firewall.");
+      }
+    } else {
+      notes.push("Dedicated agent bridge created with LAN egress allowed (explicitly opted in).");
+    }
+  }
+
+  return {
+    networkName: safeName,
+    bridgeName,
+    subnetCidr: validatedCidr,
+    egressPolicy: policy,
+    platform,
+    commands,
+    notes,
+  };
+}
+
+export function inspectAgentSubnet({
+  networkName = DEFAULT_AGENT_NETWORK_NAME,
+  execImpl = execFileSync,
+} = {}) {
+  try {
+    const raw = execImpl("docker", ["network", "inspect", networkName, "--format", "{{json .}}"], {
+      encoding: "utf8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const parsed = JSON.parse(raw);
+    const subnet = parsed?.IPAM?.Config?.[0]?.Subnet || null;
+    return {
+      exists: true,
+      networkName,
+      id: parsed?.Id ? String(parsed.Id).slice(0, 12) : null,
+      internal: Boolean(parsed?.Internal),
+      subnet,
+    };
+  } catch {
+    return {
+      exists: false,
+      networkName,
+      id: null,
+      internal: false,
+      subnet: null,
+    };
+  }
+}
+
+export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {}) {
+  const plan = planAgentSubnet(options);
+  const existing = inspectAgentSubnet({ networkName: plan.networkName, execImpl });
+  const results = [];
+
+  for (const cmd of plan.commands) {
+    if (cmd[0] === "docker" && cmd[1] === "network" && cmd[2] === "create" && existing.exists) {
+      results.push({ command: cmd, status: "already_exists" });
+      continue;
+    }
+    try {
+      execImpl(cmd[0], cmd.slice(1), {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      results.push({ command: cmd, status: "applied" });
+    } catch (error) {
+      results.push({
+        command: cmd,
+        status: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return {
+    ok: results.every((r) => r.status !== "failed"),
+    plan,
+    results,
+  };
+}
+
+export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
+  const rootRaw = String(workspaceRoot || "").trim();
+  if (!rootRaw) {
+    return candidatePath ? path.resolve(candidatePath) : process.cwd();
+  }
+  if (rootRaw.includes("\0") || String(candidatePath || "").includes("\0")) {
+    throw new Error("Path cannot contain NUL bytes.");
+  }
+
+  fs.mkdirSync(rootRaw, { recursive: true });
+  const realRoot = fs.realpathSync(rootRaw);
+  const targetInput = String(candidatePath || "").trim();
+  if (!targetInput) return realRoot;
+
+  const resolved = path.isAbsolute(targetInput)
+    ? path.resolve(targetInput)
+    : path.resolve(realRoot, targetInput);
+
+  // Check existing ancestor with realpathSync to defeat symlink escapes even when target doesn't exist yet.
+  let probe = resolved;
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  const realProbe = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
+  const relToRoot = path.relative(realRoot, realProbe);
+  if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
+    throw new Error(`Path "${targetInput}" escapes configured workspace root "${realRoot}".`);
+  }
+  const finalRel = path.relative(realRoot, resolved);
+  if (finalRel.startsWith("..") || path.isAbsolute(finalRel)) {
+    throw new Error(`Path "${targetInput}" escapes configured workspace root "${realRoot}".`);
+  }
+  return resolved;
+}
+
+export function scrubSensitiveHostEnv(baseEnv = process.env, extraEnv = {}) {
+  const clean = {};
+  for (const [k, v] of Object.entries(baseEnv || {})) {
+    if (v === undefined) continue;
+    const upper = k.toUpperCase();
+    if (SENSITIVE_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) continue;
+    clean[k] = String(v);
+  }
+  for (const [k, v] of Object.entries(extraEnv || {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === "string") {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
+export function buildIsolatedDockerExecArgs({
+  image = DEFAULT_AGENT_IMAGE,
+  workspaceRoot,
+  cwd,
+  command,
+  networkName = DEFAULT_AGENT_NETWORK_NAME,
+  egressPolicy = "internet-no-lan",
+  maxCpu = 2,
+  maxMemoryGb = 4,
+  envVars = {},
+} = {}) {
+  const realWorkspace = assertWithinWorkspace(workspaceRoot || process.cwd());
+  const effectiveCwd = cwd ? assertWithinWorkspace(realWorkspace, cwd) : realWorkspace;
+  const relSubdir = path.relative(realWorkspace, effectiveCwd);
+  const containerWorkdir = relSubdir ? path.posix.join("/workspace", relSubdir.split(path.sep).join("/")) : "/workspace";
+
+  const safeCpu = Math.max(0.5, Math.min(64, Number(maxCpu) || 2));
+  const safeMemMb = Math.max(256, Math.min(262144, Math.round((Number(maxMemoryGb) || 4) * 1024)));
+  const networkArg = egressPolicy === "offline" ? "none" : networkName;
+
+  const args = [
+    "run",
+    "--rm",
+    "--init",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--pids-limit=256",
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,size=256m",
+    "--cpus",
+    String(safeCpu),
+    "--memory",
+    `${safeMemMb}m`,
+    "--network",
+    networkArg,
+    "-v",
+    `${realWorkspace}:/workspace:rw`,
+    "-w",
+    containerWorkdir,
+  ];
+
+  for (const [key, value] of Object.entries(envVars || {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) && typeof value === "string") {
+      args.push("-e", `${key}=${value}`);
+    }
+  }
+
+  args.push(image, "/bin/sh", "-lc", String(command || ""));
+  return args;
+}

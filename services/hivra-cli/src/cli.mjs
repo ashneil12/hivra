@@ -15,6 +15,13 @@ import {
 import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, discoverLanHosts } from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
+import {
+  applyAgentSubnet,
+  DEFAULT_AGENT_NETWORK_NAME,
+  inspectAgentSubnet,
+  pickNonCollidingSubnet,
+  planAgentSubnet,
+} from "./sandbox-network.mjs";
 
 export function parseFlags(argv) {
   const positionals = [];
@@ -70,6 +77,7 @@ function helpText() {
     "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
     "  hivra host disable [--restore-power] [--dry-run] [--json]",
     "  hivra host status [--json]",
+    "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
     "  hivra hosts list [--json]",
     "  hivra hosts pair <lan-ip> --code <CODE> [--port 41235] [--name <name>] [--json]",
     "  hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]",
@@ -378,6 +386,29 @@ export async function runCli(
       lines: [restored.dryRun ? "DRY RUN  Would restore power settings." : "READY  Host Mode power settings restored."],
     });
     return 0;
+  }
+
+  if (cmd === "host" && sub === "subnet") {
+    const action = positionals[2] || "status";
+    const networkName = typeof flags.network === "string" ? flags.network : DEFAULT_AGENT_NETWORK_NAME;
+    const subnetCidr = typeof flags.cidr === "string" ? flags.cidr : pickNonCollidingSubnet();
+    const egressPolicy = typeof flags.egress === "string" ? flags.egress : "internet-no-lan";
+    if (action === "status") {
+      const info = inspectAgentSubnet({ networkName });
+      emit(info, { json, stdout });
+      return 0;
+    }
+    if (action === "plan") {
+      const plan = planAgentSubnet({ networkName, subnetCidr, egressPolicy });
+      emit(plan, { json, stdout });
+      return 0;
+    }
+    if (action === "apply") {
+      const applied = applyAgentSubnet({ networkName, subnetCidr, egressPolicy });
+      emit(applied, { json, stdout });
+      return applied.ok ? 0 : 1;
+    }
+    throw new Error("Usage: hivra host subnet <plan|apply|status>");
   }
 
   if (cmd === "host" && sub === "status") {

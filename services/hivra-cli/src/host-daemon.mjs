@@ -20,6 +20,13 @@ import {
   parseLanPacket,
 } from "./lan-discovery.mjs";
 import { applyPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
+import {
+  assertWithinWorkspace,
+  buildIsolatedDockerExecArgs,
+  DEFAULT_AGENT_NETWORK_NAME,
+  DEFAULT_AGENT_SUBNET_CIDR,
+  scrubSensitiveHostEnv,
+} from "./sandbox-network.mjs";
 
 const MAX_PAIR_FAILURES = 5;
 const PAIR_LOCKOUT_MS = 5 * 60 * 1000;
@@ -134,6 +141,11 @@ export async function startHostDaemon({
   pollIntervalMs = 2000,
   allowRemoteCommands = true,
   allowScreenStream = true,
+  lanDiscoverable = true,
+  agentIsolationMode = "host",
+  agentSubnetCidr = DEFAULT_AGENT_SUBNET_CIDR,
+  agentEgressPolicy = "internet-no-lan",
+  workspaceRoot = "",
   hubUrl: initialHubUrl = "",
   claimToken: initialClaimToken = "",
   fetchImpl = globalThis.fetch,
@@ -150,7 +162,13 @@ export async function startHostDaemon({
     allowRemoteCommands,
     allowScreenStream,
     allowAgents: true,
-    lanDiscoverable: true,
+    lanDiscoverable,
+    agentIsolationMode,
+    agentSubnetCidr,
+    agentEgressPolicy,
+    workspaceRoot,
+    maxAgentCpu: 2,
+    maxAgentMemoryGb: 4,
   };
 
   const powerResult = applyPower
@@ -188,12 +206,47 @@ export async function startHostDaemon({
     }
   };
 
-  function runRemoteShell(command, { cwd, timeoutSeconds = 60 } = {}) {
+  function runRemoteShell(command, { cwd, timeoutSeconds = 60, envVars = {} } = {}) {
     return new Promise((resolve) => {
-      const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-      const shellArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
-      const child = spawn(shellBin, shellArgs, {
-        cwd: cwd || undefined,
+      let spawnBin;
+      let spawnArgs;
+      let spawnCwd;
+      let spawnEnv;
+      try {
+        const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+        if (hostSettings.agentIsolationMode === "docker-subnet") {
+          spawnBin = "docker";
+          spawnArgs = buildIsolatedDockerExecArgs({
+            workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
+            cwd,
+            command,
+            networkName: DEFAULT_AGENT_NETWORK_NAME,
+            egressPolicy: hostSettings.agentEgressPolicy || "internet-no-lan",
+            maxCpu: hostSettings.maxAgentCpu || 2,
+            maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
+            envVars,
+          });
+          spawnCwd = undefined;
+          spawnEnv = process.env;
+        } else {
+          spawnCwd = workspaceRoot ? assertWithinWorkspace(workspaceRoot, cwd || "") : (cwd || undefined);
+          spawnBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+          spawnArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
+          spawnEnv = scrubSensitiveHostEnv(process.env, envVars);
+        }
+      } catch (guardErr) {
+        resolve({
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: guardErr instanceof Error ? guardErr.message : String(guardErr),
+        });
+        return;
+      }
+
+      const child = spawn(spawnBin, spawnArgs, {
+        cwd: spawnCwd,
+        env: spawnEnv,
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -324,7 +377,12 @@ export async function startHostDaemon({
             },
           };
         } else {
-          result = { status: "completed", exitCode: 0, stdout: "ok", stderr: "" };
+          result = {
+            status: "failed",
+            exitCode: 1,
+            stdout: "",
+            stderr: `Command kind "${String(cmd.kind || "unknown")}" is not supported by the headless CLI host daemon.`,
+          };
         }
 
         await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/commands/${encodeURIComponent(cmd.id)}/result`, {
@@ -471,6 +529,7 @@ export async function startHostDaemon({
   const udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   udpSocket.on("message", (msg, rinfo) => {
     const packet = parseLanPacket(msg);
+    if (!hostSettings.lanDiscoverable) return;
     if (!packet || packet.type !== "discover") return;
     const beacon = Buffer.from(
       formatHostBeacon({

@@ -26,6 +26,8 @@ export const LanHostCapabilitiesSchema = z
   })
   .strict();
 
+const RFC1918_SUBNET_24_REGEX = /^(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.0\/24$/;
+
 export const LanHostSettingsSchema = z
   .object({
     lidClosedAwake: z.boolean().default(true),
@@ -33,6 +35,12 @@ export const LanHostSettingsSchema = z
     allowScreenStream: z.boolean().default(true),
     allowAgents: z.boolean().default(true),
     lanDiscoverable: z.boolean().default(true),
+    agentIsolationMode: z.enum(["host", "docker-subnet"]).default("host"),
+    agentSubnetCidr: z.string().regex(RFC1918_SUBNET_24_REGEX, "Use an RFC1918 /24 subnet CIDR like 10.240.42.0/24.").default("10.240.42.0/24"),
+    agentEgressPolicy: z.enum(["internet-no-lan", "offline", "lan-allowed"]).default("internet-no-lan"),
+    workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL.").default(""),
+    maxAgentCpu: z.number().min(0.5).max(64).default(2),
+    maxAgentMemoryGb: z.number().min(0.5).max(256).default(4),
   })
   .strict();
 
@@ -46,6 +54,12 @@ export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
   allowScreenStream: true,
   allowAgents: true,
   lanDiscoverable: true,
+  agentIsolationMode: "host",
+  agentSubnetCidr: "10.240.42.0/24",
+  agentEgressPolicy: "internet-no-lan",
+  workspaceRoot: "",
+  maxAgentCpu: 2,
+  maxAgentMemoryGb: 4,
 };
 
 export const LanHostCommandKindSchema = z.enum([
@@ -676,6 +690,7 @@ export async function queueLanHostCommand(
   userId: string,
   hostId: string,
   input: z.infer<typeof LanHostCommandCreateSchema>,
+  options?: { isAgentCaller?: boolean },
 ): Promise<LanHostCommandSummary> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
 
@@ -697,6 +712,9 @@ export async function queueLanHostCommand(
   const parsedSettings = LanHostSettingsSchema.safeParse(hostRow.settings ?? {});
   const settings = parsedSettings.success ? parsedSettings.data : DEFAULT_LAN_HOST_SETTINGS;
 
+  if (options?.isAgentCaller && !settings.allowAgents) {
+    throw new Error("Coding-agent access is paused on this host (enable allowAgents in Host Settings).");
+  }
   if (input.kind === "shell" && !settings.allowRemoteCommands) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
   }

@@ -4,6 +4,7 @@ import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
 import { planPowerPolicy } from "./power-policy.mjs";
+import { pickNonCollidingSubnet, planAgentSubnet } from "./sandbox-network.mjs";
 
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = {
@@ -152,6 +153,43 @@ export const MCP_TOOLS = [
         host: { type: "string", description: "Paired host name, nodeId, or UUID" },
       },
       required: ["host"],
+    },
+  },
+  {
+    name: "hivra_host_isolation_plan",
+    description:
+      "Plan a dedicated Docker agent subnet (auto-avoiding LAN CIDR collisions) and LAN-egress firewall isolation commands for a spare-laptop Hivra Host without executing them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subnetCidr: { type: "string", description: "Optional RFC1918 /24 subnet CIDR (e.g. 10.240.42.0/24)." },
+        egressPolicy: { type: "string", enum: ["internet-no-lan", "offline", "lan-allowed"] },
+        platform: { type: "string", enum: ["linux", "darwin", "win32"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_update_host_policy",
+    description:
+      "Update security, isolation, subnet, egress, workspace jail, or remote-access settings on a paired home laptop Hivra Host.",
+    inputSchema: {
+      type: "object",
+      required: ["host"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        allowAgents: { type: "boolean" },
+        allowRemoteCommands: { type: "boolean" },
+        allowScreenStream: { type: "boolean" },
+        lanDiscoverable: { type: "boolean" },
+        agentIsolationMode: { type: "string", enum: ["host", "docker-subnet"] },
+        agentSubnetCidr: { type: "string", description: "RFC1918 /24 subnet CIDR (e.g. 10.240.42.0/24)." },
+        agentEgressPolicy: { type: "string", enum: ["internet-no-lan", "offline", "lan-allowed"] },
+        workspaceRoot: { type: "string", description: "Optional workspace jail directory path (empty string clears)." },
+        maxAgentCpu: { type: "number" },
+        maxAgentMemoryGb: { type: "number" },
+      },
+      additionalProperties: false,
     },
   },
   {
@@ -309,6 +347,43 @@ export async function callHubTool(
           timeoutSeconds: 20,
         });
         return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_host_isolation_plan": {
+        const cidr = typeof args?.subnetCidr === "string" && args.subnetCidr.trim()
+          ? args.subnetCidr.trim()
+          : pickNonCollidingSubnet();
+        const plan = planAgentSubnet({
+          subnetCidr: cidr,
+          egressPolicy: typeof args?.egressPolicy === "string" ? args.egressPolicy : "internet-no-lan",
+          platform: typeof args?.platform === "string" ? args.platform : process.platform,
+        });
+        return toolResult(plan);
+      }
+
+      case "hivra_update_host_policy": {
+        const hostName = String(args?.host || "").trim();
+        if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
+        const target = await client.resolveHostId(hostName);
+        const patch = {};
+        for (const key of [
+          "allowAgents",
+          "allowRemoteCommands",
+          "allowScreenStream",
+          "lanDiscoverable",
+          "agentIsolationMode",
+          "agentSubnetCidr",
+          "agentEgressPolicy",
+          "workspaceRoot",
+          "maxAgentCpu",
+          "maxAgentMemoryGb",
+        ]) {
+          if (args && Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined) {
+            patch[key] = args[key];
+          }
+        }
+        const updated = await client.updateHostSettings(target.id, patch);
+        return toolResult(updated);
       }
 
       case "hivra_connect_hetzner": {

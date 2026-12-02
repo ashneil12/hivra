@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -57,6 +57,7 @@ export async function POST(
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
     if (
+      !isDirectCliTokenRequest(request, resolved) &&
       !readBearerToken(request.headers.get("authorization")) &&
       !isSameOriginMutationRequest(request)
     ) {
@@ -75,7 +76,9 @@ export async function POST(
       return noStore(apiError("Invalid command fields.", 400));
     }
 
-    const command = await queueLanHostCommand(userId, id, validated.data);
+    const command = await queueLanHostCommand(userId, id, validated.data, {
+      isAgentCaller: resolved?.authMethod === "cli_token",
+    });
     return noStore(apiSuccess({ command }, 201));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to queue host command.";
