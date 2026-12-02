@@ -18,7 +18,7 @@ export interface EntitlementSummary {
 }
 
 export interface Me {
-  agents: Array<{ id: string; name: string; createdAt: string }>;
+  agents: Array<{ id: string; name: string; avatarUrl?: string | null; createdAt: string }>;
   allowance: Allowance;
   limits: { maxAgents: number; maxSessions: number };
   modelsConfigured: boolean;
@@ -34,9 +34,14 @@ export interface ComputeTarget {
   status?: string;
 }
 
+export type MessageAttachment =
+  | { kind: "image"; name: string; mimeType: string; dataUrl: string; sizeBytes?: number }
+  | { kind: "text"; name: string; mimeType: string; textContent: string; sizeBytes?: number };
+
 export interface Agent {
   id: string;
   name: string;
+  avatarUrl?: string | null;
   persona: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
@@ -49,9 +54,16 @@ export interface Agent {
   };
   channels?: {
     telegramConnected: boolean;
+    telegramBotUsername?: string | null;
     whatsappConnected: boolean;
     discordConnected?: boolean;
     webhookConnected?: boolean;
+  };
+  webhookUrls?: {
+    telegram: string;
+    whatsapp: string;
+    discord: string;
+    webhook: string;
   };
   notes: Array<{ id: number; text: string }>;
   sessions: Array<{ id: string; title: string; updatedAt: string }>;
@@ -66,12 +78,14 @@ export interface BackgroundTask {
   result: string | null;
 }
 
+export type ScheduleChannel = "web" | "push" | "telegram" | "whatsapp" | "discord" | "webhook";
+
 export interface ScheduleItem {
   id: string;
   title: string;
   prompt: string;
   intervalMinutes: number;
-  channel: "web" | "telegram" | "discord" | "webhook";
+  channel: ScheduleChannel;
   enabled: boolean;
   nextRunAt: number;
   lastRunAt: number | null;
@@ -82,11 +96,22 @@ export interface Message {
   role: "user" | "assistant";
   content: string;
   bubbles?: string[];
+  attachments?: MessageAttachment[];
   createdAt?: string;
   animate?: boolean;
 }
 
 export type DrawerTab = "agent" | "channels" | "checkins" | "credits";
+
+export interface EnsureSandboxResponse {
+  ok: boolean;
+  status?: "ready" | "provisioning";
+  created?: boolean;
+  target?: ComputeTarget;
+  message?: string;
+  code?: string;
+  error?: string;
+}
 
 const API = "/api/lite-agents";
 
@@ -106,6 +131,25 @@ export const ERRORS: Record<string, string> = {
   not_configured: "Cloud replies aren't switched on here yet.",
   agent_limit: "You've reached the agent limit for your current plan.",
   session_limit: "This agent has reached its chat limit. Delete an old chat to start a fresh one.",
+  avatar_invalid: "Choose a PNG, JPEG, WebP, or GIF image for your agent's photo.",
+  attachment_invalid: "One of your attachments couldn't be read. Try a smaller image or text file.",
+  too_many_attachments: "You can attach up to 4 files per message.",
+  body_too_large: "That upload is too large. Try smaller images or fewer files.",
+  telegram_bot_token_invalid: "That doesn't look like a BotFather token (expected 123456:ABC...).",
+  telegram_webhook_secret_invalid: "Telegram webhook secret must be at least 16 characters.",
+  telegram_webhook_failed: "Could not register that Telegram bot token. Double-check the token from @BotFather and try again.",
+  whatsapp_phone_id_invalid: "Enter your Meta Phone Number ID.",
+  whatsapp_access_token_invalid: "Enter your WhatsApp Cloud API access token.",
+  whatsapp_app_secret_invalid: "Meta App Secret must be at least 16 characters.",
+  whatsapp_verify_token_invalid: "Verify token must be at least 8 characters.",
+  discord_webhook_secret_invalid: "Discord webhook secret must be at least 16 characters.",
+  webhook_secret_invalid: "Webhook secret must be at least 16 characters.",
+  webhook_outbound_url_invalid: "Outbound webhook URL must start with https://.",
+  schedule_interval_invalid: "Choose a valid check-in schedule interval.",
+  schedule_limit: "You've reached the maximum number of check-ins for this agent.",
+  name_too_long: "Keep the agent name under 60 characters.",
+  persona_too_long: "Keep personality instructions under 4,000 characters.",
+  content_too_long: "Keep each message under 8,000 characters.",
   worker_unreachable: "Couldn't reach your agent. Try again in a moment.",
 };
 
@@ -128,9 +172,9 @@ export const CHECKIN_PRESETS = [
 ] as const;
 
 export const STARTER_PROMPTS = [
-  "Help me plan today in 3 bullet points",
-  "Remember how I like to work and communicate",
-  "Let's set up a quick morning check-in",
+  "Get to know me and knock out my first quick win",
+  "Plan my top 3 priorities for today",
+  "Set up a quick daily morning check-in",
 ] as const;
 
 export async function liteApi<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -143,7 +187,11 @@ export async function liteApi<T>(method: string, path: string, body?: unknown): 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const code = typeof data?.error === "string" ? data.error : "unknown";
-    const error = new Error(ERRORS[code] ?? "Something went wrong. Try again.") as Error & { code?: string; data?: unknown };
+    const fallbackMessage =
+      typeof data?.error === "string" && data.error.includes(" ")
+        ? data.error
+        : "Something went wrong. Try again.";
+    const error = new Error(ERRORS[code] ?? fallbackMessage) as Error & { code?: string; data?: unknown };
     error.code = code;
     error.data = data;
     throw error;

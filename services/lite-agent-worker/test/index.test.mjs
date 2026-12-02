@@ -1347,6 +1347,172 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
   assert.equal(computePayloads[3].ownerApproved, true);
 });
 
+test('supports speak-first welcome opener, reuseEmpty sessions, avatar upload, and multimodal attachments', async (t) => {
+  const seenModelBodies = [];
+  const { call } = await worker(t, {
+    script: (host, body) => {
+      if (host === 'primary.example.test') {
+        seenModelBodies.push(body);
+        return reply('Got your photo and file — looks great!');
+      }
+      return { body: { ok: true } };
+    },
+  });
+
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X90AAAAASUVORK5CYII=';
+
+  const created = await call('user_ash', 'POST', '/v1/agents', {
+    name: 'Pip',
+    persona: 'Helpful',
+    avatarUrl: tinyPng,
+    seedWelcome: true,
+  });
+  assert.equal(created.status, 201);
+  const agentId = created.body.agent.id;
+  assert.equal(created.body.agent.avatarUrl, tinyPng);
+  assert.equal(created.body.agent.sessions.length, 1);
+  assert.ok(created.body.agent.webhookUrls.telegram.endsWith(`/telegram/webhook/${agentId}`));
+
+  const welcomeSessionId = created.body.agent.sessions[0].id;
+  const welcomeMsgs = await call('user_ash', 'GET', `/v1/agents/${agentId}/sessions/${welcomeSessionId}`);
+  assert.equal(welcomeMsgs.status, 200);
+  assert.equal(welcomeMsgs.body.messages.length, 1);
+  assert.equal(welcomeMsgs.body.messages[0].role, 'assistant');
+  assert.ok(welcomeMsgs.body.messages[0].content.includes("I'm Pip"));
+  assert.equal(welcomeMsgs.body.messages[0].bubbles.length, 2);
+
+  const reused = await call('user_ash', 'POST', `/v1/agents/${agentId}/sessions`, { reuseEmpty: true });
+  assert.equal(reused.status, 201);
+  assert.equal(reused.body.session.id, welcomeSessionId);
+  assert.equal(reused.body.session.reused, true);
+
+  const badAvatar = await call('user_ash', 'PATCH', `/v1/agents/${agentId}`, { avatarUrl: 'https://evil.example/a.png' });
+  assert.equal(badAvatar.status, 400);
+  assert.equal(badAvatar.body.error, 'avatar_invalid');
+
+  const sent = await call('user_ash', 'POST', `/v1/agents/${agentId}/sessions/${welcomeSessionId}/messages`, {
+    content: '',
+    attachments: [
+      { kind: 'image', name: 'shot.png', mimeType: 'image/png', dataUrl: tinyPng, sizeBytes: 68 },
+      { kind: 'text', name: 'notes.md', mimeType: 'text/markdown', textContent: '# Todo\nShip canary', sizeBytes: 18 },
+    ],
+  });
+  assert.equal(sent.status, 200);
+  const lastUserMsg = seenModelBodies[0].messages.find((m) => m.role === 'user');
+  assert.ok(Array.isArray(lastUserMsg.content));
+  assert.ok(lastUserMsg.content.some((p) => p.type === 'image_url' && p.image_url.url === tinyPng));
+  assert.ok(lastUserMsg.content.some((p) => p.type === 'text' && p.text.includes('[Attached file: notes.md]')));
+
+  const hist = await call('user_ash', 'GET', `/v1/agents/${agentId}/sessions/${welcomeSessionId}`);
+  const userSaved = hist.body.messages.find((m) => m.role === 'user');
+  assert.equal(userSaved.attachments.length, 2);
+  assert.equal(userSaved.attachments[0].name, 'shot.png');
+
+  const me = await call('user_ash', 'GET', '/v1/me');
+  assert.equal(me.body.agents[0].avatarUrl, tinyPng);
+});
+
+test('supports push and whatsapp check-in channels, Telegram auto-webhook, and ensure_sandbox tool call', async (t) => {
+  const notifyHits = [];
+  const computeHits = [];
+  const tgApiPaths = [];
+  let modelTurns = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      NOTIFY_BRIDGE_URL: 'https://notify.example.test/api/internal/lite-notify',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+      LITE_DAILY_MESSAGES: '10',
+    },
+    script: (host, body, calls, pathname) => {
+      if (host === 'api.telegram.org') {
+        tgApiPaths.push(pathname);
+        if (pathname.endsWith('/getMe')) return { body: { ok: true, result: { username: 'pip_personal_bot' } } };
+        return { body: { ok: true, result: true } };
+      }
+      if (host === 'notify.example.test') {
+        notifyHits.push({ pathname, body });
+        return { body: { ok: true } };
+      }
+      if (host === 'compute.example.test') {
+        computeHits.push(body);
+        return {
+          body: {
+            ok: true,
+            status: 'ready',
+            created: true,
+            target: { id: '22222222-2222-4222-8222-222222222222', kind: 'gvisor_sandbox', name: 'Pip Sandbox', online: true },
+          },
+        };
+      }
+      if (host === 'primary.example.test') {
+        modelTurns += 1;
+        if (modelTurns === 1 && body.tools?.some((tl) => tl.function?.name === 'ensure_sandbox')) {
+          return {
+            body: {
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [{ id: 'tc-1', type: 'function', function: { name: 'ensure_sandbox', arguments: '{}' } }],
+                  },
+                },
+              ],
+            },
+          };
+        }
+        return reply('Sandbox ready and check-in done!');
+      }
+      return { body: { ok: true } };
+    },
+  });
+
+  const created = await call('user_ash', 'POST', '/v1/agents', { name: 'Pip' });
+  const agentId = created.body.agent.id;
+  const sess = await call('user_ash', 'POST', `/v1/agents/${agentId}/sessions`, {});
+
+  const tgPatched = await call('user_ash', 'PATCH', `/v1/agents/${agentId}`, {
+    telegram: { botToken: '123456:ABC-DEF-TOKEN-1234567890', autoRegisterWebhook: true },
+  });
+  assert.equal(tgPatched.status, 200);
+  assert.equal(tgPatched.body.agent.channels.telegramConnected, true);
+  assert.equal(tgPatched.body.agent.channels.telegramBotUsername, 'pip_personal_bot');
+  assert.equal(tgPatched.body.telegramSetup.webhookRegistered, true);
+  assert.ok(tgApiPaths.some((p) => p.endsWith('/setWebhook')));
+
+  const runMsg = await call('user_ash', 'POST', `/v1/agents/${agentId}/sessions/${sess.body.session.id}/messages`, {
+    content: 'Spin up a sandbox for me',
+  });
+  assert.equal(runMsg.status, 200);
+  assert.equal(computeHits[0].action, 'ensure_sandbox');
+
+  const pushSched = await call('user_ash', 'POST', `/v1/agents/${agentId}/schedules`, {
+    title: 'Morning brief',
+    prompt: 'Give me my top 3',
+    intervalMinutes: 1440,
+    channel: 'push',
+  });
+  assert.equal(pushSched.status, 201);
+  assert.equal(pushSched.body.schedule.channel, 'push');
+
+  const ran = await call('user_ash', 'POST', `/v1/agents/${agentId}/schedules/${pushSched.body.schedule.id}/run`, {
+    dailyCronLimit: 5,
+  });
+  assert.equal(ran.status, 200);
+  assert.equal(notifyHits.length, 1);
+  assert.ok(notifyHits[0].body.title.includes('Morning brief'));
+
+  const waSched = await call('user_ash', 'POST', `/v1/agents/${agentId}/schedules`, {
+    title: 'Evening wrap',
+    prompt: 'Wrap up today',
+    intervalMinutes: 1440,
+    channel: 'whatsapp',
+  });
+  assert.equal(waSched.status, 201);
+  assert.equal(waSched.body.schedule.channel, 'whatsapp');
+});
+
 test('trims long trailing slash runs on ownKey baseUrl linearly', async (t) => {
   const { call, calls } = await worker(t);
   const created = await call('user_alice', 'POST', '/v1/agents', { name: 'SlashTest' });

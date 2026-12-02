@@ -3,10 +3,15 @@ import "server-only";
 import { execRefusalCopy, runLinkedCommand } from "@/lib/agent-links/exec";
 import { loadOwnedRow } from "@/lib/agent-links/store";
 import { decryptSecret } from "@/lib/crypto";
+import { randomUUID } from "node:crypto";
 import {
   executeGvisorComputerCommand,
   GvisorComputerError,
+  mutateGvisorComputer,
+  reserveAndDispatchManagedGvisor,
 } from "@/lib/hivra/gvisor-computer-service";
+import { checkManagedGvisorLaunchAuthority } from "@/lib/hivra/managed-gvisor-authority";
+import { listLiteComputeTargets, type LiteComputeTarget } from "./compute-targets";
 import {
   execViaRelay,
   HostRelayError,
@@ -232,5 +237,176 @@ export async function execLiteHomeComputer(input: {
       };
     }
     return { ok: false, status: 500, error: "home_exec_failed" };
+  }
+}
+
+export type EnsureLiteSandboxResult =
+  | {
+      ok: true;
+      status: "ready" | "provisioning";
+      created: boolean;
+      target: LiteComputeTarget;
+      message?: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+    };
+
+function buildSandboxName(rawAgentName?: string): string {
+  const cleaned = (rawAgentName ?? "")
+    .replace(/[^A-Za-z0-9 _-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 42);
+  return cleaned ? `${cleaned} Sandbox` : "Personal Agent Sandbox";
+}
+
+const inFlightSandboxEnsures = new Map<string, Promise<EnsureLiteSandboxResult>>();
+
+export async function ensureLiteCloudSandbox(
+  ownerId: string,
+  agentName?: string,
+): Promise<EnsureLiteSandboxResult> {
+  const pending = inFlightSandboxEnsures.get(ownerId);
+  if (pending) return pending;
+  const task = ensureLiteCloudSandboxInner(ownerId, agentName).finally(() => {
+    if (inFlightSandboxEnsures.get(ownerId) === task) {
+      inFlightSandboxEnsures.delete(ownerId);
+    }
+  });
+  inFlightSandboxEnsures.set(ownerId, task);
+  return task;
+}
+
+async function ensureLiteCloudSandboxInner(
+  ownerId: string,
+  agentName?: string,
+): Promise<EnsureLiteSandboxResult> {
+  const existing = await listLiteComputeTargets(ownerId);
+  const runningSandbox = existing.targets.find(
+    (t) => (t.kind === "gvisor_sandbox" || t.kind === "cloud_computer") && t.online,
+  );
+  if (runningSandbox) {
+    return { ok: true, status: "ready", created: false, target: runningSandbox };
+  }
+
+  const provisioningSandbox = existing.targets.find(
+    (t) =>
+      (t.kind === "gvisor_sandbox" || t.kind === "cloud_computer") &&
+      (t.status === "provisioning" || t.status === "starting"),
+  );
+  if (provisioningSandbox) {
+    return {
+      ok: true,
+      status: "provisioning",
+      created: false,
+      target: provisioningSandbox,
+      message: "Your cloud sandbox is already starting up. Give it a few seconds and try again.",
+    };
+  }
+
+  const stoppedSandbox = existing.targets.find(
+    (t) => t.kind === "gvisor_sandbox" && (t.status === "stopped" || t.status === "sleeping"),
+  );
+  if (stoppedSandbox) {
+    try {
+      await mutateGvisorComputer(ownerId, stoppedSandbox.id, { action: "start" });
+      return {
+        ok: true,
+        status: "ready",
+        created: false,
+        target: { ...stoppedSandbox, online: true, status: "running" },
+      };
+    } catch (error) {
+      if (error instanceof GvisorComputerError) {
+        const status =
+          error.code === "plan_required"
+            ? 402
+            : error.code === "capacity_limit"
+              ? 403
+              : error.code === "conflict"
+                ? 409
+                : 503;
+        return { ok: false, status, code: error.code, error: error.message };
+      }
+      return {
+        ok: false,
+        status: 503,
+        code: "sandbox_start_failed",
+        error: "Could not wake your existing cloud sandbox right now. Try again in a moment.",
+      };
+    }
+  }
+
+  const gate = await checkManagedGvisorLaunchAuthority(ownerId);
+  if (gate.ok === false) {
+    return {
+      ok: false,
+      status: gate.status,
+      code: gate.code,
+      error: gate.message,
+    };
+  }
+
+  const name = buildSandboxName(agentName);
+  const launchRequestId = randomUUID();
+  const cpu = Math.min(1, Math.max(0.5, gate.authority.maxCpu || 1));
+  const ramGb = Math.min(2, Math.max(1, Math.floor((gate.authority.maxRamMb || 2048) / 1024) || 1));
+
+  try {
+    const result = await reserveAndDispatchManagedGvisor({
+      userId: ownerId,
+      launchRequestId,
+      name,
+      cpu,
+      ramGb,
+      authority: gate.authority,
+    });
+    if (result.state === "cleaned") {
+      return {
+        ok: false,
+        status: 409,
+        code: "managed_gvisor_cleaned",
+        error: "Could not start a cloud sandbox right now. Try again in a moment.",
+      };
+    }
+    const isReady = result.state === "ready";
+    return {
+      ok: true,
+      status: isReady ? "ready" : "provisioning",
+      created: true,
+      target: {
+        id: result.computerId,
+        kind: "gvisor_sandbox",
+        name,
+        label: "gVisor sandbox",
+        online: isReady,
+        status: isReady ? "running" : "provisioning",
+      },
+      ...(isReady
+        ? {}
+        : { message: "Spinning up your Linux cloud sandbox now — it takes ~15–30 seconds." }),
+    };
+  } catch (error) {
+    if (error instanceof GvisorComputerError) {
+      const status =
+        error.code === "plan_required"
+          ? 402
+          : error.code === "capacity_limit"
+            ? 403
+            : error.code === "conflict"
+              ? 409
+              : 503;
+      return { ok: false, status, code: error.code, error: error.message };
+    }
+    return {
+      ok: false,
+      status: 500,
+      code: "sandbox_provision_failed",
+      error: "Could not spin up a cloud sandbox right now.",
+    };
   }
 }
