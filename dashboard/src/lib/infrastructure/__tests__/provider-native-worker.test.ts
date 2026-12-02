@@ -40,6 +40,16 @@ const previousRecovery = () => {
 const encodedRequest = (script: string) => JSON.parse(Buffer.from(script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
 
 describe("staged private native provider controller", () => {
+  it("retains the .01.2 native identity and worker after the guest auth and TLS hardening release", () => {
+    const request = recovery();
+    const prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.12.01.2" as const,
+      bundleSha256: "6af734b2931710ade5b123ae69fa93fb3e161fb732821770159cdbd03d174c9a" },
+      nativeCleanup: { ...request.identity.nativeCleanup, closureSha256: "225b34037e063c52dcf7d25f76991fc2026aacb30165aaaf2ec58261766f98fe" } });
+    const plan = buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock);
+    expect(plan.identity).toEqual(prior);
+    expect(plan.script).toContain("ab65e7234e81d99cf872e20b8060b87d22a1be6c28eb662d7f594a2b95c86707");
+    expect(() => parseProviderNativeWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
+  });
   it("retains the .01.1 native identity and worker after the deepseek-harness CVE security release", () => {
     const request = recovery();
     const prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.12.01.1" as const,
