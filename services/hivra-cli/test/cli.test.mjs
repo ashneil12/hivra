@@ -4,7 +4,7 @@ import {
   installHivraForAgents,
   uninstallHivraForAgents,
 } from "../src/agent-installer.mjs";
-import { runCli } from "../src/cli.mjs";
+import { parseFlags, runCli } from "../src/cli.mjs";
 import {
   exchangeOneTimeCode,
   HubClient,
@@ -608,6 +608,102 @@ test("MCP hivra_exec_on_computer and CLI hivra exec --computer call /api/cli/com
     });
     assert.equal(exitCode, 0);
     assert.match(cliOut, /CLOUD_EXEC_OK/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("parseFlags handles --key=value and Round 1 MCP/CLI cloud sandbox lifecycle tools work end to end", async () => {
+  const parsed = parseFlags(["host", "enable", "--lid-closed=false", "--cpu=4", "--name", "Subagent-Box"]);
+  assert.deepEqual(parsed.positionals, ["host", "enable"]);
+  assert.equal(parsed.flags["lid-closed"], "false");
+  assert.equal(parsed.flags.cpu, "4");
+  assert.equal(parsed.flags.name, "Subagent-Box");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-sandbox-lifecycle-"));
+  const calls = [];
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_lifecycle_test_token" }, dir);
+    const fetchImpl = async (url, init = {}) => {
+      const target = String(url);
+      const method = init.method || "GET";
+      calls.push({ method, target, body: init.body ? JSON.parse(init.body) : null });
+      if (method === "POST" && target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { id: "00000000-0000-4000-8000-000000000071", name: "subagent-1", status: "running" },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              computers: [{ id: "00000000-0000-4000-8000-000000000071", name: "subagent-1", status: "running", execSupported: true }],
+              lanHosts: [],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000071")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { computer: { id: "00000000-0000-4000-8000-000000000071", status: "running" }, observation: { state: "running" } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "PATCH" && target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000071")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { result: { status: "stopped" } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "DELETE" && target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000071")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { deleted: true } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const launchRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "hivra_launch_computer", arguments: { name: "subagent-1", cpu: 2, ram: 4 } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(JSON.parse(launchRes.result.content[0].text).name, "subagent-1");
+
+    const stopRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "hivra_computer_lifecycle", arguments: { computer: "subagent-1", action: "stop" } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(JSON.parse(stopRes.result.content[0].text).result.status, "stopped");
+
+    let cliOut = "";
+    const code = await runCli(["computers", "delete", "subagent-1", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(cliOut).deleted, true);
+    assert.ok(calls.some((c) => c.method === "POST" && c.body?.type === "linux-terminal"));
+    assert.ok(calls.some((c) => c.method === "DELETE"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -38,6 +38,7 @@ export async function GET(request?: NextRequest) {
     const resolved = await resolveHubUserId(request);
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "hosts:read")) return noStore(apiError("Token lacks hosts:read scope.", 403));
 
     const hosts = await listLanHostNodes(userId);
     return noStore(
@@ -61,6 +62,7 @@ export async function POST(request: NextRequest) {
     const resolved = await resolveHubUserId(request);
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
     if (!isAuthorizedMutationOrigin(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }

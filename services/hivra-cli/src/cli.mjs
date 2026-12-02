@@ -16,19 +16,26 @@ import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, 
 import { startMcpStdio } from "./mcp-server.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 
-function parseFlags(argv) {
+export function parseFlags(argv) {
   const positionals = [];
   const flags = {};
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token.startsWith("--")) {
-      const key = token.slice(2);
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) {
-        flags[key] = true;
+      const body = token.slice(2);
+      const eqIdx = body.indexOf("=");
+      if (eqIdx !== -1) {
+        const key = body.slice(0, eqIdx);
+        flags[key] = body.slice(eqIdx + 1);
       } else {
-        flags[key] = next;
-        i += 1;
+        const key = body;
+        const next = argv[i + 1];
+        if (!next || next.startsWith("--")) {
+          flags[key] = true;
+        } else {
+          flags[key] = next;
+          i += 1;
+        }
       }
     } else {
       positionals.push(token);
@@ -71,6 +78,9 @@ function helpText() {
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
     "  hivra computers list [--json]",
+    "  hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>] [--json]",
+    "  hivra computers inspect <name-or-id> [--json]",
+    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
     "  hivra mcp",
     "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity]",
   ].join("\n");
@@ -465,11 +475,46 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "computers" && sub === "list") {
+  if (cmd === "computers") {
     const client = new HubClient({ cliDir: stateDir, fetchImpl });
-    const all = await client.listAllComputersAndHosts();
-    emit({ count: all.computers.length, computers: all.computers, lanHostCount: all.lanHosts.length, lanHosts: all.lanHosts }, { json, stdout });
-    return 0;
+    if (!sub || sub === "list") {
+      const all = await client.listAllComputersAndHosts();
+      emit({ count: all.computers.length, computers: all.computers, lanHostCount: all.lanHosts.length, lanHosts: all.lanHosts }, { json, stdout });
+      return 0;
+    }
+    if (sub === "launch" || sub === "create") {
+      const name = typeof flags.name === "string" ? flags.name.trim() : positionals[2] || "";
+      if (!name) throw new Error("Usage: hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>]");
+      const res = await client.launchCloudComputer({
+        name,
+        type: typeof flags.type === "string" ? flags.type : "linux-terminal",
+        cpu: flags.cpu !== undefined ? Number(flags.cpu) : 2,
+        ram: flags.ram !== undefined ? Number(flags.ram) : 4,
+        targetId: typeof flags.target === "string" ? flags.target : undefined,
+        launchRequestId: typeof flags["request-id"] === "string" ? flags["request-id"] : undefined,
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (sub === "inspect") {
+      const target = positionals[2];
+      if (!target) throw new Error("Usage: hivra computers inspect <name-or-id>");
+      const res = await client.inspectCloudComputer(target);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (sub === "start" || sub === "stop" || sub === "resize" || sub === "delete") {
+      const target = positionals[2];
+      if (!target) throw new Error(`Usage: hivra computers ${sub} <name-or-id>`);
+      const res = await client.mutateCloudComputer(target, {
+        action: sub,
+        cpu: flags.cpu !== undefined ? Number(flags.cpu) : undefined,
+        ramGb: flags.ram !== undefined ? Number(flags.ram) : undefined,
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra computers <list|launch|inspect|start|stop|resize|delete>");
   }
 
   if (cmd === "mcp") {

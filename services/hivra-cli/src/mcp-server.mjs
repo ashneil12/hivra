@@ -86,6 +86,44 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_launch_computer",
+    description:
+      "Spin up a new on-demand Hivra Cloud gVisor Linux Sandbox (or agent computer) with idempotent launchRequestId support so coding agents can isolate builds, tests, or subagent tasks.",
+    inputSchema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string", description: "Friendly name for the sandbox/computer (1-60 chars)." },
+        type: {
+          type: "string",
+          enum: ["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
+          description: "Computer or agent type (default: linux-terminal gVisor sandbox).",
+        },
+        cpu: { type: "number", description: "vCPU count (0.5-32, default 2)." },
+        ram: { type: "number", description: "RAM in GB (1-128, default 4)." },
+        targetId: { type: "string", description: "Optional self-managed gVisor target UUID." },
+        launchRequestId: { type: "string", description: "Optional idempotency UUID." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_computer_lifecycle",
+    description:
+      "Inspect, start, stop, resize, or delete a Hivra Cloud gVisor sandbox or computer by name or UUID.",
+    inputSchema: {
+      type: "object",
+      required: ["computer", "action"],
+      properties: {
+        computer: { type: "string", description: "Cloud computer name or UUID." },
+        action: { type: "string", enum: ["inspect", "start", "stop", "resize", "delete"] },
+        cpu: { type: "number", description: "New vCPU count (only for resize)." },
+        ramGb: { type: "number", description: "New RAM in GB (only for resize)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_exec_on_computer",
     description:
       "Run a command inside a Hivra Cloud gVisor computer by computer name or ID and return stdout, stderr, and exit status.",
@@ -221,6 +259,37 @@ export async function callHubTool(
           timeoutSeconds: typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
         });
         return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_launch_computer": {
+        const name = String(args?.name || "").trim();
+        if (!name) return toolResult({ error: "Provide a computer name." }, true);
+        const res = await client.launchCloudComputer({
+          name,
+          type: typeof args?.type === "string" ? args.type : "linux-terminal",
+          cpu: typeof args?.cpu === "number" ? args.cpu : 2,
+          ram: typeof args?.ram === "number" ? args.ram : 4,
+          targetId: typeof args?.targetId === "string" ? args.targetId : undefined,
+          launchRequestId: typeof args?.launchRequestId === "string" ? args.launchRequestId : undefined,
+        });
+        return toolResult(res);
+      }
+
+      case "hivra_computer_lifecycle": {
+        const computer = String(args?.computer || "").trim();
+        const action = String(args?.action || "").trim();
+        if (!computer || !action) {
+          return toolResult({ error: "Provide computer and action (inspect|start|stop|resize|delete)." }, true);
+        }
+        if (action === "inspect") {
+          return toolResult(await client.inspectCloudComputer(computer));
+        }
+        const res = await client.mutateCloudComputer(computer, {
+          action,
+          cpu: typeof args?.cpu === "number" ? args.cpu : undefined,
+          ramGb: typeof args?.ramGb === "number" ? args.ramGb : undefined,
+        });
+        return toolResult(res);
       }
 
       case "hivra_exec_on_computer": {

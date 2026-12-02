@@ -370,6 +370,50 @@ export class HubClient {
     return match;
   }
 
+  async launchCloudComputer({ name, type = "linux-terminal", cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+    const body = {
+      name,
+      type,
+      cpu: Number(cpu),
+      ram: Number(ram),
+      ...(targetId ? { targetId } : {}),
+      launchRequestId: launchRequestId || crypto.randomUUID(),
+    };
+    const res = await this.request("/api/cli/computers", {
+      method: "POST",
+      body,
+      timeoutMs,
+    });
+    return res?.data ?? res;
+  }
+
+  async inspectCloudComputer(nameOrId) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`);
+    return res?.data ?? res;
+  }
+
+  async mutateCloudComputer(nameOrId, { action, cpu, ramGb, timeoutMs = 120_000 } = {}) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    if (action === "delete") {
+      const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`, {
+        method: "DELETE",
+        timeoutMs,
+      });
+      return { computer, ...(res?.data ?? res) };
+    }
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`, {
+      method: "PATCH",
+      body: {
+        action,
+        ...(cpu !== undefined ? { cpu: Number(cpu) } : {}),
+        ...(ramGb !== undefined ? { ramGb: Number(ramGb) } : {}),
+      },
+      timeoutMs,
+    });
+    return { computer, result: res?.data?.result ?? res?.result ?? res };
+  }
+
   async execOnCloudComputer(nameOrId, { argv, command, timeoutMs = 120_000 } = {}) {
     const computer = await this.resolveCloudComputer(nameOrId);
     const body = Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") };
