@@ -20,6 +20,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { BUBBLE_BREAK, splitIntoBubbles, toTelegramHtml } from "./bubbles";
 import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend } from "./brain";
+import { callComputeBridge, resolveComputeConfig } from "./compute";
 import { callMemoryApi, mintMemoryKey, resolveMemoryConfig } from "./memory";
 
 export interface Env {
@@ -36,6 +37,7 @@ export interface Env {
   BRAIN_BRIDGE_URL?: string;
   MANAGED_CHAT_BRIDGE_URL?: string;
   MANAGED_DEFAULT_MODEL?: string;
+  COMPUTE_BRIDGE_URL?: string;
   [secret: string]: unknown;
 }
 
@@ -431,6 +433,47 @@ const COORDINATOR_TOOLS = [
           approvalSummary: { type: "string", description: "What the user is approving, when requiresApproval is true." },
         },
         required: ["title", "instructions"],
+      },
+    },
+  },
+] as const;
+
+const HOME_EXEC_PREFIX = "__HIVRA_HOME_EXEC__:";
+
+const COMPUTE_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "list_computers",
+      description:
+        "List the owner's connected home computers (Builder+ tier) and Hivra Cloud gVisor Linux sandboxes (Pro/Power/Command or paid plan) so you know where you can run commands.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_command",
+      description:
+        "Run a command on a connected Hivra Cloud gVisor sandbox or the owner's home computer. Always call `list_computers` first to get a valid targetId and targetKind. Commands on a home computer pause for the owner's explicit Approve click before running.",
+      parameters: {
+        type: "object",
+        properties: {
+          targetId: { type: "string", description: "Target UUID from list_computers." },
+          targetKind: {
+            type: "string",
+            enum: ["gvisor_sandbox", "home_computer"],
+            description: "Whether this target is a cloud gVisor sandbox or the owner's home computer.",
+          },
+          argv: {
+            type: "array",
+            items: { type: "string" },
+            description: "Command and arguments as an argv array, e.g. ['ls', '-la'] or ['bash', '-lc', 'git status'].",
+          },
+          cwd: { type: "string", description: "Optional working directory (home_computer only)." },
+          reason: { type: "string", description: "Short plain-English summary of why you are running this command." },
+        },
+        required: ["targetId", "targetKind", "argv"],
       },
     },
   },
@@ -982,6 +1025,51 @@ export class LiteAgent extends DurableObject<Env> {
     const startedAt = new Date().toISOString();
     this.sql.exec(`UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ?`, startedAt, taskId);
     try {
+      if (existing.instructions.startsWith(HOME_EXEC_PREFIX)) {
+        const computeConfig = resolveComputeConfig(this.env);
+        const owner = this.get("owner");
+        const agentId = this.get("agent_id");
+        if (!computeConfig || !owner || !agentId) {
+          throw new Error("compute_bridge_unconfigured");
+        }
+        const spec = JSON.parse(existing.instructions.slice(HOME_EXEC_PREFIX.length)) as {
+          targetId: string;
+          argv: string[];
+          cwd?: string;
+        };
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          payload: {
+            action: "exec_home",
+            computerId: spec.targetId,
+            argv: spec.argv,
+            ...(spec.cwd ? { cwd: spec.cwd } : {}),
+            ownerApproved: true,
+          },
+        });
+        const currentStatus = this.sql.exec<{ status: TaskStatus }>(`SELECT status FROM tasks WHERE id = ?`, taskId).toArray()[0]?.status;
+        if (currentStatus === "cancelled") return;
+        const doneAt = new Date().toISOString();
+        if (res.status !== 200 || res.body.ok !== true) {
+          const errMsg = typeof res.body.error === "string" ? res.body.error : `Command failed (${res.status})`;
+          this.sql.exec(`UPDATE tasks SET status = 'failed', result = ?, updated_at = ? WHERE id = ?`, errMsg, doneAt, taskId);
+          this.appendAssistantMessage(existing.session_id, `Couldn't run **${existing.title}**${BUBBLE_BREAK}${errMsg}`);
+          return;
+        }
+        const stdout = typeof res.body.stdout === "string" ? res.body.stdout.trim() : "";
+        const stderr = typeof res.body.stderr === "string" ? res.body.stderr.trim() : "";
+        const exitCode = typeof res.body.exitCode === "number" ? res.body.exitCode : 0;
+        const combined = [stdout, stderr ? `stderr:\n${stderr}` : ""].filter(Boolean).join("\n\n") || `(exit ${exitCode}, no output)`;
+        const summary = combined.slice(0, 4000);
+        this.sql.exec(`UPDATE tasks SET status = 'completed', result = ?, updated_at = ? WHERE id = ?`, summary, doneAt, taskId);
+        this.appendAssistantMessage(
+          existing.session_id,
+          `Ran **${existing.title}** (exit ${exitCode})${BUBBLE_BREAK}\`\`\`\n${summary}\n\`\`\``,
+        );
+        return;
+      }
+
       const choice = await callModel(
         provider,
         [
@@ -1124,7 +1212,9 @@ export class LiteAgent extends DurableObject<Env> {
       `When replying with multiple short conversational thoughts, separate 2 to 4 natural beats with ${BUBBLE_BREAK}. Never use ${BUBBLE_BREAK} inside code blocks, tables, or lists.`,
       "Stay fast and non-blocking: for slow or multi-step work, call `dispatch_task` to hand it to a background worker and reply immediately so the user can keep chatting.",
       memoryInstruction,
-      "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
+      resolveComputeConfig(this.env)
+        ? "You can grow with your owner without switching agents: call `list_computers` to check their connected home computers (Builder+ tier) or Hivra Cloud gVisor Linux sandboxes (Pro/Power/Command or paid plan), and call `run_command` to run commands there. Commands on a home computer always pause for the owner's explicit Approve click. If no computer or sandbox is connected yet, explain plainly how to connect one in the Connect drawer or upgrade while keeping you and their shared memory."
+        : "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
     ];
     if (persona) lines.push("", "Your personality and instructions from your owner:", persona);
 
@@ -1211,6 +1301,72 @@ export class LiteAgent extends DurableObject<Env> {
         this.scheduleBackgroundTask(taskId, ctx.provider);
       }
       return JSON.stringify({ taskId, status, title });
+    }
+
+    if (call.function.name === "list_computers") {
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return JSON.stringify({ canUseHomeComputer: false, canUseCloudSandbox: false, targets: [] });
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          payload: { action: "list_targets" },
+        });
+        return JSON.stringify(res.body);
+      } catch (error) {
+        return `error: failed to list computers (${String(error)})`;
+      }
+    }
+
+    if (call.function.name === "run_command") {
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return "error: computer bridge is not configured";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetKind = args.targetKind === "home_computer" || args.targetKind === "gvisor_sandbox" ? args.targetKind : "";
+      const argv = Array.isArray(args.argv) ? args.argv.filter((a): a is string => typeof a === "string" && a.length > 0) : [];
+      const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined;
+      const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 120) : "";
+      if (!targetId || !targetKind || argv.length === 0) {
+        return "error: targetId, targetKind ('gvisor_sandbox' or 'home_computer'), and non-empty argv are required";
+      }
+
+      if (targetKind === "gvisor_sandbox") {
+        try {
+          const res = await callComputeBridge(computeConfig, {
+            account: owner,
+            agentId,
+            payload: { action: "exec_sandbox", sandboxId: targetId, argv },
+          });
+          return JSON.stringify(res.body);
+        } catch (error) {
+          return `error: sandbox command failed (${String(error)})`;
+        }
+      }
+
+      // Home computer commands ALWAYS require explicit owner approval via the chat approval bar.
+      const cmdPreview = argv.join(" ").slice(0, 220);
+      const title = (reason || `Run: ${cmdPreview}`).slice(0, 80);
+      const approvalSummary = `Run on your computer${cwd ? ` (${cwd})` : ""}: ${cmdPreview}`;
+      const taskId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const instructions = `${HOME_EXEC_PREFIX}${JSON.stringify({ targetId, argv, ...(cwd ? { cwd } : {}) })}`;
+      this.sql.exec(
+        `INSERT INTO tasks (id, session_id, title, instructions, status, approval_summary, result, created_at, updated_at) VALUES (?, ?, ?, ?, 'awaiting_approval', ?, NULL, ?, ?)`,
+        taskId,
+        ctx.sessionId,
+        title,
+        instructions,
+        approvalSummary.slice(0, 500),
+        now,
+        now,
+      );
+      return JSON.stringify({
+        taskId,
+        status: "awaiting_approval",
+        message: "Waiting for your owner to click Approve above the chat before running on their computer.",
+      });
     }
 
     if (ctx.memoryMode === "brain") {
@@ -1483,7 +1639,11 @@ export class LiteAgent extends DurableObject<Env> {
         : memoryMode === "memory_worker"
           ? SHARED_MEMORY_TOOLS
           : TOOLS;
-    const toolDefs = [...baseTools, ...COORDINATOR_TOOLS];
+    const toolDefs = [
+      ...baseTools,
+      ...COORDINATOR_TOOLS,
+      ...(resolveComputeConfig(this.env) ? COMPUTE_TOOLS : []),
+    ];
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const withTools = round < MAX_TOOL_ROUNDS;

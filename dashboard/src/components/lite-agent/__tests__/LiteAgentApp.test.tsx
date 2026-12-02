@@ -49,6 +49,13 @@ describe("LiteAgentApp", () => {
             ownKeyModel: null,
             sharedMemoryConnected: true,
             sharedMemoryBackend: "gbrain",
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: "22222222-2222-4222-8222-222222222222", kind: "gvisor_sandbox", name: "Dev Sandbox", online: true },
+              ],
+            },
             channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
             notes: [],
             sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
@@ -92,6 +99,9 @@ describe("LiteAgentApp", () => {
     expect(screen.getByRole("button", { name: /^Turn off$/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+    expect(screen.getByText("Dev Sandbox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect my computer/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Launch gVisor sandbox/i })).toBeInTheDocument();
     expect(screen.getByText("Telegram")).toBeInTheDocument();
     expect(screen.getByText("WhatsApp")).toBeInTheDocument();
     expect(screen.getByText("Discord")).toBeInTheDocument();

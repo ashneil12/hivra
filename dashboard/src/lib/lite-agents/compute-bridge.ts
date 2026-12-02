@@ -1,0 +1,185 @@
+import "server-only";
+
+import { decryptSecret } from "@/lib/crypto";
+import {
+  executeGvisorComputerCommand,
+  GvisorComputerError,
+} from "@/lib/hivra/gvisor-computer-service";
+import {
+  execViaRelay,
+  HostRelayError,
+  mintBridgeTicket,
+} from "@/lib/infrastructure/host-relay";
+import { resolveHostRelayEntitlement } from "@/lib/infrastructure/host-relay-entitlement";
+import { isLocalBridgeEnabled } from "@/lib/local-bridge/flag";
+import { loadComputer } from "@/lib/local-bridge/store";
+
+export {
+  listLiteComputeTargets,
+  type LiteComputeTarget,
+  type LiteComputeTargetsResult,
+} from "./compute-targets";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_ARGV_ITEMS = 32;
+const MAX_ARG_CHARS = 4096;
+const MAX_ARGV_BYTES = 16 * 1024;
+const MAX_TOOL_OUTPUT_CHARS = 8000;
+const HOME_TIMEOUT_SECONDS = 30;
+const HOME_MAX_OUTPUT_BYTES = 65_536;
+
+export type LiteComputeExecResult =
+  | {
+      ok: true;
+      kind: "gvisor_sandbox" | "home_computer";
+      stdout: string;
+      stderr: string;
+      exitCode: number | null;
+      truncated: boolean;
+      durationMs?: number;
+    }
+  | { ok: false; status: number; error: string };
+
+function validateArgv(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_ARGV_ITEMS) return null;
+  let totalBytes = 0;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || item.length < 1 || item.length > MAX_ARG_CHARS) return null;
+    totalBytes += Buffer.byteLength(item, "utf8");
+    if (totalBytes > MAX_ARGV_BYTES) return null;
+    out.push(item);
+  }
+  return out;
+}
+
+function truncateText(text: string): { value: string; truncated: boolean } {
+  if (text.length <= MAX_TOOL_OUTPUT_CHARS) return { value: text, truncated: false };
+  return { value: text.slice(0, MAX_TOOL_OUTPUT_CHARS) + "\n...[truncated]", truncated: true };
+}
+
+export async function execLiteGvisorSandbox(
+  ownerId: string,
+  sandboxId: string,
+  rawArgv: unknown,
+): Promise<LiteComputeExecResult> {
+  if (!UUID_PATTERN.test(sandboxId)) {
+    return { ok: false, status: 400, error: "invalid_sandbox_id" };
+  }
+  const argv = validateArgv(rawArgv);
+  if (!argv) {
+    return { ok: false, status: 400, error: "invalid_argv" };
+  }
+
+  try {
+    const receipt = (await executeGvisorComputerCommand(ownerId, sandboxId, argv)) as Record<string, unknown> | null;
+    const rawStdout = typeof receipt?.stdout === "string" ? receipt.stdout : "";
+    const rawStderr = typeof receipt?.stderr === "string" ? receipt.stderr : "";
+    const exitCode =
+      typeof receipt?.exitCode === "number"
+        ? receipt.exitCode
+        : typeof receipt?.exit_code === "number"
+          ? receipt.exit_code
+          : 0;
+    const out = truncateText(rawStdout);
+    const err = truncateText(rawStderr);
+    return {
+      ok: true,
+      kind: "gvisor_sandbox",
+      stdout: out.value,
+      stderr: err.value,
+      exitCode,
+      truncated: out.truncated || err.truncated || receipt?.truncated === true,
+    };
+  } catch (error) {
+    if (error instanceof GvisorComputerError) {
+      const status =
+        error.code === "not_found"
+          ? 404
+          : error.code === "plan_required"
+            ? 402
+            : error.code === "conflict"
+              ? 409
+              : 503;
+      return { ok: false, status, error: error.message };
+    }
+    return { ok: false, status: 500, error: "sandbox_exec_failed" };
+  }
+}
+
+export async function execLiteHomeComputer(input: {
+  ownerId: string;
+  agentId: string;
+  computerId: string;
+  argv: unknown;
+  cwd?: unknown;
+  ownerApproved: unknown;
+}): Promise<LiteComputeExecResult> {
+  if (input.ownerApproved !== true) {
+    return { ok: false, status: 403, error: "owner_approval_required" };
+  }
+  if (!isLocalBridgeEnabled()) {
+    return { ok: false, status: 404, error: "local_bridge_disabled" };
+  }
+  const relayEntitlement = await resolveHostRelayEntitlement(input.ownerId);
+  if (!relayEntitlement.allowed) {
+    return { ok: false, status: 403, error: "builder_tier_required" };
+  }
+  if (!UUID_PATTERN.test(input.computerId) || !UUID_PATTERN.test(input.agentId)) {
+    return { ok: false, status: 400, error: "invalid_target_id" };
+  }
+  const argv = validateArgv(input.argv);
+  if (!argv) {
+    return { ok: false, status: 400, error: "invalid_argv" };
+  }
+  const cwd =
+    typeof input.cwd === "string" && input.cwd.trim() && input.cwd.trim().length <= 4096
+      ? input.cwd.trim()
+      : null;
+
+  const computer = await loadComputer(input.ownerId, input.computerId);
+  if (!computer || computer.revoked_at || !computer.bridge_key_encrypted) {
+    return { ok: false, status: 404, error: "computer_not_found" };
+  }
+
+  try {
+    const ticket = mintBridgeTicket(decryptSecret(computer.bridge_key_encrypted), {
+      ownerId: input.ownerId,
+      agentId: input.agentId,
+      computerId: computer.id,
+      argv,
+      cwd,
+      timeoutSeconds: HOME_TIMEOUT_SECONDS,
+      maxOutputBytes: HOME_MAX_OUTPUT_BYTES,
+    });
+    const reply = await execViaRelay(computer.id, ticket, {
+      argv,
+      ...(cwd ? { cwd } : {}),
+      timeoutSeconds: HOME_TIMEOUT_SECONDS,
+      maxOutputBytes: HOME_MAX_OUTPUT_BYTES,
+    });
+    if (!reply.ok) {
+      return { ok: false, status: 409, error: reply.message || reply.error || "bridge_refused" };
+    }
+    const out = truncateText(reply.stdout ?? "");
+    const err = truncateText(reply.stderr ?? "");
+    return {
+      ok: true,
+      kind: "home_computer",
+      stdout: out.value,
+      stderr: err.value,
+      exitCode: reply.exitCode,
+      truncated: reply.truncated || out.truncated || err.truncated,
+      durationMs: reply.durationMs,
+    };
+  } catch (error) {
+    if (error instanceof HostRelayError) {
+      return {
+        ok: false,
+        status: error.code === "host_offline" ? 409 : 503,
+        error: error.message,
+      };
+    }
+    return { ok: false, status: 500, error: "home_exec_failed" };
+  }
+}
