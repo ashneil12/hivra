@@ -20,8 +20,79 @@ export const LanHostCapabilitiesSchema = z
     dockerAvailable: z.boolean().optional(),
     wslAvailable: z.boolean().optional(),
     lidClosedAwake: z.boolean().optional(),
+    sunshineAvailable: z.boolean().optional(),
+    sunshinePort: z.number().int().min(1).max(65535).optional(),
+    screenCaptureAvailable: z.boolean().optional(),
   })
   .strict();
+
+export const LanHostSettingsSchema = z
+  .object({
+    lidClosedAwake: z.boolean().default(true),
+    allowRemoteCommands: z.boolean().default(true),
+    allowScreenStream: z.boolean().default(true),
+    allowAgents: z.boolean().default(true),
+    lanDiscoverable: z.boolean().default(true),
+  })
+  .strict();
+
+export const LanHostSettingsPatchSchema = LanHostSettingsSchema.partial().strict();
+
+export type LanHostSettings = z.infer<typeof LanHostSettingsSchema>;
+
+export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
+  lidClosedAwake: true,
+  allowRemoteCommands: true,
+  allowScreenStream: true,
+  allowAgents: true,
+  lanDiscoverable: true,
+};
+
+export const LanHostCommandKindSchema = z.enum([
+  "shell",
+  "screenshot",
+  "input",
+  "desktop_stream_info",
+  "power",
+]);
+
+export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
+
+export const LanHostCommandCreateSchema = z
+  .object({
+    kind: LanHostCommandKindSchema.default("shell"),
+    command: z.string().max(4096).default(""),
+    cwd: z.string().trim().max(512).optional(),
+    timeoutSeconds: z.number().int().min(5).max(300).default(60),
+  })
+  .strict();
+
+export const LanHostCommandResultSchema = z
+  .object({
+    status: z.enum(["completed", "failed", "timed_out"]),
+    exitCode: z.number().int().min(-255).max(65535).nullable().optional(),
+    stdout: z.string().max(65536).default(""),
+    stderr: z.string().max(65536).default(""),
+    resultJson: z.record(z.string(), z.unknown()).nullable().optional(),
+  })
+  .strict();
+
+export interface LanHostCommandSummary {
+  id: string;
+  hostNodeId: string;
+  kind: LanHostCommandKind;
+  command: string;
+  cwd: string | null;
+  timeoutSeconds: number;
+  status: "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled";
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  resultJson: Record<string, unknown> | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+}
 
 export const LanHostRegisterSchema = z
   .object({
@@ -70,6 +141,7 @@ export interface LanHostNodeSummary {
   sshPort: number;
   sshHostFingerprintSha256: string | null;
   capabilities: LanHostCapabilities;
+  settings: LanHostSettings;
   status: "online" | "offline" | "revoked";
   lastSeenAt: string;
   createdAt: string;
@@ -144,6 +216,10 @@ function mapRow(row: Record<string, unknown>, nowMs = Date.now()): LanHostNodeSu
       row.capabilities && typeof row.capabilities === "object" && !Array.isArray(row.capabilities)
         ? (row.capabilities as LanHostCapabilities)
         : {},
+    settings: (() => {
+      const parsed = LanHostSettingsSchema.safeParse(row.settings ?? {});
+      return parsed.success ? parsed.data : DEFAULT_LAN_HOST_SETTINGS;
+    })(),
     status: computedStatus,
     lastSeenAt,
     createdAt: typeof row.created_at === "string" ? row.created_at : lastSeenAt,
@@ -155,7 +231,7 @@ export async function listLanHostNodes(userId: string): Promise<LanHostNodeSumma
   const { data, error } = await supabaseAdmin
     .from("hivra_host_nodes")
     .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,status,last_seen_at,created_at",
+      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
     )
     .eq("user_id", userId)
     .neq("status", "revoked")
@@ -198,7 +274,7 @@ export async function registerLanHostNode(
       { onConflict: "user_id,node_id" },
     )
     .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,status,last_seen_at,created_at",
+      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
     )
     .single();
 
@@ -411,7 +487,7 @@ export async function pairLanHostFromControlPlane(
       { onConflict: "user_id,node_id" },
     )
     .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,status,last_seen_at,created_at",
+      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
     )
     .single();
 
@@ -519,4 +595,276 @@ export async function claimLanHostWithToken(
     ...registrationInput,
     name: effectiveName,
   });
+}
+
+
+function mapCommandRow(row: Record<string, unknown>): LanHostCommandSummary {
+  const kindParsed = LanHostCommandKindSchema.safeParse(row.kind);
+  const rawStatus = String(row.status ?? "queued");
+  const status =
+    rawStatus === "running" ||
+    rawStatus === "completed" ||
+    rawStatus === "failed" ||
+    rawStatus === "timed_out" ||
+    rawStatus === "cancelled"
+      ? rawStatus
+      : "queued";
+
+  return {
+    id: String(row.id),
+    hostNodeId: String(row.host_node_id),
+    kind: kindParsed.success ? kindParsed.data : "shell",
+    command: String(row.command ?? ""),
+    cwd: typeof row.cwd === "string" ? row.cwd : null,
+    timeoutSeconds: typeof row.timeout_seconds === "number" ? row.timeout_seconds : 60,
+    status,
+    exitCode: typeof row.exit_code === "number" ? row.exit_code : null,
+    stdout: String(row.stdout ?? ""),
+    stderr: String(row.stderr ?? ""),
+    resultJson:
+      row.result_json && typeof row.result_json === "object"
+        ? (row.result_json as Record<string, unknown>)
+        : null,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    startedAt: typeof row.started_at === "string" ? row.started_at : null,
+    completedAt: typeof row.completed_at === "string" ? row.completed_at : null,
+  };
+}
+
+export async function updateLanHostSettings(
+  userId: string,
+  hostId: string,
+  patch: z.infer<typeof LanHostSettingsPatchSchema>,
+): Promise<LanHostNodeSummary | null> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+
+  const { data: existing, error: fetchError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .select("*")
+    .eq("id", hostId)
+    .eq("user_id", userId)
+    .neq("status", "revoked")
+    .maybeSingle();
+
+  if (fetchError) throw new Error(`Failed to load host settings: ${fetchError.message}`);
+  if (!existing) return null;
+
+  const current = LanHostSettingsSchema.safeParse(existing.settings ?? {});
+  const nextSettings: LanHostSettings = {
+    ...(current.success ? current.data : DEFAULT_LAN_HOST_SETTINGS),
+    ...patch,
+  };
+
+  const { data: updated, error: updateError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .update({
+      settings: nextSettings,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", hostId)
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+
+  if (updateError || !updated) {
+    throw new Error(`Failed to save host settings: ${updateError?.message ?? "unknown"}`);
+  }
+  return mapRow(updated as Record<string, unknown>);
+}
+
+export async function queueLanHostCommand(
+  userId: string,
+  hostId: string,
+  input: z.infer<typeof LanHostCommandCreateSchema>,
+): Promise<LanHostCommandSummary> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+
+  if (input.kind === "shell" && !input.command.trim()) {
+    throw new Error("Command cannot be empty.");
+  }
+
+  const { data: hostRow, error: hostError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .select("id, user_id, status, settings")
+    .eq("id", hostId)
+    .eq("user_id", userId)
+    .neq("status", "revoked")
+    .maybeSingle();
+
+  if (hostError) throw new Error(`Failed to verify host node: ${hostError.message}`);
+  if (!hostRow) throw new Error("Host node not found.");
+
+  const parsedSettings = LanHostSettingsSchema.safeParse(hostRow.settings ?? {});
+  const settings = parsedSettings.success ? parsedSettings.data : DEFAULT_LAN_HOST_SETTINGS;
+
+  if (input.kind === "shell" && !settings.allowRemoteCommands) {
+    throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
+  }
+  if ((input.kind === "screenshot" || input.kind === "input") && !settings.allowScreenStream) {
+    throw new Error("Remote desktop screen control is disabled in this host's Customize settings.");
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .insert({
+      host_node_id: hostId,
+      user_id: userId,
+      kind: input.kind,
+      command: input.command,
+      cwd: input.cwd ?? null,
+      timeout_seconds: input.timeoutSeconds,
+      status: "queued",
+    })
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Failed to queue host command: ${error?.message ?? "unknown"}`);
+  }
+  return mapCommandRow(data as Record<string, unknown>);
+}
+
+export async function listLanHostCommands(
+  userId: string,
+  hostId: string,
+  limit = 20,
+): Promise<LanHostCommandSummary[]> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+  const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
+  const { data, error } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("host_node_id", hostId)
+    .order("created_at", { ascending: false })
+    .limit(clamped);
+
+  if (error) throw new Error(`Failed to list host commands: ${error.message}`);
+  return (data ?? []).map((row) => mapCommandRow(row as Record<string, unknown>));
+}
+
+export async function pollLanHostCommand(
+  heartbeatToken: string,
+  payload: z.infer<typeof LanHostHeartbeatSchema>,
+): Promise<
+  | { ok: false }
+  | {
+      ok: true;
+      hostId: string;
+      settings: LanHostSettings;
+      command: LanHostCommandSummary | null;
+    }
+> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+  if (!heartbeatToken || !heartbeatToken.startsWith("hvn_")) return { ok: false };
+
+  const tokenHash = hashHostHeartbeatToken(heartbeatToken);
+  const nowIso = new Date().toISOString();
+  const updateBody: Record<string, unknown> = {
+    status: "online",
+    last_seen_at: nowIso,
+    updated_at: nowIso,
+  };
+  if (payload.lanAddresses) updateBody.lan_addresses = payload.lanAddresses;
+  if (payload.daemonPort) updateBody.daemon_port = payload.daemonPort;
+  if (payload.capabilities) updateBody.capabilities = payload.capabilities;
+
+  const { data: hostRow, error: hostError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .update(updateBody)
+    .eq("heartbeat_token_hash", tokenHash)
+    .eq("node_id", payload.nodeId)
+    .neq("status", "revoked")
+    .select("id, settings")
+    .maybeSingle();
+
+  if (hostError) throw new Error(`Failed to poll host status: ${hostError.message}`);
+  if (!hostRow) return { ok: false };
+
+  const hostId = String(hostRow.id);
+  const parsedSettings = LanHostSettingsSchema.safeParse(hostRow.settings ?? {});
+  const settings = parsedSettings.success ? parsedSettings.data : DEFAULT_LAN_HOST_SETTINGS;
+
+  const { data: nextRows, error: nextError } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .select("id")
+    .eq("host_node_id", hostId)
+    .eq("status", "queued")
+    .order("created_at", { ascending: true })
+    .limit(1);
+
+  if (nextError || !nextRows || nextRows.length === 0) {
+    return { ok: true, hostId, settings, command: null };
+  }
+
+  const nextId = String(nextRows[0].id);
+  const { data: claimed, error: claimError } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .update({
+      status: "running",
+      started_at: nowIso,
+    })
+    .eq("id", nextId)
+    .eq("host_node_id", hostId)
+    .eq("status", "queued")
+    .select("*")
+    .maybeSingle();
+
+  if (claimError || !claimed) {
+    return { ok: true, hostId, settings, command: null };
+  }
+
+  return {
+    ok: true,
+    hostId,
+    settings,
+    command: mapCommandRow(claimed as Record<string, unknown>),
+  };
+}
+
+export async function completeLanHostCommand(
+  heartbeatToken: string,
+  commandId: string,
+  result: z.infer<typeof LanHostCommandResultSchema>,
+): Promise<LanHostCommandSummary | null> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+  if (!heartbeatToken || !heartbeatToken.startsWith("hvn_")) return null;
+
+  const tokenHash = hashHostHeartbeatToken(heartbeatToken);
+  const { data: hostRow, error: hostError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .select("id")
+    .eq("heartbeat_token_hash", tokenHash)
+    .neq("status", "revoked")
+    .maybeSingle();
+
+  if (hostError) throw new Error(`Failed to verify host token: ${hostError.message}`);
+  if (!hostRow) return null;
+
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .update({
+      status: result.status,
+      exit_code: result.exitCode ?? null,
+      stdout: result.stdout.slice(0, 65536),
+      stderr: result.stderr.slice(0, 65536),
+      result_json: result.resultJson ?? null,
+      completed_at: nowIso,
+    })
+    .eq("id", commandId)
+    .eq("host_node_id", String(hostRow.id))
+    .in("status", ["queued", "running"])
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw new Error(`Failed to save command result: ${error.message}`);
+  if (!data) return null;
+
+  await supabaseAdmin
+    .from("hivra_host_nodes")
+    .update({ last_seen_at: nowIso, updated_at: nowIso })
+    .eq("id", String(hostRow.id));
+
+  return mapCommandRow(data as Record<string, unknown>);
 }

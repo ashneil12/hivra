@@ -1,0 +1,135 @@
+{
+  "slug": "searxng",
+  "checkedAt": "2026-12-02T20:43:28.430Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "searxng/searxng is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "searxng/searxng",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/searxng/searxng:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/searxng/searxng:latest",
+        "digest": "sha256:d33fb80abb0cfc1fcb131d2d6eb85f9de0db11c6b0c37b173f2131611cc5566e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health /healthz -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-searxng-dgonxb",
+        "hostPort": 3528,
+        "image": "ghcr.io/searxng/searxng:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-searxng-dgonxb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3528:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-searxng-dgonxb-cache:/var/cache/searxng",
+          "ghcr.io/searxng/searxng:latest"
+        ],
+        "pullStdout": ": Verifying Checksum\n554b2673d445: Download complete\n1e9892a07511: Verifying Checksum\n1e9892a07511: Download complete\n7cea397bac58: Verifying Checksum\n7cea397bac58: Download complete\n7cea397bac58: Pull complete\n1e9892a07511: Pull complete\n7535ea7e6dd6: Pull complete\n1ab50d1c4956: Pull complete\n554b2673d445: Pull complete\nDigest: sha256:d33fb80abb0cfc1fcb131d2d6eb85f9de0db11c6b0c37b173f2131611cc5566e\nStatus: Downloaded newer image for ghcr.io/searxng/searxng:latest\nghcr.io/searxng/searxng:latest\n",
+        "runStdout": "6b97b6f0fb7d38d28febb0cb39221229cd3c31af9d1e1f281a137548c453825a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "91.53MiB / 7.747GiB",
+        "memBytes": 95976161
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-searxng-dgonxb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53009,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html class=\"no-js theme-auto center-alignment-no\" lang=\"en-EN\" >\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"endpoint\" content=\"index\">\n  <meta name=\"description\" content=\"SearXNG — a privacy-respecting, open metasearch engine\">\n  <meta name=\"keywords\" content=\"SearXNG, search, search engine, metasearch, meta search\">\n  <meta name=\"generator\" content=\"searxng/2026.12.1+21ec6283b",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/themes/simple/sxng-core.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html class=\"no-js theme-auto center-alignment-no\" lang=\"en-EN\" >\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"endpoint\" content=\"None\">\n  <meta name=\"description\" content=\"SearXNG — a privacy-respecting, open metasearch engine\">\n  <meta name=\"keywords\" content=\"SearXNG, search, sea"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 91.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 95976161,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

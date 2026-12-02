@@ -1,0 +1,136 @@
+{
+  "slug": "chatbot-ui",
+  "checkedAt": "2026-12-02T20:55:04.193Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mckaywrigley/chatbot-ui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "mckaywrigley/chatbot-ui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mckaywrigley/chatbot-ui:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mckaywrigley/chatbot-ui:main",
+        "digest": "sha256:81cc705b47a52583e3f1718dc824fe3576d85b7ff298985c10bd15c03d0adcd5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-chatbot-ui-79fw2q",
+        "hostPort": 3753,
+        "image": "ghcr.io/mckaywrigley/chatbot-ui:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chatbot-ui-79fw2q",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3753:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chatbot-ui-79fw2q-data:/data",
+          "ghcr.io/mckaywrigley/chatbot-ui:main"
+        ],
+        "pullStdout": "1a502b: Pull complete\n5e9a02b5c708: Pull complete\n911943c69532: Pull complete\n011a6f1bbe5c: Verifying Checksum\n011a6f1bbe5c: Download complete\n011a6f1bbe5c: Pull complete\n6233a81591a9: Pull complete\nbeb4b6ec2a7e: Pull complete\n3c40b4676d5d: Pull complete\n412b16aa66a0: Pull complete\nc95585dd9ab5: Pull complete\nDigest: sha256:81cc705b47a52583e3f1718dc824fe3576d85b7ff298985c10bd15c03d0adcd5\nStatus: Downloaded newer image for ghcr.io/mckaywrigley/chatbot-ui:main\nghcr.io/mckaywrigley/chatbot-ui:main\n",
+        "runStdout": "15e9fbb8ecc7fd5be6352592267c1e0e107ca75b73062e638aaa5d9c578105f5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 2
+        },
+        "memUsage": "265.6MiB / 7.747GiB",
+        "memBytes": 278501786
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chatbot-ui-79fw2q",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62532,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><title>Chatbot UI</title><meta name=\"description\" content=\"ChatGPT but better.\"/><meta name=\"viewport\" content=\"height=device-height ,width=device-width, initial-scale=1, user-scalable=no\"/><link rel=\"icon\" href=\"/favicon.ico\"/><meta name=\"next-head-count\" content=\"5\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"a",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width\"/><title>404: This page could not be found</title><meta name=\"next-head-count\" content=\"3\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-title\" c"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 265.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 278501786,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

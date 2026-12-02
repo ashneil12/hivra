@@ -1,0 +1,138 @@
+{
+  "slug": "zen",
+  "checkedAt": "2026-12-02T21:01:57.915Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sheshbabu/zen is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sheshbabu/zen",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sheshbabu/zen/zen:2.0.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sheshbabu/zen/zen:2.0.0",
+        "digest": "sha256:3ec9c007b194ca0873c358b9306b1c5f11d75261cbde4e78bbfce94bef00c17c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-zen-s1shn0",
+        "hostPort": 3829,
+        "image": "ghcr.io/sheshbabu/zen/zen:2.0.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-zen-s1shn0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3829:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-zen-s1shn0-data:/data",
+          "-v",
+          "hivra-verify-zen-s1shn0-images:/images",
+          "ghcr.io/sheshbabu/zen/zen:2.0.0"
+        ],
+        "pullStdout": "lling from sheshbabu/zen/zen\n41b2195c3553: Pulling fs layer\nc7a94362449d: Pulling fs layer\n41b2195c3553: Waiting\nc7a94362449d: Waiting\nc7a94362449d: Verifying Checksum\nc7a94362449d: Download complete\n41b2195c3553: Verifying Checksum\n41b2195c3553: Download complete\n41b2195c3553: Pull complete\nc7a94362449d: Pull complete\nDigest: sha256:3ec9c007b194ca0873c358b9306b1c5f11d75261cbde4e78bbfce94bef00c17c\nStatus: Downloaded newer image for ghcr.io/sheshbabu/zen/zen:2.0.0\nghcr.io/sheshbabu/zen/zen:2.0.0\n",
+        "runStdout": "91a33014001741bd37b836cb0568b9690e22612c32d5c2c9c6447450ded9b463",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "4.914MiB / 7.747GiB",
+        "memBytes": 5152702
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-zen-s1shn0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52473,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n  <meta charset=\"UTF-8\">\n  <!-- https://webkit.org/blog/7929/designing-websites-for-iphone-x/ -->\n  <!-- https://stackoverflow.com/questions/5103407/mobile-safari-device-rotation-causes-bad-scaling-of-website -->\n  <meta name=\"viewport\" content=\"initial-scale=1, viewport-fit=cover, width=device-width, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no\">",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/markdown-it.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5152702,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,142 @@
+{
+  "slug": "deeptutor",
+  "checkedAt": "2026-12-02T21:05:01.044Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "HKUDS/DeepTutor is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "HKUDS/DeepTutor",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/hkuds/deeptutor:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/hkuds/deeptutor:latest",
+        "digest": "sha256:368dac975e38956f46fe26e5e594a4420e43ca676293f0e9f347232742c18947",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-deeptutor-59gpq4",
+        "hostPort": 3838,
+        "image": "ghcr.io/hkuds/deeptutor:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-deeptutor-59gpq4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3838:3782",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-deeptutor-59gpq4-deeptutor-data:/app/data",
+          "ghcr.io/hkuds/deeptutor:latest"
+        ],
+        "pullStdout": " Pull complete\ne57fbb16ff6f: Pull complete\n0097fd531b25: Pull complete\n18e7a08dcfa2: Pull complete\nac2f6ee76597: Pull complete\ndd0cf82d0298: Pull complete\n662755f496c1: Pull complete\n6b9485d3102c: Pull complete\nd90e1c14aa11: Pull complete\n41563487654a: Pull complete\n734dfa8fe2f2: Pull complete\n99eeaa66e26f: Pull complete\nDigest: sha256:368dac975e38956f46fe26e5e594a4420e43ca676293f0e9f347232742c18947\nStatus: Downloaded newer image for ghcr.io/hkuds/deeptutor:latest\nghcr.io/hkuds/deeptutor:latest\n",
+        "runStdout": "790823dce27467fe9b4039e3a69cea8e89e9477c7b3f4fe66201fdd2918dacae",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "244.2MiB / 7.747GiB",
+        "memBytes": 256062259
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-deeptutor-59gpq4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /chat",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55653,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/chat"
+          },
+          {
+            "hop": 2,
+            "path": "/chat",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/chat",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-scroll-behavior=\"smooth\" class=\"__variable_8eaea4 __variable_c19f6d\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, interactive-widget=resizes-content\"/><link rel=\"preload\" href=\"/_next/static/media/22a5144ee8d83bca-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/_next/static/med",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-8cd12253b448cc13.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 244.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 256062259,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -33,9 +33,10 @@ function isAuthorizedMutationOrigin(request: NextRequest): boolean {
   return isSameOriginMutationRequest(request);
 }
 
-export async function GET() {
+export async function GET(request?: NextRequest) {
   try {
-    const { userId } = await auth();
+    const resolved = await resolveHubUserId(request);
+    const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
 
     const hosts = await listLanHostNodes(userId);
@@ -57,7 +58,8 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const resolved = await resolveHubUserId(request);
+    const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!isAuthorizedMutationOrigin(request)) {
       return noStore(apiError("Same-origin request required.", 403));

@@ -134,3 +134,138 @@ public enum HivraMacPowerPolicy {
     public static let keepAwakeExecutable = "/usr/bin/caffeinate"
     public static let keepAwakeArguments = ["-s", "-i"]
 }
+
+
+public struct HivraHostSettings: Codable, Equatable, Sendable {
+    public var lidClosedAwake: Bool
+    public var allowRemoteCommands: Bool
+    public var allowScreenStream: Bool
+    public var allowAgents: Bool
+    public var lanDiscoverable: Bool
+
+    public init(
+        lidClosedAwake: Bool = true,
+        allowRemoteCommands: Bool = true,
+        allowScreenStream: Bool = true,
+        allowAgents: Bool = true,
+        lanDiscoverable: Bool = true
+    ) {
+        self.lidClosedAwake = lidClosedAwake
+        self.allowRemoteCommands = allowRemoteCommands
+        self.allowScreenStream = allowScreenStream
+        self.allowAgents = allowAgents
+        self.lanDiscoverable = lanDiscoverable
+    }
+}
+
+public struct HivraHostEnableRequest: Equatable, Sendable {
+    public let hubURL: URL
+    public let claimToken: String
+    public let settings: HivraHostSettings
+    public let name: String?
+
+    public init(
+        hubURL: URL,
+        claimToken: String,
+        settings: HivraHostSettings = HivraHostSettings(),
+        name: String? = nil
+    ) {
+        self.hubURL = hubURL
+        self.claimToken = claimToken
+        self.settings = settings
+        self.name = name
+    }
+}
+
+public enum HivraHostDeepLinkParser {
+    public static func isSafeHubURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
+            return false
+        }
+        if scheme == "https" {
+            return !host.isEmpty
+        }
+        if scheme == "http" {
+            if host == "localhost" || host == "127.0.0.1" { return true }
+            let parts = host.split(separator: ".").compactMap { Int($0) }
+            if parts.count == 4 && parts.allSatisfy({ $0 >= 0 && $0 <= 255 }) {
+                if parts[0] == 10 { return true }
+                if parts[0] == 192 && parts[1] == 168 { return true }
+                if parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31 { return true }
+            }
+        }
+        return false
+    }
+
+    public static func parse(_ url: URL) -> HivraHostEnableRequest? {
+        guard url.scheme?.lowercased() == "hivra",
+              url.host?.lowercased() == "host",
+              url.path.lowercased() == "/enable",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = components.queryItems else {
+            return nil
+        }
+
+        func value(_ key: String) -> String? {
+            items.first(where: { $0.name == key })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func boolFlag(_ key: String, default fallback: Bool) -> Bool {
+            guard let raw = value(key)?.lowercased() else { return fallback }
+            if raw == "0" || raw == "false" { return false }
+            if raw == "1" || raw == "true" { return true }
+            return fallback
+        }
+
+        guard let hubRaw = value("hub"),
+              let hubURL = URL(string: hubRaw),
+              isSafeHubURL(hubURL),
+              let claim = value("claim"),
+              claim.hasPrefix("hvc_"),
+              claim.count >= 12 else {
+            return nil
+        }
+
+        let settings = HivraHostSettings(
+            lidClosedAwake: boolFlag("lid_closed", default: true),
+            allowRemoteCommands: boolFlag("commands", default: true),
+            allowScreenStream: boolFlag("screen", default: true),
+            allowAgents: boolFlag("agents", default: true),
+            lanDiscoverable: boolFlag("lan", default: true)
+        )
+        let name = value("name").flatMap { $0.isEmpty ? nil : $0 }
+        return HivraHostEnableRequest(hubURL: hubURL, claimToken: claim, settings: settings, name: name)
+    }
+
+    public static func parseAgentsConnect(_ url: URL) -> HivraAgentsConnectRequest? {
+        guard url.scheme?.lowercased() == "hivra",
+              url.host?.lowercased() == "agents",
+              url.path.lowercased() == "/connect",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = components.queryItems else {
+            return nil
+        }
+        func value(_ key: String) -> String? {
+            items.first(where: { $0.name == key })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let hubRaw = value("hub"),
+              let hubURL = URL(string: hubRaw),
+              isSafeHubURL(hubURL),
+              let code = value("code"),
+              code.hasPrefix("hvx_"),
+              code.count >= 20,
+              code.count <= 160 else {
+            return nil
+        }
+        return HivraAgentsConnectRequest(hubURL: hubURL, exchangeCode: code)
+    }
+}
+
+public struct HivraAgentsConnectRequest: Equatable, Sendable {
+    public let hubURL: URL
+    public let exchangeCode: String
+
+    public init(hubURL: URL, exchangeCode: String) {
+        self.hubURL = hubURL
+        self.exchangeCode = exchangeCode
+    }
+}

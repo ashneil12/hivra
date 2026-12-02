@@ -11,6 +11,8 @@ none of them overrides that file on availability.
 - [Operator keys](self-host/OPERATOR-KEYS.md)
 - [Dashboard development](../dashboard/README.md)
 - [macOS application](../apps/macos/HivraMac/README.md)
+- [Windows and Linux desktop application](../apps/desktop/HivraDesktop/README.md)
+- [Hivra CLI, Host Mode, and MCP server](../services/hivra-cli/README.md) and [Hivra Hub skill](../skills/hivra-hub/SKILL.md)
 - [Contributing](../CONTRIBUTING.md)
 - [Changelog](../CHANGELOG.md)
 

@@ -5,7 +5,7 @@ struct HivraAppSettingsView: View {
     @EnvironmentObject private var profileStore: HivraProfileStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var runtime: HivraLocalRuntimeManager
-    @StateObject private var hostMode = HivraHostModeManager()
+    @ObservedObject var hostMode: HivraHostModeManager
     @AppStorage("hivra.mac.appearance") private var appearance = HivraAppearance.system.rawValue
 
     @State private var showingAddConnection = false
@@ -82,49 +82,74 @@ struct HivraAppSettingsView: View {
     }
 
     private var hostLanSettings: some View {
-        Form {
-            Section {
-                Toggle("Use this Mac as a Hivra Host (keep awake on AC)", isOn: Binding(
-                    get: { hostMode.hostModeEnabled },
-                    set: { hostMode.toggleHostMode($0) }
-                ))
-                .tint(HivraDesign.foreground(for: colorScheme))
-            } header: {
-                Text("Host Mode")
-            } footer: {
-                Text("Keeps this Mac awake while plugged in (display may sleep) so your agents can use it as a local host.")
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Host Mode & Local Network")
+                    .font(.headline)
+                Text("Turn this Mac into an always-on Hivra Host with one click, or automatically find your other Hivra computers on the same Wi-Fi.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-            Section {
-                HStack {
-                    Button(hostMode.scanning ? "Scanning Wi-Fi…" : "Scan local network") {
+                HStack(spacing: 10) {
+                    Button(hostMode.isHostModeEnabled ? "Stop Host Mode" : "Turn this Mac into a Hivra Host") {
+                        hostMode.toggleHostMode()
+                    }
+                    .buttonStyle(HivraButtonStyle())
+
+                    Button(hostMode.isScanning ? "Scanning…" : "Scan Wi-Fi") {
                         hostMode.scanLocalNetwork()
                     }
-                    .disabled(hostMode.scanning)
-                    Spacer()
+                    .disabled(hostMode.isScanning)
+                    .buttonStyle(HivraButtonStyle())
                 }
-                if let status = hostMode.statusMessage {
-                    Text(status)
-                        .font(.system(size: 12))
-                        .foregroundStyle(HivraDesign.secondaryText(for: colorScheme))
+
+                Text(hostMode.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let hub = hostMode.pairedHubUrl {
+                    Text("Connected hub: \(hub)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                ForEach(hostMode.discoveredHosts) { host in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(host.name) (\(host.platform)/\(host.arch))")
-                            .font(.system(size: 13, weight: .medium))
-                        Text("\(host.address):\(host.daemonPort) · hint \(host.pairingHint)")
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(HivraDesign.secondaryText(for: colorScheme))
+
+                DisclosureGroup("Customize Host Permissions") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Keep awake with lid closed on AC power", isOn: $hostMode.lidClosedAwake)
+                        Toggle("Allow full remote terminal & commands", isOn: $hostMode.settings.allowRemoteCommands)
+                        Toggle("Allow secondary desktop screen view", isOn: $hostMode.settings.allowScreenStream)
+                        Toggle("Let Hivra & coding agents run tasks here", isOn: $hostMode.settings.allowAgents)
+                        Toggle("Auto-discover on local Wi-Fi", isOn: $hostMode.settings.lanDiscoverable)
+                    }
+                    .padding(.top, 6)
+                }
+
+                if !hostMode.discoveredHosts.isEmpty {
+                    Divider()
+                    Text("Nearby Hivra Computers (\(hostMode.discoveredHosts.count))")
+                        .font(.subheadline.weight(.semibold))
+                    ForEach(hostMode.discoveredHosts) { host in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(host.name).font(.body.weight(.medium))
+                                Text("\(host.platform)/\(host.arch) · \(host.address):\(host.daemonPort)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(host.pairingHint)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
-            } header: {
-                Text("Nearby Hivra Hosts")
-            } footer: {
-                Text("Run Hivra Desktop Host Mode or `npx @hivra/cli host enable --lid-closed` on a spare Windows, Mac, or Linux laptop.")
+            }
+            .padding(20)
+            .onAppear {
+                hostMode.scanLocalNetwork()
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
     }
 
     private var connectionSettings: some View {

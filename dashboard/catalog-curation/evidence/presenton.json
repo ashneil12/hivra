@@ -1,0 +1,135 @@
+{
+  "slug": "presenton",
+  "checkedAt": "2026-12-02T21:16:25.489Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "presenton/presenton is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "presenton/presenton",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/presenton/presenton:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/presenton/presenton:latest",
+        "digest": "sha256:dd444e4384df0caeb7cb96a26bfa7543a12d2be19c83d661446b2087d09aed54",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.6s",
+      "evidence": {
+        "container": "hivra-verify-presenton-9j4qkz",
+        "hostPort": 3883,
+        "image": "ghcr.io/presenton/presenton:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-presenton-9j4qkz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3883:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-presenton-9j4qkz-app-data:/app_data",
+          "ghcr.io/presenton/presenton:latest"
+        ],
+        "pullStdout": "mplete\n83b0261e6c68: Pull complete\n113033c03f78: Pull complete\n9afe9faeb164: Pull complete\n4f4fb700ef54: Pull complete\n1b9c3f84ee56: Pull complete\nc67a0209b71a: Pull complete\nd52966baec1f: Pull complete\na4ad7f6400fd: Pull complete\n840bd7460422: Pull complete\nbe95222119fc: Pull complete\n1e2cecb97377: Pull complete\nDigest: sha256:dd444e4384df0caeb7cb96a26bfa7543a12d2be19c83d661446b2087d09aed54\nStatus: Downloaded newer image for ghcr.io/presenton/presenton:latest\nghcr.io/presenton/presenton:latest\n",
+        "runStdout": "d5a002063fcc8b97d37cdff2f6bd779f15b1c57d5a832682df00a9f430344af9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.6,
+          "attempts": 2
+        },
+        "memUsage": "169.9MiB / 7.747GiB",
+        "memBytes": 178153062
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-presenton-9j4qkz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65476,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0uibc2yu6ofxx.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0a4kreq02qfci.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0uhilfla2mi5v.css\" data-precedence=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/00vlw.lwujsli.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/404.svg\" as=\"image\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0uibc2yu6ofxx.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 169.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 178153062,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
