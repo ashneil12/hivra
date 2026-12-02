@@ -1,0 +1,136 @@
+{
+  "slug": "pdfcraft",
+  "checkedAt": "2026-12-02T21:21:39.302Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "PDFCraftTool/pdfcraft is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "PDFCraftTool/pdfcraft",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/pdfcrafttool/pdfcraft:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/pdfcrafttool/pdfcraft:latest",
+        "digest": "sha256:7021795515956de3182b02f1bb2130fde93f4bb95a89b74298e5dd844c738be9",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-pdfcraft-ggyni0",
+        "hostPort": 3901,
+        "image": "ghcr.io/pdfcrafttool/pdfcraft:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pdfcraft-ggyni0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3901:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pdfcraft-ggyni0-data:/data",
+          "ghcr.io/pdfcrafttool/pdfcraft:latest"
+        ],
+        "pullStdout": "ksum\n4f6b4e3940df: Download complete\n4f89f26c9663: Verifying Checksum\n4f89f26c9663: Download complete\nb4619df6bb86: Download complete\n4f6b4e3940df: Pull complete\n4f89f26c9663: Pull complete\nb4619df6bb86: Pull complete\nd1a9ccaec939: Verifying Checksum\nd1a9ccaec939: Download complete\nd1a9ccaec939: Pull complete\nDigest: sha256:7021795515956de3182b02f1bb2130fde93f4bb95a89b74298e5dd844c738be9\nStatus: Downloaded newer image for ghcr.io/pdfcrafttool/pdfcraft:latest\nghcr.io/pdfcrafttool/pdfcraft:latest\n",
+        "runStdout": "625852b2e57eb9b7ea107c425334da1b4bceea590960fca4282884ceb71814ea",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "13.77MiB / 7.747GiB",
+        "memBytes": 14438892
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pdfcraft-ggyni0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53706,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--94_m0I9ZaMJY0HjEi5y6m--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/b27159aba449d2ff.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-c63f00122a638b3c.js\"/><script src=\"/_nex",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-100b9d70ed4e49c1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><!--94_m0I9ZaMJY0HjEi5y6m--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/b27159aba449d2ff.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"scr"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14438892,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

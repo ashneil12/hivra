@@ -1,0 +1,132 @@
+{
+  "slug": "steel-browser",
+  "checkedAt": "2026-12-02T21:26:11.244Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "steel-dev/steel-browser is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "steel-dev/steel-browser",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/steel-dev/steel-browser:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/steel-dev/steel-browser:latest",
+        "digest": "sha256:a34fa34854d5ad672161ce24ca83f4c37771f8f4913b5cdaaa9d452f056255d0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-steel-browser-757fn2",
+        "hostPort": 3921,
+        "image": "ghcr.io/steel-dev/steel-browser:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-steel-browser-757fn2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3921:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-steel-browser-757fn2-data:/data",
+          "ghcr.io/steel-dev/steel-browser:latest"
+        ],
+        "pullStdout": "ying Checksum\n4af5448b0f0a: Download complete\nf3b5eb591361: Verifying Checksum\nf3b5eb591361: Download complete\nf3b5eb591361: Pull complete\n4bc7f64614df: Pull complete\n7c9410699c95: Pull complete\n1ab46e93db13: Pull complete\n4af5448b0f0a: Pull complete\n05d1c2d86cd2: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:a34fa34854d5ad672161ce24ca83f4c37771f8f4913b5cdaaa9d452f056255d0\nStatus: Downloaded newer image for ghcr.io/steel-dev/steel-browser:latest\nghcr.io/steel-dev/steel-browser:latest\n",
+        "runStdout": "a9fa2f6164d4ba11e5997f24fe2872686e8f5e82423d50712c2779f0ab7b22ad",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "412.2MiB / 7.747GiB",
+        "memBytes": 432223027
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-steel-browser-757fn2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57833,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"message\":\"Steel Browser API\",\"ui\":\"/ui\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 412.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 432223027,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

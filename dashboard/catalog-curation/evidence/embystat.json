@@ -1,0 +1,134 @@
+{
+  "slug": "embystat",
+  "checkedAt": "2026-12-02T20:53:23.476Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mregni/EmbyStat is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "mregni/EmbyStat",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/embystat:0.2.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/embystat:0.2.0",
+        "digest": "sha256:adc479353fc0b810c21935a8fe3c2d20d9f7027edc9574477d702ec2ad414754",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64/v8"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-embystat-kz12ba",
+        "hostPort": 3703,
+        "image": "lscr.io/linuxserver/embystat:0.2.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-embystat-kz12ba",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3703:6555",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-embystat-kz12ba-config:/config",
+          "lscr.io/linuxserver/embystat:0.2.0"
+        ],
+        "pullStdout": "e1: Pull complete\nef18708a2d9e: Verifying Checksum\nef18708a2d9e: Download complete\nb6e827cabe3e: Pull complete\nc8f97d78c036: Pull complete\n8125be65fa88: Download complete\nef18708a2d9e: Pull complete\n63655179c737: Pull complete\n1132c91ce848: Download complete\n1132c91ce848: Pull complete\n8125be65fa88: Pull complete\nDigest: sha256:adc479353fc0b810c21935a8fe3c2d20d9f7027edc9574477d702ec2ad414754\nStatus: Downloaded newer image for lscr.io/linuxserver/embystat:0.2.0\nlscr.io/linuxserver/embystat:0.2.0\n",
+        "runStdout": "7767c0e22c72796cfab5377e0916403c4c65eb45ad63b739e3c28b2d095be240",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 3
+        },
+        "memUsage": "84.29MiB / 7.747GiB",
+        "memBytes": 88384471
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-embystat-kz12ba",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61344,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"/favicon.ico\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"Web site for your local EmbyStat server\"/><link rel=\"manifest\" href=\"/manifest.json\"/><script src=\"/runtime-config.js\"></script><title>EmbyStat</title><scri",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/runtime-config.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 84.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 88384471,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

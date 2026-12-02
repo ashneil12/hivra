@@ -26,6 +26,7 @@ import WAVE_03_MANIFESTS from "./waves/wave-03.json";
 import WAVE_04_MANIFESTS from "./waves/wave-04.json";
 import WAVE_05_MANIFESTS from "./waves/wave-05.json";
 import WAVE_06_MANIFESTS from "./waves/wave-06.json";
+import WAVE_07_MANIFESTS from "./waves/wave-07.json";
 
 const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
   ...PERSONAL_AGENT_MANIFESTS,
@@ -43,6 +44,7 @@ const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
   ...(WAVE_04_MANIFESTS as readonly CatalogAppManifest[]),
   ...(WAVE_05_MANIFESTS as readonly CatalogAppManifest[]),
   ...(WAVE_06_MANIFESTS as readonly CatalogAppManifest[]),
+  ...(WAVE_07_MANIFESTS as readonly CatalogAppManifest[]),
 ];
 
 export const UNIVERSAL_CATALOG_MANIFESTS: readonly CatalogAppManifest[] = RAW_MANIFESTS.map((entry) =>
@@ -619,6 +621,53 @@ export const UNIVERSAL_CATALOG_IDS = [
   "ctroadmap",
   "mediarium",
   "mail-hub",
+  "searxng",
+  "wireshark",
+  "libreoffice",
+  "bambustudio",
+  "blender",
+  "firefox",
+  "inkscape",
+  "cheshire-cat-ai",
+  "emulatorjs",
+  "homebox",
+  "jellyfin-vue",
+  "maintainerr",
+  "spoolman",
+  "wizarr",
+  "embystat",
+  "marimo",
+  "budge",
+  "chatbot-ui",
+  "chromium",
+  "freeport",
+  "mainsail",
+  "networkingtoolbox",
+  "nutstash-wallet",
+  "pearcircle-seeder",
+  "satoshi-dashboard",
+  "telegrapho",
+  "specter-desktop",
+  "valorgrid",
+  "zen",
+  "netronome",
+  "webcheck",
+  "deeptutor",
+  "libretv",
+  "editor",
+  "openui",
+  "resume-matcher",
+  "openstock",
+  "node-exporter",
+  "presenton",
+  "reader",
+  "pdfcraft",
+  "ladder",
+  "dlx",
+  "scrutiny",
+  "jupyterhub",
+  "steel-browser",
+  "bilinote",
 ] as const;
 
 export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];
