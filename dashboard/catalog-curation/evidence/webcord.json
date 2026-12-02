@@ -1,0 +1,136 @@
+{
+  "slug": "webcord",
+  "checkedAt": "2026-12-02T21:54:29.117Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SpacingBat3/WebCord is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "SpacingBat3/WebCord",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/webcord:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/webcord:latest",
+        "digest": "sha256:abf42db39720e2b9852a0b266fcd13f9d73918689fd7de0d0d85e13a356c9e09",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-webcord-uzaxrj",
+        "hostPort": 3639,
+        "image": "lscr.io/linuxserver/webcord:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webcord-uzaxrj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3639:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webcord-uzaxrj-config:/config",
+          "lscr.io/linuxserver/webcord:latest"
+        ],
+        "pullStdout": "06cb9530b8: Verifying Checksum\n6006cb9530b8: Download complete\n6006cb9530b8: Pull complete\nbc668802cceb: Pull complete\n2d8bf339dee5: Pull complete\n684d9624b77d: Pull complete\n38c641b0a8ea: Pull complete\n288333691ea8: Pull complete\nea3f27f6409e: Pull complete\n1db3d7f4a6eb: Pull complete\n4bcf3d6118ef: Pull complete\nDigest: sha256:abf42db39720e2b9852a0b266fcd13f9d73918689fd7de0d0d85e13a356c9e09\nStatus: Downloaded newer image for lscr.io/linuxserver/webcord:latest\nlscr.io/linuxserver/webcord:latest\n",
+        "runStdout": "b2572e7176e08d054da3efe4b55c0c61668b3182f0fa749b83fa317660cae4ad",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "163MiB / 7.747GiB",
+        "memBytes": 170917888
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webcord-uzaxrj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54584,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 163.0MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 170917888,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

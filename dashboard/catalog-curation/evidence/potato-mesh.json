@@ -1,0 +1,142 @@
+{
+  "slug": "potato-mesh",
+  "checkedAt": "2026-12-02T22:17:38.197Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "l5yth/potato-mesh is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "l5yth/potato-mesh",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/l5yth/potato-mesh-web-linux-amd64:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/l5yth/potato-mesh-web-linux-amd64:latest",
+        "digest": "sha256:0a1e9e018f4c71a9437ba3e92638f746f0138071589a30ed546bf1101e6c12f8",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 9.7s",
+      "evidence": {
+        "container": "hivra-verify-potato-mesh-fieee1",
+        "hostPort": 3927,
+        "image": "ghcr.io/l5yth/potato-mesh-web-linux-amd64:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-potato-mesh-fieee1",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3927:41447",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-potato-mesh-fieee1-potatomesh-data:/app/.local/share/potato-mesh",
+          "-v",
+          "hivra-verify-potato-mesh-fieee1-potatomesh-config:/app/.config/potato-mesh",
+          "-v",
+          "hivra-verify-potato-mesh-fieee1-potatomesh-logs:/app/logs",
+          "-v",
+          "hivra-verify-potato-mesh-fieee1-potatomesh-pages:/app/pages",
+          "ghcr.io/l5yth/potato-mesh-web-linux-amd64:latest"
+        ],
+        "pullStdout": "mplete\na01d2592b00d: Pull complete\nea08ebae73f2: Pull complete\n4c1153d8a340: Pull complete\n48550a235489: Pull complete\n856e8f697fec: Pull complete\n54a50de3c563: Pull complete\n3b0466119672: Pull complete\n1c25dd950f0d: Pull complete\n93ab28b24a74: Pull complete\nbad8e9727260: Pull complete\nDigest: sha256:0a1e9e018f4c71a9437ba3e92638f746f0138071589a30ed546bf1101e6c12f8\nStatus: Downloaded newer image for ghcr.io/l5yth/potato-mesh-web-linux-amd64:latest\nghcr.io/l5yth/potato-mesh-web-linux-amd64:latest\n",
+        "runStdout": "ef2996362d32cd04a559a5cac87d5ca0b8a5acfe021029581b6941cd80d2d30b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 9.7,
+          "attempts": 5
+        },
+        "memUsage": "84.95MiB / 7.747GiB",
+        "memBytes": 89076531
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-potato-mesh-fieee1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52662,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<!--\n  Copyright © 2025-26 l5yth & contributors\n\n  Licensed under the Apache License, Version 2.0 (the \"License\");\n  you may not use this file except in compliance with the License.\n  You may obtain a copy of the License at\n\n      http://www.apache.org/licenses/LICENSE-2.0\n\n  Unless required by applicable law or agreed to in writing, software\n  distributed under the License is dist",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/js/app/main/boot-prefetch.js?v=v1.0.0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<h1>Not Found</h1>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 84.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 89076531,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

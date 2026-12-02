@@ -1,0 +1,136 @@
+{
+  "slug": "thunderbird",
+  "checkedAt": "2026-12-02T21:57:21.977Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-thunderbird is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-thunderbird",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/thunderbird:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/thunderbird:latest",
+        "digest": "sha256:99c5aa67c52a3dcca277701f15cb900c1c6d56ad1d0eb3982d78dcc08608f5c7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-thunderbird-sfab90",
+        "hostPort": 3686,
+        "image": "lscr.io/linuxserver/thunderbird:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-thunderbird-sfab90",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3686:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-thunderbird-sfab90-config:/config",
+          "lscr.io/linuxserver/thunderbird:latest"
+        ],
+        "pullStdout": "2a: Verifying Checksum\n9cbef8cb222a: Download complete\n9cbef8cb222a: Pull complete\n7b05b128698a: Pull complete\na33cbfbe1abf: Pull complete\n3128efb6363c: Pull complete\n3e6d3a7f104e: Pull complete\n34b5f512534c: Pull complete\n65d031b95826: Pull complete\nbca4e4540cfe: Pull complete\n5681ff12dc98: Pull complete\nDigest: sha256:99c5aa67c52a3dcca277701f15cb900c1c6d56ad1d0eb3982d78dcc08608f5c7\nStatus: Downloaded newer image for lscr.io/linuxserver/thunderbird:latest\nlscr.io/linuxserver/thunderbird:latest\n",
+        "runStdout": "6cf3c15460d61c25ce30d1ad97f62ed8967d29bd4dfd2ed42dd0269f11ac3c93",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 3
+        },
+        "memUsage": "94.36MiB / 7.747GiB",
+        "memBytes": 98943631
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-thunderbird-sfab90",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56368,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.28.3 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 94.4MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 98943631,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

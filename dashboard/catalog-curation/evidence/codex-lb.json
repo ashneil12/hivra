@@ -1,0 +1,136 @@
+{
+  "slug": "codex-lb",
+  "checkedAt": "2026-12-02T22:11:16.060Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Soju06/codex-lb is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Soju06/codex-lb",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/soju06/codex-lb:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/soju06/codex-lb:latest",
+        "digest": "sha256:ba5598aaa70f7acf74a958139037604621ec2582a7fb5fe1e870f08bece807d6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 46.3s",
+      "evidence": {
+        "container": "hivra-verify-codex-lb-i0sz8f",
+        "hostPort": 3874,
+        "image": "ghcr.io/soju06/codex-lb:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-codex-lb-i0sz8f",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3874:2455",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-codex-lb-i0sz8f-codex-lb-data:/var/lib/codex-lb",
+          "ghcr.io/soju06/codex-lb:latest"
+        ],
+        "pullStdout": " Pull complete\n913e1667c3a0: Pull complete\n017a245e7b97: Pull complete\nab19b76d5e2d: Pull complete\n9ba8c9f8a8dd: Pull complete\ne473b9874790: Pull complete\nf6c00f6fc8b2: Pull complete\n79b983993291: Pull complete\n57dfb0a1d897: Pull complete\nc9895d6f6a58: Pull complete\ncc9b2dc5b2d1: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:ba5598aaa70f7acf74a958139037604621ec2582a7fb5fe1e870f08bece807d6\nStatus: Downloaded newer image for ghcr.io/soju06/codex-lb:latest\nghcr.io/soju06/codex-lb:latest\n",
+        "runStdout": "ebbaa1aa660e369a382b5eb100255fd1cd2807b3a0adc54f7974744c805e3405",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 46.3,
+          "attempts": 23
+        },
+        "memUsage": "164.9MiB / 7.747GiB",
+        "memBytes": 172910182
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-codex-lb-i0sz8f",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65057,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Codex LB</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CUxTAJfz.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldown-runtime-hePW80",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CUxTAJfz.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 164.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 172910182,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

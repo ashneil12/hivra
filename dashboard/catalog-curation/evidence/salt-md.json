@@ -1,0 +1,136 @@
+{
+  "slug": "salt-md",
+  "checkedAt": "2026-12-02T22:19:50.051Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "saltmd/salt.md is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "saltmd/salt.md",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/saltmd/salt.md:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/saltmd/salt.md:latest",
+        "digest": "sha256:b09f0e1e8d3ee53937b08964df7991673a319dd281b3f40b749b6d62121794e6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-salt-md-c67pp1",
+        "hostPort": 3944,
+        "image": "ghcr.io/saltmd/salt.md:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-salt-md-c67pp1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3944:8420",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-salt-md-c67pp1-salt-data:/data",
+          "ghcr.io/saltmd/salt.md:latest"
+        ],
+        "pullStdout": "ng fs layer\n3f26bc2dec0b: Waiting\n9cfb54db72ab: Waiting\nfcd4ba801543: Waiting\n3f26bc2dec0b: Verifying Checksum\n3f26bc2dec0b: Download complete\n9cfb54db72ab: Verifying Checksum\n3f26bc2dec0b: Pull complete\nfcd4ba801543: Verifying Checksum\nfcd4ba801543: Download complete\n9cfb54db72ab: Pull complete\nfcd4ba801543: Pull complete\nDigest: sha256:b09f0e1e8d3ee53937b08964df7991673a319dd281b3f40b749b6d62121794e6\nStatus: Downloaded newer image for ghcr.io/saltmd/salt.md:latest\nghcr.io/saltmd/salt.md:latest\n",
+        "runStdout": "773daa8ad334ff472a8ee80f4f23ed572322a5d39293722b561f772065211b99",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "81.62MiB / 7.747GiB",
+        "memBytes": 85584773
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-salt-md-c67pp1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54422,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"alternate icon\" href=\"/icon-192.png\" />\n    <link rel=\"manifest\" href=\"/manifest.webmanifest\" />\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C9HBI-ge.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"alternate icon\" href=\"/icon-192.png\" />\n    <link re"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 81.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 85584773,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

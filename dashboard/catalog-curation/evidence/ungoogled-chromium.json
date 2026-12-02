@@ -1,0 +1,136 @@
+{
+  "slug": "ungoogled-chromium",
+  "checkedAt": "2026-12-02T21:50:14.859Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ungoogled-software/ungoogled-chromium is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "ungoogled-software/ungoogled-chromium",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/ungoogled-chromium:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/ungoogled-chromium:latest",
+        "digest": "sha256:ff922aa1bdd87d73931ff9054d2fdc7dd9eb272bf127f604a07fe87c6740efaf",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ungoogled-chromium-3ps8hd",
+        "hostPort": 3605,
+        "image": "lscr.io/linuxserver/ungoogled-chromium:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ungoogled-chromium-3ps8hd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3605:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ungoogled-chromium-3ps8hd-config:/config",
+          "lscr.io/linuxserver/ungoogled-chromium:latest"
+        ],
+        "pullStdout": "624b77d: Pull complete\n38c641b0a8ea: Pull complete\n288333691ea8: Pull complete\nea3f27f6409e: Pull complete\n3eb9794db942: Verifying Checksum\n3eb9794db942: Download complete\na8c39975df1a: Verifying Checksum\na8c39975df1a: Download complete\na8c39975df1a: Pull complete\n3eb9794db942: Pull complete\nDigest: sha256:ff922aa1bdd87d73931ff9054d2fdc7dd9eb272bf127f604a07fe87c6740efaf\nStatus: Downloaded newer image for lscr.io/linuxserver/ungoogled-chromium:latest\nlscr.io/linuxserver/ungoogled-chromium:latest\n",
+        "runStdout": "a5db4449865bcc830224980d251f91080ffd0cb2ed6791c05625ce1cddf8c900",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "156.3MiB / 7.747GiB",
+        "memBytes": 163892429
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ungoogled-chromium-3ps8hd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51321,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 156.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 163892429,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

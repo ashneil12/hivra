@@ -1,0 +1,136 @@
+{
+  "slug": "raneto",
+  "checkedAt": "2026-12-02T21:56:22.147Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ryanlelek/Raneto is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ryanlelek/Raneto",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/raneto:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/raneto:latest",
+        "digest": "sha256:56f7de4139f142e8134908beb9e39efc7115a378da0a52d7d739de0ff5809ed6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-raneto-fmywpq",
+        "hostPort": 3728,
+        "image": "lscr.io/linuxserver/raneto:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-raneto-fmywpq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3728:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-raneto-fmywpq-config:/config",
+          "lscr.io/linuxserver/raneto:latest"
+        ],
+        "pullStdout": "dy exists\n4c61445abd62: Pulling fs layer\n5b4e8bd8d08c: Pulling fs layer\nc2959a1c2825: Pulling fs layer\n4c61445abd62: Pull complete\nc2959a1c2825: Verifying Checksum\nc2959a1c2825: Download complete\n5b4e8bd8d08c: Verifying Checksum\n5b4e8bd8d08c: Download complete\n5b4e8bd8d08c: Pull complete\nc2959a1c2825: Pull complete\nDigest: sha256:56f7de4139f142e8134908beb9e39efc7115a378da0a52d7d739de0ff5809ed6\nStatus: Downloaded newer image for lscr.io/linuxserver/raneto:latest\nlscr.io/linuxserver/raneto:latest\n",
+        "runStdout": "85e2cc9a5f366922e9ae4852dcc3c8f46b5b10148e7596f54097a7b56b89b159",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "59.41MiB / 7.747GiB",
+        "memBytes": 62295900
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-raneto-fmywpq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55612,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Raneto Docs</title>\n  \n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <link rel=\"icon\" href=\"/v0.5.0/icons/favicon.ico\">\n  <link rel=\"icon\" href=\"/v0.5.0/icons/favicon-32x32.png\" sizes=\"32x32\" type=\"image/png\">\n  <link rel=\"icon\" href=\"/v0.5.0/icons/favicon-16x16.png\" sizes=\"16x16\" type=\"image/png\">",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/scripts/init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 59.4MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 62295900,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

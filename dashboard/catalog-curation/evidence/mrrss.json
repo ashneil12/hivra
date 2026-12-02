@@ -1,0 +1,136 @@
+{
+  "slug": "mrrss",
+  "checkedAt": "2026-12-02T22:11:25.484Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DevXDojo/MrRSS is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DevXDojo/MrRSS",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/devxdojo/mrrss:latest-amd64 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/devxdojo/mrrss:latest-amd64",
+        "digest": "sha256:0669a5e8230bc1b1f7bb537f84827664e689c6faaf21fb3c8f8faefce0612f2b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-mrrss-kse29v",
+        "hostPort": 3884,
+        "image": "ghcr.io/devxdojo/mrrss:latest-amd64",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mrrss-kse29v",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3884:1234",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mrrss-kse29v-data:/data",
+          "ghcr.io/devxdojo/mrrss:latest-amd64"
+        ],
+        "pullStdout": " Pull complete\n6c64db6e452f: Pull complete\n118c4b876b1b: Verifying Checksum\n118c4b876b1b: Download complete\n884fa04256c5: Pull complete\n87eda09c043d: Verifying Checksum\n87eda09c043d: Download complete\n1b8d4a217379: Pull complete\n4f4fb700ef54: Pull complete\n118c4b876b1b: Pull complete\n87eda09c043d: Pull complete\nDigest: sha256:0669a5e8230bc1b1f7bb537f84827664e689c6faaf21fb3c8f8faefce0612f2b\nStatus: Downloaded newer image for ghcr.io/devxdojo/mrrss:latest-amd64\nghcr.io/devxdojo/mrrss:latest-amd64\n",
+        "runStdout": "19e2c6270640fae781113f3caab5c0ab8d8a5fbfebdd38f4b90bae63196098be",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "69.02MiB / 7.747GiB",
+        "memBytes": 72372716
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mrrss-kse29v",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65110,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"color-scheme\" content=\"light dark\">\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/logo.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>MrRSS</title>\n\n    <!-- Apply theme immediately BEFORE any styles load to prevent flash -->\n    <script>\n      (function",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DGHWWTxe.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 69.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 72372716,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

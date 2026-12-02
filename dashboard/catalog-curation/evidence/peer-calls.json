@@ -1,0 +1,138 @@
+{
+  "slug": "peer-calls",
+  "checkedAt": "2026-12-02T22:12:02.479Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "peer-calls/peer-calls is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "peer-calls/peer-calls",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/peer-calls/peer-calls:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/peer-calls/peer-calls:latest",
+        "digest": "sha256:fdd6c31ce228d2e47723390da3a9ac2771575b7cb81a5353229df56cc7a8b11a",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-peer-calls-tyo3o9",
+        "hostPort": 3891,
+        "image": "ghcr.io/peer-calls/peer-calls:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-peer-calls-tyo3o9",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3891:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-peer-calls-tyo3o9-data:/data",
+          "ghcr.io/peer-calls/peer-calls:latest"
+        ],
+        "pullStdout": "latest: Pulling from peer-calls/peer-calls\n8dd5421b37fd: Pulling fs layer\n8dd5421b37fd: Waiting\n8dd5421b37fd: Verifying Checksum\n8dd5421b37fd: Download complete\n8dd5421b37fd: Pull complete\nDigest: sha256:fdd6c31ce228d2e47723390da3a9ac2771575b7cb81a5353229df56cc7a8b11a\nStatus: Downloaded newer image for ghcr.io/peer-calls/peer-calls:latest\nghcr.io/peer-calls/peer-calls:latest\n",
+        "runStdout": "ff482b3da23c98923401e218958a12968215f461dd25232388607d300e1ef68c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "26.42MiB / 7.747GiB",
+        "memBytes": 27703378
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-peer-calls-tyo3o9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 302",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65510,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n  <title>Peer Calls - Video calls to anybody in the world with a private direct connection</title>\n  \n<meta charset=\"utf-8\"><meta>\n<meta name=\"description\" content=\"Make video calls to anybody in the world with a private connection. Share the conversation by sharing url.\"><meta>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, u",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/style.css?48bc326-dirty",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/call",
+          "status": 302,
+          "location": "/call/exR9oqK8ymJMTAB9zKUxv5",
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 26.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 27703378,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

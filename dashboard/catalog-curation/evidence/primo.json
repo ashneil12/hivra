@@ -1,0 +1,154 @@
+{
+  "slug": "primo",
+  "checkedAt": "2026-12-02T22:11:37.254Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "primocms/primo is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "primocms/primo",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/primocms/primo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/primocms/primo:latest",
+        "digest": "sha256:393614e4e958adb6ace962caa2c0903b32a1b2605e4636dbcf9c6d9b4fcae0e3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.4s",
+      "evidence": {
+        "container": "hivra-verify-primo-0yq5zd",
+        "hostPort": 3886,
+        "image": "ghcr.io/primocms/primo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-primo-0yq5zd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3886:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-primo-0yq5zd-primo-data:/app/pb_data",
+          "ghcr.io/primocms/primo:latest"
+        ],
+        "pullStdout": "0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\nebddc55facdc: Pull complete\n6ed1ef0cb115: Pull complete\n2ee8cec66b40: Pull complete\n9e203bbce348: Pull complete\n52b2cf548ae5: Pull complete\n8072b5a0f795: Pull complete\n8c26d84467a6: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:393614e4e958adb6ace962caa2c0903b32a1b2605e4636dbcf9c6d9b4fcae0e3\nStatus: Downloaded newer image for ghcr.io/primocms/primo:latest\nghcr.io/primocms/primo:latest\n",
+        "runStdout": "52f914c8c8f40688ce0981655a5475cc3d6cc88feb3189d6e124e63985426316",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.4,
+          "attempts": 3
+        },
+        "memUsage": "54.41MiB / 7.747GiB",
+        "memBytes": 57053020
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-primo-0yq5zd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 307 /admin -> 302 /admin/ -> 200 /admin/setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65158,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/admin"
+          },
+          {
+            "hop": 2,
+            "path": "/admin",
+            "status": 307,
+            "location": "/admin/"
+          },
+          {
+            "hop": 3,
+            "path": "/admin/",
+            "status": 302,
+            "location": "/admin/setup"
+          },
+          {
+            "hop": 4,
+            "path": "/admin/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/admin/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n\n<head>\n\t<meta charset=\"utf-8\" />\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t<link rel=\"icon\" type=\"image/png\" href=\"/admin/favicon.png\" />\n\t<link href=\"/admin/_app/immutable/entry/start.c9ei3pz1.js\" rel=\"modulepreload\">\n\t\t<link href=\"/admin/_app/immutable/entry/payload.mq4pf60y.js\" rel=\"modulepreload\">\n\t\t<link href=\"/admi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/admin/_app/immutable/assets/0.sfcgs8f8.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"data\":{},\"message\":\"The requested resource wasn't found.\",\"status\":404}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 54.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 57053020,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
