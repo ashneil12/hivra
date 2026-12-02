@@ -32,10 +32,19 @@ export function loadCliConfig(cliDir) {
   return readJsonSafe(filePath) || { url: null, token: null, email: null };
 }
 
+export function stripTrailingSlashes(value) {
+  const text = String(value || "").trim();
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 export function saveCliConfig(config, cliDir) {
   const filePath = path.join(resolveCliDir(cliDir), "cli.json");
   const normalized = {
-    url: typeof config.url === "string" ? config.url.replace(/\/+$/, "") : null,
+    url: typeof config.url === "string" ? stripTrailingSlashes(config.url) : null,
     token: typeof config.token === "string" && config.token.trim() ? config.token.trim() : null,
     email: typeof config.email === "string" && config.email.trim() ? config.email.trim().toLowerCase() : null,
     updatedAt: new Date().toISOString(),

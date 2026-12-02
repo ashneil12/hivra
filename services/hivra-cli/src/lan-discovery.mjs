@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import dgram from "node:dgram";
 import os from "node:os";
 
@@ -10,10 +10,9 @@ export const DEFAULT_DAEMON_PORT = 41235;
 
 export function generatePairingCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = randomBytes(8);
   let chars = "";
   for (let i = 0; i < 8; i += 1) {
-    chars += alphabet[bytes[i] % alphabet.length];
+    chars += alphabet[randomInt(0, alphabet.length)];
   }
   return `${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
 }

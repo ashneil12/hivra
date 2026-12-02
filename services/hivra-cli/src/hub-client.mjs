@@ -1,4 +1,4 @@
-import { loadCliConfig, saveCliConfig } from "./config.mjs";
+import { loadCliConfig, saveCliConfig, stripTrailingSlashes } from "./config.mjs";
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -18,7 +18,7 @@ export async function loginSelfHost({
   cliDir,
   fetchImpl = globalThis.fetch,
 }) {
-  const baseUrl = String(url || "").trim().replace(/\/+$/, "");
+  const baseUrl = stripTrailingSlashes(url);
   if (!baseUrl) throw new Error("Hub URL is required (e.g. http://127.0.0.1:3000).");
 
   const loginRes = await fetchImpl(`${baseUrl}/api/self-host/auth/login`, {
@@ -59,7 +59,7 @@ export async function loginSelfHost({
 export class HubClient {
   constructor({ url, token, cliDir, fetchImpl = globalThis.fetch } = {}) {
     const saved = loadCliConfig(cliDir);
-    this.url = (url || saved.url || "").replace(/\/+$/, "");
+    this.url = (url || saved.url || "");
     this.token = token || saved.token || "";
     this.fetchImpl = fetchImpl;
   }

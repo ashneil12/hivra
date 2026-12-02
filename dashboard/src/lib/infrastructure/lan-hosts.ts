@@ -353,7 +353,7 @@ export async function pairLanHostFromControlPlane(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       pairingCode: input.pairingCode.trim().toUpperCase(),
-      hubUrl: hubUrl.replace(/\/+$/, ""),
+      hubUrl: (() => { let s = hubUrl.trim(); while (s.endsWith("/")) s = s.slice(0, -1); return s; })(),
       heartbeatToken,
     }),
     signal: AbortSignal.timeout(8_000),
