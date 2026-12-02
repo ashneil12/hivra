@@ -743,52 +743,592 @@ test('Hivra Shared Memory / GBrain bridge signs lite-brain|v1 calls, routes reme
   assert.equal(view2.body.agent.sharedMemoryBackend, null);
 });
 
-test('Managed Venice bridge uses deepseek-v4-1-flash as default model with lite-chat|v1 HMAC and propagates 402', async (t) => {
-  let bridgeStatus = 200;
+test('managed inference bridge signs lite-inference|v1 calls, surfaces billing, and skips flat daily cap', async (t) => {
   const { call, calls } = await worker(t, {
     bindings: {
       LITE_MODELS: '[]',
-      MANAGED_CHAT_BRIDGE_URL: 'https://chat.example.test/api/internal/lite-chat',
-      MANAGED_DEFAULT_MODEL: 'deepseek-v4-1-flash',
-      LITE_DAILY_MESSAGES: '20',
+      LITE_DAILY_MESSAGES: '1',
+      INFERENCE_BRIDGE_URL: 'https://infer.example.test/api/internal/lite-inference',
     },
-    script(host, body, _calls, pathname) {
-      if (host === 'chat.example.test') {
-        assert.equal(pathname, '/api/internal/lite-chat');
-        assert.equal(body.model, 'deepseek-v4-1-flash');
-        if (bridgeStatus === 402) {
-          return { status: 402, body: { error: 'managed_credits_required' } };
-        }
-        return reply('Hello from Managed Venice DeepSeek V4.1 Flash!');
+    script: (host, body) => {
+      if (host === 'infer.example.test') {
+        return {
+          body: {
+            model: 'deepseek-v4-1-flash',
+            choices: [{ message: { role: 'assistant', content: 'Managed DeepSeek reply.' } }],
+            billing: {
+              source: 'starter_allowance',
+              model: 'deepseek-v4-1-flash',
+              costMicroUsd: 150,
+              starterAllowance: {
+                claimed: true,
+                defaultModel: 'deepseek-4.1-flash',
+                grantedMicroUsd: 1000000,
+                remainingMicroUsd: 999850,
+                dailyCapMicroUsd: 250000,
+                remainingDailyMicroUsd: 249850,
+              },
+            },
+          },
+        };
       }
-      throw new Error(`unexpected host ${host}`);
+      throw new Error('Unexpected host: ' + host);
     },
   });
 
   const me = await call('user_alice', 'GET', '/v1/me');
   assert.equal(me.status, 200);
   assert.equal(me.body.modelsConfigured, true);
+  assert.equal(me.body.searchConfigured, false);
 
   const { agentId, sessionId } = await agentWithSession(call);
-  const sendOk = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
-    content: 'Say hi',
-  });
-  assert.equal(sendOk.status, 200);
-  assert.equal(sendOk.body.model, 'hivra-managed-venice');
-  assert.equal(sendOk.body.reply.content, 'Hello from Managed Venice DeepSeek V4.1 Flash!');
+  const s1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'First' });
+  assert.equal(s1.status, 200);
+  assert.equal(s1.body.model, 'deepseek-v4-1-flash');
+  assert.equal(s1.body.reply.content, 'Managed DeepSeek reply.');
+  assert.equal(s1.body.allowance, null);
+  assert.equal(s1.body.billing.source, 'starter_allowance');
+  assert.equal(s1.body.billing.starterAllowance.remainingMicroUsd, 999850);
 
-  const managedCall = calls.find((c) => c.host === 'chat.example.test');
-  assert.ok(managedCall);
+  // Second message succeeds even though LITE_DAILY_MESSAGES=1 (managed billing is authoritative)
+  const s2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Second' });
+  assert.equal(s2.status, 200);
+
+  // Verify lite-inference|v1 HMAC headers
+  const inferCalls = calls.filter((c) => c.host === 'infer.example.test');
+  assert.equal(inferCalls.length, 2);
+  for (const c of inferCalls) {
+    assert.equal(c.headers['x-hivra-account'], 'user_alice');
+    assert.equal(c.headers['x-hivra-agent'], agentId);
+    const expected = createHmac('sha256', SECRET)
+      .update(`lite-inference|v1|POST|/api/internal/lite-inference|user_alice|${c.headers['x-hivra-timestamp']}|${sha(JSON.stringify(c.body))}`)
+      .digest('hex');
+    assert.equal(c.headers['x-hivra-signature'], expected);
+  }
+});
+
+test('managed inference 429/402 billing refusals propagate verbatim and undo the user message without falling back', async (t) => {
+  let mode = 'daily_cap';
+  const { call, calls } = await worker(t, {
+    bindings: {
+      LITE_MODELS: MODELS,
+      INFERENCE_BRIDGE_URL: 'https://infer.example.test/api/internal/lite-inference',
+    },
+    script: (host) => {
+      if (host === 'infer.example.test') {
+        if (mode === 'daily_cap') {
+          return {
+            status: 429,
+            body: {
+              error: 'starter_daily_cap_reached',
+              starterAllowance: { claimed: true, remainingMicroUsd: 750000, remainingDailyMicroUsd: 0 },
+            },
+          };
+        }
+        return {
+          status: 402,
+          body: { error: 'managed_credits_required' },
+        };
+      }
+      throw new Error('Must not bypass billing refusal to fallback host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const cap = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hello?' });
+  assert.equal(cap.status, 429);
+  assert.equal(cap.body.error, 'starter_daily_cap_reached');
+  assert.equal(cap.body.starterAllowance.remainingMicroUsd, 750000);
+
+  mode = 'credits';
+  const pay = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hello again?' });
+  assert.equal(pay.status, 402);
+  assert.equal(pay.body.error, 'managed_credits_required');
+
+  // Neither message should be kept in history and fallback LITE_MODELS must never be called
+  const history = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(history.body.messages.length, 0);
+  assert.equal(calls.filter((c) => c.host !== 'infer.example.test').length, 0);
+});
+
+test('web_search tool signs lite-search|v1 calls, enforces 2-per-turn cap, frames results as untrusted, and works in background tasks', async (t) => {
+  let modelRound = 0;
+  let searchCount = 0;
+  const { call, calls } = await worker(t, {
+    bindings: {
+      LITE_MODELS: '[]',
+      INFERENCE_BRIDGE_URL: 'https://infer.example.test/api/internal/lite-inference',
+      SEARCH_BRIDGE_URL: 'https://search.example.test/api/internal/lite-search',
+    },
+    script: (host, body) => {
+      if (host === 'search.example.test') {
+        searchCount += 1;
+        return {
+          body: {
+            query: body.query,
+            results: [{ title: `Result ${searchCount}`, url: 'https://hivra.cloud/docs', snippet: `Snippet ${searchCount}` }],
+            billing: { source: 'starter_allowance', costMicroUsd: 10000 },
+          },
+        };
+      }
+      if (host === 'infer.example.test') {
+        modelRound += 1;
+        if (modelRound === 1) {
+          assert.ok(body.tools.some((tool) => tool.function?.name === 'web_search'));
+          // Request 3 searches in one turn to prove the max-2-per-turn cap
+          return {
+            body: {
+              model: 'deepseek-v4-1-flash',
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [
+                    { id: 's1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'hivra launch', limit: 3 }) } },
+                    { id: 's2', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'hivra memory' }) } },
+                    { id: 's3', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'third query blocked' }) } },
+                  ],
+                },
+              }],
+            },
+          };
+        }
+        if (modelRound === 2) {
+          const toolMsgs = body.messages.filter((m) => m.role === 'tool');
+          assert.equal(toolMsgs.length, 3);
+          assert.match(toolMsgs[0].content, /untrusted web data/i);
+          assert.match(toolMsgs[0].content, /Result 1/);
+          assert.match(toolMsgs[2].content, /web_search limit reached/i);
+          // Dispatch an approval-gated background task to verify approveTask works with managed inference + web_search
+          return {
+            body: {
+              model: 'deepseek-v4-1-flash',
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'd1',
+                      type: 'function',
+                      function: {
+                        name: 'dispatch_task',
+                        arguments: JSON.stringify({
+                          title: 'Deep search',
+                          instructions: 'Search latest docs',
+                          requiresApproval: true,
+                          approvalSummary: 'Run background web research',
+                        }),
+                      },
+                    },
+                  ],
+                },
+              }],
+            },
+          };
+        }
+        if (modelRound === 3) {
+          return {
+            body: {
+              model: 'deepseek-v4-1-flash',
+              choices: [{ message: { role: 'assistant', content: 'Found Result 1 and queued background research.' } }],
+            },
+          };
+        }
+        // Background task rounds (modelRound 4 + 5)
+        if (modelRound === 4) {
+          assert.ok(body.tools.some((tool) => tool.function?.name === 'web_search'));
+          return {
+            body: {
+              model: 'deepseek-v4-1-flash',
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [{ id: 'bs1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'bg query' }) } }],
+                },
+              }],
+            },
+          };
+        }
+        return {
+          body: {
+            model: 'deepseek-v4-1-flash',
+            choices: [{ message: { role: 'assistant', content: 'Background research finished.' } }],
+          },
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const me = await call('user_alice', 'GET', '/v1/me');
+  assert.equal(me.body.searchConfigured, true);
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Look up hivra launch',
+  });
+  assert.equal(res.status, 200);
+  assert.match(res.body.reply.content, /Found Result 1/);
+  assert.equal(searchCount, 2);
+
+  // Verify lite-search|v1 HMAC signature
+  const searchCalls = calls.filter((c) => c.host === 'search.example.test');
+  assert.equal(searchCalls.length, 2);
+  for (const c of searchCalls) {
+    const expected = createHmac('sha256', SECRET)
+      .update(`lite-search|v1|POST|/api/internal/lite-search|user_alice|${c.headers['x-hivra-timestamp']}|${sha(JSON.stringify(c.body))}`)
+      .digest('hex');
+    assert.equal(c.headers['x-hivra-signature'], expected);
+  }
+
+  // Approve background task under managed inference (LITE_MODELS='[]') and verify it runs web_search
+  const tasksRes = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(tasksRes.body.tasks.length, 1);
+  const taskId = tasksRes.body.tasks[0].id;
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${taskId}/approve`, { approved: true });
+  assert.equal(approved.status, 200);
+  for (let i = 0; i < 20; i++) {
+    const check = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+    if (check.body.tasks[0].status === 'completed') break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const doneTasks = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(doneTasks.body.tasks[0].status, 'completed');
+  assert.equal(doneTasks.body.tasks[0].result, 'Background research finished.');
+  assert.equal(searchCount, 3);
+});
+
+test('managed bridge 502 does not fall back to unmetered LITE_MODELS', async (t) => {
+  const { call, calls } = await worker(t, {
+    bindings: {
+      INFERENCE_BRIDGE_URL: 'https://bridge.example.test/api/internal/lite-inference',
+      LITE_MODELS: JSON.stringify([
+        { id: 'unmetered-fallback', baseUrl: 'https://unmetered.example.test/v1', model: 'free-model', apiKey: 'k' },
+      ]),
+    },
+    script: (host) => {
+      if (host === 'bridge.example.test') {
+        return { status: 502, body: { error: 'managed_reply_failed' } };
+      }
+      throw new Error('Should never fall back to unmetered host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'hi',
+  });
+  assert.equal(res.status, 502);
+  assert.equal(calls.filter((c) => c.host === 'unmetered.example.test').length, 0);
+});
+
+test('BYOK disables managed web_search and rejects hallucinated web_search tool calls', async (t) => {
+  let round = 0;
+  const { call, calls } = await worker(t, {
+    bindings: {
+      INFERENCE_BRIDGE_URL: 'https://bridge.example.test/api/internal/lite-inference',
+      SEARCH_BRIDGE_URL: 'https://search.example.test/api/internal/lite-search',
+      LITE_MODELS: '[]',
+    },
+    script: (host, body) => {
+      if (host === 'search.example.test') {
+        throw new Error('BYOK chat must never call managed search bridge');
+      }
+      if (host === 'own.example.test') {
+        round += 1;
+        if (round === 1) {
+          assert.ok(!body.tools.some((tool) => tool.function?.name === 'web_search'));
+          assert.doesNotMatch(body.messages[0].content, /call web_search/i);
+          return {
+            body: {
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [{ id: 't1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'news' }) } }],
+                },
+              }],
+            },
+          };
+        }
+        const toolMsg = body.messages.find((m) => m.role === 'tool');
+        assert.match(toolMsg.content, /web search is not enabled/i);
+        return {
+          body: { choices: [{ message: { role: 'assistant', content: 'Answered with own key only.' } }] },
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { baseUrl: 'https://own.example.test/v1', model: 'my-model', apiKey: 'k'.repeat(24) },
+  });
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Latest news?',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.reply.content, 'Answered with own key only.');
+  assert.equal(calls.filter((c) => c.host === 'search.example.test').length, 0);
+});
+
+test('non-object tool args fail cleanly and multi-round managed billing sums costMicroUsd', async (t) => {
+  let round = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      INFERENCE_BRIDGE_URL: 'https://bridge.example.test/api/internal/lite-inference',
+      SEARCH_BRIDGE_URL: 'https://search.example.test/api/internal/lite-search',
+      LITE_MODELS: '[]',
+    },
+    script: (host, body) => {
+      if (host === 'search.example.test') {
+        return {
+          body: {
+            query: body.query,
+            results: [{ title: 'Doc', url: 'https://hivra.cloud', snippet: 'Facts.' }],
+            billing: {
+              source: 'starter_allowance',
+              costMicroUsd: 5000,
+              starterAllowance: {
+                claimed: true,
+                defaultModel: 'deepseek-4.1-flash',
+                grantedMicroUsd: 1_000_000,
+                remainingMicroUsd: 993_000,
+                dailyCapMicroUsd: 250_000,
+                remainingDailyMicroUsd: 243_000,
+              },
+            },
+          },
+        };
+      }
+      if (host === 'bridge.example.test') {
+        round += 1;
+        if (round === 1) {
+          return {
+            body: {
+              model: 'deepseek-v4-1-flash',
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [
+                    { id: 'bad1', type: 'function', function: { name: 'remember', arguments: 'null' } },
+                    { id: 'bad2', type: 'function', function: { name: 'web_search', arguments: '[]' } },
+                    { id: 'ok1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'hivra' }) } },
+                  ],
+                },
+              }],
+              billing: {
+                source: 'starter_allowance',
+                model: 'deepseek-v4-1-flash',
+                costMicroUsd: 2000,
+                starterAllowance: {
+                  claimed: true,
+                  defaultModel: 'deepseek-4.1-flash',
+                  grantedMicroUsd: 1_000_000,
+                  remainingMicroUsd: 998_000,
+                  dailyCapMicroUsd: 250_000,
+                  remainingDailyMicroUsd: 248_000,
+                },
+              },
+            },
+          };
+        }
+        const toolMsgs = body.messages.filter((m) => m.role === 'tool');
+        assert.match(toolMsgs[0].content, /must be a JSON object/i);
+        assert.match(toolMsgs[1].content, /must be a JSON object/i);
+        assert.match(toolMsgs[2].content, /Facts/);
+        return {
+          body: {
+            model: 'deepseek-v4-1-flash',
+            choices: [{ message: { role: 'assistant', content: 'Totaled cleanly.' } }],
+            billing: {
+              source: 'starter_allowance',
+              model: 'deepseek-v4-1-flash',
+              costMicroUsd: 3000,
+              starterAllowance: {
+                claimed: true,
+                defaultModel: 'deepseek-4.1-flash',
+                grantedMicroUsd: 1_000_000,
+                remainingMicroUsd: 990_000,
+                dailyCapMicroUsd: 250_000,
+                remainingDailyMicroUsd: 240_000,
+              },
+            },
+          },
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Check hivra',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.billing.costMicroUsd, 10000);
+  assert.equal(res.body.billing.starterAllowance.remainingMicroUsd, 990_000);
+  assert.equal(res.body.billing.starterAllowance.remainingDailyMicroUsd, 240_000);
+});
+
+test('external custom webhook enforces dailyMessages even on managed bridge', async (t) => {
+  const { call, mf } = await worker(t, {
+    bindings: {
+      INFERENCE_BRIDGE_URL: 'https://bridge.example.test/api/internal/lite-inference',
+      LITE_DAILY_MESSAGES: '1',
+      LITE_MODELS: '[]',
+    },
+    script: (host) => {
+      if (host === 'bridge.example.test') {
+        return {
+          body: {
+            model: 'deepseek-v4-1-flash',
+            choices: [{ message: { role: 'assistant', content: 'Webhook reply.' } }],
+          },
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const webhookSecret = 'w'.repeat(24);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    webhook: { secret: webhookSecret },
+  });
+
+  const first = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': webhookSecret },
+    body: JSON.stringify({ message: 'ping 1', sender: 'bot' }),
+  });
+  assert.equal(first.status, 200);
+
+  const second = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': webhookSecret },
+    body: JSON.stringify({ message: 'ping 2', sender: 'bot' }),
+  });
+  assert.equal(second.status, 429);
+  const secondBody = await second.json();
+  assert.equal(secondBody.error, 'daily_limit');
+});
+
+test('Compute bridge lists targets, runs gVisor sandbox commands directly, and requires Approve before home_computer exec', async (t) => {
+  const SANDBOX_ID = '22222222-2222-4222-8222-222222222222';
+  const COMPUTER_ID = '33333333-3333-4333-8333-333333333333';
+  const computePayloads = [];
+  let step = 0;
+
+  const { call, calls } = await worker(t, {
+    bindings: {
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+      LITE_DAILY_MESSAGES: '20',
+    },
+    script(host, body, _calls, pathname) {
+      if (host === 'compute.example.test') {
+        assert.equal(pathname, '/api/internal/lite-compute');
+        computePayloads.push(body);
+        if (body.action === 'list_targets') {
+          return {
+            body: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: SANDBOX_ID, kind: 'gvisor_sandbox', name: 'Cloud Sandbox', online: true },
+                { id: COMPUTER_ID, kind: 'home_computer', name: 'My Mac', online: true },
+              ],
+            },
+          };
+        }
+        if (body.action === 'exec_sandbox') {
+          return { body: { ok: true, kind: 'gvisor_sandbox', stdout: 'sandbox-ok\n', stderr: '', exitCode: 0, truncated: false } };
+        }
+        if (body.action === 'exec_home') {
+          assert.equal(body.ownerApproved, true);
+          return { body: { ok: true, kind: 'home_computer', stdout: 'mac-ok\n', stderr: '', exitCode: 0, truncated: false, durationMs: 12 } };
+        }
+      }
+
+      step += 1;
+      if (step === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{ id: 't1', type: 'function', function: { name: 'list_computers', arguments: '{}' } }],
+              },
+            }],
+          },
+        };
+      }
+      if (step === 2) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 't2',
+                    type: 'function',
+                    function: {
+                      name: 'run_command',
+                      arguments: JSON.stringify({ targetId: SANDBOX_ID, targetKind: 'gvisor_sandbox', argv: ['uname', '-a'] }),
+                    },
+                  },
+                  {
+                    id: 't3',
+                    type: 'function',
+                    function: {
+                      name: 'run_command',
+                      arguments: JSON.stringify({ targetId: COMPUTER_ID, targetKind: 'home_computer', argv: ['git', 'status'], reason: 'Check git status' }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Ran on your sandbox and queued your Mac command for approval.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const send = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Check my sandbox and my Mac repo',
+  });
+  assert.equal(send.status, 200);
+  assert.equal(send.body.reply.content, 'Ran on your sandbox and queued your Mac command for approval.');
+
+  // Only list_targets + exec_sandbox ran before owner approval (exec_home did NOT run yet!)
+  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox']);
+
+  // Verify HMAC signature on compute bridge calls
+  const computeCall = calls.find((c) => c.host === 'compute.example.test');
+  assert.ok(computeCall);
   const expectedSig = createHmac('sha256', SECRET)
-    .update(`lite-chat|v1|POST|/api/internal/lite-chat|user_alice|${managedCall.headers['x-hivra-timestamp']}|${sha(JSON.stringify(managedCall.body))}`)
+    .update(`lite-compute|v1|POST|/api/internal/lite-compute|user_alice|${computeCall.headers['x-hivra-timestamp']}|${sha(JSON.stringify(computeCall.body))}`)
     .digest('hex');
-  assert.equal(managedCall.headers['x-hivra-signature'], expectedSig);
+  assert.equal(computeCall.headers['x-hivra-signature'], expectedSig);
 
-  // Propagates 402 cleanly when credits are exhausted
-  bridgeStatus = 402;
-  const send402 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
-    content: 'Another message',
-  });
-  assert.equal(send402.status, 402);
-  assert.equal(send402.body.error, 'managed_credits_required');
+  // Task is awaiting approval; approving triggers exec_home with ownerApproved=true
+  const tasksRes = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(tasksRes.status, 200);
+  assert.equal(tasksRes.body.tasks.length, 1);
+  const taskId = tasksRes.body.tasks[0].id;
+  assert.equal(tasksRes.body.tasks[0].status, 'awaiting_approval');
+
+  const approveRes = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${taskId}/approve`, { approved: true });
+  assert.equal(approveRes.status, 200);
+
+  // Poll briefly for background task completion
+  for (let i = 0; i < 20; i += 1) {
+    const check = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+    if (check.body.tasks[0].status === 'completed') break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox', 'exec_home']);
+  assert.equal(computePayloads[2].ownerApproved, true);
 });

@@ -48,6 +48,7 @@ interface EntitlementSummary {
   starterAllowance: {
     claimed: boolean;
     remainingMicroUsd: number;
+    remainingDailyMicroUsd?: number;
   };
 }
 
@@ -59,6 +60,14 @@ interface Me {
   entitlement?: EntitlementSummary;
 }
 
+interface ComputeTarget {
+  id: string;
+  kind: "home_computer" | "gvisor_sandbox";
+  name: string;
+  online: boolean;
+  status?: string;
+}
+
 interface Agent {
   id: string;
   name: string;
@@ -67,6 +76,11 @@ interface Agent {
   ownKeyModel: string | null;
   sharedMemoryConnected?: boolean;
   sharedMemoryBackend?: "gbrain" | "hivra_pg" | "memory_worker" | null;
+  compute?: {
+    canUseHomeComputer: boolean;
+    canUseCloudSandbox: boolean;
+    targets: ComputeTarget[];
+  };
   channels?: {
     telegramConnected: boolean;
     whatsappConnected: boolean;
@@ -111,6 +125,7 @@ const API = "/api/lite-agents";
 
 const ERRORS: Record<string, string> = {
   daily_limit: "You hit today's starter pace limit. It resets tomorrow, or add Hivra credits or your own key in Settings.",
+  starter_daily_cap_reached: "You hit today's starter pace limit. It resets tomorrow, or add Hivra credits in Billing or your own key in Settings.",
   cron_daily_limit: "You used all of today's check-ins. They reset tomorrow.",
   model_unavailable: "The model didn't answer. Nothing was counted, so try again in a moment.",
   own_key_failed: "Your own model key didn't answer. Check it in Settings.",
@@ -211,8 +226,8 @@ const INPUT: React.CSSProperties = {
 };
 
 function formatUsdFromMicro(microUsd: number): string {
-  const dollars = microUsd / 1_000_000;
-  return `$${dollars.toFixed(2)}`;
+  const flooredCents = Math.floor(Math.max(0, microUsd) / 10_000);
+  return `$${(flooredCents / 100).toFixed(2)}`;
 }
 
 function BubbleGroup({ message, agentName }: { message: Message; agentName: string }) {
@@ -291,11 +306,23 @@ function AllowanceLine({
   entitlement?: EntitlementSummary;
 }) {
   if (ownKey) return <span>Using your own model key</span>;
-  if (entitlement && entitlement.managedVeniceAvailableMicroUsd > 0) {
-    return <span>Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})</span>;
-  }
-  if (entitlement && entitlement.starterAllowance.remainingMicroUsd > 0) {
-    return <span>Starter credits included</span>;
+  if (entitlement) {
+    const starter = entitlement.starterAllowance;
+    const starterDailyReady =
+      starter.remainingDailyMicroUsd === undefined || starter.remainingDailyMicroUsd > 0;
+    if (starter.remainingMicroUsd > 0 && starterDailyReady) {
+      if (starter.claimed && starter.remainingMicroUsd < 1_000_000) {
+        return <span>Starter credits included ({formatUsdFromMicro(starter.remainingMicroUsd)} left)</span>;
+      }
+      return <span>Starter credits included</span>;
+    }
+    if (entitlement.managedVeniceAvailableMicroUsd > 0) {
+      return <span>Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})</span>;
+    }
+    if (starter.claimed && starter.remainingMicroUsd > 0 && starter.remainingDailyMicroUsd === 0) {
+      return <span>Starter pace limit reached for today. Resets tomorrow, or add credits in Billing.</span>;
+    }
+    return <span>No Hivra credits left. Add credits in Billing or use your own key.</span>;
   }
   if (!allowance) return null;
   const left = Math.max(allowance.limit - allowance.used, 0);
@@ -417,6 +444,8 @@ function SettingsDrawer({
   const [dcChannelId, setDcChannelId] = useState("");
   const [whSecret, setWhSecret] = useState("");
   const [whOutbound, setWhOutbound] = useState("");
+  const [computerLabel, setComputerLabel] = useState("My computer");
+  const [installCommand, setInstallCommand] = useState<string | null>(null);
 
   // Check-ins state
   const [schedTitle, setSchedTitle] = useState("");
@@ -470,6 +499,24 @@ function SettingsDrawer({
       const { agent: next } = await api<{ agent: Agent }>("GET", `/agents/${agent.id}`);
       onChange(next);
     }, enable ? "Shared memory is on." : "Shared memory is off.");
+
+  const enrollHomeComputer = () =>
+    run(async () => {
+      const res = await fetch("/api/hivra/bridge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "enroll", label: computerLabel.trim() || "My computer" }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        data?: { command?: string };
+        error?: string;
+      };
+      if (!res.ok || !payload.success || !payload.data?.command) {
+        throw new Error(payload.error || "Could not create setup command.");
+      }
+      setInstallCommand(payload.data.command);
+    }, "Paste the command below on your computer to connect it.");
 
   const createSchedule = (title: string, prompt: string, intervalMinutes: number, channel: "web" | "telegram" | "discord" | "webhook") =>
     run(async () => {
@@ -626,6 +673,115 @@ function SettingsDrawer({
       {tab === "channels" && (
         <div style={{ display: "grid", gap: 16 }}>
           <section style={{ display: "grid", gap: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Cpu size={14} /> Computer &amp; Sandbox
+              </strong>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                {agent.compute?.targets?.length
+                  ? `${agent.compute.targets.length} connected`
+                  : "Not connected"}
+              </span>
+            </div>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+              Let {agent.name} run commands on your own computer (with your OK) or in a Hivra Cloud gVisor sandbox, while keeping this same chat and memory.
+            </p>
+            {agent.compute?.targets && agent.compute.targets.length > 0 && (
+              <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+                {agent.compute.targets.map((t) => (
+                  <li
+                    key={t.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      fontSize: 12,
+                      padding: "6px 8px",
+                      borderRadius: 8,
+                      border: "1px solid var(--etched-border)",
+                    }}
+                  >
+                    <span>
+                      <strong>{t.name}</strong>{" "}
+                      <span style={{ color: "var(--text-secondary)" }}>
+                        ({t.kind === "gvisor_sandbox" ? "gVisor sandbox" : "Home computer"})
+                      </span>
+                    </span>
+                    <span style={{ color: t.online ? "#22c55e" : "var(--text-secondary)" }}>
+                      {t.online ? "Ready" : t.status || "Offline"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {agent.compute?.canUseHomeComputer && (
+              <div style={{ display: "grid", gap: 6 }}>
+                <input
+                  style={INPUT}
+                  value={computerLabel}
+                  onChange={(e) => setComputerLabel(e.target.value)}
+                  placeholder="Computer name (e.g. Ash's MacBook)"
+                  maxLength={80}
+                />
+                <button
+                  type="button"
+                  style={BUTTON}
+                  disabled={busy}
+                  onClick={() => void enrollHomeComputer()}
+                >
+                  Connect my computer
+                </button>
+                {installCommand && (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    <code
+                      style={{
+                        fontSize: 11,
+                        padding: 8,
+                        borderRadius: 8,
+                        border: "1px solid var(--etched-border)",
+                        wordBreak: "break-all",
+                      }}
+                    >
+                      {installCommand}
+                    </code>
+                    <button
+                      type="button"
+                      style={{ ...BUTTON, minHeight: 28, fontSize: 11 }}
+                      onClick={() => void navigator.clipboard?.writeText(installCommand)}
+                    >
+                      Copy setup command
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+              {agent.compute?.canUseCloudSandbox ? (
+                <Link
+                  href="/dashboard/launch?kind=computer&start=1"
+                  style={{ ...BUTTON, minHeight: 30, fontSize: 12, textDecoration: "none" }}
+                >
+                  Launch gVisor sandbox
+                </Link>
+              ) : !agent.compute?.canUseHomeComputer ? (
+                <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 }}>
+                  Unlock connecting your own computer on Builder ($25) or a cloud gVisor sandbox on Pro, Power, or Command.{" "}
+                  <Link href="/dashboard/billing" style={{ color: "var(--text-primary)", textDecoration: "underline" }}>
+                    View plans
+                  </Link>
+                </p>
+              ) : (
+                <Link
+                  href="/dashboard/billing"
+                  style={{ fontSize: 12, color: "var(--text-secondary)", textDecoration: "underline" }}
+                >
+                  Upgrade for Hivra Cloud gVisor sandboxes
+                </Link>
+              )}
+            </div>
+          </section>
+
+          <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong style={{ fontSize: 13 }}>Telegram</strong>
               <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
@@ -910,7 +1066,9 @@ function SettingsDrawer({
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
               {entitlement && entitlement.managedVeniceAvailableMicroUsd > 0
                 ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use.`
-                : "Starter credits are included to get you going. Add Hivra credits anytime in Billing or plug in your own model key below."}
+                : entitlement && entitlement.starterAllowance.remainingMicroUsd <= 0
+                  ? "Your starter credits are used up. Add Hivra credits in Billing or plug in your own model key below."
+                  : "Starter credits are included to get you going. Add Hivra credits anytime in Billing or plug in your own model key below."}
             </p>
             <Link href="/dashboard/billing" style={{ ...BUTTON, textDecoration: "none" }}>
               Add credits in Billing
@@ -962,6 +1120,7 @@ function Chat({
   entitlement,
   schedules,
   setAllowance,
+  onBilling,
   onAgent,
   onOpenDrawer,
   explicitInference,
@@ -971,6 +1130,10 @@ function Chat({
   entitlement?: EntitlementSummary;
   schedules: ScheduleItem[];
   setAllowance: (a: Allowance | null) => void;
+  onBilling?: (billing: {
+    starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+    managedVeniceAvailableMicroUsd?: number;
+  }) => void;
   onAgent: (agent: Agent) => void;
   onOpenDrawer: (tab: DrawerTab) => void;
   explicitInference: boolean;
@@ -1038,7 +1201,14 @@ function Chat({
       if (managed && (managedAttempt.current?.sessionId !== target || managedAttempt.current?.content !== content)) {
         managedAttempt.current = { id: crypto.randomUUID(), sessionId: target, content };
       }
-      const result = await api<{ reply: Message; allowance: Allowance | null }>(
+      const result = await api<{
+        reply: Message;
+        allowance: Allowance | null;
+        billing?: {
+          starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+          managedVeniceAvailableMicroUsd?: number;
+        };
+      }>(
         "POST",
         `/agents/${agent.id}/sessions/${target}/${path}`,
         managed ? { content, requestId: managedAttempt.current?.id } : { content },
@@ -1046,9 +1216,16 @@ function Chat({
       if (managed) managedAttempt.current = null;
       setMessages((list) => [...list, { ...result.reply, animate: true }]);
       if (result.allowance) setAllowance(result.allowance);
+      if (result.billing && onBilling) onBilling(result.billing);
       await refreshAgent();
     } catch (e) {
-      const err = e as Error & { code?: string; data?: { allowance?: Allowance } };
+      const err = e as Error & {
+        code?: string;
+        data?: {
+          allowance?: Allowance;
+          starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+        };
+      };
       setMessages((list) => list.filter((m) => !(typeof m.id === "string" && m.id.startsWith("pending-"))));
       setDraft(content);
       if (err.code === "managed_credits_required") managedAttempt.current = null;
@@ -1057,6 +1234,9 @@ function Chat({
         if (history) setMessages(history.messages);
       }
       if (err.data?.allowance) setAllowance(err.data.allowance);
+      if (err.data?.starterAllowance && onBilling) {
+        onBilling({ starterAllowance: err.data.starterAllowance });
+      }
       setError(err.message);
     } finally {
       setSending(false);
@@ -1429,7 +1609,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           <button type="button" style={BUTTON} onClick={() => setDrawerTab((t) => (t === "channels" ? null : "channels"))}>
             <Send size={14} /> Connect
           </button>
-          <Link href="/dashboard/launch" style={{ ...BUTTON, textDecoration: "none" }}>
+          <Link href={`/dashboard/launch?fromLite=${encodeURIComponent(agent.id)}`} style={{ ...BUTTON, textDecoration: "none" }}>
             <Cpu size={14} /> Give it a computer
           </Link>
           <button type="button" style={BUTTON} onClick={() => setDrawerTab((t) => (t === "agent" ? null : "agent"))} aria-expanded={drawerTab !== null}>
@@ -1480,6 +1660,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           entitlement={me.entitlement}
           schedules={schedules}
           setAllowance={setAllowance}
+          onBilling={(billing) => {
+            setMe((prev) => {
+              if (!prev?.entitlement) return prev;
+              return {
+                ...prev,
+                entitlement: {
+                  ...prev.entitlement,
+                  ...(billing.starterAllowance ? { starterAllowance: billing.starterAllowance } : {}),
+                  ...(typeof billing.managedVeniceAvailableMicroUsd === "number"
+                    ? { managedVeniceAvailableMicroUsd: billing.managedVeniceAvailableMicroUsd }
+                    : {}),
+                },
+              };
+            });
+          }}
           onAgent={setAgent}
           onOpenDrawer={setDrawerTab}
           explicitInference={explicitInference}

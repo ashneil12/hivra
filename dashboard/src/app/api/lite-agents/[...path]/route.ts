@@ -11,6 +11,7 @@ import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/au
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import { readCanaryLiteManagedQaConfig, readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
 import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
+import { listLiteComputeTargets } from "@/lib/lite-agents/compute-targets";
 import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
 import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
 import { log } from "@/lib/logger";
@@ -136,20 +137,23 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       typeof (responseBody as { agent?: unknown }).agent === "object"
     ) {
       try {
-        const brainBackend = await resolveUserSharedMemoryBackend(supabaseAdmin, userId);
-        if (brainBackend) {
-          const agentObj = (responseBody as { agent: Record<string, unknown> }).agent;
-          responseBody = {
-            ...(responseBody as Record<string, unknown>),
-            agent: {
-              ...agentObj,
-              sharedMemoryConnected: true,
-              sharedMemoryBackend: brainBackend,
-            },
-          };
-        }
+        const [brainBackend, compute] = await Promise.all([
+          resolveUserSharedMemoryBackend(supabaseAdmin, userId).catch(() => null),
+          listLiteComputeTargets(userId).catch(() => null),
+        ]);
+        const agentObj = (responseBody as { agent: Record<string, unknown> }).agent;
+        responseBody = {
+          ...(responseBody as Record<string, unknown>),
+          agent: {
+            ...agentObj,
+            ...(brainBackend
+              ? { sharedMemoryConnected: true, sharedMemoryBackend: brainBackend }
+              : {}),
+            ...(compute ? { compute } : {}),
+          },
+        };
       } catch {
-        // Keep worker response if org brain config lookup fails.
+        // Keep worker response if org brain/compute lookup fails.
       }
     }
 

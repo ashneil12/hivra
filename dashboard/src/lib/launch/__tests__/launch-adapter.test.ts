@@ -250,6 +250,30 @@ describe("bounded launch receipt reconciliation", () => {
     });
   });
 
+  it.each(["hermes-computer", "deepseek-harness"] as const)(
+    "forwards sharedMemoryOptOut for %s launches",
+    async (profileId) => {
+      jest.mocked(createAgent).mockResolvedValue(accepted);
+      await expect(
+        submitLaunchDraft(
+          {
+            resourceKind: "agent",
+            profileId,
+            name: "Pip",
+            launchRequestId: requestId,
+            resources: { cpu: 2, ram: 4, maximumCpu: 4, maximumRam: 8 },
+            modelAccess: { mode: "credits", provider: "venice", model: "deepseek-v4-1-flash", walletType: "card" },
+          } as never,
+          { mode: "hivra-managed" },
+          { sharedMemoryOptOut: true, balance: { state: "ready", cardMicroUsd: 5_000_000, tokenMicroUsd: 0 } as never },
+        ),
+      ).resolves.toEqual(accepted);
+      expect(jest.mocked(createAgent).mock.calls[0][0]).toMatchObject({
+        sharedMemoryOptOut: true,
+      });
+    },
+  );
+
   it("opens a Linux computer on its files and a desktop on its desktop", () => {
     const base = { launchRequestId: requestId, capacity: { mode: "hivra-managed", targetId: null } };
     expect(launchResultHref({ ...base, profileId: "ubuntu-server" } as never, accepted.id)).toBe(`/dashboard/agent/${accepted.id}?tab=files`);

@@ -49,6 +49,13 @@ describe("LiteAgentApp", () => {
             ownKeyModel: null,
             sharedMemoryConnected: true,
             sharedMemoryBackend: "gbrain",
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: "22222222-2222-4222-8222-222222222222", kind: "gvisor_sandbox", name: "Dev Sandbox", online: true },
+              ],
+            },
             channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
             notes: [],
             sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
@@ -92,6 +99,9 @@ describe("LiteAgentApp", () => {
     expect(screen.getByRole("button", { name: /^Turn off$/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+    expect(screen.getByText("Dev Sandbox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect my computer/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Launch gVisor sandbox/i })).toBeInTheDocument();
     expect(screen.getByText("Telegram")).toBeInTheDocument();
     expect(screen.getByText("WhatsApp")).toBeInTheDocument();
     expect(screen.getByText("Discord")).toBeInTheDocument();
@@ -100,6 +110,10 @@ describe("LiteAgentApp", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /^Check-ins$/i })[0]);
     expect(screen.getByRole("button", { name: /Morning brief/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Evening wrap/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Give it a computer/i })).toHaveAttribute(
+      "href",
+      `/dashboard/launch?fromLite=${AGENT_ID}`,
+    );
   });
 
   it("lets the user turn on shared memory in one click without leaving the chat", async () => {
@@ -152,5 +166,85 @@ describe("LiteAgentApp", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: /Shared memory on/i })).toBeInTheDocument());
     expect(sharedMemoryPosts).toEqual([{ action: "opt_in", autoJoinPersonalDefault: true }]);
+  });
+
+  it("shows starter allowance before managed credits, updates live from billing receipts, and handles daily pace cap & exhaustion cleanly", async () => {
+    const entitlementState = {
+      tier: "starter" as const,
+      maxAgents: 1,
+      dailyCronQuota: 3,
+      veniceBoostActive: false,
+      managedVeniceAvailableMicroUsd: 1_999_000,
+      starterAllowance: { claimed: true, remainingMicroUsd: 959_000, remainingDailyMicroUsd: 209_000 },
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-01", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: entitlementState,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: false,
+            sharedMemoryBackend: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        return jsonResponse({
+          reply: { id: 9, role: "assistant", content: "All set.", bubbles: ["All set."], createdAt: "2026-12-01T00:01:00Z" },
+          allowance: null,
+          billing: {
+            starterAllowance: { claimed: true, remainingMicroUsd: 750_000, remainingDailyMicroUsd: 0 },
+            managedVeniceAvailableMicroUsd: 1_999_000,
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    const { container, unmount } = render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("Starter credits included ($0.95 left)")).toBeInTheDocument());
+    expect(container.textContent).not.toMatch(/—|–|0\.25\/day|burn cap/i);
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Pip/i), { target: { value: "Hello" } });
+    fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
+
+    await waitFor(() => expect(screen.getByText("Hivra credits ready ($1.99)")).toBeInTheDocument());
+    unmount();
+
+    // Daily pace limit reached with $0 managed credits must not fall back to legacy reply count
+    entitlementState.managedVeniceAvailableMicroUsd = 0;
+    entitlementState.starterAllowance = { claimed: true, remainingMicroUsd: 750_000, remainingDailyMicroUsd: 0 };
+    const paceView = render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText(/Starter pace limit reached for today/i)).toBeInTheDocument());
+    expect(paceView.container.textContent).not.toMatch(/starter replies left today|—|–|0\.25\/day|burn cap/i);
+    paceView.unmount();
+
+    // Both starter and managed credits exhausted
+    entitlementState.starterAllowance = { claimed: true, remainingMicroUsd: 0, remainingDailyMicroUsd: 0 };
+    const emptyView = render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText(/No Hivra credits left/i)).toBeInTheDocument());
+    expect(emptyView.container.textContent).not.toMatch(/starter replies left today/i);
+    emptyView.unmount();
   });
 });

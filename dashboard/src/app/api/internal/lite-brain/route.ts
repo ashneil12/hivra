@@ -2,139 +2,47 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-import { timingSafeEqual } from "node:crypto";
-import { NextResponse } from "next/server";
-
 import { handleLiteBrainBridgeCall } from "@/lib/agent-network/lite-brain-bridge";
 import { AgentNetworkError } from "@/lib/agent-network/store";
-import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
-import { readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
-import { liteWorkerConfig } from "@/lib/lite-agents/client";
+import { noStoreJson, verifyLiteInternalRequest } from "@/lib/lite-agents/internal-auth";
 import {
   LITE_BRAIN_CALLBACK_PATH,
   LITE_BRAIN_SIGNATURE_VERSION,
-  liteSignatureHeaders,
 } from "@/lib/lite-agents/signing";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const MAX_BODY_BYTES = 32 * 1024;
-const OWNER_ID_PATTERN = /^user_[A-Za-z0-9]{1,120}$/;
-const AGENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const TIMESTAMP_PATTERN = /^\d{1,12}$/;
-const SIGNATURE_PATTERN = /^[0-9a-f]{64}$/;
-const CLOCK_SKEW_SECONDS = 300;
-
-function respond(body: unknown, status = 200): NextResponse {
-  return NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
-async function readBody(request: Request): Promise<string | null> {
-  if (!request.body || Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return null;
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let raw = "";
-  let size = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) return raw + decoder.decode();
-      size += next.value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        return null;
-      }
-      raw += decoder.decode(next.value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function signatureMatches(
-  secret: string,
-  ownerId: string,
-  timestamp: string,
-  signature: string,
-  rawBody: string,
-): boolean {
-  const expected = liteSignatureHeaders(
-    secret,
-    "POST",
-    LITE_BRAIN_CALLBACK_PATH,
-    ownerId,
-    rawBody,
-    Number(timestamp) * 1000,
-    LITE_BRAIN_SIGNATURE_VERSION,
-  )["x-hivra-signature"];
-  return timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"));
-}
 
 export async function POST(request: Request) {
-  const hidden = () => respond({ error: "not_found" }, 404);
-  if (!supabaseAdmin) return respond({ error: "database_unavailable" }, 503);
+  if (!supabaseAdmin) return noStoreJson({ error: "database_unavailable" }, 503);
 
-  const ownerId = request.headers.get("x-hivra-account") ?? "";
-  const agentId = request.headers.get("x-hivra-agent") ?? "";
-  const timestamp = request.headers.get("x-hivra-timestamp") ?? "";
-  const signature = request.headers.get("x-hivra-signature") ?? "";
+  const verified = await verifyLiteInternalRequest(request, {
+    callbackPath: LITE_BRAIN_CALLBACK_PATH,
+    signatureVersion: LITE_BRAIN_SIGNATURE_VERSION,
+    maxBodyBytes: MAX_BODY_BYTES,
+    requireAgentId: true,
+  });
+  if (!verified.ok) return verified.response;
 
-  if (
-    !OWNER_ID_PATTERN.test(ownerId) ||
-    !AGENT_ID_PATTERN.test(agentId) ||
-    !TIMESTAMP_PATTERN.test(timestamp) ||
-    !SIGNATURE_PATTERN.test(signature) ||
-    Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > CLOCK_SKEW_SECONDS
-  ) {
-    return hidden();
-  }
-
-  const rawBody = await readBody(request).catch(() => null);
-  if (rawBody === null) return respond({ error: "body_too_large" }, 413);
-
-  const candidateSecrets: string[] = [];
-  const workerCfg = liteWorkerConfig();
-  if (workerCfg?.secret) candidateSecrets.push(workerCfg.secret);
-  if (isCanonicalGitCanaryDeployment()) {
-    const qaCfg = await readCanaryLiteQaConfig(ownerId);
-    if (qaCfg?.secret && !candidateSecrets.includes(qaCfg.secret)) {
-      candidateSecrets.push(qaCfg.secret);
-    }
-  }
-
-  const authorized = candidateSecrets.some((secret) =>
-    signatureMatches(secret, ownerId, timestamp, signature, rawBody),
-  );
-  if (!authorized) return hidden();
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawBody);
-  } catch {
-    return respond({ error: "invalid_json" }, 400);
-  }
-
-  const rpcBody =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed) && "rpc" in parsed
-      ? (parsed as { rpc: unknown }).rpc
-      : parsed;
+  const rpcBody = "rpc" in verified.body ? verified.body.rpc : verified.body;
 
   try {
     const result = await handleLiteBrainBridgeCall(supabaseAdmin, {
-      ownerUserId: ownerId,
-      agentId,
+      ownerUserId: verified.ownerId,
+      agentId: verified.agentId!,
       rpcBody,
     });
-    return respond(result, 200);
+    return noStoreJson(result, 200);
   } catch (err) {
     if (err instanceof AgentNetworkError) {
-      return respond({ error: err.message }, err.status);
+      return noStoreJson({ error: err.message }, err.status);
     }
     log.error("lite brain bridge failed", err, {
       source: "lite_brain_bridge",
-      userId: ownerId,
-      agentId,
+      userId: verified.ownerId,
+      agentId: verified.agentId,
     });
-    return respond({ error: "internal_error" }, 500);
+    return noStoreJson({ error: "internal_error" }, 500);
   }
 }
