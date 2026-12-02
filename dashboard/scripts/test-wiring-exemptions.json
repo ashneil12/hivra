@@ -175,6 +175,11 @@
       "path": "agent-overlay/tests/tools/test_venice_extras_url_policy.py",
       "category": "needs-artifact",
       "reason": "Runs inside the Hivra overlay image built on a digest-pinned stock upstream Hermes image, against that tag's upstream test tree: agent-overlay/scripts/run-tests.sh (needs Docker and an upstream checkout, so no hosted CI job)."
+    },
+    {
+      "path": "apps/ios/HivraIOS/Packages/HivraIOSCore/Tests/",
+      "category": "not-in-ci",
+      "reason": "Swift 6 package tests (swift test) require an Apple macOS runner with Xcode/Swift 6 toolchain; no macOS CI job is wired yet."
     }
   ]
 }
