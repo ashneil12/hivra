@@ -25,9 +25,11 @@ import { MONEY_BACK_GUARANTEE, PLAN_DISPLAY, formatPlanSize } from "@/lib/blog/p
 import { CLI_RUN_LIFETIME } from "@/lib/blog/runtime-facts";
 import { PUBLIC_START_HREF } from "@/lib/public-start";
 import { apiCostPerActiveHour, formatUsd } from "./claude-plan-calc";
+import { AGENTS_MD_FACTS } from "./agents-md-generator";
 import { CLAUDE_PLAN_FACTS, usd } from "./claude-plan-facts";
 import { CODEX_PLAN_FACTS } from "./codex-plan-facts";
 import { KEEP_AWAKE_FACTS } from "./keep-awake";
+import { MAC_MINI_FACTS } from "./mac-mini-cost";
 import { PERMISSIONS_FACTS } from "./permissions-check";
 import { TMUX_FACTS, TMUX_KEYS_NOTE } from "./tmux-sheet";
 import { monthYear } from "@/lib/tools/month-year";
@@ -43,6 +45,8 @@ export type ToolComponentKey =
   | "tmux-cheat-sheet"
   | "codex-pricing-calculator"
   | "claude-code-permissions-check"
+  | "mac-mini-vs-cloud-cost"
+  | "agents-md-generator"
   | "agent-picker"
   | "agent-running-cost"
   | "agent-model-finder"
@@ -1129,6 +1133,197 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
         command: "High blast radius (3 exposed items): untrusted prompt injection, cloud CLI credentials, dev container exfiltration.",
         result:
           "Containers do not protect credentials mounted inside them. Unmount cloud configs and switch to read-only or interactive approvals on untrusted code.",
+      },
+    ],
+  },
+  {
+    slug: "mac-mini-vs-cloud-cost",
+    name: "Mac Mini vs Cloud Cost Calculator",
+    h1: "Mac mini vs cloud AI agent cost calculator",
+    subhead: "Compare buying an Apple Mac mini at home (hardware, electricity, optional UPS) against a 24/7 cloud Linux computer over 12 to 36 months.",
+    metaTitle: "Mac Mini vs Cloud AI Agent Cost Calculator",
+    browserTitle: "Mac Mini vs Cloud Cost Calculator | Hivra",
+    metaDescription: "Compare buying an Apple Mac mini (hardware, electricity, UPS) against a 24/7 cloud Linux computer over 12 to 36 months, with break-even math.",
+    intro: {
+      lede: "Should you buy a $599 Mac mini to run AI coding agents 24/7 at home, or rent an always-on cloud Linux computer instead?",
+      body: [
+        "Pick the Mac mini configuration, cloud tier, time horizon, and your local electricity rate. The calculator computes total dollars and the hardware break-even month using Apple's published list prices and typical continuous wattage.",
+        "Model subscriptions and API usage cost the same on both sides, so they are left out. If you already own a Mac mini or need macOS-only apps like Xcode or iMessage, the calculator tells you plainly to use the Mac mini.",
+      ],
+      note: "Hivra runs Linux computers only, not macOS. If your workflow depends on macOS software or local Apple Silicon inference, a Mac mini does something Hivra does not.",
+    },
+    faqs: [
+      {
+        q: "How long does a $599 Mac mini M4 take to break even against a $9.99/mo (2 vCPU and 4 GB) cloud computer?",
+        a: "At 12 W continuous draw and the US average rate of $0.16/kWh, electricity adds about $1.40/mo. Against Hivra's $9.99/mo plan for 2 vCPU and 4 GB, the $599 hardware upfront takes roughly 70 months (almost 6 years) to break even on dollars alone, before counting resale value.",
+      },
+      {
+        q: "How much electricity does an always-on Mac mini M4 use per month?",
+        a: "Apple's published power sheet lists roughly 4 to 5 W at idle and 65 W at peak load for the M4 Mac mini. Running terminal coding agents 24/7 averages around 12 W, which is roughly 8.8 kWh per month, or about $1.40/mo at $0.16/kWh.",
+      },
+      {
+        q: "When is buying a Mac mini better than renting a cloud computer for AI agents?",
+        a: "A Mac mini wins if you already own one, if you need macOS apps such as Xcode or iMessage, if you run local LLMs in unified memory, or if you compare against a $19.99/mo (4 vCPU and 8 GB) or pricier cloud computer over a 3-year horizon.",
+      },
+      {
+        q: "What hidden costs come with hosting an AI agent on a home Mac mini?",
+        a: "Home setups depend on residential power and ISP uptime. If you want the machine to stay reachable while traveling, you may also configure Tailscale or SSH tunneling, keep macOS awake via caffeinate, and add a small UPS battery backup.",
+      },
+      {
+        q: "Does this comparison include Claude, ChatGPT, or API token costs?",
+        a: "No. Both a home Mac mini and a Hivra Linux computer require your own model account, API key, or credits. Excluding model spend keeps the hardware-versus-hosting math clean.",
+      },
+      {
+        q: "Does Hivra offer hosted macOS computers?",
+        a: "No. Hivra runs Linux virtual machines ($9.99/mo for 2 vCPU and 4 GB, or $19.99/mo for 4 vCPU and 8 GB, not paused for inactivity). If you need macOS, run a Mac mini or a dedicated Mac hosting provider.",
+      },
+    ],
+    faqCode: ["caffeinate", "Tailscale", "12 W", "kWh"],
+    relatedLinks: [
+      { href: "/tools/ai-agent-hosting-cost-calculator", label: "AI Agent Hosting Cost Calculator" },
+      { href: "/tools/keep-mac-awake", label: "Keep a Mac Awake Command Builder" },
+      { href: "/blog/cost-of-running-ai-agent", label: "What it actually costs to run an AI agent 24/7" },
+      { href: "/blog/ai-agent-hosting-guide", label: "Where to host an AI agent 24/7" },
+    ],
+    componentKey: "mac-mini-vs-cloud-cost",
+    primaryKeyword: "mac mini vs cloud ai agent cost",
+    vendors: ["Apple"],
+    method: {
+      heading: "How this Mac mini vs cloud comparison was built",
+      lastVerified: MAC_MINI_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "Hardware prices come from Apple's published US Mac mini M4 lineup ($599 for 16 GB, $799 for 24 GB, $1,399 for M4 Pro 24 GB) and Apple's Mac mini power consumption table.",
+          sources: [MAC_MINI_FACTS.sources[0], MAC_MINI_FACTS.sources[1]],
+        },
+        {
+          text: "Monthly electricity uses a 30.4375-day month (730.5 hours) multiplied by typical continuous agent draw (12 W to 22 W) and the US EIA average residential rate ($0.16/kWh), which you can override for your local utility.",
+          sources: [MAC_MINI_FACTS.sources[2]],
+        },
+        {
+          text: "Break-even months divide upfront hardware plus optional UPS cost by the monthly dollar difference between the cloud tier and the Mac mini's ongoing electricity plus remote add-ons. If ongoing Mac costs exceed the cloud tier, break-even is reported as Never.",
+        },
+        {
+          text: "Resale value and tax are excluded so the formula stays transparent. Everything runs locally in your browser and no inputs are sent to a server.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "New Mac mini M4 (16 GB) vs Hivra $9.99 (2 vCPU and 4 GB) over 24 months",
+        inputs: "Mac mini M4 16 GB ($599), Hivra $9.99/mo (2 vCPU and 4 GB), 24 months, $0.16/kWh",
+        command: "Mac mini: $633 total ($26.36/mo effective) | Hivra $9.99 plan (2 vCPU and 4 GB): $240 total | Break-even: month 70",
+        result:
+          "Cloud saves $393 over two years and avoids upfront hardware outlay when you only need a Linux terminal for coding agents.",
+      },
+      {
+        title: "Mac mini you already own vs Hivra $9.99 (2 vCPU and 4 GB) over 24 months",
+        inputs: "Already owned ($0 upfront), Hivra $9.99/mo (2 vCPU and 4 GB), 24 months, $0.16/kWh",
+        command: "Mac mini: $33.66 total ($1.40/mo electricity) | Hivra $9.99 plan (2 vCPU and 4 GB): $240 total | Break-even: Month 1",
+        result:
+          "Existing hardware wins on dollars immediately. Only switch to cloud if residential power, Wi-Fi drops, or travel access become a bottleneck.",
+      },
+      {
+        title: "New Mac mini M4 (16 GB) vs Hivra $19.99 (4 vCPU and 8 GB) over 36 months",
+        inputs: "Mac mini M4 16 GB ($599), Hivra $19.99/mo (4 vCPU and 8 GB), 36 months, $0.16/kWh",
+        command: "Mac mini: $649 total ($18.04/mo effective) | Hivra $19.99 plan (4 vCPU and 8 GB): $720 total | Break-even: month 33",
+        result:
+          "Over three years against an 8 GB cloud plan, the Mac mini crosses break-even in month 33 and comes out $70 cheaper on raw dollars.",
+      },
+    ],
+  },
+  {
+    slug: "agents-md-generator",
+    name: "AGENTS.md & CLAUDE.md Generator",
+    h1: "AGENTS.md and CLAUDE.md generator",
+    subhead: "Generate a concise, repo-ready AGENTS.md and optional CLAUDE.md pointer with stack commands, unattended PR rules, and safety guardrails.",
+    metaTitle: "AGENTS.md & CLAUDE.md Generator for Coding Agents",
+    browserTitle: "AGENTS.md & CLAUDE.md Generator | Hivra",
+    metaDescription: "Generate a concise AGENTS.md and CLAUDE.md for Claude Code and Codex with stack commands, unattended PR rules, and guardrails. Free, no signup.",
+    intro: {
+      lede: "Build a short, practical AGENTS.md or CLAUDE.md for Claude Code and Codex without copying a bloated 400-line template.",
+      body: [
+        "Pick your file format, repository stack, run mode, and guardrails. If you use both Claude Code and OpenAI Codex, the default option generates one AGENTS.md plus a 5-line CLAUDE.md that imports @AGENTS.md so rules never drift.",
+        "Optional custom test and lint commands stay strictly in your browser and never enter shared links. Copy the output or download the .md file offline.",
+      ],
+      note: "An instruction file guides the model, not the operating system. Pair it with explicit permission rules or an isolated Linux computer for unattended runs.",
+    },
+    faqs: [
+      {
+        q: "What is the difference between AGENTS.md and CLAUDE.md?",
+        a: "OpenAI Codex and several open agent tools read AGENTS.md from your repository root and nested directories. Claude Code reads CLAUDE.md. You can keep one source of truth by putting rules in AGENTS.md and adding @AGENTS.md inside CLAUDE.md.",
+      },
+      {
+        q: "How long should an AGENTS.md or CLAUDE.md file be?",
+        a: "Keep it under roughly 60 to 100 lines. Both Anthropic and OpenAI recommend short, verifiable commands and hard rules over long prose, because instruction files consume context tokens on every turn and bloated files get ignored.",
+      },
+      {
+        q: "Does AGENTS.md enforce security boundaries on its own?",
+        a: "No. AGENTS.md is prompt guidance, not a kernel or filesystem boundary. For unattended runs, combine it with .claude/settings.json deny rules, Codex --sandbox workspace-write, or a separate Linux VM without personal keys.",
+      },
+      {
+        q: "Can I use nested AGENTS.md files in a monorepo?",
+        a: "Yes. Keep root build, lint, and branch rules in the top-level AGENTS.md, then add short package-level AGENTS.md or CLAUDE.md files only where a subdirectory has different commands or constraints.",
+      },
+      {
+        q: "Are my custom test or lint commands sent to Hivra or stored in the URL?",
+        a: "No. Everything runs locally in your browser. Share links only encode the structured dropdown and checkbox choices, never free-text commands you type.",
+      },
+      {
+        q: "What should I put in AGENTS.md for overnight or unattended PR runs?",
+        a: "Include exact install, test, and lint commands, a rule forbidding direct pushes to main, a stop condition when a verification command fails twice, and a requirement to log commands run and test output in the PR.",
+      },
+    ],
+    faqCode: ["AGENTS.md", "CLAUDE.md", "@AGENTS.md", ".claude/settings.json", "--sandbox workspace-write"],
+    relatedLinks: [
+      { href: "/tools/claude-code-permissions-check", label: "Claude Code & Codex Permissions Check" },
+      { href: "/tools/tmux-cheat-sheet", label: "tmux Cheat Sheet for AI Agents" },
+      { href: "/blog/keep-claude-code-running-24-7", label: "How to keep Claude Code running 24/7" },
+      { href: "/blog/claude-code-vs-codex-24-7", label: "Claude Code vs Codex for 24/7 runs" },
+    ],
+    componentKey: "agents-md-generator",
+    primaryKeyword: "agents md generator",
+    vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How this AGENTS.md and CLAUDE.md generator was built",
+      lastVerified: AGENTS_MD_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "File discovery names, @file imports in CLAUDE.md, and nested directory behavior come from Anthropic's Claude Code memory documentation and OpenAI's Codex AGENTS.md guide.",
+          sources: [AGENTS_MD_FACTS.sources[0], AGENTS_MD_FACTS.sources[1]],
+        },
+        {
+          text: "Templates are intentionally kept under 50 lines (~200 to 300 tokens) with concrete shell commands, an explicit operating mode, and a done checklist so agents spend context on code instead of boilerplate.",
+        },
+        {
+          text: "The dual-file mode emits AGENTS.md as the primary file and a 5-line CLAUDE.md containing @AGENTS.md, matching Claude Code's documented import syntax so teams avoid maintaining two diverging rule files.",
+        },
+        {
+          text: "Generation and .md downloads happen entirely in your browser. Share links serialize only structured dropdown and checkbox presets, never typed commands.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Shared AGENTS.md + CLAUDE.md pointer for a Next.js PR worker",
+        inputs: "Both files, Next.js / TypeScript, unattended PR worker, 4 default guardrails",
+        command: "AGENTS.md (39 lines, ~290 tokens) + CLAUDE.md (@AGENTS.md pointer)",
+        result:
+          "Gives both Claude Code and Codex the exact npm test/lint/build commands, branch-only PR rules, and a secret-leak guardrail in one file.",
+      },
+      {
+        title: "CLAUDE.md only for interactive Python development",
+        inputs: "CLAUDE.md only, Python (pytest + ruff), interactive pair coding, tests-first + small-diffs",
+        command: "CLAUDE.md (35 lines, ~240 tokens) with uv sync, pytest, ruff check .",
+        result:
+          "Keeps Claude Code asking before schema or public API changes while enforcing pytest runs on every fix.",
+      },
+      {
+        title: "Read-only audit AGENTS.md for a Rust repository",
+        inputs: "AGENTS.md only, Rust (cargo test + clippy), read-only audit, protect-secrets",
+        command: "AGENTS.md (34 lines, ~230 tokens) prohibiting edits and requiring file:line citations",
+        result:
+          "Pairs with codex exec --sandbox read-only for safe overnight security or code-quality reviews.",
       },
     ],
   },

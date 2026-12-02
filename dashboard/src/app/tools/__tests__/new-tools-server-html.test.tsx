@@ -199,6 +199,8 @@ describe("server HTML of /tools/tmux-cheat-sheet", () => {
 describe.each([
   "codex-pricing-calculator",
   "claude-code-permissions-check",
+  "mac-mini-vs-cloud-cost",
+  "agents-md-generator",
   "agent-survival-check",
   "ai-agent-hosting-cost-calculator",
   "claude-code-limit-reset-calculator",

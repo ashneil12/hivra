@@ -9,8 +9,10 @@ import {
   type KeepAwakeInput,
 } from "../keep-awake";
 import { TMUX_BUILDER_DEFAULTS, buildTmuxCommands } from "../tmux-sheet";
+import { AGENTS_MD_DEFAULTS } from "../agents-md-generator";
 import { PLAN_DEFAULTS } from "../claude-plan-calc";
 import { CODEX_PLAN_DEFAULTS } from "../codex-plan-calc";
+import { MAC_MINI_DEFAULTS } from "../mac-mini-cost";
 import { PERMISSIONS_DEFAULTS } from "../permissions-check";
 import {
   HOSTING_COST_DEFAULTS,
@@ -20,19 +22,23 @@ import {
   TMUX_PARAM_KEYS,
   buildResetIcs,
   mergeSearch,
+  parseAgentsMdParams,
   parseCodexPlanParams,
   parseHostingCostParams,
   parseKeepAwakeParams,
   parseLimitResetParams,
+  parseMacMiniParams,
   parsePermissionsParams,
   parsePlanCalcParams,
   parseSurvivalParams,
   parseTmuxParams,
   pickOne,
+  serializeAgentsMdParams,
   serializeCodexPlanParams,
   serializeHostingCostParams,
   serializeKeepAwakeParams,
   serializeLimitResetParams,
+  serializeMacMiniParams,
   serializePermissionsParams,
   serializePlanCalcParams,
   serializeSurvivalParams,
@@ -221,5 +227,38 @@ describe("new and upgraded tool URL parameters", () => {
     expect(ics).toContain("BEGIN:VCALENDAR");
     expect(ics).toContain("DTSTART:20261201T140000");
     expect(ics).toContain("END:VCALENDAR");
+  });
+
+  it("round-trips mac mini cost params and clamps ranges", () => {
+    expect(serializeMacMiniParams(MAC_MINI_DEFAULTS)).toBe("");
+    const custom = {
+      ...MAC_MINI_DEFAULTS,
+      model: "m4-24" as const,
+      horizonMonths: 36 as const,
+      cloudTier: "hivra-8gb" as const,
+      kwhUsd: 0.25,
+      upsUsd: 80,
+      remoteMonthlyUsd: 5,
+    };
+    expect(parseMacMiniParams(serializeMacMiniParams(custom))).toEqual(custom);
+    expect(parseMacMiniParams("model=bogus&months=99&kwh=-5&ups=9999")).toEqual({
+      ...MAC_MINI_DEFAULTS,
+      kwhUsd: 0,
+      upsUsd: 1000,
+    });
+  });
+
+  it("round-trips agents.md params including empty guardrails", () => {
+    expect(serializeAgentsMdParams(AGENTS_MD_DEFAULTS)).toBe("");
+    const custom = {
+      format: "claude-md" as const,
+      stack: "python" as const,
+      mode: "readonly-audit" as const,
+      guardrails: [],
+    };
+    const qs = serializeAgentsMdParams(custom);
+    expect(qs).toContain("guardrails=none");
+    expect(parseAgentsMdParams(qs)).toEqual(custom);
+    expect(parseAgentsMdParams("format=nope&stack=cobol&mode=yolo")).toEqual(AGENTS_MD_DEFAULTS);
   });
 });

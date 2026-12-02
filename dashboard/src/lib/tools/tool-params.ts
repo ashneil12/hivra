@@ -14,6 +14,15 @@
 //   the router, so the tool pages stay static.
 
 import {
+  AGENTS_MD_DEFAULTS,
+  AGENTS_MD_FORMATS,
+  AGENTS_MD_GUARDRAILS,
+  AGENTS_MD_MODES,
+  AGENTS_MD_STACKS,
+  type AgentsMdGuardrailKey,
+  type AgentsMdInput,
+} from "./agents-md-generator";
+import {
   PLAN_DEFAULTS,
   PRO_HIT_OPTIONS,
   PRO_WEEKLY_OPTIONS,
@@ -40,6 +49,14 @@ import {
   type KeepAwakeInput,
 } from "./keep-awake";
 import {
+  MAC_MINI_CLOUD_TIERS,
+  MAC_MINI_DEFAULTS,
+  MAC_MINI_HORIZONS,
+  MAC_MINI_MODELS,
+  type MacMiniCostInput,
+  type MacMiniHorizon,
+} from "./mac-mini-cost";
+import {
   PERMISSIONS_AGENTS,
   PERMISSIONS_CRED_KEYS,
   PERMISSIONS_DEFAULTS,
@@ -61,6 +78,8 @@ export const KEEP_AWAKE_PARAM_KEYS = ["os", "duration", "hours", "power", "lid",
 export const TMUX_PARAM_KEYS = ["agent", "log"] as const;
 export const CODEX_PLAN_PARAM_KEYS = ["surface", "cadence", "plus", "speed"] as const;
 export const PERMISSIONS_PARAM_KEYS = ["agent", "mode", "host", "repo", "creds"] as const;
+export const MAC_MINI_PARAM_KEYS = ["model", "months", "cloud", "kwh", "ups", "remote"] as const;
+export const AGENTS_MD_PARAM_KEYS = ["format", "stack", "mode", "guardrails"] as const;
 export const PLAN_CALC_PARAM_KEYS = ["days", "hours", "opus", "heavy", "pro", "weekly"] as const;
 export const SURVIVAL_PARAM_KEYS = ["runs", "mux", "sleep", "ssh", "restart", "reboots", "ram", "net", "checkin"] as const;
 export const HOSTING_COST_PARAM_KEYS = ["vps", "rate", "setup", "maint", "inc", "backups", "extras", "free"] as const;
@@ -434,6 +453,74 @@ export function buildResetIcs(closeMinutesFromMidnight: number, now: Date = new 
     "END:VCALENDAR",
     "",
   ].join("\r\n");
+}
+
+// ---- Mac mini vs cloud cost calculator ------------------------------------
+
+export function parseMacMiniParams(search: string): MacMiniCostInput {
+  const params = new URLSearchParams(search);
+  const rawMonths = Number.parseInt(params.get("months") ?? "", 10);
+  const horizonMonths: MacMiniHorizon = (MAC_MINI_HORIZONS as readonly number[]).includes(rawMonths)
+    ? (rawMonths as MacMiniHorizon)
+    : MAC_MINI_DEFAULTS.horizonMonths;
+  return {
+    model: pickOne(params.get("model"), MAC_MINI_MODELS, MAC_MINI_DEFAULTS.model),
+    horizonMonths,
+    cloudTier: pickOne(params.get("cloud"), MAC_MINI_CLOUD_TIERS, MAC_MINI_DEFAULTS.cloudTier),
+    kwhUsd: clampFloat(params.get("kwh"), 0, 1.5, MAC_MINI_DEFAULTS.kwhUsd),
+    upsUsd: clampFloat(params.get("ups"), 0, 1000, MAC_MINI_DEFAULTS.upsUsd),
+    remoteMonthlyUsd: clampFloat(params.get("remote"), 0, 200, MAC_MINI_DEFAULTS.remoteMonthlyUsd),
+  };
+}
+
+export function serializeMacMiniParams(input: MacMiniCostInput): string {
+  const params = new URLSearchParams();
+  if (input.model !== MAC_MINI_DEFAULTS.model) params.set("model", input.model);
+  if (input.horizonMonths !== MAC_MINI_DEFAULTS.horizonMonths) params.set("months", String(input.horizonMonths));
+  if (input.cloudTier !== MAC_MINI_DEFAULTS.cloudTier) params.set("cloud", input.cloudTier);
+  if (input.kwhUsd !== MAC_MINI_DEFAULTS.kwhUsd) params.set("kwh", String(input.kwhUsd));
+  if (input.upsUsd !== MAC_MINI_DEFAULTS.upsUsd) params.set("ups", String(input.upsUsd));
+  if (input.remoteMonthlyUsd !== MAC_MINI_DEFAULTS.remoteMonthlyUsd) params.set("remote", String(input.remoteMonthlyUsd));
+  return params.toString();
+}
+
+// ---- AGENTS.md & CLAUDE.md generator --------------------------------------
+
+function canonicalGuardrails(keys: readonly AgentsMdGuardrailKey[]): AgentsMdGuardrailKey[] {
+  return AGENTS_MD_GUARDRAILS.filter((k) => keys.includes(k));
+}
+
+export function parseAgentsMdParams(search: string): AgentsMdInput {
+  const params = new URLSearchParams(search);
+  const rawGuardrails = params.get("guardrails");
+  let guardrails: AgentsMdGuardrailKey[] = [...AGENTS_MD_DEFAULTS.guardrails];
+  if (rawGuardrails === "none") {
+    guardrails = [];
+  } else if (rawGuardrails) {
+    const parts = rawGuardrails.split(",").filter((g): g is AgentsMdGuardrailKey =>
+      (AGENTS_MD_GUARDRAILS as readonly string[]).includes(g),
+    );
+    guardrails = canonicalGuardrails(parts);
+  }
+  return {
+    format: pickOne(params.get("format"), AGENTS_MD_FORMATS, AGENTS_MD_DEFAULTS.format),
+    stack: pickOne(params.get("stack"), AGENTS_MD_STACKS, AGENTS_MD_DEFAULTS.stack),
+    mode: pickOne(params.get("mode"), AGENTS_MD_MODES, AGENTS_MD_DEFAULTS.mode),
+    guardrails,
+  };
+}
+
+export function serializeAgentsMdParams(input: AgentsMdInput): string {
+  const params = new URLSearchParams();
+  if (input.format !== AGENTS_MD_DEFAULTS.format) params.set("format", input.format);
+  if (input.stack !== AGENTS_MD_DEFAULTS.stack) params.set("stack", input.stack);
+  if (input.mode !== AGENTS_MD_DEFAULTS.mode) params.set("mode", input.mode);
+  const norm = canonicalGuardrails(input.guardrails);
+  const defNorm = canonicalGuardrails(AGENTS_MD_DEFAULTS.guardrails);
+  if (norm.join(",") !== defNorm.join(",")) {
+    params.set("guardrails", norm.length === 0 ? "none" : norm.join(","));
+  }
+  return params.toString();
 }
 
 // ---- Browser glue ---------------------------------------------------------

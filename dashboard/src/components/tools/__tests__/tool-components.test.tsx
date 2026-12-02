@@ -36,6 +36,8 @@ const TOOL_FILES = [
   "TmuxAgentBuilder.tsx",
   "CodexPlanCalculatorTool.tsx",
   "PermissionsCheckTool.tsx",
+  "MacMiniCostCalculatorTool.tsx",
+  "AgentsMdGeneratorTool.tsx",
   "CopyButton.tsx",
   "CiteBlock.tsx",
   "ToolRadioGroup.tsx",
