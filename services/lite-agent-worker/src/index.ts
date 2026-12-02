@@ -471,7 +471,7 @@ const COMPUTE_TOOLS = [
     function: {
       name: "list_computers",
       description:
-        "List the owner's connected home computers (Builder+ tier) and Hivra Cloud gVisor Linux sandboxes (Pro/Power/Command or paid plan) so you know where you can run commands.",
+        "List the owner's connected home computers (Builder+ tier), Hivra Cloud computers (Linux VM / Ubuntu Desktop), and gVisor Linux sandboxes (Pro/Power/Command or paid plan) so you know where you can run commands.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -480,15 +480,15 @@ const COMPUTE_TOOLS = [
     function: {
       name: "run_command",
       description:
-        "Run a command on a connected Hivra Cloud gVisor sandbox or the owner's home computer. Always call `list_computers` first to get a valid targetId and targetKind. Commands on a home computer pause for the owner's explicit Approve click before running.",
+        "Run a command on a connected Hivra Cloud computer, gVisor sandbox, or the owner's home computer. Always call `list_computers` first to get a valid targetId and targetKind. Commands on a cloud computer or sandbox run directly; commands on a home computer pause for the owner's explicit Approve click before running.",
       parameters: {
         type: "object",
         properties: {
           targetId: { type: "string", description: "Target UUID from list_computers." },
           targetKind: {
             type: "string",
-            enum: ["gvisor_sandbox", "home_computer"],
-            description: "Whether this target is a cloud gVisor sandbox or the owner's home computer.",
+            enum: ["cloud_computer", "gvisor_sandbox", "home_computer"],
+            description: "Whether this target is a Hivra Cloud computer, gVisor sandbox, or the owner's home computer.",
           },
           argv: {
             type: "array",
@@ -1350,7 +1350,7 @@ export class LiteAgent extends DurableObject<Env> {
           ]
         : []),
       resolveComputeConfig(this.env)
-        ? "You can grow with your owner without switching agents: call `list_computers` to check their connected home computers (Builder+ tier) or Hivra Cloud gVisor Linux sandboxes (Pro/Power/Command or paid plan), and call `run_command` to run commands there. Commands on a home computer always pause for the owner's explicit Approve click. If no computer or sandbox is connected yet, explain plainly how to connect one in the Connect drawer or upgrade while keeping you and their shared memory."
+        ? "You can grow with your owner without switching agents: call `list_computers` to check their connected home computers (Builder+ tier), Hivra Cloud computers (Linux VM / Ubuntu Desktop), or gVisor Linux sandboxes (Pro/Power/Command or paid plan), and call `run_command` to run commands there. Cloud computers and sandboxes execute directly; commands on a home computer always pause for the owner's explicit Approve click. If no computer or sandbox is connected yet, explain plainly how to connect one in the Connect drawer or launch a cloud computer while keeping you and their shared memory."
         : allowWebSearch
           ? "You cannot run code or operate a full desktop computer directly here. If asked, say so plainly and suggest giving the agent a computer on Hivra."
           : "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
@@ -1471,12 +1471,30 @@ export class LiteAgent extends DurableObject<Env> {
       const agentId = this.get("agent_id");
       if (!computeConfig || !agentId) return "error: computer bridge is not configured";
       const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
-      const targetKind = args.targetKind === "home_computer" || args.targetKind === "gvisor_sandbox" ? args.targetKind : "";
+      const targetKind =
+        args.targetKind === "home_computer" ||
+        args.targetKind === "gvisor_sandbox" ||
+        args.targetKind === "cloud_computer"
+          ? args.targetKind
+          : "";
       const argv = Array.isArray(args.argv) ? args.argv.filter((a): a is string => typeof a === "string" && a.length > 0) : [];
       const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined;
       const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 120) : "";
       if (!targetId || !targetKind || argv.length === 0) {
-        return "error: targetId, targetKind ('gvisor_sandbox' or 'home_computer'), and non-empty argv are required";
+        return "error: targetId, targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer'), and non-empty argv are required";
+      }
+
+      if (targetKind === "cloud_computer") {
+        try {
+          const res = await callComputeBridge(computeConfig, {
+            account: owner,
+            agentId,
+            payload: { action: "exec_cloud_computer", computerId: targetId, argv },
+          });
+          return JSON.stringify(res.body);
+        } catch (error) {
+          return `error: cloud computer command failed (${String(error)})`;
+        }
       }
 
       if (targetKind === "gvisor_sandbox") {

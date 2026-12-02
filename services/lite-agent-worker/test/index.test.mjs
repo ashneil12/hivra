@@ -1216,6 +1216,7 @@ test('external custom webhook enforces dailyMessages even on managed bridge', as
 test('Compute bridge lists targets, runs gVisor sandbox commands directly, and requires Approve before home_computer exec', async (t) => {
   const SANDBOX_ID = '22222222-2222-4222-8222-222222222222';
   const COMPUTER_ID = '33333333-3333-4333-8333-333333333333';
+  const CLOUD_VM_ID = '44444444-4444-4444-8444-444444444444';
   const computePayloads = [];
   let step = 0;
 
@@ -1235,6 +1236,7 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
               canUseCloudSandbox: true,
               targets: [
                 { id: SANDBOX_ID, kind: 'gvisor_sandbox', name: 'Cloud Sandbox', online: true },
+                { id: CLOUD_VM_ID, kind: 'cloud_computer', name: 'Linux Box', online: true },
                 { id: COMPUTER_ID, kind: 'home_computer', name: 'My Mac', online: true },
               ],
             },
@@ -1242,6 +1244,10 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
         }
         if (body.action === 'exec_sandbox') {
           return { body: { ok: true, kind: 'gvisor_sandbox', stdout: 'sandbox-ok\n', stderr: '', exitCode: 0, truncated: false } };
+        }
+        if (body.action === 'exec_cloud_computer') {
+          assert.equal(body.computerId, CLOUD_VM_ID);
+          return { body: { ok: true, kind: 'cloud_computer', stdout: 'linux-vm-ok\n', stderr: '', exitCode: 0, truncated: false } };
         }
         if (body.action === 'exec_home') {
           assert.equal(body.ownerApproved, true);
@@ -1278,6 +1284,14 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
                     },
                   },
                   {
+                    id: 't2b',
+                    type: 'function',
+                    function: {
+                      name: 'run_command',
+                      arguments: JSON.stringify({ targetId: CLOUD_VM_ID, targetKind: 'cloud_computer', argv: ['id'] }),
+                    },
+                  },
+                  {
                     id: 't3',
                     type: 'function',
                     function: {
@@ -1291,19 +1305,19 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
           },
         };
       }
-      return reply('Ran on your sandbox and queued your Mac command for approval.');
+      return reply('Ran on your sandbox and Linux VM, and queued your Mac command for approval.');
     },
   });
 
   const { agentId, sessionId } = await agentWithSession(call);
   const send = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
-    content: 'Check my sandbox and my Mac repo',
+    content: 'Check my sandbox, Linux VM, and Mac repo',
   });
   assert.equal(send.status, 200);
-  assert.equal(send.body.reply.content, 'Ran on your sandbox and queued your Mac command for approval.');
+  assert.equal(send.body.reply.content, 'Ran on your sandbox and Linux VM, and queued your Mac command for approval.');
 
-  // Only list_targets + exec_sandbox ran before owner approval (exec_home did NOT run yet!)
-  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox']);
+  // Only list_targets + exec_sandbox + exec_cloud_computer ran before owner approval (exec_home did NOT run yet!)
+  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox', 'exec_cloud_computer']);
 
   // Verify HMAC signature on compute bridge calls
   const computeCall = calls.find((c) => c.host === 'compute.example.test');
@@ -1329,8 +1343,8 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
     if (check.body.tasks[0].status === 'completed') break;
     await new Promise((r) => setTimeout(r, 25));
   }
-  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox', 'exec_home']);
-  assert.equal(computePayloads[2].ownerApproved, true);
+  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox', 'exec_cloud_computer', 'exec_home']);
+  assert.equal(computePayloads[3].ownerApproved, true);
 });
 
 test('trims long trailing slash runs on ownKey baseUrl linearly', async (t) => {
