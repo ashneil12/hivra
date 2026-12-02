@@ -25,7 +25,9 @@ final class AppState {
 
     var environment: HivraEnvironment {
         didSet {
+            #if DEBUG
             UserDefaults.standard.set(environment.rawValue, forKey: StorageKey.environment)
+            #endif
             Task { await apiClient.setEnvironment(environment) }
         }
     }
@@ -59,8 +61,12 @@ final class AppState {
     var showLaunchWizardSheet = false
 
     init() {
+        #if DEBUG
         let savedEnvRaw = UserDefaults.standard.string(forKey: StorageKey.environment)
         let resolvedEnv = savedEnvRaw.flatMap(HivraEnvironment.init(rawValue:)) ?? .defaultEnvironment
+        #else
+        let resolvedEnv: HivraEnvironment = .production
+        #endif
         self.environment = resolvedEnv
 
         let savedAppearance = UserDefaults.standard.string(forKey: StorageKey.appearance)
