@@ -64,7 +64,18 @@ function loadServiceWorker() {
       listeners[type] = handler;
     },
     skipWaiting: jest.fn(async () => {}),
-    clients: { claim: jest.fn(async () => {}) },
+    registration: {
+      showNotification: jest.fn(async () => {}),
+    },
+    navigator: {
+      setAppBadge: jest.fn(async () => {}),
+      clearAppBadge: jest.fn(async () => {}),
+    },
+    clients: {
+      claim: jest.fn(async () => {}),
+      matchAll: jest.fn(async () => []),
+      openWindow: jest.fn(async () => null),
+    },
   };
 
   const harness = {
@@ -311,6 +322,81 @@ describe("PWA offline-shell service worker", () => {
       expect(sw.cacheCalls.open).toEqual([]);
       expect(sw.cacheCalls.match).toEqual([]);
       expect(sw.cacheCalls.put).toEqual([]);
+    });
+  });
+
+  describe("web push, notificationclick, and SKIP_WAITING", () => {
+    it("displays a branded notification and updates app badge on push events", async () => {
+      const sw = loadServiceWorker();
+      let waited: Promise<unknown> | undefined;
+      sw.listeners.push({
+        data: {
+          json: () => ({
+            title: "Bea needs your OK",
+            body: "Approve deploy check?",
+            url: "/dashboard/instances/inst-9",
+            badgeCount: 2,
+          }),
+        },
+        waitUntil: (p: Promise<unknown>) => { waited = p; },
+      });
+      await waited;
+
+      const reg = sw.self.registration as { showNotification: jest.Mock };
+      const nav = sw.self.navigator as { setAppBadge: jest.Mock };
+      expect(reg.showNotification).toHaveBeenCalledWith(
+        "Bea needs your OK",
+        expect.objectContaining({
+          body: "Approve deploy check?",
+          icon: "/brand/hivra-icon-192.png",
+          data: { url: "/dashboard/instances/inst-9" },
+        }),
+      );
+      expect(nav.setAppBadge).toHaveBeenCalledWith(2);
+    });
+
+    it("focuses an existing same-origin window on notificationclick and blocks external redirects", async () => {
+      const sw = loadServiceWorker();
+      const focus = jest.fn(async () => {});
+      const navigate = jest.fn(async () => {});
+      const clients = sw.self.clients as { matchAll: jest.Mock; openWindow: jest.Mock };
+      clients.matchAll.mockResolvedValue([
+        { url: "https://canary.test/dashboard", focus, navigate },
+      ]);
+
+      const close = jest.fn();
+      let waited: Promise<unknown> | undefined;
+      sw.listeners.notificationclick({
+        notification: { close, data: { url: "https://evil.example/steal" } },
+        waitUntil: (p: Promise<unknown>) => { waited = p; },
+      });
+      await waited;
+
+      expect(close).toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith("https://canary.test/dashboard");
+      expect(focus).toHaveBeenCalled();
+      expect(clients.openWindow).not.toHaveBeenCalled();
+    });
+
+    it("opens a new window when no Hivra tab is open on notificationclick", async () => {
+      const sw = loadServiceWorker();
+      const clients = sw.self.clients as { matchAll: jest.Mock; openWindow: jest.Mock };
+      clients.matchAll.mockResolvedValue([]);
+
+      let waited: Promise<unknown> | undefined;
+      sw.listeners.notificationclick({
+        notification: { close: jest.fn(), data: { url: "/dashboard/instances/inst-5" } },
+        waitUntil: (p: Promise<unknown>) => { waited = p; },
+      });
+      await waited;
+
+      expect(clients.openWindow).toHaveBeenCalledWith("https://canary.test/dashboard/instances/inst-5");
+    });
+
+    it("activates immediately on SKIP_WAITING message", () => {
+      const sw = loadServiceWorker();
+      sw.listeners.message({ data: { type: "SKIP_WAITING" } });
+      expect(sw.self.skipWaiting).toHaveBeenCalledTimes(1);
     });
   });
 });

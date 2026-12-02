@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import { useTheme } from 'next-themes';
-import { AlertCircle, LogOut, Moon, Search, Sun, UserRound, X } from 'lucide-react';
+import { AlertCircle, Bell, LogOut, Moon, Search, Sun, UserRound, X } from 'lucide-react';
 import Link from '@/components/ui/NavigationLink';
 import { useLocale } from '@/components/i18n/LocaleProvider';
 import { switchThemeWithTransition } from '@/components/theme-toggle';
@@ -271,6 +271,11 @@ export function MobileMoreSheet({ onClose, onOpenSwitcher, attentionCount, userN
             onClick={() => void signOut()}>
             <LogOut size={18} aria-hidden /><span className="hivra-more-sheet__label">{signingOut ? text.signingOut : text.signOut}</span>
           </button>
+          <Link href="/dashboard/settings/applications#notifications" onClick={onClose} className="hivra-more-sheet__row">
+            <Bell size={18} aria-hidden />
+            <span className="hivra-more-sheet__label">Push notifications</span>
+            <span className="hivra-more-sheet__hint">Manage</span>
+          </Link>
           <button type="button" className="hivra-more-sheet__row"
             onClick={() => switchThemeWithTransition(setTheme, dark ? 'light' : 'dark')}>
             {dark ? <Moon size={18} aria-hidden /> : <Sun size={18} aria-hidden />}

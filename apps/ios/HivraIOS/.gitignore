@@ -1,0 +1,13 @@
+.build/
+.swiftpm/
+DerivedData/
+HivraIOS.xcodeproj/
+*.xcworkspace/
+*.xcuserdata/
+*.p8
+*.p12
+*.cer
+*.csr
+*.xcarchive
+build/
+export/
