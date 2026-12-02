@@ -34,15 +34,18 @@ export interface LiteAgentEntitlement {
   starterAllowance: LiteStarterAllowanceView;
 }
 
-function defaultAllowanceView(claim: CloudStarterAllowanceClaimRow | null): LiteStarterAllowanceView {
+function buildAllowanceView(
+  claim: CloudStarterAllowanceClaimRow | null,
+  eligibleCloudHolder: boolean,
+): LiteStarterAllowanceView {
   if (!claim) {
     return {
       claimed: false,
       defaultModel: CLOUD_STARTER_DEFAULT_MODEL,
-      grantedMicroUsd: CLOUD_STARTER_ALLOWANCE_MICRO_USD,
-      remainingMicroUsd: CLOUD_STARTER_ALLOWANCE_MICRO_USD,
-      dailyCapMicroUsd: CLOUD_STARTER_DAILY_CAP_MICRO_USD,
-      remainingDailyMicroUsd: CLOUD_STARTER_DAILY_CAP_MICRO_USD,
+      grantedMicroUsd: eligibleCloudHolder ? CLOUD_STARTER_ALLOWANCE_MICRO_USD : 0,
+      remainingMicroUsd: 0,
+      dailyCapMicroUsd: eligibleCloudHolder ? CLOUD_STARTER_DAILY_CAP_MICRO_USD : 0,
+      remainingDailyMicroUsd: 0,
     };
   }
   const todayUtc = new Date().toISOString().slice(0, 10);
@@ -81,7 +84,7 @@ export async function resolveLiteAgentEntitlement(
     }
   }
 
-  const starterAllowance = defaultAllowanceView(claim);
+  const starterAllowance = buildAllowanceView(claim, perks.cloudTier !== null);
 
   if (perks.paidPlan) {
     return {

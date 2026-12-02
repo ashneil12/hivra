@@ -1070,7 +1070,9 @@ function SettingsDrawer({
               {entitlement && entitlement.managedVeniceAvailableMicroUsd > 0
                 ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use.`
                 : entitlement && entitlement.starterAllowance.remainingMicroUsd <= 0
-                  ? "Your starter credits are used up. Add Hivra credits in Billing or plug in your own model key below."
+                  ? entitlement.starterAllowance.claimed
+                    ? "Your starter credits are used up. Add Hivra credits in Billing or plug in your own model key below."
+                    : "Add Hivra credits in Billing or plug in your own model key below to power cloud replies."
                   : "Starter credits are included to get you going. Add Hivra credits anytime in Billing or plug in your own model key below."}
             </p>
             <Link href="/dashboard/billing" style={{ ...BUTTON, textDecoration: "none" }}>
