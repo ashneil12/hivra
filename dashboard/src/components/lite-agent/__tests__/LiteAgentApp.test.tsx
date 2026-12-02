@@ -48,6 +48,7 @@ describe("LiteAgentApp", () => {
             usesOwnKey: false,
             ownKeyModel: null,
             sharedMemoryConnected: true,
+            sharedMemoryBackend: "gbrain",
             channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
             notes: [],
             sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
@@ -76,6 +77,7 @@ describe("LiteAgentApp", () => {
     const { container } = render(<LiteAgentApp />);
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: /GBrain connected/i })).toHaveAttribute("href", "/dashboard/settings/memory");
     expect(screen.getByText(/Starter credits included/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Help me plan today/i })).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/—|–|0\.25\/day|burn cap/i);
