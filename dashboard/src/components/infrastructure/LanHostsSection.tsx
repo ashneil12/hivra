@@ -55,6 +55,9 @@ export function LanHostsSection() {
   const [pairingCode, setPairingCode] = useState("");
   const [pairing, setPairing] = useState(false);
   const [showManualPair, setShowManualPair] = useState(false);
+  const [generatingJoin, setGeneratingJoin] = useState(false);
+  const [joinInfo, setJoinInfo] = useState<{ joinCommand: string; expiresAt: string } | null>(null);
+  const [copiedJoin, setCopiedJoin] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -143,6 +146,44 @@ export function LanHostsSection() {
     }
   }
 
+  async function generateJoinCommand() {
+    setGeneratingJoin(true);
+    setError(null);
+    setMessage(null);
+    setCopiedJoin(false);
+    try {
+      const response = await fetch("/api/infrastructure/lan-hosts/claim-token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = await response.json().catch(() => ({}));
+      const data = body?.data ?? body;
+      if (!response.ok || typeof data?.joinCommand !== "string") {
+        setError(body?.error || "Could not generate a join command.");
+        return;
+      }
+      setJoinInfo({
+        joinCommand: data.joinCommand,
+        expiresAt: typeof data.expiresAt === "string" ? data.expiresAt : "",
+      });
+    } catch {
+      setError("Could not generate a join command.");
+    } finally {
+      setGeneratingJoin(false);
+    }
+  }
+
+  async function copyJoinCommand() {
+    if (!joinInfo) return;
+    try {
+      await navigator.clipboard.writeText(joinInfo.joinCommand);
+      setCopiedJoin(true);
+    } catch {
+      setCopiedJoin(false);
+    }
+  }
+
   async function removeHost(id: string) {
     setError(null);
     try {
@@ -182,6 +223,21 @@ export function LanHostsSection() {
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={generateJoinCommand}
+            disabled={generatingJoin}
+            style={{
+              padding: "8px 14px",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: generatingJoin ? "wait" : "pointer",
+              border: "1px solid currentColor",
+              background: "transparent",
+            }}
+          >
+            {generatingJoin ? "Generating…" : "Generate 5-min join command"}
+          </button>
           {localDiscoverySupported ? (
             <button
               type="button"
@@ -218,6 +274,34 @@ export function LanHostsSection() {
           </button>
         </div>
       </div>
+
+      {joinInfo ? (
+        <div style={{ marginTop: 12, padding: "12px 14px", fontSize: 12, border: "1px solid currentColor", background: "rgba(127,127,127,0.06)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <strong>One-time 5-minute join command (works on any Wi-Fi, outbound HTTPS only):</strong>
+            <button
+              type="button"
+              onClick={copyJoinCommand}
+              style={{
+                padding: "4px 10px",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+                border: "1px solid currentColor",
+                background: "transparent",
+              }}
+            >
+              {copiedJoin ? "Copied" : "Copy command"}
+            </button>
+          </div>
+          <pre style={{ margin: "8px 0 4px", padding: "8px 10px", overflowX: "auto", fontSize: 11, background: "rgba(0,0,0,0.08)" }}>
+            <code>{joinInfo.joinCommand}</code>
+          </pre>
+          <span style={{ fontSize: 11, opacity: 0.72 }}>
+            Single-use token — exchanges directly over HTTPS so your permanent host key never crosses local Wi-Fi.
+          </span>
+        </div>
+      ) : null}
 
       <div style={{ marginTop: 12, padding: "10px 12px", fontSize: 12, background: "rgba(127,127,127,0.08)" }}>
         <strong>On your spare laptop:</strong> open Hivra Desktop → <em>Host Mode</em>, or run{" "}

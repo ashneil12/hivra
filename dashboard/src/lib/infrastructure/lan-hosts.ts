@@ -421,3 +421,102 @@ export async function pairLanHostFromControlPlane(
 
   return { host: mapRow(data as Record<string, unknown>) };
 }
+
+
+export const LanHostClaimTokenCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    ttlSeconds: z.number().int().min(60).max(600).default(300),
+  })
+  .strict();
+
+export function issueHostClaimToken(): string {
+  return `hvc_${randomBytes(32).toString("base64url")}`;
+}
+
+export async function createLanHostClaimToken(
+  userId: string,
+  input: z.infer<typeof LanHostClaimTokenCreateSchema> = { ttlSeconds: 300 },
+): Promise<{
+  id: string;
+  claimToken: string;
+  expiresAt: string;
+  hostName: string | null;
+}> {
+  const claimToken = issueHostClaimToken();
+  const tokenHash = hashHostHeartbeatToken(claimToken);
+  const ttlSeconds = input.ttlSeconds ?? 300;
+  const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+
+  if (!supabaseAdmin) {
+    throw new Error("Database unavailable.");
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("hivra_host_claim_tokens")
+    .insert({
+      user_id: userId,
+      token_hash: tokenHash,
+      host_name: input.name ?? null,
+      expires_at: expiresAt,
+    })
+    .select("id, expires_at, host_name")
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Failed to create host claim token: ${error?.message ?? "unknown"}`);
+  }
+
+  return {
+    id: String(data.id),
+    claimToken,
+    expiresAt: String(data.expires_at),
+    hostName: typeof data.host_name === "string" ? data.host_name : null,
+  };
+}
+
+export async function claimLanHostWithToken(
+  claimToken: string,
+  registrationInput: z.infer<typeof LanHostRegisterSchema>,
+): Promise<{ host: LanHostNodeSummary; heartbeatToken: string } | null> {
+  if (!claimToken || !claimToken.startsWith("hvc_")) {
+    return null;
+  }
+
+  const nowIso = new Date().toISOString();
+  const tokenHash = hashHostHeartbeatToken(claimToken);
+
+  if (!supabaseAdmin) {
+    throw new Error("Database unavailable.");
+  }
+
+  const { data: consumed, error } = await supabaseAdmin
+    .from("hivra_host_claim_tokens")
+    .update({
+      used_at: nowIso,
+      claimed_node_id: registrationInput.nodeId,
+    })
+    .eq("token_hash", tokenHash)
+    .is("used_at", null)
+    .gt("expires_at", nowIso)
+    .select("id, user_id, host_name")
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Failed to redeem host claim token: ${error.message}`);
+  }
+  if (!consumed) {
+    return null;
+  }
+
+  const ownerUserId = String(consumed.user_id);
+  const effectiveName =
+    typeof consumed.host_name === "string" && consumed.host_name.trim()
+      ? consumed.host_name.trim()
+      : registrationInput.name;
+
+  return registerLanHostNode(ownerUserId, {
+    ...registrationInput,
+    name: effectiveName,
+  });
+}

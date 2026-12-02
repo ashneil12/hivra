@@ -61,6 +61,16 @@ To restore normal laptop sleep behavior later:
 hivra host disable
 ```
 
+### Connect directly to Hivra Cloud (zero router ports, any Wi-Fi)
+
+In the Hivra dashboard (**Infrastructure → Home & Spare-Laptop Hosts**), click **Generate 5-min join command** to mint a single-use `hvc_...` claim token, then run it on the spare laptop:
+
+```bash
+npx @hivra/cli host enable --lid-closed --hub https://hivra.cloud --claim-token hvc_...
+```
+
+The laptop exchanges the single-use claim token directly over HTTPS and receives its permanent `hvn_...` heartbeat token over TLS — no long-lived credential ever crosses local Wi-Fi.
+
 ## 4. Auto-discover and pair LAN hosts from your main machine
 
 ```bash

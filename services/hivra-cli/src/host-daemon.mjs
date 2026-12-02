@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import http from "node:http";
 import os from "node:os";
 
-import { loadOrCreateHostIdentity, updateHostIdentity } from "./config.mjs";
+import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import {
   collectLocalCapabilities,
   DEFAULT_DAEMON_PORT,
@@ -53,6 +53,28 @@ function readJsonBody(req, maxBytes = 16_384) {
   });
 }
 
+export function assertSafeHubUrl(rawUrl) {
+  const cleaned = stripTrailingSlashes(rawUrl);
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error("Invalid hub URL.");
+  }
+  if (parsed.protocol === "https:") return cleaned;
+  if (parsed.protocol === "http:") {
+    const host = parsed.hostname;
+    const isPrivate =
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host);
+    if (isPrivate) return cleaned;
+  }
+  throw new Error("Refusing to send claim credentials over insecure http:// to a public host. Use https://.");
+}
+
 export async function startHostDaemon({
   cliDir,
   name,
@@ -63,6 +85,8 @@ export async function startHostDaemon({
   keepAwake = true,
   applyPower = false,
   heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
+  hubUrl: initialHubUrl = "",
+  claimToken: initialClaimToken = "",
   fetchImpl = globalThis.fetch,
 } = {}) {
   let identity = loadOrCreateHostIdentity({ cliDir, name });
@@ -162,20 +186,33 @@ export async function startHostDaemon({
       }
 
       failedAttempts = 0;
-      const hubUrl = typeof body?.hubUrl === "string" ? body.hubUrl.trim().replace(/\/+$/, "") : "";
+      const rawHubUrl = typeof body?.hubUrl === "string" ? stripTrailingSlashes(body.hubUrl) : "";
+      const claimToken = typeof body?.claimToken === "string" ? body.claimToken.trim() : "";
       const heartbeatToken = typeof body?.heartbeatToken === "string" ? body.heartbeatToken.trim() : "";
-
-      if (hubUrl && heartbeatToken) {
-        identity = updateHostIdentity({ pairedHubUrl: hubUrl, heartbeatToken }, cliDir);
-        scheduleHeartbeats();
-        void sendHeartbeat();
-      }
 
       // Rotate pairing code immediately so each code is single-use.
       pairingCode = generatePairingCode();
 
+      let claimedHost = null;
+      if (rawHubUrl && claimToken) {
+        try {
+          const claimed = await claimWithHub({ hubUrl: rawHubUrl, claimToken });
+          claimedHost = claimed.host;
+        } catch (error) {
+          return json(502, {
+            error: error instanceof Error ? error.message : "Failed to claim host token from hub.",
+          });
+        }
+      } else if (rawHubUrl && heartbeatToken) {
+        const safeHub = assertSafeHubUrl(rawHubUrl);
+        identity = updateHostIdentity({ pairedHubUrl: safeHub, heartbeatToken }, cliDir);
+        scheduleHeartbeats();
+        void sendHeartbeat();
+      }
+
       return json(200, {
         paired: true,
+        ...(claimedHost ? { host: claimedHost } : {}),
         nodeId: identity.nodeId,
         name: identity.name,
         hostname: os.hostname(),
@@ -238,6 +275,52 @@ export async function startHostDaemon({
   });
 
   const actualDiscoveryPort = udpSocket.address().port;
+
+  async function claimWithHub({ hubUrl, claimToken }) {
+    const safeHub = assertSafeHubUrl(hubUrl);
+    const payload = {
+      nodeId: identity.nodeId,
+      name: identity.name,
+      hostname: os.hostname(),
+      platform: normalizePlatform(process.platform),
+      arch: process.arch,
+      lanAddresses: listLanIpv4Addresses(),
+      daemonPort: actualDaemonPort,
+      sshPort: 22,
+      sshHostFingerprintSha256: `SHA256:${sshFingerprintSha256}`,
+      capabilities,
+    };
+    const res = await fetchImpl(`${safeHub}/api/infrastructure/lan-hosts/claim`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const parsed = await res.json().catch(() => ({}));
+    const data = parsed?.data ?? parsed;
+    if (!res.ok || typeof data?.heartbeatToken !== "string") {
+      throw new Error(parsed?.error || `Hub claim failed (${res.status}).`);
+    }
+    identity = updateHostIdentity(
+      { pairedHubUrl: safeHub, heartbeatToken: data.heartbeatToken },
+      cliDir,
+    );
+    scheduleHeartbeats();
+    void sendHeartbeat();
+    return { host: data.host ?? null, hubUrl: safeHub };
+  }
+
+  let initialClaimResult = null;
+  if (initialHubUrl && initialClaimToken) {
+    initialClaimResult = await claimWithHub({
+      hubUrl: initialHubUrl,
+      claimToken: initialClaimToken,
+    });
+  }
+
   scheduleHeartbeats();
 
   return {
@@ -248,6 +331,8 @@ export async function startHostDaemon({
     getPairingCode: () => pairingCode,
     capabilities,
     powerResult,
+    initialClaimResult,
+    claimWithHub,
     sendHeartbeat,
     async stop({ restorePower = false } = {}) {
       if (heartbeatTimer) clearInterval(heartbeatTimer);

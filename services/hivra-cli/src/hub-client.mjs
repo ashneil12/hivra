@@ -131,13 +131,49 @@ export class HubClient {
     return res?.data ?? res;
   }
 
-  async pairLanHost({ address, port = 41235, pairingCode, name }) {
-    const res = await this.request("/api/infrastructure/lan-hosts/pair", {
+  async createClaimToken({ name, ttlSeconds = 300 } = {}) {
+    const res = await this.request("/api/infrastructure/lan-hosts/claim-token", {
       method: "POST",
-      body: { address, port, pairingCode, ...(name ? { name } : {}) },
+      body: { ...(name ? { name } : {}), ttlSeconds },
       timeoutMs: 15_000,
     });
     return res?.data ?? res;
+  }
+
+  async pairLanHost({ address, port = 41235, pairingCode, name }) {
+    const cleanAddr = String(address || "").trim();
+    const isPrivateLan =
+      cleanAddr === "127.0.0.1" ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(cleanAddr);
+    if (!isPrivateLan) {
+      throw new Error("Only private LAN IPv4 addresses or 127.0.0.1 can be paired over LAN.");
+    }
+
+    // Issue a single-use 5-minute claim token from the hub (works for both
+    // Hivra Cloud and local self-host), then send only the claim token to the
+    // LAN host so the host fetches its permanent hvn_... token directly over HTTPS.
+    const issued = await this.createClaimToken({ name });
+    if (!issued?.claimToken || !issued?.hubUrl) {
+      throw new Error("Hub did not return a host claim token.");
+    }
+
+    const daemonRes = await this.fetchImpl(`http://${cleanAddr}:${port}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: String(pairingCode || "").trim().toUpperCase(),
+        hubUrl: issued.hubUrl,
+        claimToken: issued.claimToken,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const daemonBody = await daemonRes.json().catch(() => ({}));
+    if (!daemonRes.ok) {
+      throw new Error(daemonBody?.error || `Host pairing failed (${daemonRes.status}).`);
+    }
+    return daemonBody;
   }
 
   async connectHetzner({ name, apiToken }) {
