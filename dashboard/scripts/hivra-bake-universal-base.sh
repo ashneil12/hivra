@@ -14,8 +14,8 @@ OUT_DIR="/var/lib/vz/template/iso"
 TEMPLATE_DIR="/var/lib/hivra/base-templates"
 TEMPLATE_VMID=""
 STORAGE="${HIVRA_STORAGE:-local-lvm}"
-NODE_VERSION="22.14.0"
-CLOUDFLARED_VERSION="2026.3.0"
+NODE_VERSION="22.23.2"
+CLOUDFLARED_VERSION="2026.8.2"
 TTYD_VERSION="1.7.7"
 
 while [ "$#" -gt 0 ]; do

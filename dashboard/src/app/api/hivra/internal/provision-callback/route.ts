@@ -13,16 +13,14 @@ import { log } from "@/lib/logger";
 
 export const maxDuration = 60;
 
-function extractBearerToken(req: NextRequest): string | null {
-  const header = req.headers.get("authorization") ?? "";
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match?.[1]?.trim() || null;
+function extractCallbackToken(req: NextRequest): string | null {
+  return req.headers.get("x-hivra-callback-token")?.trim() || null;
 }
 
 export async function POST(req: NextRequest) {
   try {
     if (!supabaseAdmin) return apiError("Database not configured", 500);
-    const token = extractBearerToken(req);
+    const token = extractCallbackToken(req);
     if (!token) return apiError("Unauthorized", 401);
 
     let body: unknown;
