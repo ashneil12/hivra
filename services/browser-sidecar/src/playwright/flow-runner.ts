@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Page } from "playwright";
 import type { Config } from "../config.js";
@@ -65,8 +65,12 @@ export class FlowRunner {
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(flow_id)) {
       throw new Error("flow_id must match /^[a-z0-9][a-z0-9_-]{0,63}$/i");
     }
-    const path = join(this.config.FLOWS_DIR, `${flow_id}.yaml`);
-    const text = await readFile(path, "utf8");
+    const base = resolve(this.config.FLOWS_DIR);
+    const filePath = resolve(base, `${flow_id}.yaml`);
+    if (!filePath.startsWith(base + sep)) {
+      throw new Error("flow_id escapes FLOWS_DIR");
+    }
+    const text = await readFile(filePath, "utf8");
     const def = parseYaml(text) as FlowDefinition;
     if (def.id !== flow_id) throw new Error(`flow file id mismatch: file=${def.id} requested=${flow_id}`);
     if (!Array.isArray(def.steps)) throw new Error("flow has no steps[]");

@@ -257,6 +257,7 @@ def start_origin(origin, work):
         open("/etc/hosts", "a").write("127.0.0.1 %s\n" % ORIGIN_HOST)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), make_handler(origin))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()

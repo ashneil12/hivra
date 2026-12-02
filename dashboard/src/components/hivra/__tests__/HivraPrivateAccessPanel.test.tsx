@@ -251,4 +251,40 @@ describe("protection and wording", () => {
     expect(screen.getByText(/Pasting over the whole file replaces your other rules/)).toBeInTheDocument();
     expect(screen.getByText(/Replace REPLACE-ME@example\.com with your own login/)).toBeInTheDocument();
   });
+
+  it("classifies exact netbird.io and subdomains as NetBird, not lookalike hostnames", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      success: true,
+      data: {
+        supported: true,
+        connection: {
+          state: "connected",
+          loginServer: "https://evilnetbird.io",
+          ipv4: "100.64.0.9",
+          observedAt: "2026-11-11T12:00:00Z",
+        },
+      },
+    }));
+    const evilView = render(<HivraPrivateAccessPanel agentId="agent-1" />);
+    expect(await screen.findByText(/Tailscale or Headscale admin page/)).toBeInTheDocument();
+    evilView.unmount();
+
+    for (const loginServer of ["https://netbird.io", "https://api.netbird.io"]) {
+      mockFetch.mockResolvedValueOnce(jsonResponse({
+        success: true,
+        data: {
+          supported: true,
+          connection: {
+            state: "connected",
+            loginServer,
+            ipv4: "100.92.1.5",
+            observedAt: "2026-11-11T12:00:00Z",
+          },
+        },
+      }));
+      const view = render(<HivraPrivateAccessPanel agentId="agent-1" />);
+      expect(await screen.findByText(/removes its saved login, so it cannot reconnect by itself/)).toBeInTheDocument();
+      view.unmount();
+    }
+  });
 });

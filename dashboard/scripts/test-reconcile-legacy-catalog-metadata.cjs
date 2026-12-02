@@ -42,7 +42,7 @@ async function main() {
     const expected = [
       "20260521120000_workspace_cloud_lane.sql",
       "20260523130000_instance_usage_snapshots.sql",
-    ].flatMap((file) => migration(file).match(/^comment on table [a-z_.]+ is\s*(?:'(?:[^']|'')*'\s*)+;/gim) ?? []);
+    ].flatMap((file) => migration(file).match(/^comment on table [a-z_.]+ is\s*'(?:[^']|'')*'(?:\s+'(?:[^']|'')*')*\s*;/gim) ?? []);
     const comments = () => rows(`
       select relname, obj_description(oid, 'pg_class') as description
       from pg_class where oid in (

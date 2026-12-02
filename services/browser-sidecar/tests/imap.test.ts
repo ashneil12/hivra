@@ -210,4 +210,32 @@ describe("fetchVerificationCode — newest code and body fetch", () => {
     expect(fetchOneCalls[0].query).toEqual({ source: true });
     expect(fetchOneCalls[0].options).toEqual({ uid: true });
   });
+
+  it("matches caller-provided subjectPattern as a safe case-insensitive substring without RegExp evaluation", async () => {
+    vi.doMock("imapflow", () => {
+      class FakeImapFlow {
+        async connect() {}
+        async logout() {}
+        async getMailboxLock() {
+          return { release: () => undefined };
+        }
+        async *fetch() {
+          yield { envelope: { subject: "Alert (a+)+$ code: 987654" }, uid: 7 };
+        }
+      }
+      return { ImapFlow: FakeImapFlow };
+    });
+    const { fetchVerificationCode } = await import("../src/imap/client.js");
+    const config = fakeConfig({
+      IMAP_HOST: "imap.example.com",
+      IMAP_USER: "u",
+      IMAP_PASS: "p",
+    }) as Config;
+    const logger = silentLogger() as unknown as Logger;
+    const code = await fetchVerificationCode(config, logger, { subjectPattern: "(A+)+$" });
+    expect(code).toBe("987654");
+    await expect(fetchVerificationCode(config, logger, { subjectPattern: "   " })).rejects.toThrow(
+      /IMAP_INVALID_SUBJECT_PATTERN/,
+    );
+  });
 });

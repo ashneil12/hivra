@@ -2442,7 +2442,7 @@ function parseOwnKey(value: unknown): OwnKey | null {
   if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl)) throw new HttpError(400, "own_key_base_url_invalid");
   if (typeof model !== "string" || !model.trim() || model.length > 200) throw new HttpError(400, "own_key_model_invalid");
   if (typeof apiKey !== "string" || !apiKey.trim() || apiKey.length > 500) throw new HttpError(400, "own_key_api_key_invalid");
-  return { baseUrl: baseUrl.replace(/\/+$/, ""), model: model.trim(), apiKey: apiKey.trim() };
+  return { baseUrl: trimTrailingSlashes(baseUrl), model: model.trim(), apiKey: apiKey.trim() };
 }
 
 function parseTelegramConfig(value: unknown): TelegramChannelConfig | null {
