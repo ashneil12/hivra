@@ -108,6 +108,7 @@ const NOT_A_NEW_TOKEN_ACTION: Record<string, string> = {
   "infrastructure/connections/[id]/hetzner-cloud/token": "A cloud provider API token for the user's own infrastructure account, not a crypto token.",
   "mobile/push-tokens": "A push notification device token, not a crypto token.",
   "agent-network/brain/token": "Exchanges an Ed25519 challenge signature for a short-lived shared-memory gateway bearer token, not a crypto token.",
+  "infrastructure/lan-hosts/claim-token": "Issues a short-lived single-use HTTPS pairing credential for a spare-laptop Host Node, not a crypto token.",
 };
 
 /** The gate's own endpoint: it answers whether the viewer is blocked. */

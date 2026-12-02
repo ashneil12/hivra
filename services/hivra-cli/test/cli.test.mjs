@@ -211,3 +211,69 @@ test("loginSelfHost extracts JWT from httpOnly Set-Cookie when /session omits ac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("host daemon redeems single-use claimToken directly over HTTPS without receiving hvn_ on LAN", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-claim-"));
+  const claimCalls = [];
+  const heartbeats = [];
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/infrastructure/lan-hosts/claim")) {
+      claimCalls.push({ auth: init.headers?.authorization, body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            host: { id: "00000000-0000-4000-8000-000000000020", nodeId: JSON.parse(init.body).nodeId },
+            heartbeatToken: "hvn_direct_https_secret",
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/heartbeat")) {
+      heartbeats.push({ auth: init.headers?.authorization, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "Cloud-Paired-Laptop",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    heartbeatIntervalMs: 60_000,
+    fetchImpl,
+  });
+
+  try {
+    const pairRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: daemon.getPairingCode(),
+        hubUrl: "https://hivra.cloud",
+        claimToken: "hvc_single_use_cloud_token",
+      }),
+    });
+    assert.equal(pairRes.status, 200);
+    const pairJson = await pairRes.json();
+    assert.equal(pairJson.paired, true);
+    assert.equal(pairJson.heartbeatToken, undefined);
+
+    assert.equal(claimCalls.length, 1);
+    assert.equal(claimCalls[0].auth, "Bearer hvc_single_use_cloud_token");
+    assert.equal(claimCalls[0].body.name, "Cloud-Paired-Laptop");
+
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(heartbeats.length >= 1);
+    assert.equal(heartbeats[0].auth, "Bearer hvn_direct_https_secret");
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

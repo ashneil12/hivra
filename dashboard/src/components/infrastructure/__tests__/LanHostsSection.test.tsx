@@ -75,5 +75,23 @@ describe("LanHostsSection", () => {
     await waitFor(() => {
       expect(screen.getByText("Basement Linux Box")).toBeTruthy();
     });
+
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          claimToken: "hvc_ui_test",
+          expiresAt: "2026-12-02T03:05:00.000Z",
+          joinCommand: "npx @hivra/cli host enable --lid-closed --hub https://hivra.cloud --claim-token hvc_ui_test",
+        },
+      }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /generate 5-min join command/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/--claim-token hvc_ui_test/)).toBeTruthy();
+    });
   });
 });

@@ -46,7 +46,7 @@ function helpText() {
     "  hivra login --url <url> --email <email> [--password-env <VAR> | --token <TOKEN>]",
     "  hivra status [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
-    "  hivra host enable [--name <name>] [--lid-closed] [--dry-run] [--json]   (alias: hivra join)",
+    "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
     "  hivra host disable [--restore-power] [--dry-run] [--json]",
     "  hivra host status [--json]",
     "  hivra hosts list [--json]",
@@ -167,6 +167,11 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       return 0;
     }
 
+    const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : (process.env.HIVRA_HUB_URL || "").trim();
+    const claimToken =
+      typeof flags["claim-token"] === "string"
+        ? flags["claim-token"].trim()
+        : (process.env.HIVRA_CLAIM_TOKEN || "").trim();
     const daemon = await startHostDaemon({
       cliDir: stateDir,
       name: typeof flags.name === "string" ? flags.name : undefined,
@@ -175,6 +180,8 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       lidClosed,
       keepAwake: true,
       applyPower: flags["no-power"] !== true,
+      hubUrl,
+      claimToken,
     });
 
     emit(
@@ -195,6 +202,9 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
           `Pairing code : ${daemon.getPairingCode()}`,
           `LAN beacon   : udp/${daemon.discoveryPort}  |  Pair HTTP: tcp/${daemon.daemonPort}`,
           `Power policy : ${daemon.powerResult.applied ? daemon.powerResult.plan?.mode : "unchanged"}`,
+          ...(daemon.initialClaimResult
+            ? [`Paired hub   : ${daemon.initialClaimResult.hubUrl} (outbound HTTPS heartbeats active)`]
+            : []),
           "Keep this laptop plugged in — you can close the lid. Press Ctrl-C to stop.",
         ],
       },

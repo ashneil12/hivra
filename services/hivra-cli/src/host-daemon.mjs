@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import http from "node:http";
 import os from "node:os";
 
-import { loadOrCreateHostIdentity, updateHostIdentity } from "./config.mjs";
+import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import {
   collectLocalCapabilities,
   DEFAULT_DAEMON_PORT,
@@ -53,6 +53,71 @@ function readJsonBody(req, maxBytes = 16_384) {
   });
 }
 
+const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
+  "https://hivra.cloud": {
+    origin: "https://hivra.cloud",
+    claimUrl: "https://hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "https://www.hivra.cloud": {
+    origin: "https://www.hivra.cloud",
+    claimUrl: "https://www.hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "http://127.0.0.1:3000": {
+    origin: "http://127.0.0.1:3000",
+    claimUrl: "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
+  },
+  "http://localhost:3000": {
+    origin: "http://localhost:3000",
+    claimUrl: "http://localhost:3000/api/infrastructure/lan-hosts/claim",
+  },
+});
+
+function resolvePrivateLanOrigin(parsed) {
+  const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+  const proto = parsed.protocol === "https:" ? "https:" : parsed.protocol === "http:" ? "http:" : null;
+  if (!proto) return null;
+  const defaultPort = proto === "https:" ? 443 : 80;
+  const portSuffix = portNum === defaultPort ? "" : `:${portNum}`;
+
+  if (parsed.hostname === "localhost") {
+    return `${proto}//localhost${portSuffix}`;
+  }
+  const parts = parsed.hostname.split(".");
+  if (parts.length !== 4) return null;
+  const octets = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number.parseInt(p, 10) : -1));
+  if (octets.some((n) => n < 0 || n > 255)) return null;
+  const [a, b, c, d] = octets;
+  const isPrivate =
+    (a === 127 && b === 0 && c === 0 && d === 1) ||
+    a === 10 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31);
+  if (!isPrivate) return null;
+  return `${proto}//${a}.${b}.${c}.${d}${portSuffix}`;
+}
+
+export function assertSafeHubUrl(rawUrl, { allowCustomHttps = false } = {}) {
+  const cleaned = stripTrailingSlashes(rawUrl);
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error("Invalid hub URL.");
+  }
+  if (Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, parsed.origin)) {
+    return ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS[parsed.origin].origin;
+  }
+
+  const privateOrigin = resolvePrivateLanOrigin(parsed);
+  if (privateOrigin) return privateOrigin;
+
+  if (allowCustomHttps && parsed.protocol === "https:") {
+    return parsed.origin;
+  }
+  throw new Error("Hub URL must be https://hivra.cloud or a private LAN address (use --hub on startup for custom HTTPS domains).");
+}
+
 export async function startHostDaemon({
   cliDir,
   name,
@@ -63,6 +128,8 @@ export async function startHostDaemon({
   keepAwake = true,
   applyPower = false,
   heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
+  hubUrl: initialHubUrl = "",
+  claimToken: initialClaimToken = "",
   fetchImpl = globalThis.fetch,
 } = {}) {
   let identity = loadOrCreateHostIdentity({ cliDir, name });
@@ -162,20 +229,41 @@ export async function startHostDaemon({
       }
 
       failedAttempts = 0;
-      const hubUrl = typeof body?.hubUrl === "string" ? body.hubUrl.trim().replace(/\/+$/, "") : "";
+      const rawHubUrl = typeof body?.hubUrl === "string" ? stripTrailingSlashes(body.hubUrl) : "";
+      const claimToken = typeof body?.claimToken === "string" ? body.claimToken.trim() : "";
       const heartbeatToken = typeof body?.heartbeatToken === "string" ? body.heartbeatToken.trim() : "";
-
-      if (hubUrl && heartbeatToken) {
-        identity = updateHostIdentity({ pairedHubUrl: hubUrl, heartbeatToken }, cliDir);
-        scheduleHeartbeats();
-        void sendHeartbeat();
-      }
 
       // Rotate pairing code immediately so each code is single-use.
       pairingCode = generatePairingCode();
 
+      let claimedHost = null;
+      if (rawHubUrl && claimToken) {
+        const staticEndpoint = Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, rawHubUrl)
+          ? ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS[rawHubUrl]
+          : null;
+        if (!staticEndpoint) {
+          return json(400, {
+            error: "Custom hub URLs must be paired directly on the host with --hub <url> --claim-token <hvc_...>.",
+          });
+        }
+        try {
+          const claimed = await postStaticClaim(staticEndpoint, claimToken);
+          claimedHost = claimed.host;
+        } catch (error) {
+          return json(502, {
+            error: error instanceof Error ? error.message : "Failed to claim host token from hub.",
+          });
+        }
+      } else if (rawHubUrl && heartbeatToken) {
+        const safeHub = assertSafeHubUrl(rawHubUrl);
+        identity = updateHostIdentity({ pairedHubUrl: safeHub, heartbeatToken }, cliDir);
+        scheduleHeartbeats();
+        void sendHeartbeat();
+      }
+
       return json(200, {
         paired: true,
+        ...(claimedHost ? { host: claimedHost } : {}),
         nodeId: identity.nodeId,
         name: identity.name,
         hostname: os.hostname(),
@@ -238,6 +326,72 @@ export async function startHostDaemon({
   });
 
   const actualDiscoveryPort = udpSocket.address().port;
+
+  function buildRegistrationPayload() {
+    return {
+      nodeId: identity.nodeId,
+      name: identity.name,
+      hostname: os.hostname(),
+      platform: normalizePlatform(process.platform),
+      arch: process.arch,
+      lanAddresses: listLanIpv4Addresses(),
+      daemonPort: actualDaemonPort,
+      sshPort: 22,
+      sshHostFingerprintSha256: `SHA256:${sshFingerprintSha256}`,
+      capabilities,
+    };
+  }
+
+  async function finalizeClaimResponse(res, origin) {
+    const parsed = await res.json().catch(() => ({}));
+    const data = parsed?.data ?? parsed;
+    if (!res.ok || typeof data?.heartbeatToken !== "string") {
+      throw new Error(parsed?.error || `Hub claim failed (${res.status}).`);
+    }
+    identity = updateHostIdentity(
+      { pairedHubUrl: origin, heartbeatToken: data.heartbeatToken },
+      cliDir,
+    );
+    scheduleHeartbeats();
+    void sendHeartbeat();
+    return { host: data.host ?? null, hubUrl: origin };
+  }
+
+  // Called only from HTTP /v1/pair with a static constant endpoint entry so
+  // remote request input can never control outbound hostnames or URL paths.
+  async function postStaticClaim(endpoint, claimToken) {
+    const res = await fetchImpl(endpoint.claimUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(buildRegistrationPayload()),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return finalizeClaimResponse(res, endpoint.origin);
+  }
+
+  // Called only from local CLI startup args (--hub / --claim-token), never from HTTP.
+  async function claimFromStartupArgs(hubUrl, claimToken) {
+    const safeHub = assertSafeHubUrl(hubUrl, { allowCustomHttps: true });
+    const res = await fetchImpl(`${safeHub}/api/infrastructure/lan-hosts/claim`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(buildRegistrationPayload()),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return finalizeClaimResponse(res, safeHub);
+  }
+
+  let initialClaimResult = null;
+  if (initialHubUrl && initialClaimToken) {
+    initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
+  }
+
   scheduleHeartbeats();
 
   return {
@@ -248,6 +402,7 @@ export async function startHostDaemon({
     getPairingCode: () => pairingCode,
     capabilities,
     powerResult,
+    initialClaimResult,
     sendHeartbeat,
     async stop({ restorePower = false } = {}) {
       if (heartbeatTimer) clearInterval(heartbeatTimer);

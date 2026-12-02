@@ -5,6 +5,8 @@ import { DELETE } from "../[id]/route";
 import { POST as heartbeatPOST } from "../heartbeat/route";
 import { POST as discoverPOST } from "../discover/route";
 import { POST as pairPOST } from "../pair/route";
+import { POST as claimTokenPOST } from "../claim-token/route";
+import { POST as claimPOST } from "../claim/route";
 
 const mockAuth = jest.fn();
 const mockListLanHostNodes = jest.fn();
@@ -13,6 +15,8 @@ const mockDeleteLanHostNode = jest.fn();
 const mockRecordLanHostHeartbeat = jest.fn();
 const mockProbeLanHostsFromControlPlane = jest.fn();
 const mockPairLanHostFromControlPlane = jest.fn();
+const mockCreateLanHostClaimToken = jest.fn();
+const mockClaimLanHostWithToken = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
@@ -34,6 +38,10 @@ jest.mock("@/lib/infrastructure/lan-hosts", () => {
       mockProbeLanHostsFromControlPlane(...args),
     pairLanHostFromControlPlane: (...args: unknown[]) =>
       mockPairLanHostFromControlPlane(...args),
+    createLanHostClaimToken: (...args: unknown[]) =>
+      mockCreateLanHostClaimToken(...args),
+    claimLanHostWithToken: (...args: unknown[]) =>
+      mockClaimLanHostWithToken(...args),
   };
 });
 
@@ -233,5 +241,81 @@ describe("LAN hosts API routes", () => {
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.data.host.nodeId).toBe("node-lan-1");
+  });
+
+  it("POST /api/infrastructure/lan-hosts/claim-token mints a 5-min join command", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockCreateLanHostClaimToken.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000011",
+      claimToken: "hvc_test_claim_token",
+      expiresAt: "2026-12-02T03:05:00.000Z",
+      hostName: null,
+    });
+
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim-token",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    const res = await claimTokenPOST(req);
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.claimToken).toBe("hvc_test_claim_token");
+    expect(body.data.joinCommand).toContain("--claim-token hvc_test_claim_token");
+  });
+
+  it("POST /api/infrastructure/lan-hosts/claim rejects browser origins and redeems valid hvc_ tokens", async () => {
+    const browserReq = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://evil.example",
+          authorization: "Bearer hvc_valid",
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    const browserRes = await claimPOST(browserReq);
+    expect(browserRes.status).toBe(403);
+
+    mockClaimLanHostWithToken.mockResolvedValue({
+      host: { id: "00000000-0000-4000-8000-000000000012", nodeId: "node-cloud-1" },
+      heartbeatToken: "hvn_issued_over_https",
+    });
+
+    const hostReq = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer hvc_valid_token",
+        },
+        body: JSON.stringify({
+          nodeId: "node-cloud-1",
+          name: "Spare Windows",
+          hostname: "spare-win",
+          platform: "windows",
+          arch: "x64",
+          lanAddresses: ["192.168.1.42"],
+          daemonPort: 41235,
+          sshPort: 22,
+        }),
+      },
+    );
+    const hostRes = await claimPOST(hostReq);
+    expect(hostRes.status).toBe(201);
+    const hostBody = await hostRes.json();
+    expect(hostBody.data.heartbeatToken).toBe("hvn_issued_over_https");
   });
 });

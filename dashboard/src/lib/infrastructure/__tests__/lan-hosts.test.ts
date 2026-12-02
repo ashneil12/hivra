@@ -1,6 +1,9 @@
 import {
+  claimLanHostWithToken,
+  createLanHostClaimToken,
   hashHostHeartbeatToken,
   isAllowedLanPairAddress,
+  issueHostClaimToken,
   issueHostHeartbeatToken,
   listLanHostNodes,
   pairLanHostFromControlPlane,
@@ -51,6 +54,67 @@ describe("lan-hosts library", () => {
       expect(token.length).toBeGreaterThan(30);
       expect(hashHostHeartbeatToken(token)).toBe(hashHostHeartbeatToken(token));
       expect(hashHostHeartbeatToken(token)).toMatch(/^[a-f0-9]{64}$/);
+      const claim = issueHostClaimToken();
+      expect(claim.startsWith("hvc_")).toBe(true);
+      expect(claim.length).toBeGreaterThan(30);
+    });
+  });
+
+  describe("claim token flow", () => {
+    it("creates a hashed 5-minute claim token", async () => {
+      const expiresAt = new Date(Date.now() + 300_000).toISOString();
+      const single = jest.fn().mockResolvedValue({
+        data: {
+          id: "00000000-0000-4000-8000-000000000010",
+          expires_at: expiresAt,
+          host_name: "Spare Windows",
+        },
+        error: null,
+      });
+      const select = jest.fn(() => ({ single }));
+      const insert = jest.fn(() => ({ select }));
+      mockFrom.mockReturnValue({ insert });
+
+      const res = await createLanHostClaimToken("user_1", { name: "Spare Windows", ttlSeconds: 300 });
+      expect(res.claimToken.startsWith("hvc_")).toBe(true);
+      expect(res.hostName).toBe("Spare Windows");
+      expect(insert).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns null when redeeming an invalid or already-used claim token", async () => {
+      const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+      const select = jest.fn(() => ({ maybeSingle }));
+      const gt = jest.fn(() => ({ select }));
+      const isFn = jest.fn(() => ({ gt }));
+      const eq = jest.fn(() => ({ is: isFn }));
+      const update = jest.fn(() => ({ eq }));
+      mockFrom.mockReturnValue({ update });
+
+      const badPrefix = await claimLanHostWithToken("bad_token", {
+        nodeId: "node-1",
+        name: "Laptop",
+        hostname: "laptop",
+        platform: "windows",
+        arch: "x64",
+        lanAddresses: ["192.168.1.42"],
+        daemonPort: 41235,
+        sshPort: 22,
+        capabilities: {},
+      });
+      expect(badPrefix).toBeNull();
+
+      const replayed = await claimLanHostWithToken("hvc_already_used_token_1234567890", {
+        nodeId: "node-1",
+        name: "Laptop",
+        hostname: "laptop",
+        platform: "windows",
+        arch: "x64",
+        lanAddresses: ["192.168.1.42"],
+        daemonPort: 41235,
+        sshPort: 22,
+        capabilities: {},
+      });
+      expect(replayed).toBeNull();
     });
   });
 
