@@ -768,9 +768,10 @@ async function performWakeSteps(
           || (ingress.kind === "row" && !ingress.state.interrupted && ingress.state.row.agent_id === agentId
             && ingress.state.row.lease_id === null && ingress.state.row.last_error === null
             && (!ingress.state.hostIngress || (ingress.state.acts && ingress.state.row.generation > 0)));
-        const canaryKvmRestore = row.computer_substrate === "proxmox-kvm"
+        const canaryKvmRestore = (row.seat_funding === "paid" || row.seat_funding === "holder")
+          && row.computer_substrate === "proxmox-kvm"
           && routeClean
-          && (fromState === "hibernated" || fromState === "wake_failed");
+          && fromState === "hibernated";
         const scoped = exactRoute && route.wake_ssh_session_generation === route.generation
           && sshSessionExpiresAt > now && sshSessionExpiresAt - now <= 60 * 60_000;
         if (fromState === "hibernated" && (hostIngress || paidCanaryKvm)) {

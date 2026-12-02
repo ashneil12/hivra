@@ -843,7 +843,7 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
     expect(mockLogEvent).toHaveBeenCalledTimes(1);
   });
 
-  it("reuses managed SSH session on Canary for holder restores and wake_failed retries", async () => {
+  it("reuses managed SSH session on Canary for holder hibernated restores", async () => {
     const env = jest.replaceProperty(process, "env", {
       ...process.env,
       VERCEL: "1",
@@ -866,7 +866,7 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
     mockRelease.mockResolvedValue(undefined);
     mockCreateSession.mockReturnValue(fakeSession);
     try {
-      for (const [seat_funding, sleep_state] of [["holder", "hibernated"], ["paid", "wake_failed"]] as const) {
+      for (const [seat_funding, sleep_state] of [["holder", "hibernated"], ["paid", "hibernated"]] as const) {
         mockCreateSession.mockClear();
         mockReadRow.mockReset();
         mockReadRow.mockResolvedValue({
@@ -892,7 +892,7 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
         computer_substrate: "proxmox-kvm",
         seat_funding: "paid",
         cf_tunnel_id: "tunnel-123",
-        ip: "10.0.0.15",
+        ip: "192.0.2.15",
       }),
       error: null,
     });
