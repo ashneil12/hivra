@@ -1,0 +1,271 @@
+import readline from "node:readline";
+
+import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
+import { HubClient } from "./hub-client.mjs";
+import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
+import { planPowerPolicy } from "./power-policy.mjs";
+
+const PROTOCOL_VERSION = "2024-11-05";
+const SERVER_INFO = {
+  name: "hivra-hub",
+  version: "0.1.0",
+};
+
+export const MCP_TOOLS = [
+  {
+    name: "hivra_status",
+    description: "Inspect the local Hivra CLI hub connection, local machine hardware capabilities, and Host Mode identity.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_discover_lan_hosts",
+    description: "Scan the local Wi-Fi/LAN for nearby laptops and home servers running Hivra Host Mode.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        timeoutMs: { type: "number", description: "UDP discovery timeout in milliseconds (default 2000)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_host_power_plan",
+    description: "Return the OS-specific lid-closed, plugged-in, low-power awake commands for turning this machine into a Hivra Host without executing them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        platform: { type: "string", enum: ["win32", "darwin", "linux"] },
+        lidClosed: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_pair_lan_host",
+    description: "Pair a discovered LAN Hivra Host into the configured Hivra Hub using its 6-to-8 character pairing code.",
+    inputSchema: {
+      type: "object",
+      required: ["address", "pairingCode"],
+      properties: {
+        address: { type: "string", description: "Private LAN IPv4 address of the discovered host." },
+        port: { type: "number", description: "Host daemon HTTP port (default 41235)." },
+        pairingCode: { type: "string", description: "Pairing code displayed on the host machine." },
+        name: { type: "string", description: "Optional friendly host name." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_hosts",
+    description: "List all registered cloud providers, Linux/Proxmox servers, and paired Home/LAN hosts in Hivra.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_list_targets",
+    description: "List ready deployment targets across connected Hivra hosts.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_list_computers",
+    description: "List agent computers currently managed by the configured Hivra Hub.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_connect_hetzner",
+    description: "Connect a Hetzner Cloud project API token read from a local environment variable name (never pass raw tokens in tool arguments).",
+    inputSchema: {
+      type: "object",
+      required: ["name", "tokenEnvVar"],
+      properties: {
+        name: { type: "string", description: "Display name for the Hetzner connection." },
+        tokenEnvVar: { type: "string", description: "Environment variable name holding the Hetzner API token." },
+      },
+      additionalProperties: false,
+    },
+  },
+];
+
+function toolResult(payload, isError = false) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+export async function callHubTool(
+  name,
+  args = {},
+  { cliDir, fetchImpl = globalThis.fetch, discoverImpl = discoverLanHosts } = {},
+) {
+  const client = new HubClient({ cliDir, fetchImpl });
+
+  try {
+    switch (name) {
+      case "hivra_status": {
+        const cfg = loadCliConfig(cliDir);
+        const identity = loadOrCreateHostIdentity({ cliDir });
+        let hubHealth = null;
+        if (cfg.url) {
+          try {
+            hubHealth = await client.health();
+          } catch (error) {
+            hubHealth = { status: "unreachable", error: error instanceof Error ? error.message : String(error) };
+          }
+        }
+        return toolResult({
+          hub: { url: cfg.url, authenticated: Boolean(cfg.token), email: cfg.email, health: hubHealth },
+          localHost: {
+            nodeId: identity.nodeId,
+            name: identity.name,
+            pairedHubUrl: identity.pairedHubUrl,
+            capabilities: collectLocalCapabilities(),
+          },
+        });
+      }
+
+      case "hivra_discover_lan_hosts": {
+        const timeoutMs = typeof args?.timeoutMs === "number" ? args.timeoutMs : 2000;
+        const hosts = await discoverImpl({ timeoutMs });
+        return toolResult({ count: hosts.length, hosts });
+      }
+
+      case "hivra_host_power_plan": {
+        const plan = planPowerPolicy({
+          platform: typeof args?.platform === "string" ? args.platform : process.platform,
+          lidClosed: args?.lidClosed !== false,
+          keepAwake: true,
+        });
+        return toolResult(plan);
+      }
+
+      case "hivra_pair_lan_host": {
+        const result = await client.pairLanHost({
+          address: String(args?.address || ""),
+          port: typeof args?.port === "number" ? args.port : 41235,
+          pairingCode: String(args?.pairingCode || ""),
+          name: typeof args?.name === "string" ? args.name : undefined,
+        });
+        return toolResult(result);
+      }
+
+      case "hivra_list_hosts": {
+        return toolResult(await client.listHosts());
+      }
+
+      case "hivra_list_targets": {
+        const targets = await client.listTargets();
+        return toolResult({ count: targets.length, targets });
+      }
+
+      case "hivra_list_computers": {
+        const computers = await client.listComputers();
+        return toolResult({ count: computers.length, computers });
+      }
+
+      case "hivra_connect_hetzner": {
+        const envVar = String(args?.tokenEnvVar || "").trim();
+        if (!/^[A-Z_][A-Z0-9_]*$/.test(envVar)) {
+          return toolResult({ error: "tokenEnvVar must be a valid uppercase environment variable name." }, true);
+        }
+        const apiToken = process.env[envVar]?.trim();
+        if (!apiToken) {
+          return toolResult({ error: `Environment variable ${envVar} is not set.` }, true);
+        }
+        const result = await client.connectHetzner({
+          name: String(args?.name || "Hetzner Cloud"),
+          apiToken,
+        });
+        return toolResult(result);
+      }
+
+      default:
+        return toolResult({ error: `Unknown tool: ${name}` }, true);
+    }
+  } catch (error) {
+    return toolResult(
+      { error: error instanceof Error ? error.message : String(error) },
+      true,
+    );
+  }
+}
+
+export async function handleMcpMessage(msg, deps = {}) {
+  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return {
+      jsonrpc: "2.0",
+      id: msg && Object.prototype.hasOwnProperty.call(msg, "id") ? msg.id : null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+    };
+  }
+
+  const isNotification = !Object.prototype.hasOwnProperty.call(msg, "id") || msg.id === undefined;
+
+  if (msg.method === "notifications/initialized" || msg.method === "notifications/cancelled") {
+    return null;
+  }
+
+  if (msg.method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id: msg.id ?? null,
+      result: {
+        protocolVersion:
+          typeof msg.params?.protocolVersion === "string"
+            ? msg.params.protocolVersion
+            : PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: SERVER_INFO,
+      },
+    };
+  }
+
+  if (msg.method === "ping") {
+    return isNotification ? null : { jsonrpc: "2.0", id: msg.id, result: {} };
+  }
+
+  if (msg.method === "tools/list") {
+    return isNotification
+      ? null
+      : { jsonrpc: "2.0", id: msg.id, result: { tools: MCP_TOOLS } };
+  }
+
+  if (msg.method === "tools/call") {
+    const toolName = msg.params?.name;
+    const toolArgs = msg.params?.arguments ?? {};
+    const result = await callHubTool(toolName, toolArgs, deps);
+    return isNotification ? null : { jsonrpc: "2.0", id: msg.id, result };
+  }
+
+  if (isNotification) return null;
+  return {
+    jsonrpc: "2.0",
+    id: msg.id,
+    error: { code: -32601, message: `Method not found: ${msg.method}` },
+  };
+}
+
+export function startMcpStdio({
+  cliDir,
+  input = process.stdin,
+  output = process.stdout,
+  fetchImpl = globalThis.fetch,
+  discoverImpl = discoverLanHosts,
+} = {}) {
+  const rl = readline.createInterface({ input, crlfDelay: Infinity, terminal: false });
+  rl.on("line", async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
+      return;
+    }
+    const response = await handleMcpMessage(parsed, { cliDir, fetchImpl, discoverImpl });
+    if (response !== null) {
+      output.write(`${JSON.stringify(response)}\n`);
+    }
+  });
+  return rl;
+}

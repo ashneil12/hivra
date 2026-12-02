@@ -1,0 +1,185 @@
+import {
+  hashHostHeartbeatToken,
+  isAllowedLanPairAddress,
+  issueHostHeartbeatToken,
+  listLanHostNodes,
+  pairLanHostFromControlPlane,
+  recordLanHostHeartbeat,
+  registerLanHostNode,
+} from "../lan-hosts";
+
+const mockFrom = jest.fn();
+
+jest.mock("@/lib/supabase", () => ({
+  supabaseAdmin: {
+    from: (...args: unknown[]) => mockFrom(...args),
+  },
+}));
+
+jest.mock("@/lib/self-host/config", () => ({
+  isLocalAuthMode: jest.fn(() => true),
+}));
+
+describe("lan-hosts library", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe("isAllowedLanPairAddress", () => {
+    it("allows RFC 1918 private LAN addresses and IPv4 loopback", () => {
+      expect(isAllowedLanPairAddress("192.168.1.42")).toBe(true);
+      expect(isAllowedLanPairAddress("10.0.0.15")).toBe(true);
+      expect(isAllowedLanPairAddress("172.16.4.9")).toBe(true);
+      expect(isAllowedLanPairAddress("172.31.255.254")).toBe(true);
+      expect(isAllowedLanPairAddress("127.0.0.1")).toBe(true);
+    });
+
+    it("blocks link-local metadata, public IPs, and invalid strings", () => {
+      expect(isAllowedLanPairAddress("169.254.169.254")).toBe(false);
+      expect(isAllowedLanPairAddress("203.0.113.10")).toBe(false);
+      expect(isAllowedLanPairAddress("172.32.0.1")).toBe(false);
+      expect(isAllowedLanPairAddress("192.169.1.1")).toBe(false);
+      expect(isAllowedLanPairAddress("example.com")).toBe(false);
+      expect(isAllowedLanPairAddress("")).toBe(false);
+    });
+  });
+
+  describe("heartbeat token helpers", () => {
+    it("issues prefixed tokens and hashes them deterministically", () => {
+      const token = issueHostHeartbeatToken();
+      expect(token.startsWith("hvn_")).toBe(true);
+      expect(token.length).toBeGreaterThan(30);
+      expect(hashHostHeartbeatToken(token)).toBe(hashHostHeartbeatToken(token));
+      expect(hashHostHeartbeatToken(token)).toMatch(/^[a-f0-9]{64}$/);
+    });
+  });
+
+  describe("listLanHostNodes", () => {
+    it("marks recently-seen hosts online and stale hosts offline", async () => {
+      const nowIso = new Date().toISOString();
+      const staleIso = new Date(Date.now() - 5 * 60_000).toISOString();
+
+      const order = jest.fn().mockResolvedValue({
+        data: [
+          {
+            id: "00000000-0000-4000-8000-000000000001",
+            user_id: "user_1",
+            node_id: "node-fresh",
+            name: "Living Room Laptop",
+            hostname: "spare-win",
+            platform: "windows",
+            arch: "x64",
+            lan_addresses: ["192.168.1.42"],
+            daemon_port: 41235,
+            ssh_port: 22,
+            capabilities: { cpuCores: 8, lidClosedAwake: true },
+            status: "online",
+            last_seen_at: nowIso,
+            paired_at: nowIso,
+          },
+          {
+            id: "00000000-0000-4000-8000-000000000002",
+            user_id: "user_1",
+            node_id: "node-stale",
+            name: "Old MacBook",
+            hostname: "old-mac",
+            platform: "darwin",
+            arch: "arm64",
+            lan_addresses: ["192.168.1.43"],
+            daemon_port: 41235,
+            ssh_port: 22,
+            capabilities: {},
+            status: "online",
+            last_seen_at: staleIso,
+            paired_at: staleIso,
+          },
+        ],
+        error: null,
+      });
+      const neq = jest.fn(() => ({ order }));
+      const eq = jest.fn(() => ({ neq }));
+      const select = jest.fn(() => ({ eq }));
+      mockFrom.mockReturnValue({ select });
+
+      const hosts = await listLanHostNodes("user_1");
+      expect(hosts).toHaveLength(2);
+      expect(hosts[0].status).toBe("online");
+      expect(hosts[1].status).toBe("offline");
+    });
+  });
+
+  describe("registerLanHostNode", () => {
+    it("upserts the node and returns a one-time heartbeat token", async () => {
+      const nowIso = new Date().toISOString();
+      const single = jest.fn().mockResolvedValue({
+        data: {
+          id: "00000000-0000-4000-8000-000000000003",
+          user_id: "user_1",
+          node_id: "node-new",
+          name: "Workshop Laptop",
+          hostname: "workshop",
+          platform: "linux",
+          arch: "x64",
+          lan_addresses: ["192.168.1.50"],
+          daemon_port: 41235,
+          ssh_port: 22,
+          capabilities: { dockerAvailable: true },
+          status: "online",
+          last_seen_at: nowIso,
+          paired_at: nowIso,
+        },
+        error: null,
+      });
+      const select = jest.fn(() => ({ single }));
+      const upsert = jest.fn(() => ({ select }));
+      mockFrom.mockReturnValue({ upsert });
+
+      const result = await registerLanHostNode("user_1", {
+        nodeId: "node-new",
+        name: "Workshop Laptop",
+        hostname: "workshop",
+        platform: "linux",
+        arch: "x64",
+        lanAddresses: ["192.168.1.50"],
+        daemonPort: 41235,
+        sshPort: 22,
+        capabilities: { dockerAvailable: true },
+      });
+
+      expect(result.host.nodeId).toBe("node-new");
+      expect(result.heartbeatToken.startsWith("hvn_")).toBe(true);
+      expect(upsert).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("recordLanHostHeartbeat", () => {
+    it("returns null for an unknown or invalid token", async () => {
+      const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+      const select = jest.fn(() => ({ maybeSingle }));
+      const neq = jest.fn(() => ({ select }));
+      const eq2 = jest.fn(() => ({ neq }));
+      const eq1 = jest.fn(() => ({ eq: eq2 }));
+      const update = jest.fn(() => ({ eq: eq1 }));
+      mockFrom.mockReturnValue({ update });
+
+      const result = await recordLanHostHeartbeat("hvn_invalid", { nodeId: "node-1" });
+      expect(result).toEqual({ ok: false });
+    });
+  });
+
+  describe("pairLanHostFromControlPlane", () => {
+    it("rejects non-LAN addresses before making any network call", async () => {
+      await expect(
+        pairLanHostFromControlPlane(
+          "user_1",
+          {
+            address: "169.254.169.254",
+            port: 41235,
+            pairingCode: "ABCD-1234",
+          },
+          "http://127.0.0.1:3000",
+        ),
+      ).rejects.toThrow(/private LAN/i);
+    });
+  });
+});

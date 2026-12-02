@@ -63,7 +63,7 @@ jobs:
         run: python3 -B docs/brand/test_export_brand_assets.py
 
       - name: Guard standalone database bindings and recovery helpers
-        run: node --test dashboard/scripts/hivra-self-host.test.mjs dashboard/scripts/hivra-self-host-docker.test.mjs dashboard/scripts/hivra-self-host-backup.test.mjs dashboard/scripts/hivra-self-host-storage.test.mjs self-host/scripts/generate-secrets.test.mjs self-host/scripts/install.test.mjs
+        run: node --test dashboard/scripts/hivra-self-host.test.mjs dashboard/scripts/hivra-self-host-docker.test.mjs dashboard/scripts/hivra-self-host-backup.test.mjs dashboard/scripts/hivra-self-host-storage.test.mjs self-host/scripts/generate-secrets.test.mjs self-host/scripts/install.test.mjs services/hivra-cli/test/cli.test.mjs
 
       - name: Guard staged native adapter boundaries and disposable test ownership
         run: node --test --test-timeout=15000 dashboard/runtime-adapters/deepseek-harness/native-broker.test.cjs dashboard/runtime-adapters/deepseek-harness/gateway-policy.test.cjs dashboard/runtime-adapters/deepseek-harness/guarded-files.test.cjs dashboard/runtime-adapters/deepseek-harness/guest-file-access.test.cjs dashboard/runtime-adapters/deepseek-harness/recipe.test.cjs dashboard/scripts/test-deepseek-native-runtime.test.mjs
