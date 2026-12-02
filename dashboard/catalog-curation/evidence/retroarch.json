@@ -1,0 +1,136 @@
+{
+  "slug": "retroarch",
+  "checkedAt": "2026-12-02T21:53:04.628Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "libretro/RetroArch is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "libretro/RetroArch",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/retroarch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/retroarch:latest",
+        "digest": "sha256:b6830929e3c4cc95a5b58d055d55a461fddae541f21fffba9da76325bff9240a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-retroarch-e7sxkm",
+        "hostPort": 3637,
+        "image": "lscr.io/linuxserver/retroarch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-retroarch-e7sxkm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3637:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-retroarch-e7sxkm-config:/config",
+          "lscr.io/linuxserver/retroarch:latest"
+        ],
+        "pullStdout": "ull complete\n3128efb6363c: Pull complete\n3e6d3a7f104e: Pull complete\n34b5f512534c: Pull complete\n65d031b95826: Pull complete\n3763af254eb6: Verifying Checksum\n3763af254eb6: Download complete\n7907045a93ef: Verifying Checksum\n7907045a93ef: Download complete\n3763af254eb6: Pull complete\n7907045a93ef: Pull complete\nDigest: sha256:b6830929e3c4cc95a5b58d055d55a461fddae541f21fffba9da76325bff9240a\nStatus: Downloaded newer image for lscr.io/linuxserver/retroarch:latest\nlscr.io/linuxserver/retroarch:latest\n",
+        "runStdout": "0b9bac0429f21650725304bb96e029434c82068fe35386b55bbfc58ca2d7d7af",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "124.9MiB / 7.747GiB",
+        "memBytes": 130967142
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-retroarch-e7sxkm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53879,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.28.3 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 124.9MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 130967142,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

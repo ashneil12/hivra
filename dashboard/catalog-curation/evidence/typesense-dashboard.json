@@ -1,0 +1,136 @@
+{
+  "slug": "typesense-dashboard",
+  "checkedAt": "2026-12-02T22:16:20.669Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bfritscher/typesense-dashboard is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "bfritscher/typesense-dashboard",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bfritscher/typesense-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bfritscher/typesense-dashboard:latest",
+        "digest": "sha256:934356f6eb2a080e6e6741aee799fbf71e64486915a5cb82db3577528b17c182",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-typesense-dashboard-kgrvw9",
+        "hostPort": 3923,
+        "image": "ghcr.io/bfritscher/typesense-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-typesense-dashboard-kgrvw9",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3923:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-typesense-dashboard-kgrvw9-data:/data",
+          "ghcr.io/bfritscher/typesense-dashboard:latest"
+        ],
+        "pullStdout": "ete\n14a4754c352f: Pull complete\n1b4dece01bd4: Verifying Checksum\n1b4dece01bd4: Download complete\n5234ca7f3797: Pull complete\n69233c7df761: Pull complete\ndfdc903a2c2e: Pull complete\n4f4fb700ef54: Pull complete\n4ef703619449: Pull complete\n5c4f78f06468: Pull complete\n1b4dece01bd4: Pull complete\nDigest: sha256:934356f6eb2a080e6e6741aee799fbf71e64486915a5cb82db3577528b17c182\nStatus: Downloaded newer image for ghcr.io/bfritscher/typesense-dashboard:latest\nghcr.io/bfritscher/typesense-dashboard:latest\n",
+        "runStdout": "6edea5fd21a0493c49b0a0dbb0f5da86f089015355f2784ed510f725b9558695",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "11.86MiB / 7.747GiB",
+        "memBytes": 12436111
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-typesense-dashboard-kgrvw9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51478,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html><head><title>Typesense-Dashboard</title><meta charset=utf-8><meta name=description content=\"A Typesense Dashboard to manage and browse collections.\"><meta name=format-detection content=\"telephone=no\"><meta name=msapplication-tap-highlight content=no><meta name=viewport content=\"user-scalable=no,initial-scale=1,maximum-scale=1,minimum-scale=1,width=device-width\"><link rel=icon ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Cw3oLoL3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12436111,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "mitra",
+  "checkedAt": "2026-12-02T22:20:09.183Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "a11delavar/mitra is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "a11delavar/mitra",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/a11delavar/mitra:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/a11delavar/mitra:latest",
+        "digest": "sha256:0d2c2a1d4c190a058b960c60986636d9b5dd094747c0db49b911c3be4309b29f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-mitra-pkgx2a",
+        "hostPort": 3940,
+        "image": "ghcr.io/a11delavar/mitra:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mitra-pkgx2a",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3940:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mitra-pkgx2a-mitra:/app/data",
+          "ghcr.io/a11delavar/mitra:latest"
+        ],
+        "pullStdout": "oad complete\n2d66c782e484: Pull complete\n68cc5efa8c1c: Pull complete\n81888896ea08: Pull complete\n384d6c44fb4a: Pull complete\nd422a5a56747: Pull complete\n093d66d52a13: Pull complete\n115fb7716d3f: Pull complete\n0b9c994f4d29: Pull complete\ndd9b5d2c4c3f: Pull complete\n76679829cb93: Pull complete\nb08819a42893: Pull complete\nDigest: sha256:0d2c2a1d4c190a058b960c60986636d9b5dd094747c0db49b911c3be4309b29f\nStatus: Downloaded newer image for ghcr.io/a11delavar/mitra:latest\nghcr.io/a11delavar/mitra:latest\n",
+        "runStdout": "a08c0ea3e5d8272e979de348cd5f209054d70ed755d6837e2f71e3db86c05471",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "113.9MiB / 7.747GiB",
+        "memBytes": 119432806
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mitra-pkgx2a",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54614,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"UTF-8\">\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1, interactive-widget=resizes-content\">\n\t<title>Mitra</title>\n\t<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">\n\t<link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32x32.png\">\n\t<link rel=\"manifest\" crossorigin=\"use-credentials\" hr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 113.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 119432806,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

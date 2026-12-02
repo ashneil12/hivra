@@ -1,0 +1,134 @@
+{
+  "slug": "gridfinity-layout-tool",
+  "checkedAt": "2026-12-02T22:29:21.405Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "andymai/gridfinity-layout-tool is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "andymai/gridfinity-layout-tool",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/andymai/gridfinity-layout-tool:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/andymai/gridfinity-layout-tool:latest",
+        "digest": "sha256:a9e9f77585565ffc00853cd98ea78f912a1740af4a4e1ed471dec70aa3f2708d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-gridfinity-layout-tool-at24ks",
+        "hostPort": 3966,
+        "image": "ghcr.io/andymai/gridfinity-layout-tool:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gridfinity-layout-tool-at24ks",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3966:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gridfinity-layout-tool-at24ks-data:/data",
+          "ghcr.io/andymai/gridfinity-layout-tool:latest"
+        ],
+        "pullStdout": "complete\n115972ae778a: Pull complete\n98f56d1336e8: Pull complete\n581a829fa84a: Pull complete\n4bc482c4f270: Pull complete\n2fe8f2a34241: Pull complete\n4b40f23576bc: Pull complete\na788b3e18c79: Pull complete\ne2e9685856dd: Pull complete\n84383b717732: Download complete\n84383b717732: Pull complete\nDigest: sha256:a9e9f77585565ffc00853cd98ea78f912a1740af4a4e1ed471dec70aa3f2708d\nStatus: Downloaded newer image for ghcr.io/andymai/gridfinity-layout-tool:latest\nghcr.io/andymai/gridfinity-layout-tool:latest\n",
+        "runStdout": "b3dec8c495aa33526097c1917a50b7460a36447cb3d9a76c796253cba39565f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "12.07MiB / 7.747GiB",
+        "memBytes": 12656312
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gridfinity-layout-tool-at24ks",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59411,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- Pinch-zoom stays available: blocking it is a WCAG 1.4.4 failure, and on\n         the community gallery it is the only way to look closely at a design\n         thumbnail or a print photo. The grid editor handles its own gestures on\n         its canvas, so it does not need the whole document locked. -->\n    <meta name=\"v",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/main-QJ0GJWfX.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12656312,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

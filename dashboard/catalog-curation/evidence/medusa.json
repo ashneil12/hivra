@@ -1,0 +1,142 @@
+{
+  "slug": "medusa",
+  "checkedAt": "2026-12-02T21:56:36.770Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "pymedusa/Medusa is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "pymedusa/Medusa",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/medusa:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/medusa:latest",
+        "digest": "sha256:b1fbd7a9eb699eed4873b9d8325bbff2981d673e26935093c0f8a4c12dca9de0",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 16.4s",
+      "evidence": {
+        "container": "hivra-verify-medusa-huqbgj",
+        "hostPort": 3713,
+        "image": "lscr.io/linuxserver/medusa:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-medusa-huqbgj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3713:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-medusa-huqbgj-config:/config",
+          "lscr.io/linuxserver/medusa:latest"
+        ],
+        "pullStdout": "ksum\na62ae62b0cb7: Download complete\n824e0f2654c4: Pull complete\nf6a4c3e338ed: Pull complete\nb29e6a49589c: Pull complete\nccc57b892601: Pull complete\n349c89a7e40c: Pull complete\n1695ad0e16ce: Pull complete\n4258070068b3: Pull complete\na62ae62b0cb7: Pull complete\n5fd2f34cd603: Pull complete\nce63b3432760: Pull complete\nDigest: sha256:b1fbd7a9eb699eed4873b9d8325bbff2981d673e26935093c0f8a4c12dca9de0\nStatus: Downloaded newer image for lscr.io/linuxserver/medusa:latest\nlscr.io/linuxserver/medusa:latest\n",
+        "runStdout": "f53fe43155a4d12aeb26e9872effc2499dd3ceb38443ee93f05985e9d9319e40",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 16.4,
+          "attempts": 9
+        },
+        "memUsage": "99.21MiB / 7.747GiB",
+        "memBytes": 104029225
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-medusa-huqbgj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /home/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55744,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/home/"
+          },
+          {
+            "hop": 2,
+            "path": "/home/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/home/",
+        "bodyHead": "\n<!DOCTYPE html>\n<html>\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"robots\" content=\"noindex, nofollow\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"theme-color\" content=\"#333333\">\n    <title>Medusa</title>\n    <base href=\"https://box-verify.example.test/\">\n    \n        <link rel=\"shortc",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/home/js/vendors.js?150",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "\n                <html>\n                    <title>HTTP 400: Bad Request (Missing argument username)</title>\n                    <body>\n                        <h2>Error</h2>\n                        <p>HTTP 400: Bad Request (Missing argument username)</p>\n                        <h2>Traceback</h2>\n "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 99.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 104029225,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "duck-ui",
+  "checkedAt": "2026-12-02T22:16:23.593Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "caioricciuti/duck-ui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "caioricciuti/duck-ui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/caioricciuti/duck-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/caioricciuti/duck-ui:latest",
+        "digest": "sha256:600bfd22f84f69d7e846c130561cd7e763cd3873d0b872c1233d60742963b698",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-duck-ui-um11xq",
+        "hostPort": 3922,
+        "image": "ghcr.io/caioricciuti/duck-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-duck-ui-um11xq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3922:5522",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-duck-ui-um11xq-data:/data",
+          "ghcr.io/caioricciuti/duck-ui:latest"
+        ],
+        "pullStdout": "lete\nbb74cd0bf924: Pull complete\nb6cdeedd0611: Pull complete\nb2337d4db506: Pull complete\n9a10ea355f03: Pull complete\n5262a642ab2d: Pull complete\n835d33eaa0a3: Pull complete\n3c2f2bcf5d42: Pull complete\n4a656ff1b309: Pull complete\nf5be42a462fa: Pull complete\n3d620a2ac7c9: Pull complete\n1bc9163656db: Pull complete\nDigest: sha256:600bfd22f84f69d7e846c130561cd7e763cd3873d0b872c1233d60742963b698\nStatus: Downloaded newer image for ghcr.io/caioricciuti/duck-ui:latest\nghcr.io/caioricciuti/duck-ui:latest\n",
+        "runStdout": "b56a6a8449771347a6d4dc39e2381aaf4da21916ebd647a7f16361893952d2ac",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "33.49MiB / 7.747GiB",
+        "memBytes": 35116810
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-duck-ui-um11xq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51524,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"h-full\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/logo-padding.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Duck-UI: DuckDB in your browser</title>\n    <meta\n      name=\"description\"\n      content=\"A fast, local-first DuckDB interface that runs entirely in your browse",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"h-full\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/logo-padding.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Duck-UI: DuckDB in your browser</title>\n    <meta\n      name"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 33.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 35116810,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
