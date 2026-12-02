@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 import { auth } from "@clerk/nextjs/server";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { log } from "@/lib/logger";
 import { resolveWebPushConfig } from "@/lib/push/web-push";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -29,7 +30,14 @@ export async function GET() {
         .select("endpoint")
         .eq("user_id", userId)
         .eq("enabled", true);
-      if (!error && Array.isArray(data)) {
+      if (error) {
+        log.warn("web push subscription lookup failed in config route", {
+          source: "pwa-push-config",
+          userId,
+          code: error.code,
+          message: error.message,
+        });
+      } else if (Array.isArray(data)) {
         endpoints = data
           .map((row) => (typeof row.endpoint === "string" ? row.endpoint : ""))
           .filter(Boolean);

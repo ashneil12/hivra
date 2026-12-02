@@ -589,5 +589,6 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261202031500", name: "cloud_starter_allowance_refund" },
   { version: "20261202040000", name: "lan_host_claim_tokens" },
   { version: "20261202120000", name: "web_push_subscriptions" },
+  { version: "20261202170000", name: "web_push_subscriptions_grants" },
   { version: "20261202180000", name: "lan_host_remote_control" },
 ];
