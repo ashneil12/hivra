@@ -46,7 +46,8 @@ function inferProvider(connection: Connection): PrivateNetworkProvider {
   if (connection.provider === "netbird") return "netbird";
   if (connection.loginServer === DEFAULT_SERVER) return "tailscale";
   try {
-    if (new URL(connection.loginServer).hostname.endsWith("netbird.io")) return "netbird";
+    const hostname = new URL(connection.loginServer).hostname.toLowerCase();
+    if (hostname === "netbird.io" || hostname.endsWith(".netbird.io")) return "netbird";
   } catch { /* fall through */ }
   return "headscale";
 }

@@ -374,4 +374,35 @@ describe("nous-oauth helpers", () => {
       savedSessionVerified: false,
     });
   });
+
+  it("strips long runs of trailing slashes from vault URLs in linear time", () => {
+    const start = performance.now();
+    const serialized = serializeNousVaultBundle({
+      portalBaseUrl: "https://portal.nousresearch.com" + "/".repeat(5000),
+      inferenceBaseUrl: "https://inference-api.nousresearch.com/v1" + "/".repeat(5000),
+      clientId: "hermes-cli",
+      accessToken: "access-123",
+      refreshToken: "refresh-456",
+      scope: "inference:mint_agent_key",
+      tokenType: "Bearer",
+      obtainedAt: "2026-04-22T10:00:00Z",
+      expiresAt: "2026-04-22T11:00:00Z",
+      expiresIn: 3600,
+      tls: { insecure: false },
+      agentKey: "nk-live",
+      agentKeyId: "key_123",
+      agentKeyExpiresAt: "2026-04-23T10:00:00Z",
+      agentKeyExpiresIn: 86400,
+      agentKeyReused: false,
+      agentKeyObtainedAt: "2026-04-22T10:00:05Z",
+      label: "Primary Nous Portal",
+      source: "dashboard-device-code",
+    });
+    const parsed = parseNousVaultBundle(serialized);
+    const elapsedMs = performance.now() - start;
+
+    expect(parsed?.portalBaseUrl).toBe("https://portal.nousresearch.com");
+    expect(parsed?.inferenceBaseUrl).toBe("https://inference-api.nousresearch.com/v1");
+    expect(elapsedMs).toBeLessThan(100);
+  });
 });

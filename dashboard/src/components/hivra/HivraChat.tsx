@@ -284,7 +284,7 @@ function writeWelcomed(sk: string, welcomed: boolean) {
  }
 }
 function newId(): string {
- return Math.random().toString(36).slice(2) + Date.now().toString(36);
+ return newRunId();
 }
 
 // Chat turns run on the box detached from the request that started them. The

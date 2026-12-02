@@ -31,7 +31,20 @@ export async function fetchVerificationCode(
     throw new Error("IMAP not configured (IMAP_HOST/USER/PASS)");
   }
 
-  const subjectRegex = new RegExp(opts.subjectPattern ?? config.IMAP_CODE_SUBJECT_PATTERN, "i");
+  let subjectMatches: (subject: string) => boolean;
+  let loggedPattern: string;
+  if (opts.subjectPattern !== undefined) {
+    const needle = opts.subjectPattern.trim().toLowerCase();
+    if (!needle || needle.length > 256) {
+      throw new Error("IMAP_INVALID_SUBJECT_PATTERN");
+    }
+    subjectMatches = (subject: string) => subject.toLowerCase().includes(needle);
+    loggedPattern = opts.subjectPattern.trim();
+  } else {
+    const subjectRegex = new RegExp(config.IMAP_CODE_SUBJECT_PATTERN, "i");
+    subjectMatches = (subject: string) => subjectRegex.test(subject);
+    loggedPattern = subjectRegex.source;
+  }
   const since = new Date(opts.since ?? Date.now() - 5 * 60_000);
 
   // Hard cap: regardless of caller intent, we do not poll longer than IMAP_MAX_POLL_MS.
@@ -56,9 +69,9 @@ export async function fetchVerificationCode(
 
   try {
     while (Date.now() < deadline) {
-      const code = await scanOnce(client, config.IMAP_MAILBOX, subjectRegex, since);
+      const code = await scanOnce(client, config.IMAP_MAILBOX, subjectMatches, since);
       if (code) {
-        logger.info({ source: "imap", subject_pattern: subjectRegex.source }, "verification code found");
+        logger.info({ source: "imap", subject_pattern: loggedPattern }, "verification code found");
         return code;
       }
       const remaining = deadline - Date.now();
@@ -78,7 +91,7 @@ export async function fetchVerificationCode(
 async function scanOnce(
   client: ImapFlow,
   mailbox: string,
-  subjectRegex: RegExp,
+  subjectMatches: (subject: string) => boolean,
   since: Date,
 ): Promise<string | undefined> {
   const lock = await client.getMailboxLock(mailbox);
@@ -88,7 +101,7 @@ async function scanOnce(
     const matches: { uid: number; subject: string }[] = [];
     for await (const msg of client.fetch({ since }, { envelope: true, uid: true })) {
       const subject = msg.envelope?.subject ?? "";
-      if (subjectRegex.test(subject)) matches.push({ uid: msg.uid, subject });
+      if (subjectMatches(subject)) matches.push({ uid: msg.uid, subject });
     }
     // Newest first (UIDs grow as mail arrives), so a fresh code wins over an
     // already-used one that is still inside the window.

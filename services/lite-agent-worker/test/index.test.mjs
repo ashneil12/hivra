@@ -1332,3 +1332,25 @@ test('Compute bridge lists targets, runs gVisor sandbox commands directly, and r
   assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox', 'exec_home']);
   assert.equal(computePayloads[2].ownerApproved, true);
 });
+
+test('trims long trailing slash runs on ownKey baseUrl linearly', async (t) => {
+  const { call, calls } = await worker(t);
+  const created = await call('user_alice', 'POST', '/v1/agents', { name: 'SlashTest' });
+  assert.equal(created.status, 201);
+  const agentId = created.body.agent.id;
+  const start = performance.now();
+  const patched = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: {
+      baseUrl: 'https://openrouter.example.test/api/v1' + '/'.repeat(2000),
+      model: 'test-model',
+      apiKey: 'sk-test-key',
+    },
+  });
+  const elapsedMs = performance.now() - start;
+  assert.equal(patched.status, 200);
+  assert.ok(elapsedMs < 5000, `expected fast trailing-slash trim, took ${elapsedMs}ms`);
+  const session = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions`, {});
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${session.body.session.id}/messages`, { content: 'hi' });
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].host, 'openrouter.example.test');
+});

@@ -1,6 +1,6 @@
 import { mkdir, rm } from "node:fs/promises";
 import { installNavigationRouteGuard, installPageNavigationWatchdog } from "../navigation-guard.js";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import type { BrowserContext, Page } from "playwright";
@@ -276,7 +276,15 @@ export class SessionManager {
   }
 
   private profileDir(identity: string): string {
-    return join(this.config.PROFILES_DIR, identity);
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(identity)) {
+      throw new Error("identity must match /^[a-z0-9][a-z0-9_-]{0,63}$/i");
+    }
+    const base = resolve(this.config.PROFILES_DIR);
+    const target = resolve(base, identity);
+    if (!target.startsWith(base + sep)) {
+      throw new Error("identity escapes PROFILES_DIR");
+    }
+    return target;
   }
 
   private async getOrCreateContext(identity: string): Promise<BrowserContext> {

@@ -119,10 +119,46 @@ async function readKey(secret: string, key: string): Promise<{ account: string; 
   return sameText(expected, match[4]) ? { account, keyId: match[2], scope } : null;
 }
 
+function findPemPrivateKeyMarker(text: string, from: number, kind: 'BEGIN' | 'END'): { start: number; end: number } | null {
+  const prefix = `-----${kind} `;
+  let pos = from;
+  while (pos < text.length) {
+    const idx = text.indexOf(prefix, pos);
+    if (idx < 0) return null;
+    let j = idx + prefix.length;
+    while (j < text.length) {
+      const code = text.charCodeAt(j);
+      if ((code >= 65 && code <= 90) || code === 32) {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (text.slice(idx + prefix.length, j).endsWith('PRIVATE KEY') && text.startsWith('-----', j)) {
+      return { start: idx, end: j + 5 };
+    }
+    pos = Math.max(j, idx + prefix.length);
+  }
+  return null;
+}
+
+function scrubPemPrivateKeys(text: string): string {
+  let cursor = 0;
+  let result = '';
+  while (cursor < text.length) {
+    const begin = findPemPrivateKeyMarker(text, cursor, 'BEGIN');
+    if (!begin) break;
+    const end = findPemPrivateKeyMarker(text, begin.end, 'END');
+    if (!end) break;
+    result += text.slice(cursor, begin.start) + '[private key removed]';
+    cursor = end.end;
+  }
+  return cursor === 0 ? text : result + text.slice(cursor);
+}
+
 /** Masks things shaped like credentials before they are stored. */
 export function scrubSecrets(text: string): string {
-  return text
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[private key removed]')
+  return scrubPemPrivateKeys(text)
     .replace(/\b(sk|pk|rk)[-_](live|test|proj|ant|or)?[-_]?[A-Za-z0-9_-]{20,}\b/g, '[key removed]')
     .replace(/\b(ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b/g, '[key removed]')
     .replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, '[key removed]')
