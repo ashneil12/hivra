@@ -1,0 +1,138 @@
+{
+  "slug": "speedtest-tracker",
+  "checkedAt": "2026-12-02T19:25:00.999Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alexjustesen/speedtest-tracker is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "alexjustesen/speedtest-tracker",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/speedtest-tracker:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/speedtest-tracker:latest",
+        "digest": "sha256:7c5426f19e953185506b19199a3ffccfbece4a8412a48d8c5051e34d10080ba1",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-speedtest-tracker-1try6o",
+        "hostPort": 3676,
+        "image": "lscr.io/linuxserver/speedtest-tracker:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-speedtest-tracker-1try6o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3676:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-speedtest-tracker-1try6o-data:/config",
+          "lscr.io/linuxserver/speedtest-tracker:latest"
+        ],
+        "pullStdout": "9a59d: Pull complete\n417f2ea62438: Verifying Checksum\n417f2ea62438: Download complete\n62951cf90025: Verifying Checksum\n62951cf90025: Download complete\n417f2ea62438: Pull complete\ne7e397f5ce20: Pull complete\n627fd84368be: Download complete\n627fd84368be: Pull complete\n62951cf90025: Pull complete\nDigest: sha256:7c5426f19e953185506b19199a3ffccfbece4a8412a48d8c5051e34d10080ba1\nStatus: Downloaded newer image for lscr.io/linuxserver/speedtest-tracker:latest\nlscr.io/linuxserver/speedtest-tracker:latest\n",
+        "runStdout": "212d21baf7a1524a6c1a3d5b8efc734cfabf935327f8fe1d0aa754be34fd2312",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 3
+        },
+        "memUsage": "125.6MiB / 7.747GiB",
+        "memBytes": 131701146
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-speedtest-tracker-1try6o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /getting-started",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62934,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "https://box-verify.example.test/getting-started"
+          },
+          {
+            "hop": 2,
+            "path": "/getting-started",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/getting-started",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"h-full\">\n    <head>\n        <meta charset=\"utf-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\n        <title>Getting Started - Speedtest Tracker</title>\n\n        \n        <link href=\"https://box-verify.example.test/fonts/filament/filament/inter/index.css\" rel=\"stylesheet\" />\n\n        \n        <link\n            href=\"https:",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 419,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\n        <title>Page Expired</title>\n\n        <style>\n            /*! normalize.css v8.0.1 | MIT License | github.com/necolas/normalize.css */html{l"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 125.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 131701146,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

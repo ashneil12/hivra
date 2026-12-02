@@ -152,7 +152,13 @@ function appendLedger(spec, status, note) {
 
 function removeEvidence(slug) {
   const p = path.join(EVIDENCE_DIR, `${slug}.json`);
-  if (existsSync(p)) rmSync(p, { force: true });
+  if (!existsSync(p)) return;
+  const tracked = spawnSync("git", ["ls-files", "--error-unmatch", p], { cwd: DASHBOARD_DIR, stdio: "ignore" });
+  if (tracked.status === 0) {
+    spawnSync("git", ["checkout", "--", p], { cwd: DASHBOARD_DIR, stdio: "ignore" });
+    return;
+  }
+  rmSync(p, { force: true });
 }
 
 async function verifyOneWithRetries(initialSpec) {

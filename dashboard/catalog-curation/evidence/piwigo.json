@@ -1,0 +1,147 @@
+{
+  "slug": "piwigo",
+  "checkedAt": "2026-12-02T19:46:17.822Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-piwigo is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-piwigo",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/piwigo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/piwigo:latest",
+        "digest": "sha256:33d175f842f5553181498ab4798843d02dc82dee7fd30cdb7fe40ad5dd78640c",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-piwigo-7tl067",
+        "hostPort": 3808,
+        "image": "lscr.io/linuxserver/piwigo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-piwigo-7tl067",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3808:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-piwigo-7tl067-config:/config",
+          "-v",
+          "hivra-verify-piwigo-7tl067-gallery:/gallery",
+          "lscr.io/linuxserver/piwigo:latest"
+        ],
+        "pullStdout": "g Checksum\ne7e397f5ce20: Download complete\ndcb810286b6e: Download complete\n417f2ea62438: Verifying Checksum\n417f2ea62438: Download complete\n417f2ea62438: Pull complete\ne7e397f5ce20: Pull complete\n97f30602deb1: Verifying Checksum\n97f30602deb1: Download complete\n97f30602deb1: Pull complete\ndcb810286b6e: Pull complete\nDigest: sha256:33d175f842f5553181498ab4798843d02dc82dee7fd30cdb7fe40ad5dd78640c\nStatus: Downloaded newer image for lscr.io/linuxserver/piwigo:latest\nlscr.io/linuxserver/piwigo:latest\n",
+        "runStdout": "487ed6d49452a61a3b2bcc85928ebdd1bedc38818bb26f82ae714ef51e23d89a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "46.03MiB / 7.747GiB",
+        "memBytes": 48265953
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-piwigo-7tl067",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /install.php; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52096,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "install.php"
+          },
+          {
+            "hop": 2,
+            "path": "/install.php",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/install.php",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" dir=\"ltr\">\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\">\n<meta http-equiv=\"Content-script-type\" content=\"text/javascript\">\n<meta http-equiv=\"Content-Style-Type\" content=\"text/css\">\n<link rel=\"shortcut icon\" type=\"image/x-icon\" href=\"themes/default/icon/favicon.ico\">\n\n<link rel=\"stylesheet\" type=\"text/css\" href=\"_data/combined/9b0u5f.css\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/themes/default/js/jquery.min.js?v16.5.0",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/install.php?language=en_UK",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" dir=\"ltr\">\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\">\n<meta http-equiv=\"Content-script-type\" content=\"text/javascript\">\n<meta http-equiv=\"Content-Style-Type\" content=\"text/css\">\n<link rel=\"shortcut icon\" type=\"image/x-icon\" href=\"themes/default/icon/favicon.ico\">\n\n<link rel=\"stylesheet\" type=\"text/css\" href=\"_data/combined/9b0u5f.css\""
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 46.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 48265953,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

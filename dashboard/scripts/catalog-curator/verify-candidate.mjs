@@ -27,7 +27,7 @@ const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const REPO_ROOT = path.resolve(DASHBOARD_DIR, "..");
 const EVIDENCE_DIR = path.join(DASHBOARD_DIR, "catalog-curation", "evidence");
 const EVIDENCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const BOOT_TIMEOUT_MS = 240_000;
+const BOOT_TIMEOUT_MS = Number(process.env.HIVRA_BOOT_TIMEOUT_MS || 240_000);
 const POLL_INTERVAL_MS = 2_000;
 const STABILITY_SOAK_MS = 5_000;
 
@@ -190,6 +190,27 @@ function shOut(cmd, args, opts = {}) {
   };
 }
 
+function isTransientRegistryBurst(res) {
+  const txt = `${res.stderr ?? ""}\n${res.stdout ?? ""}\n${res.error ?? ""}`;
+  if (/you have reached your pull rate limit|unauthenticated pull rate limit/i.test(txt)) return false;
+  return /toomanyrequests:.*retry-after:\s*[0-9.]+(?:ns|µs|us|ms)/i.test(txt) || /toomanyrequests:.*allowed:\s*44000\/minute/i.test(txt);
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function shOutWithBurstRetry(cmd, args, opts = {}, maxAttempts = 4) {
+  let res;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    res = shOut(cmd, args, opts);
+    if (res.status === 0 || !isTransientRegistryBurst(res) || attempt === maxAttempts) return res;
+    const waitMs = 1500 * attempt + Math.floor(Math.random() * 800);
+    sleepSync(waitMs);
+  }
+  return res;
+}
+
 function gitSha() {
   const res = shOut("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT });
   return res.status === 0 ? res.stdout.trim() : "unknown";
@@ -243,7 +264,7 @@ function parseImagePlatforms(raw) {
 }
 
 function imageDigest(ref) {
-  const res = shOut("docker", ["buildx", "imagetools", "inspect", ref], { timeout: 60_000 });
+  const res = shOutWithBurstRetry("docker", ["buildx", "imagetools", "inspect", ref], { timeout: 60_000 });
   if (res.status !== 0) return { ok: false, stderr: (res.stderr || res.error || "inspect failed").slice(0, 400) };
   const digest = /Digest:\s+(sha256:[a-f0-9]{64})/.exec(res.stdout)?.[1] ?? null;
   return { ok: true, digest, inspect: res.stdout.slice(0, 800) };
@@ -261,12 +282,12 @@ export async function inspectDockerImage(repo, tag, expectedDigest) {
   }
 
   let platforms = [];
-  const raw = shOut("docker", ["buildx", "imagetools", "inspect", "--raw", ref], { timeout: 60_000 });
+  const raw = shOutWithBurstRetry("docker", ["buildx", "imagetools", "inspect", "--raw", ref], { timeout: 60_000 });
   if (raw.status === 0) platforms = parseImagePlatforms(raw.stdout);
   if (platforms.length === 0) {
     // Single-manifest images carry no platform list; imagetools resolves the
     // image config and reports os/architecture for the one variant it serves.
-    const fmt = shOut("docker", ["buildx", "imagetools", "inspect", "--format", "{{json .}}", ref], { timeout: 60_000 });
+    const fmt = shOutWithBurstRetry("docker", ["buildx", "imagetools", "inspect", "--format", "{{json .}}", ref], { timeout: 60_000 });
     if (fmt.status === 0) {
       try {
         const doc = JSON.parse(fmt.stdout);
@@ -277,7 +298,7 @@ export async function inspectDockerImage(repo, tag, expectedDigest) {
     }
   }
   if (platforms.length === 0) {
-    const man = shOut("docker", ["manifest", "inspect", ref], { timeout: 60_000 });
+    const man = shOutWithBurstRetry("docker", ["manifest", "inspect", ref], { timeout: 60_000 });
     if (man.status === 0) platforms = parseImagePlatforms(man.stdout);
   }
   const evidence = { ref, digest: digestInfo.digest, platforms: platforms.length ? platforms : ["unknown"] };
@@ -393,6 +414,7 @@ async function pollHealth(port, healthPath, timeoutMs, containerName = null) {
   let lastError = null;
   const start = Date.now();
   let attempts = 0;
+  let consecutiveClientErrors = 0;
   while (Date.now() < deadline) {
     attempts += 1;
     try {
@@ -404,7 +426,16 @@ async function pollHealth(port, healthPath, timeoutMs, containerName = null) {
       if (res.status < 400) {
         return { ok: true, status: res.status, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts };
       }
+      if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+        consecutiveClientErrors += 1;
+        if (consecutiveClientErrors >= 8) {
+          return { ok: false, status: lastStatus, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts, error: `persistent HTTP ${res.status} on ${healthPath}` };
+        }
+      } else {
+        consecutiveClientErrors = 0;
+      }
     } catch (err) {
+      consecutiveClientErrors = 0;
       lastError = err?.message ?? String(err);
     }
     // Fail fast if a single-container app has already exited instead of
@@ -790,7 +821,7 @@ async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = 
     // Pull separately so a registry or Docker-desktop stall is evidence, not an
     // unattended runner sitting in `docker run` for the whole curation pass.
     const pullArgs = ["pull", ...platformArgs, ref];
-    const pull = shOut("docker", pullArgs, { timeout: 240_000 });
+    const pull = shOutWithBurstRetry("docker", pullArgs, { timeout: 240_000 });
     evidence.pullStdout = pull.stdout.slice(-500);
     if (pull.status !== 0) {
       evidence.pullStderr = (pull.stderr || pull.error || "").slice(-800);
@@ -871,7 +902,7 @@ async function bootDockerStack(spec, imageEvidence, { pruneImage = false } = {})
     const composeEnv = { ...process.env, ...(allArm64 ? {} : { DOCKER_DEFAULT_PLATFORM: "linux/amd64" }) };
     evidence.defaultPlatform = allArm64 ? "host" : "linux/amd64";
 
-    const pull = shOut("docker", ["compose", "-p", project, "-f", composeFile, "pull", "--quiet"], { timeout: 480_000, env: composeEnv });
+    const pull = shOutWithBurstRetry("docker", ["compose", "-p", project, "-f", composeFile, "pull", "--quiet"], { timeout: 480_000, env: composeEnv });
     evidence.pullStdout = pull.stdout.slice(-500);
     if (pull.status !== 0) {
       evidence.pullStderr = (pull.stderr || pull.error || "").slice(-800);

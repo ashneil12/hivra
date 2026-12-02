@@ -1,0 +1,136 @@
+{
+  "slug": "calibre",
+  "checkedAt": "2026-12-02T19:35:05.304Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kovidgoyal/calibre is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kovidgoyal/calibre",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/calibre:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/calibre:latest",
+        "digest": "sha256:bbf2b494238d83b51e947e9588d03e19053cd74aaa933a7db89f96ed42cc2d43",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-calibre-iurklr",
+        "hostPort": 3752,
+        "image": "lscr.io/linuxserver/calibre:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-calibre-iurklr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3752:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-calibre-iurklr-data:/config",
+          "lscr.io/linuxserver/calibre:latest"
+        ],
+        "pullStdout": "8b22253729: Verifying Checksum\n708b22253729: Download complete\n708b22253729: Pull complete\na94fe633601d: Pull complete\n79abdce2e588: Pull complete\n086254641319: Pull complete\nf43a86b369aa: Pull complete\nff3e2bba7c10: Pull complete\nbcdbd557f6b9: Pull complete\nd040a8c95626: Pull complete\n1c7d421021b5: Pull complete\nDigest: sha256:bbf2b494238d83b51e947e9588d03e19053cd74aaa933a7db89f96ed42cc2d43\nStatus: Downloaded newer image for lscr.io/linuxserver/calibre:latest\nlscr.io/linuxserver/calibre:latest\n",
+        "runStdout": "e503a023249cab45c72f0930e635c272986e70077f5f5cbfcbe75b3bfd9f7feb",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "164MiB / 7.747GiB",
+        "memBytes": 171966464
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-calibre-iurklr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64093,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.28.3 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 164.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 171966464,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

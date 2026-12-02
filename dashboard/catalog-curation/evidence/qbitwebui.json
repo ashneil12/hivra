@@ -1,0 +1,136 @@
+{
+  "slug": "qbitwebui",
+  "checkedAt": "2026-12-02T20:07:00.629Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mkbula/qbitwebui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "mkbula/qbitwebui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mkbula/qbitwebui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mkbula/qbitwebui:latest",
+        "digest": "sha256:16902a917228443595d5faf5953d38e8a635d57b6054dbd7dbd86d49d4d6c782",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-qbitwebui-w4d16k",
+        "hostPort": 3856,
+        "image": "ghcr.io/mkbula/qbitwebui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-qbitwebui-w4d16k",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3856:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-qbitwebui-w4d16k-data:/data",
+          "ghcr.io/mkbula/qbitwebui:latest"
+        ],
+        "pullStdout": "ete\n2ec2496597d7: Pull complete\n9a72c82ffbb0: Pull complete\nc5c938f08023: Pull complete\n970e5b6c4ac2: Pull complete\n1a3495e6bc1e: Pull complete\n5e4f9ec7420a: Pull complete\n3e4d1f9277b6: Pull complete\nbeafac034ad2: Verifying Checksum\nbeafac034ad2: Download complete\nbeafac034ad2: Pull complete\n00a73d6c63de: Pull complete\nDigest: sha256:16902a917228443595d5faf5953d38e8a635d57b6054dbd7dbd86d49d4d6c782\nStatus: Downloaded newer image for ghcr.io/mkbula/qbitwebui:latest\nghcr.io/mkbula/qbitwebui:latest\n",
+        "runStdout": "6a7814e5408285ddd59bec010b8cf035af62281d58f460e7bd19c969b3849e83",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.97MiB / 7.747GiB",
+        "memBytes": 17794335
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-qbitwebui-w4d16k",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51884,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>qbitwebui</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CwH5lMSL.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldown-runtime-W7wSyTde",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CwH5lMSL.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17794335,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

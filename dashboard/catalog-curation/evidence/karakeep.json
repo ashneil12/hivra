@@ -1,7 +1,7 @@
 {
   "slug": "karakeep",
-  "checkedAt": "2026-11-21T03:24:54.684Z",
-  "gitSha": "5ca0db1d36f88399cf10b8b1c1cacc6843ba811d",
+  "checkedAt": "2026-12-02T19:19:57.330Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
   "checks": [
     {
       "name": "license",
@@ -16,10 +16,10 @@
     {
       "name": "image",
       "status": "pass",
-      "detail": "ghcr.io/karakeep-app/karakeep:latest linux/amd64 + linux/arm64",
+      "detail": "ghcr.io/karakeep-app/karakeep:release linux/amd64 + linux/arm64",
       "evidence": {
-        "ref": "ghcr.io/karakeep-app/karakeep:latest",
-        "digest": "sha256:e53fb4535b1ce18e2aa7f10b14812be3c25324323131fc039212eca9d52b4cd6",
+        "ref": "ghcr.io/karakeep-app/karakeep:release",
+        "digest": "sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d",
         "platforms": [
           "linux/amd64",
           "unknown/unknown",
@@ -30,46 +30,116 @@
     },
     {
       "name": "boot",
-      "status": "fail",
-      "detail": "health /api/health never returned <400 (last status 500)",
+      "status": "pass",
+      "detail": "health /api/health -> 200 in 5.3s",
       "evidence": {
-        "container": "hivra-verify-karakeep-q2tuqw",
-        "hostPort": 54839,
-        "image": "ghcr.io/karakeep-app/karakeep:latest",
+        "container": "hivra-verify-karakeep-6dfhlq",
+        "hostPort": 3584,
+        "image": "ghcr.io/karakeep-app/karakeep:release",
         "runArgs": [
           "run",
           "-d",
           "--name",
-          "hivra-verify-karakeep-q2tuqw",
+          "hivra-verify-karakeep-6dfhlq",
           "--security-opt",
           "no-new-privileges",
           "-p",
-          "127.0.0.1:54839:3000",
+          "127.0.0.1:3584:3000",
           "--env-file",
           "<env-file>",
           "-v",
-          "hivra-verify-karakeep-q2tuqw-data:/data",
-          "ghcr.io/karakeep-app/karakeep:latest"
+          "hivra-verify-karakeep-6dfhlq-data:/data",
+          "ghcr.io/karakeep-app/karakeep:release"
         ],
-        "runStdout": "b53e73b78173375d81de9bde8a667ab5e529622800c16346e8db6530b8540f43",
+        "pullStdout": "\n848d1dbdf8e9: Pull complete\n788d25d66788: Pull complete\n72054f0e9bb8: Pull complete\ncaa3db811f37: Pull complete\n1124cc8f3b03: Pull complete\n4cc351464e3b: Pull complete\n4f4fb700ef54: Pull complete\na49f10b3f5c2: Pull complete\n0dfe067e2b84: Pull complete\na9994ecc0127: Pull complete\nd0e90f121bc2: Pull complete\nDigest: sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d\nStatus: Downloaded newer image for ghcr.io/karakeep-app/karakeep:release\nghcr.io/karakeep-app/karakeep:release\n",
+        "runStdout": "4f33ed440d344d94f6138a723d738a5d1297ea661653f696cfe1f3b9e2987a9d",
         "health": {
-          "ok": false,
-          "status": 500,
-          "seconds": 241,
-          "attempts": 120,
-          "error": "fetch failed"
+          "ok": true,
+          "status": 200,
+          "seconds": 5.3,
+          "attempts": 3
         },
-        "logsTail": "2026-11-21T03:24:50.109Z \u001b[31merror\u001b[39m: [import] Error in polling loop: SqliteError: no such table: importStagingBookmarks\n"
+        "memUsage": "406MiB / 7.747GiB",
+        "memBytes": 425721856
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-karakeep-6dfhlq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /signin; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53519,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/signin"
+          },
+          {
+            "hop": 2,
+            "path": "/signin",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/signin",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0t-4k3boc-vk-.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/1m4a8mz4gmg_j.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPri",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/242x7dx0zu3hf.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/signin",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0t-4k3boc-vk-.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/1m4a8mz4gmg_j.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPri"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0t-4k3boc-vk-.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_ne"
+        }
       }
     },
     {
       "name": "floor",
-      "status": "skipped",
-      "detail": "no floor.ram in spec or no memory reading"
+      "status": "pass",
+      "detail": "idle memory 406.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 425721856,
+        "floorRamGb": 1
+      }
     }
   ],
-  "verdict": "fail",
-  "reasons": [
-    "boot: health /api/health never returned <400 (last status 500)"
-  ]
+  "verdict": "pass",
+  "reasons": []
 }

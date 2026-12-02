@@ -1,0 +1,136 @@
+{
+  "slug": "web-archive",
+  "checkedAt": "2026-12-02T20:05:16.465Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Ray-D-Song/web-archive is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Ray-D-Song/web-archive",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ray-d-song/web-archive:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ray-d-song/web-archive:latest",
+        "digest": "sha256:79d8d3ac283538be7b220575d8b43a1179bde34b4d4ffb5287278fd970550f7a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-web-archive-gmku5u",
+        "hostPort": 3848,
+        "image": "ghcr.io/ray-d-song/web-archive:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-web-archive-gmku5u",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3848:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-web-archive-gmku5u-web-archive-data:/app/service/.wrangler/state",
+          "ghcr.io/ray-d-song/web-archive:latest"
+        ],
+        "pullStdout": "ifying Checksum\nd7319775d025: Download complete\n388a6be99aa0: Verifying Checksum\n388a6be99aa0: Download complete\nd7319775d025: Pull complete\n3eebacc30b80: Pull complete\n1ba15d4bb83a: Pull complete\n388a6be99aa0: Pull complete\n38e1badce624: Pull complete\n30386bf8aebc: Pull complete\n60308bdc13c3: Pull complete\nDigest: sha256:79d8d3ac283538be7b220575d8b43a1179bde34b4d4ffb5287278fd970550f7a\nStatus: Downloaded newer image for ghcr.io/ray-d-song/web-archive:latest\nghcr.io/ray-d-song/web-archive:latest\n",
+        "runStdout": "b8e37b73098418ee32a5363d0666e86cc8fc3d3d8aaecdec0d7402fd22d67974",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "112MiB / 7.747GiB",
+        "memBytes": 117440512
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-web-archive-gmku5u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64950,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <script type=\"module\" src=\"/static/index.js\"></script>\n  <link rel=\"stylesheet\" href=\"/static/index.css\">\n  <link rel=\"icon\" href=\"/static/logo.svg\" />\n  <title>Web Archive</title>\n</head>\n<body>\n  <div id=\"root\"></div>\n</body>\n</html>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 112.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 117440512,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
