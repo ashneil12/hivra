@@ -304,7 +304,7 @@ it("uses typed one-use RPCs and never treats malformed persistence results as su
     await expect(call()).resolves.toBe(true);
   }
   mockRpc.mockResolvedValueOnce({ data: "true", error: null });
-  await expect(beginProviderResizeDispatch(input)).rejects.toThrow("Invalid enum value");
+  await expect(beginProviderResizeDispatch(input)).rejects.toThrow(/invalid_value|Invalid option/);
 });
 
 it("rejects a shutdown receipt with another command or without the exact bound server marker", async () => {

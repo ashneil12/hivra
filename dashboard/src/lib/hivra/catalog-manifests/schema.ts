@@ -313,7 +313,7 @@ function catalogRuntimeRefinement(runtime: CatalogRuntimeFields, ctx: z.Refineme
   if (runtime.kind === "docker-web" || runtime.kind === "cli-web") {
     const secrets = new Set(runtime.generatedSecrets ?? []);
     if (!envMapPlaceholdersOk(runtime.env, secrets) || !envMapPlaceholdersOk(runtime.modelEnv?.extraEnv, secrets)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: STACK_PLACEHOLDER_MESSAGE });
+      ctx.addIssue({ code: "custom", message: STACK_PLACEHOLDER_MESSAGE });
     }
     return;
   }
@@ -327,30 +327,30 @@ function catalogRuntimeRefinement(runtime: CatalogRuntimeFields, ctx: z.Refineme
   );
   for (const service of runtime.services) {
     if (!envMapPlaceholdersOk(service.env, allSecrets)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${STACK_PLACEHOLDER_MESSAGE} (service ${service.name})` });
+      ctx.addIssue({ code: "custom", message: `${STACK_PLACEHOLDER_MESSAGE} (service ${service.name})` });
       return;
     }
   }
 
   const names = runtime.services.map((service) => service.name);
   if (new Set(names).size !== names.length) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "docker-stack service names must be unique" });
+    ctx.addIssue({ code: "custom", message: "docker-stack service names must be unique" });
   }
   if (!names.includes(runtime.web.service)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `docker-stack web.service ${runtime.web.service} is not a declared service` });
+    ctx.addIssue({ code: "custom", message: `docker-stack web.service ${runtime.web.service} is not a declared service` });
   }
   for (const service of runtime.services) {
     // Non-web services must not track a moving tag: a `latest` pull on update
     // could silently change the database major version under existing data.
     if (service.name !== runtime.web.service && service.imageTag === "latest") {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `docker-stack non-web service ${service.name} must not use the latest tag` });
+      ctx.addIssue({ code: "custom", message: `docker-stack non-web service ${service.name} must not use the latest tag` });
     }
   }
   const seen = new Set<string>();
   for (const service of runtime.services) {
     for (const dep of service.dependsOn ?? []) {
       if (!seen.has(dep)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `docker-stack service ${service.name} dependsOn ${dep} which is not an earlier service` });
+        ctx.addIssue({ code: "custom", message: `docker-stack service ${service.name} dependsOn ${dep} which is not an earlier service` });
       }
     }
     seen.add(service.name);

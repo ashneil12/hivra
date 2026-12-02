@@ -29,6 +29,7 @@ describe("reviewed dependency security floors (2026-09-21)", () => {
     ["vitest", "4.1.12"],
     ["@vitest/mocker", "4.1.12"],
     ["vite", "8.3.3"],
+    ["zod", "4.6.6"],
   ])("keeps every %s copy at least %s", (name, minimum) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);

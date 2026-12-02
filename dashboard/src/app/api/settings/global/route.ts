@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const result = GlobalSettingsSchema.safeParse(body);
     if (!result.success) {
-      return NextResponse.json({ error: "Invalid payload", details: result.error.errors }, { status: 400 });
+      return NextResponse.json({ error: "Invalid payload", details: result.error.issues }, { status: 400 });
     }
 
     const { sessionExpiryHours, memoryContextLimit, userContextLimit } = result.data;

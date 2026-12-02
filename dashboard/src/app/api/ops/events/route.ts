@@ -48,7 +48,7 @@ const PostBodySchema = z.object({
   instanceId: z.string().max(120).optional(),
   conversationId: z.string().max(120).optional(),
   profileName: z.string().max(120).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   sampleStack: z.string().max(8000).optional(),
 });
 

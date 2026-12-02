@@ -237,7 +237,7 @@ export const GitHubDeployRuntimeSchema: z.ZodType<GitHubDeployRuntime> = Catalog
   (runtime, ctx) => {
     if (runtime.kind === "cli-web") {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "GitHub deploys only support container runtimes (docker-web or docker-stack).",
       });
       return;
@@ -245,7 +245,7 @@ export const GitHubDeployRuntimeSchema: z.ZodType<GitHubDeployRuntime> = Catalog
     const hostPort = runtime.kind === "docker-web" ? runtime.hostPort : runtime.web.hostPort;
     if (hostPort !== GITHUB_APP_HOST_PORT) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: `GitHub deploy hostPort must be ${GITHUB_APP_HOST_PORT}.`,
       });
     }

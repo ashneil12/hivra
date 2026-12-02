@@ -240,7 +240,7 @@ const UpdateInstanceSettingsSchema = z.object({
     configMode: z.enum(["simple", "advanced"]).optional(),
     heartbeatModel: z.string().max(255).optional(),
     backupsEnabled: z.boolean().optional(),
-    memorySystem: z.record(z.unknown()).optional(),
+    memorySystem: z.record(z.string(), z.unknown()).optional(),
     // Launch personalization captured by the welcome flow (Wave 1.2). Persisted
     // to the hermes_instances goal/first_task/context columns so the lifecycle-
     // email sweep can reference the user's stated job. The schema maxes are

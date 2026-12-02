@@ -40,6 +40,7 @@ describe("dependency security", () => {
     ["nanoid", "3.3.18"],
     ["fflate", "0.4.9"],
     ["@humanfs/node", "0.16.8"],
+    ["zod", "4.6.6"],
   ])("keeps every %s copy at the reviewed security floor %s", (name, minimum) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);
