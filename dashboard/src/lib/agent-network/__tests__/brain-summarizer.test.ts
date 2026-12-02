@@ -6,9 +6,11 @@ import {
 } from "../brain-summarizer";
 
 describe("brain-summarizer", () => {
-  it("validates remote HTTPS URLs and blocks SSRF/private hosts unless self-hosted loopback", () => {
+  it("allows trusted provider URLs and blocks untrusted remote hosts, metadata IPs, and non-self-hosted loopback", () => {
     expect(validateSummarizerBaseUrl("").ok).toBe(true);
     expect(validateSummarizerBaseUrl("https://api.groq.com/openai/v1").ok).toBe(true);
+    expect(validateSummarizerBaseUrl("https://api.venice.ai/api/v1/").ok).toBe(true);
+    expect(validateSummarizerBaseUrl("https://evil.example.com/v1").ok).toBe(false);
     expect(validateSummarizerBaseUrl("http://api.groq.com/openai/v1").ok).toBe(false);
     const metaUrl = "https://" + ["169", "254", "169", "254"].join(".") + "/latest";
     const privateUrl = "https://" + ["10", "0", "0", "1"].join(".") + "/v1";
@@ -17,7 +19,7 @@ describe("brain-summarizer", () => {
     expect(validateSummarizerBaseUrl("http://localhost:11434/v1", { allowLoopback: false }).ok).toBe(false);
     expect(validateSummarizerBaseUrl("http://localhost:11434/v1", { allowLoopback: true })).toEqual({
       ok: true,
-      normalized: "http://localhost:11434/v1",
+      normalized: "http://127.0.0.1:11434/v1",
     });
   });
 

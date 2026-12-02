@@ -43,8 +43,36 @@ export interface SummarizerRuntimeConfig {
   apiKey?: string | null;
 }
 
-const PRIVATE_OR_METADATA_HOST_RE =
-  /^(localhost|127\.|0\.0\.0\.0|::1|169\.254\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/i;
+const OPENROUTER_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions";
+const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
+
+/**
+ * Static allowlist of trusted OpenAI-compatible provider base URLs mapped to
+ * hardcoded constant chat-completions endpoints so user input never controls
+ * outbound hostnames or URL paths (prevents SSRF).
+ */
+export const ALLOWED_OPENAI_COMPATIBLE_ENDPOINTS: Readonly<Record<string, string>> = {
+  "https://api.openai.com/v1": "https://api.openai.com/v1/chat/completions",
+  "https://api.groq.com/openai/v1": "https://api.groq.com/openai/v1/chat/completions",
+  "https://api.together.xyz/v1": "https://api.together.xyz/v1/chat/completions",
+  "https://api.fireworks.ai/inference/v1": "https://api.fireworks.ai/inference/v1/chat/completions",
+  "https://api.venice.ai/api/v1": "https://api.venice.ai/api/v1/chat/completions",
+  "https://api.deepseek.com/v1": "https://api.deepseek.com/v1/chat/completions",
+  "https://api.mistral.ai/v1": "https://api.mistral.ai/v1/chat/completions",
+  "https://api.x.ai/v1": "https://api.x.ai/v1/chat/completions",
+  "https://openrouter.ai/api/v1": OPENROUTER_COMPLETIONS_URL,
+  "https://generativelanguage.googleapis.com/v1beta/openai":
+    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+};
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
 
 export function isLoopbackUrl(rawUrl: string): boolean {
   try {
@@ -57,17 +85,41 @@ export function isLoopbackUrl(rawUrl: string): boolean {
 }
 
 /**
- * Validates an optional custom base URL for OpenAI-compatible summarizers.
- * Managed cloud strictly requires HTTPS and blocks private/metadata hosts;
- * self-hosted mode (allowLoopback=true) allows http://localhost for Ollama/LM Studio.
+ * Resolves a validated, static chat-completions endpoint for OpenAI-compatible
+ * providers. Remote hosts must match ALLOWED_OPENAI_COMPATIBLE_ENDPOINTS;
+ * self-hosted mode (allowLoopback=true) additionally permits local loopback
+ * with a validated integer port (e.g. Ollama on 11434).
  */
-export function validateSummarizerBaseUrl(
-  rawUrl: string | null | undefined,
+export function resolveAllowedChatCompletionsEndpoint(
+  provider: BrainSummarizerProvider,
+  rawBaseUrl: string | null | undefined,
   options: { allowLoopback?: boolean } = {}
-): { ok: true; normalized: string } | { ok: false; error: string } {
-  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+): { ok: true; normalizedBaseUrl: string; completionsUrl: string; isLoopback: boolean } | { ok: false; error: string } {
+  if (provider === "openrouter") {
+    return {
+      ok: true,
+      normalizedBaseUrl: "https://openrouter.ai/api/v1",
+      completionsUrl: OPENROUTER_COMPLETIONS_URL,
+      isLoopback: false,
+    };
+  }
+  if (provider === "anthropic") {
+    return {
+      ok: true,
+      normalizedBaseUrl: "https://api.anthropic.com/v1",
+      completionsUrl: ANTHROPIC_MESSAGES_URL,
+      isLoopback: false,
+    };
+  }
+
+  const trimmed = typeof rawBaseUrl === "string" ? rawBaseUrl.trim() : "";
   if (!trimmed) {
-    return { ok: true, normalized: "https://api.openai.com/v1" };
+    return {
+      ok: true,
+      normalizedBaseUrl: DEFAULT_OPENAI_BASE_URL,
+      completionsUrl: ALLOWED_OPENAI_COMPATIBLE_ENDPOINTS[DEFAULT_OPENAI_BASE_URL],
+      isLoopback: false,
+    };
   }
 
   let parsed: URL;
@@ -81,9 +133,8 @@ export function validateSummarizerBaseUrl(
     return { ok: false, error: "Summarizer base URL cannot contain embedded credentials." };
   }
 
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
-
+  const host = parsed.hostname.toLowerCase();
+  const loopback = host === "localhost" || host === "127.0.0.1";
   if (loopback) {
     if (!options.allowLoopback) {
       return {
@@ -91,21 +142,62 @@ export function validateSummarizerBaseUrl(
         error: "Loopback base URLs are only allowed in self-hosted mode.",
       };
     }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { ok: false, error: "Loopback base URL must use http:// or https://." };
+    if (parsed.protocol !== "http:") {
+      return { ok: false, error: "Self-hosted loopback base URL must use http://." };
     }
-    return { ok: true, normalized: trimmed.replace(/\/+$/, "") };
+    const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : 11434;
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return { ok: false, error: "Loopback base URL port must be between 1 and 65535." };
+    }
+    const safePort = String(portNum);
+    return {
+      ok: true,
+      normalizedBaseUrl: "http://127.0.0.1:" + safePort + "/v1",
+      completionsUrl: "http://127.0.0.1:" + safePort + "/v1/chat/completions",
+      isLoopback: true,
+    };
   }
 
   if (parsed.protocol !== "https:") {
     return { ok: false, error: "Remote summarizer base URL must use https://." };
   }
 
-  if (PRIVATE_OR_METADATA_HOST_RE.test(host)) {
-    return { ok: false, error: "Private or cloud metadata hosts are not allowed." };
+  const canonicalKey = stripTrailingSlashes(
+    "https://" + host + (parsed.port ? ":" + parsed.port : "") + parsed.pathname
+  );
+  const allowedEndpoint = Object.prototype.hasOwnProperty.call(
+    ALLOWED_OPENAI_COMPATIBLE_ENDPOINTS,
+    canonicalKey
+  )
+    ? ALLOWED_OPENAI_COMPATIBLE_ENDPOINTS[canonicalKey]
+    : undefined;
+
+  if (!allowedEndpoint) {
+    return {
+      ok: false,
+      error:
+        "Unsupported remote base URL. Use a supported provider (OpenAI, Groq, Venice, Together, Fireworks, DeepSeek, Mistral, xAI, OpenRouter, or Gemini OpenAI-compatible) or local loopback in self-hosted mode.",
+    };
   }
 
-  return { ok: true, normalized: trimmed.replace(/\/+$/, "") };
+  return {
+    ok: true,
+    normalizedBaseUrl: canonicalKey,
+    completionsUrl: allowedEndpoint,
+    isLoopback: false,
+  };
+}
+
+/**
+ * Validates an optional custom base URL for OpenAI-compatible summarizers.
+ */
+export function validateSummarizerBaseUrl(
+  rawUrl: string | null | undefined,
+  options: { allowLoopback?: boolean } = {}
+): { ok: true; normalized: string } | { ok: false; error: string } {
+  const resolved = resolveAllowedChatCompletionsEndpoint("openai_compatible", rawUrl, options);
+  if (!resolved.ok) return resolved;
+  return { ok: true, normalized: resolved.normalizedBaseUrl };
 }
 
 function cleanSingleLineSummary(raw: string): string {
@@ -137,7 +229,7 @@ async function callSmallLlm(
       if (!config.apiKey) {
         throw new Error("Anthropic API key is required.");
       }
-      const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
+      const res = await fetchImpl(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -164,10 +256,15 @@ async function callSmallLlm(
       return text.trim();
     }
 
-    const endpoint =
-      config.provider === "openrouter"
-        ? "https://openrouter.ai/api/v1/chat/completions"
-        : `${(config.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "")}/chat/completions`;
+    const resolvedEndpoint = resolveAllowedChatCompletionsEndpoint(
+      config.provider,
+      config.baseUrl,
+      { allowLoopback: Boolean(config.baseUrl && isLoopbackUrl(config.baseUrl)) }
+    );
+    if (!resolvedEndpoint.ok) {
+      throw new Error(resolvedEndpoint.error);
+    }
+    const endpoint = resolvedEndpoint.completionsUrl;
 
     const headers: Record<string, string> = {
       "content-type": "application/json",
