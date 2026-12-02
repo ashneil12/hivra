@@ -48,7 +48,7 @@ const SanitizedEventSchema = z.object({
   runId: z.string().nullable(),
   type: z.string(),
   at: z.string().nullable(),
-  data: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  data: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
 }) as unknown as z.ZodType<ManagedSessionEvent>;
 
 async function request<T>(input: string, init: RequestInit, schema: z.ZodType<T>): Promise<T> {

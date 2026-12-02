@@ -109,13 +109,13 @@ const Reservation = z.object({
 }).strict().superRefine((row, context) => {
   if (row.deployment_mode === "hivra-managed" && row.seat_funding !== "paid" && row.seat_funding !== "holder") {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: "Managed seats require an authoritative provisioning funding decision.",
     });
   }
   if (row.deployment_mode === "self-managed" && row.seat_funding != null) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: "Self-managed computers are not Hivra-funded seats.",
     });
   }
@@ -124,7 +124,7 @@ const Reservation = z.object({
     (row.deployment_mode !== "hivra-managed" || row.computer_substrate !== "proxmox-kvm")
   ) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: "Canary provisioner delivery requires managed Proxmox.",
     });
   }

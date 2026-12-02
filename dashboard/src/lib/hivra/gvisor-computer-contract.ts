@@ -83,21 +83,21 @@ export const GvisorComputerRequestSchema = z.object({
   argv: z.array(z.string().min(1).max(4096)).min(1).max(32).optional(),
 }).strict().superRefine((value, context) => {
   if (value.requireDiskAdmission && value.operation !== "create" && value.operation !== "start") {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Disk admission only applies to Create and Start" });
+    context.addIssue({ code: "custom", message: "Disk admission only applies to Create and Start" });
   }
   if ((value.operation === "create" || value.operation === "resize")
     && (value.cpu === undefined || value.memoryMb === undefined)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Resource limits are required" });
+    context.addIssue({ code: "custom", message: "Resource limits are required" });
   }
   if ((value.operation === "create" || value.operation === "start" || value.operation === "resize" || value.operation === "update")
     && value.hostMemoryReserveMb === undefined) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Host memory reserve is required" });
+    context.addIssue({ code: "custom", message: "Host memory reserve is required" });
   }
   if (value.operation === "exec" && value.argv === undefined) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Command arguments are required" });
+    context.addIssue({ code: "custom", message: "Command arguments are required" });
   }
   if (value.workload && value.operation === "update") {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Claude terminal image updates are not supported" });
+    context.addIssue({ code: "custom", message: "Claude terminal image updates are not supported" });
   }
 });
 
@@ -125,13 +125,13 @@ export const GvisorComputerReceiptSchema = z.object({
     receipt.isolationClass, receipt.outerHostBoundary, receipt.runtime, receipt.cpu,
     receipt.memoryMb, receipt.image, receipt.workspace, receipt.network,
     receipt.publicPorts, receipt.reservationEqualsMaximum].some(value => value === undefined)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Running computer evidence is incomplete" });
+    context.addIssue({ code: "custom", message: "Running computer evidence is incomplete" });
   }
   if (receipt.workload
     ? receipt.state === "absent" || receipt.image !== receipt.workload.image
       || typeof receipt.workloadReady !== "boolean" || (receipt.workloadReady && receipt.state !== "running")
     : receipt.workloadReady !== undefined || (receipt.image !== undefined && receipt.image !== HIVRA_GVISOR_IMAGE)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Sandbox workload evidence does not match its image and state" });
+    context.addIssue({ code: "custom", message: "Sandbox workload evidence does not match its image and state" });
   }
 });
 

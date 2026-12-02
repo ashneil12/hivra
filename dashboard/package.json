@@ -132,7 +132,7 @@
     "undici": "7.30.2",
     "uuid": "^13.0.1",
     "viem": "^2.48.4",
-    "zod": "^3.25.30"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8",

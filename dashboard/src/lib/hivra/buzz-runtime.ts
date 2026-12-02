@@ -42,7 +42,7 @@ export const BuzzRuntimeInstallInputSchema = z.object({
   bindingId: Uuid,
   agentId: Uuid,
   agentType: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/),
-  agentIp: z.string().ip({ version: "v4" }),
+  agentIp: z.ipv4(),
   publicKey: Hex64,
   privateKey: Hex64,
   relayUrl: PublicRelay,
@@ -59,7 +59,7 @@ export type BuzzRuntimeInstallInput = z.infer<typeof BuzzRuntimeInstallInputSche
 export const BuzzRuntimeIdentitySchema = z.object({
   bindingId: Uuid,
   agentId: Uuid,
-  agentIp: z.string().ip({ version: "v4" }),
+  agentIp: z.ipv4(),
   publicKey: Hex64,
 }).strict();
 export type BuzzRuntimeIdentity = z.infer<typeof BuzzRuntimeIdentitySchema>;
@@ -353,7 +353,7 @@ export function buildBuzzRuntimeHostScript(input: {
   vmSshKeyPath: string;
   infrastructureBindingTag: string;
 }, guestScript: string): string {
-  const ip = z.string().ip({ version: "v4" }).parse(input.agentIp);
+  const ip = z.ipv4().parse(input.agentIp);
   const vmid = z.number().int().min(100).parse(input.vmid);
   const keyPath = z.string().min(1).max(512).parse(input.vmSshKeyPath);
   const bindingTag = z.string().regex(/^hivra-bind-[a-f0-9]{32}$/).parse(input.infrastructureBindingTag);

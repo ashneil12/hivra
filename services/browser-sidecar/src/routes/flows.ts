@@ -10,7 +10,7 @@ import { parseBody } from "./_validate.js";
 const RunFlowSchema = z.object({
   session_id: z.string(),
   flow_id: z.string(),
-  args: z.record(z.unknown()).optional(),
+  args: z.record(z.string(), z.unknown()).optional(),
 });
 
 export function registerFlowRoutes(

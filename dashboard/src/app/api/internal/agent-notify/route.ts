@@ -40,7 +40,7 @@ const DEFAULT_TTL_SECONDS = 300;
 
 const PendingSchema = z.object({
   event: z.literal("prompt.pending"),
-  instance_id: z.string().uuid(),
+  instance_id: z.guid(),
   prompt_id: z.string().min(1).max(128),
   kind: z.enum(["approval", "clarify"]).default("approval"),
   surface: z.string().max(32).optional(),
@@ -52,7 +52,7 @@ const PendingSchema = z.object({
 
 const ResolvedSchema = z.object({
   event: z.literal("prompt.resolved"),
-  instance_id: z.string().uuid(),
+  instance_id: z.guid(),
   prompt_id: z.string().min(1).max(128),
   kind: z.enum(["approval", "clarify"]).default("approval"),
   surface: z.string().max(32).optional(),
