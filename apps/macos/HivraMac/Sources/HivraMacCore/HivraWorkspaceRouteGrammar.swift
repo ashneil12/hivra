@@ -205,6 +205,7 @@ extension HivraWorkspaceRouteGrammar {
                     Parameter("kind", .oneOf(["agent", "computer"])), Parameter("start", .one),
                     Parameter("profile", .launchProfile), Parameter("template", .templateReference),
                     Parameter("templateToken", .templateReference), Parameter("targetId", .uuid),
+                    Parameter("fromLite", .uuid),
                     Parameter("draft", .launchDraft), Parameter("upgraded", .launchUpgrade),
                     Parameter("stage", .launchStage),
                 ])

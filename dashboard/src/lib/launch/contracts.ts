@@ -159,6 +159,15 @@ export type LaunchGitHubDeployDraft = {
   runtime: GitHubDeployRuntime;
 };
 
+/** Identity and memory summary carried from a Personal Cloud Agent upgrade. */
+export type LaunchDraftLiteHandoff = {
+  liteAgentId: string;
+  name: string;
+  context: string;
+  noteCount: number;
+  sharedMemoryConnected: boolean;
+};
+
 /** A next step a correctable launch error can offer beside its message. */
 export type LaunchErrorAction =
   | { kind: "open"; label: string; href: string };
@@ -194,6 +203,8 @@ export type LaunchDraft = {
   /** The saved template this launch starts from, for the draft's profile.
    * Only its id and name: the server applies the rest at launch. */
   template: LaunchDraftTemplate | null;
+  /** Personal cloud agent details carried over when upgrading via "Give it a computer". */
+  liteHandoff?: LaunchDraftLiteHandoff | null;
   /** User-selected GitHub repo spec when profileId === "github-app". */
   githubDeploy?: LaunchGitHubDeployDraft | null;
   submittedDeployment: LaunchDeploymentSnapshot | null;

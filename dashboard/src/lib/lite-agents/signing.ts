@@ -12,6 +12,10 @@ export const LITE_BRAIN_CALLBACK_PATH = "/api/internal/lite-brain";
 export const LITE_CHAT_SIGNATURE_VERSION = "lite-chat|v1";
 export const LITE_CHAT_CALLBACK_PATH = "/api/internal/lite-chat";
 export const DEFAULT_LITE_MANAGED_VENICE_MODEL = "deepseek-v4-1-flash";
+export const LITE_INFERENCE_SIGNATURE_VERSION = "lite-inference|v1";
+export const LITE_INFERENCE_CALLBACK_PATH = "/api/internal/lite-inference";
+export const LITE_SEARCH_SIGNATURE_VERSION = "lite-search|v1";
+export const LITE_SEARCH_CALLBACK_PATH = "/api/internal/lite-search";
 export const LITE_MANAGED_QA_MAX_PROMPT = 1_000;
 
 export function liteSignedMessage(

@@ -537,3 +537,48 @@ export async function consumeCloudStarterAllowance(params: {
     dayUtc: typeof row.dayUtc === "string" ? row.dayUtc : undefined,
   };
 }
+
+export interface RefundCloudStarterAllowanceResult {
+  ok: boolean;
+  reason: "refunded" | "not_claimed" | "invalid_refund";
+  remainingMicroUsd?: number;
+  remainingDailyMicroUsd?: number;
+  dayUtc?: string;
+}
+
+export async function refundCloudStarterAllowance(params: {
+  userId: string;
+  refundMicroUsd: number;
+  dayUtc: string;
+  now?: Date;
+  db?: SupabaseLike | null;
+}): Promise<RefundCloudStarterAllowanceResult> {
+  const db = params.db ?? supabaseAdmin;
+  if (!db) {
+    throw new Error("supabaseAdmin is not configured");
+  }
+
+  const { data, error } = await db.rpc("refund_cloud_starter_allowance", {
+    p_user_id: params.userId,
+    p_refund_micro_usd: Math.trunc(params.refundMicroUsd),
+    p_day_utc: params.dayUtc,
+    p_now: (params.now ?? new Date()).toISOString(),
+  });
+
+  if (error) {
+    throw new Error(`refund_cloud_starter_allowance failed: ${error.message}`);
+  }
+
+  const row = (data ?? {}) as Record<string, unknown>;
+  return {
+    ok: row.ok === true,
+    reason: (typeof row.reason === "string"
+      ? row.reason
+      : "not_claimed") as RefundCloudStarterAllowanceResult["reason"],
+    remainingMicroUsd:
+      typeof row.remainingMicroUsd === "number" ? row.remainingMicroUsd : undefined,
+    remainingDailyMicroUsd:
+      typeof row.remainingDailyMicroUsd === "number" ? row.remainingDailyMicroUsd : undefined,
+    dayUtc: typeof row.dayUtc === "string" ? row.dayUtc : undefined,
+  };
+}

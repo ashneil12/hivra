@@ -2,138 +2,30 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-import { timingSafeEqual } from "node:crypto";
-import { NextResponse } from "next/server";
-
-import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
-import { readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
-import { liteWorkerConfig } from "@/lib/lite-agents/client";
-import { handleLiteManagedVeniceChat } from "@/lib/lite-agents/managed-chat";
+import { noStoreJson, verifyLiteInternalRequest } from "@/lib/lite-agents/internal-auth";
+import { runLiteManagedInference } from "@/lib/lite-agents/managed-inference";
 import {
   LITE_CHAT_CALLBACK_PATH,
   LITE_CHAT_SIGNATURE_VERSION,
-  liteSignatureHeaders,
 } from "@/lib/lite-agents/signing";
-import { log } from "@/lib/logger";
 
 const MAX_BODY_BYTES = 128 * 1024;
-const OWNER_ID_PATTERN = /^user_[A-Za-z0-9]{1,120}$/;
-const TIMESTAMP_PATTERN = /^\d{1,12}$/;
-const SIGNATURE_PATTERN = /^[0-9a-f]{64}$/;
-const CLOCK_SKEW_SECONDS = 300;
-
-function respond(body: unknown, status = 200): NextResponse {
-  return NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
-async function readBody(request: Request): Promise<string | null> {
-  if (!request.body || Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return null;
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let raw = "";
-  let size = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) return raw + decoder.decode();
-      size += next.value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        return null;
-      }
-      raw += decoder.decode(next.value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function signatureMatches(
-  secret: string,
-  ownerId: string,
-  timestamp: string,
-  signature: string,
-  rawBody: string,
-): boolean {
-  const expected = liteSignatureHeaders(
-    secret,
-    "POST",
-    LITE_CHAT_CALLBACK_PATH,
-    ownerId,
-    rawBody,
-    Number(timestamp) * 1000,
-    LITE_CHAT_SIGNATURE_VERSION,
-  )["x-hivra-signature"];
-  return timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"));
-}
 
 export async function POST(request: Request) {
-  const hidden = () => respond({ error: "not_found" }, 404);
-  const ownerId = request.headers.get("x-hivra-account") ?? "";
-  const timestamp = request.headers.get("x-hivra-timestamp") ?? "";
-  const signature = request.headers.get("x-hivra-signature") ?? "";
+  const verified = await verifyLiteInternalRequest(request, {
+    callbackPath: LITE_CHAT_CALLBACK_PATH,
+    signatureVersion: LITE_CHAT_SIGNATURE_VERSION,
+    maxBodyBytes: MAX_BODY_BYTES,
+  });
+  if (!verified.ok) return verified.response;
 
-  if (
-    !OWNER_ID_PATTERN.test(ownerId) ||
-    !TIMESTAMP_PATTERN.test(timestamp) ||
-    !SIGNATURE_PATTERN.test(signature) ||
-    Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > CLOCK_SKEW_SECONDS
-  ) {
-    return hidden();
-  }
-
-  const rawBody = await readBody(request).catch(() => null);
-  if (rawBody === null) return respond({ error: "body_too_large" }, 413);
-
-  const candidateSecrets: string[] = [];
-  const workerCfg = liteWorkerConfig();
-  if (workerCfg?.secret) candidateSecrets.push(workerCfg.secret);
-  if (isCanonicalGitCanaryDeployment()) {
-    const qaCfg = await readCanaryLiteQaConfig(ownerId);
-    if (qaCfg?.secret && !candidateSecrets.includes(qaCfg.secret)) {
-      candidateSecrets.push(qaCfg.secret);
-    }
-  }
-
-  const authorized = candidateSecrets.some((secret) =>
-    signatureMatches(secret, ownerId, timestamp, signature, rawBody),
-  );
-  if (!authorized) return hidden();
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawBody);
-  } catch {
-    return respond({ error: "invalid_json" }, 400);
-  }
-
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return respond({ error: "invalid_request" }, 400);
-  }
-
-  const record = parsed as Record<string, unknown>;
-  if (!Array.isArray(record.messages) || record.messages.length === 0) {
-    return respond({ error: "messages_required" }, 400);
-  }
-
-  try {
-    const result = await handleLiteManagedVeniceChat({
-      ownerId,
-      messages: record.messages,
-      tools: Array.isArray(record.tools) ? record.tools : undefined,
-      toolChoice: record.tool_choice,
-      maxTokens: typeof record.max_tokens === "number" ? record.max_tokens : undefined,
-      requestedModel: typeof record.model === "string" ? record.model : undefined,
-    });
-    if (!result.ok) {
-      return respond({ error: result.error }, result.status);
-    }
-    return respond(result.body, 200);
-  } catch (err) {
-    log.error("Lite managed Venice chat failed", err, {
-      source: "lite-managed-venice",
-      userId: ownerId,
-    });
-    return respond({ error: "internal_error" }, 500);
-  }
+  const result = await runLiteManagedInference({
+    userId: verified.ownerId,
+    agentId: verified.agentId,
+    messages: verified.body.messages,
+    tools: verified.body.tools,
+    toolChoice: verified.body.tool_choice,
+    maxTokens: verified.body.max_tokens,
+  });
+  return noStoreJson(result.body, result.status);
 }
