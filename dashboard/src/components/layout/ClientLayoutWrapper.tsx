@@ -31,6 +31,7 @@ interface ClientLayoutWrapperProps {
 }
 
 const AGENT_VIEW_ROUTE_PATTERN = /^\/dashboard\/agent\/[^/]+\/?$/;
+const FREE_AGENT_ROUTE_PATTERN = /^\/dashboard\/free-agent\/?$/;
 // Where a command an agent is waiting to run on your computer is shown, so it is never missed.
 const BRIDGE_CARD_ROUTE_PATTERN = /^\/dashboard\/?$|^\/dashboard\/agent\/[^/]+\/?$/;
 const FULLSCREEN_TUI_ROUTE_PATTERN = /^\/dashboard\/instances\/[^/]+\/tui(?:\/|$)/;
@@ -89,11 +90,10 @@ export function ClientLayoutWrapper({
   const appShell = useMemo(() => ({ openSwitcher, userName }), [openSwitcher, userName]);
   const isInstancePage = pathname?.startsWith('/dashboard/instances/');
   const isAgentView = AGENT_VIEW_ROUTE_PATTERN.test(pathname ?? '');
-  const isWorkspacePage = pathname === '/dashboard/workspace' || isAgentView;
-  // The agent view draws its own sidebar beside the global rail, so the rail
-  // stays as icons there: Home, computers and settings are always one click
-  // away. A native client's page keeps the global chrome it has today.
-  const compactRail = isAgentView && !nativeWorkspace;
+  const isFreeAgentView = FREE_AGENT_ROUTE_PATTERN.test(pathname ?? '');
+  const hasLocalSidebar = isAgentView || isFreeAgentView;
+  const isWorkspacePage = pathname === '/dashboard/workspace' || hasLocalSidebar;
+  const compactRail = hasLocalSidebar && !nativeWorkspace;
   // Runtime pages carry identity and back in their own resource bar.
   const showMobileHeader = !desktopShell && !workspaceModalOpen && !pathname?.includes('/chat') && !pathname?.includes('/console') && !isInstancePage && !isWorkspacePage;
   const showPwaBottomNavigation = !desktopShell && shouldShowPwaBottomNavigation(pathname) && !workspaceModalOpen && !keyboardOpen;
@@ -193,7 +193,7 @@ export function ClientLayoutWrapper({
           {desktopShell && pathname === '/dashboard/settings' && <NativeAccountHeader userName={userName} />}
           {BRIDGE_CARD_ROUTE_PATTERN.test(pathname ?? '') && <PendingBridgeCard />}
           {children}
-          {isAgentView && <CookieConsentDock />}
+          {hasLocalSidebar && <CookieConsentDock />}
         </main>
 
         {!desktopShell && (
