@@ -5,9 +5,13 @@ const mockAuth = jest.fn();
 const mockSettings = jest.fn();
 const mockOwnerFilter = jest.fn();
 const mockFrom = jest.fn();
+const mockResolveEntitlement = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({ auth: () => mockAuth() }));
 jest.mock("@/lib/supabase", () => ({ supabaseAdmin: { from: (table: string) => mockFrom(table) } }));
+jest.mock("@/lib/lite-agents/entitlement", () => ({
+  resolveLiteAgentEntitlement: (...args: unknown[]) => mockResolveEntitlement(...args),
+}));
 jest.mock("@/lib/logger", () => ({ log: { warn: jest.fn(), error: jest.fn() } }));
 jest.mock("@/lib/authenticated-rate-limit", () => ({
   enforceAuthenticatedRouteRateLimit: jest.fn(() => null),
@@ -143,4 +147,41 @@ it("requires an explicit inference route in managed QA and preserves the legacy 
   expect((await send("managed-messages")).status).toBe(404);
   expect((await send("own-key-messages")).status).toBe(404);
   expect((await send("messages")).status).toBe(200);
+});
+
+it("opens Canary to entitled holders when HIVRA_LITE_REQUIRE_ENTITLEMENT=1 and blocks un-entitled users with 403", async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_HIVRA_FREE_CLOUD_AGENT: "1",
+    HIVRA_LITE_REQUIRE_ENTITLEMENT: "1",
+    HIVRA_LITE_AGENT_URL: worker,
+    HIVRA_LITE_AGENT_SECRET: secret,
+  });
+
+  mockResolveEntitlement.mockResolvedValueOnce({
+    allowed: false,
+    tier: null,
+    maxAgents: 0,
+    dailyCronQuota: 0,
+    veniceBoostActive: false,
+    managedVeniceAvailableMicroUsd: 0,
+    starterAllowance: { claimed: false, remainingMicroUsd: 0 },
+  });
+  const denied = await request();
+  expect(denied.status).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+
+  mockResolveEntitlement.mockResolvedValueOnce({
+    allowed: true,
+    tier: "builder",
+    maxAgents: 5,
+    dailyCronQuota: 20,
+    veniceBoostActive: false,
+    managedVeniceAvailableMicroUsd: 0,
+    starterAllowance: { claimed: false, remainingMicroUsd: 1_000_000 },
+  });
+  const allowed = await request();
+  expect(allowed.status).toBe(200);
+  const body = await allowed.json();
+  expect(body.limits.maxAgents).toBe(5);
+  expect(body.entitlement.tier).toBe("builder");
 });

@@ -11,7 +11,10 @@ export const dynamic = "force-dynamic";
 
 export default async function FreeAgentPage() {
   let explicitInference = false;
-  if (isCanonicalGitCanaryDeployment()) {
+  const holderOpenOnCanary =
+    isFreeCloudAgentEnabled() && process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1";
+
+  if (isCanonicalGitCanaryDeployment() && !holderOpenOnCanary) {
     const { userId } = await auth();
     const config = userId ? await readCanaryLiteQaConfig(userId) : null;
     if (!config) notFound();

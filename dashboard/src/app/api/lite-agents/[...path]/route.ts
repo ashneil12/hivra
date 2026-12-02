@@ -27,9 +27,16 @@ type Context = { params: Promise<{ path?: string[] }> };
 
 async function handle(request: Request, context: Context, method: "GET" | "POST" | "PATCH" | "DELETE") {
   const canary = isCanonicalGitCanaryDeployment();
-  const enabled = !canary && isFreeCloudAgentEnabled();
+  const workerEnvConfig = liteWorkerConfig();
+  const holderOpenOnCanary =
+    canary &&
+    isFreeCloudAgentEnabled() &&
+    process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1" &&
+    workerEnvConfig !== null;
+  const qaMode = canary && !holderOpenOnCanary;
+  const enabled = !qaMode && isFreeCloudAgentEnabled();
   const hidden = () => NextResponse.json({ error: "not_found" }, { status: 404 });
-  if (!enabled && !canary) return hidden();
+  if (!enabled && !qaMode) return hidden();
 
   const { userId } = await auth();
   if (!userId) return enabled ? NextResponse.json({ error: "unauthorized" }, { status: 401 }) : hidden();
@@ -39,14 +46,14 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
   const managed = method === "POST" && workerPath.endsWith("/managed-messages");
   const ownKey = method === "POST" && workerPath.endsWith("/own-key-messages");
   const legacyMessage = method === "POST" && workerPath.endsWith("/messages");
-  if ((managed || ownKey) && !canary) return hidden();
-  const qa = canary ? await (managed ? readCanaryLiteManagedQaConfig(userId) : readCanaryLiteQaConfig(userId)) : null;
+  if ((managed || ownKey) && !qaMode) return hidden();
+  const qa = qaMode ? await (managed ? readCanaryLiteManagedQaConfig(userId) : readCanaryLiteQaConfig(userId)) : null;
   if (ownKey && !qa?.explicitInference) return hidden();
   if (legacyMessage && qa?.explicitInference) return NextResponse.json({ error: "inference_selection_required" }, { status: 400 });
-  const config = canary ? qa : liteWorkerConfig();
+  const config = qaMode ? qa : workerEnvConfig;
   if (!config) return enabled ? NextResponse.json({ error: "not_configured" }, { status: 503 }) : hidden();
 
-  const requireEntitlement = !canary && process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1";
+  const requireEntitlement = !qaMode && process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1";
   const entitlement = requireEntitlement ? await resolveLiteAgentEntitlement(userId) : null;
   if (entitlement && !entitlement.allowed) {
     return NextResponse.json({ error: "holder_or_plan_required" }, { status: 403 });
