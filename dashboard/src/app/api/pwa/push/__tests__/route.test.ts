@@ -27,6 +27,15 @@ jest.mock("@/lib/supabase", () => ({
   },
 }));
 
+const mockLogWarn = jest.fn();
+jest.mock("@/lib/logger", () => ({
+  log: {
+    info: jest.fn(),
+    warn: (...args: unknown[]) => mockLogWarn(...args),
+    error: jest.fn(),
+  },
+}));
+
 const mockSendWebPushToUser = jest.fn();
 jest.mock("@/lib/push/web-push", () => {
   const actual = jest.requireActual("@/lib/push/web-push");
@@ -103,10 +112,47 @@ describe("PWA Web Push API routes", () => {
   it("returns public VAPID key and subscribed endpoints from GET /config", async () => {
     const res = await getConfig();
     expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     const json = await res.json();
     expect(json.data.enabled).toBe(true);
     expect(json.data.vapidPublicKey).toBe(process.env.WEB_PUSH_VAPID_PUBLIC_KEY);
     expect(json.data.subscribedCount).toBe(1);
+  });
+
+  it("returns enabled: false without querying Supabase when VAPID keys are unset", async () => {
+    delete process.env.WEB_PUSH_VAPID_PUBLIC_KEY;
+    delete process.env.WEB_PUSH_VAPID_PRIVATE_KEY;
+    const res = await getConfig();
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data).toEqual({
+      enabled: false,
+      vapidPublicKey: null,
+      subscribedCount: 0,
+      endpoints: [],
+    });
+    expect(mockSelectEq2).not.toHaveBeenCalled();
+  });
+
+  it("logs a warning and still returns VAPID config when subscription lookup errors", async () => {
+    mockSelectEq2.mockResolvedValueOnce({
+      data: null,
+      error: { code: "PGRST205", message: "schema cache stale" },
+    });
+    const res = await getConfig();
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.enabled).toBe(true);
+    expect(json.data.vapidPublicKey).toBe(process.env.WEB_PUSH_VAPID_PUBLIC_KEY);
+    expect(json.data.subscribedCount).toBe(0);
+    expect(mockLogWarn).toHaveBeenCalledWith(
+      "web push subscription lookup failed in config route",
+      expect.objectContaining({
+        source: "pwa-push-config",
+        userId: "user_1",
+        code: "PGRST205",
+      }),
+    );
   });
 
   it("rejects cross-origin POST /subscribe with 403", async () => {
