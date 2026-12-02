@@ -50,17 +50,37 @@ describe("evaluateFlagHealth", () => {
     expect(report.groups.billingAndVenice.managedVeniceAutoRecover).toBe(true);
   });
 
-  it("reports zero split-brain anomalies on Canary when channel/fast wake UI twins rely on Canary defaults", () => {
+  it("reports zero split-brain anomalies on Canary when channel/telegram/fast wake modes are active", () => {
     const report = evaluateFlagHealth({
       ...CANONICAL_CANARY_ENV,
       HIVRA_SLEEP_MODE: "canary",
       NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
-      HIVRA_CHANNEL_WAKE: "1",
+      HIVRA_CHANNEL_WAKE: "canary",
+      HIVRA_TELEGRAM_WAKE: "canary",
+      NEXT_PUBLIC_HIVRA_TELEGRAM_WAKE: "1",
       HIVRA_FAST_WAKE: "all",
     });
-    expect(report.groups.sleepAndWake.channelWakeUi).toBe(true);
-    expect(report.groups.sleepAndWake.fastWakeUi).toBe(true);
+    expect(report.groups.sleepAndWake).toMatchObject({
+      channelWakeServer: true,
+      channelWakeUi: true,
+      telegramWakeServer: true,
+      telegramWakeUi: true,
+      fastWakeServer: true,
+      fastWakeUi: true,
+    });
     expect(report.anomalies).toEqual([]);
+  });
+
+  it("does not treat non-mode truthy strings as active for channel or telegram wake", () => {
+    const report = evaluateFlagHealth({
+      ...PROD_ENV,
+      HIVRA_SLEEP_MODE: "on",
+      NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+      HIVRA_CHANNEL_WAKE: "1",
+      HIVRA_TELEGRAM_WAKE: "true",
+    });
+    expect(report.groups.sleepAndWake.channelWakeServer).toBe(false);
+    expect(report.groups.sleepAndWake.telegramWakeServer).toBe(false);
   });
 
   it("detects client/server split-brain mismatches, legacy idle-park fuse, and dead env vars without leaking values", () => {
@@ -69,7 +89,7 @@ describe("evaluateFlagHealth", () => {
       ...PROD_ENV,
       HIVRA_SLEEP_MODE: "on",
       NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
-      HIVRA_CHANNEL_WAKE: "1",
+      HIVRA_CHANNEL_WAKE: "on",
       HIVRA_FAST_WAKE: "early_wake",
       HIVRA_COMPUTER_EXPORT_ENABLED: "true",
       HIVRA_IDLE_PARK_ENABLED: "true",

@@ -75,7 +75,7 @@ export default function PermissionsCheckTool() {
 
   return (
     <div className={styles.tool}>
-      <div className={styles.inputs}>
+      <div className={styles.inputsTwo}>
         <div>
           <label className={styles.label} htmlFor="pm-agent">
             Agent CLI
@@ -151,17 +151,20 @@ export default function PermissionsCheckTool() {
 
       <div className={styles.panel}>
         <span className={styles.panelTitle}>Credentials reachable on that machine</span>
-        <div className={styles.inputs} style={{ marginBottom: 0 }}>
-          {PERMISSIONS_CRED_OPTIONS.map((cred) => (
-            <label key={cred.key} className={styles.check}>
-              <input
-                type="checkbox"
-                checked={input.creds.includes(cred.key)}
-                onChange={() => toggleCred(cred.key)}
-              />
-              {cred.label}
-            </label>
-          ))}
+        <div className={styles.checkGrid}>
+          {PERMISSIONS_CRED_OPTIONS.map((cred) => {
+            const checked = input.creds.includes(cred.key);
+            return (
+              <label key={cred.key} className={styles.checkCard} data-checked={checked}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleCred(cred.key)}
+                />
+                <span>{cred.label}</span>
+              </label>
+            );
+          })}
         </div>
       </div>
 
@@ -180,21 +183,10 @@ export default function PermissionsCheckTool() {
           <span className={styles.statValue}>{result.findings.length}</span>
         </div>
         <div className={styles.stat}>
-          <span className={styles.statLabel}>Share or export</span>
-          <div className={styles.citeActions} style={{ marginTop: 6 }}>
-            <CopyButton
-              text={shareUrl}
-              label="Copy link"
-              copiedLabel="Link copied"
-              onCopied={() => trackToolShare(SLUG)}
-            />
-            <CopyButton
-              text={() => formatPermissionsSummary(input, result, shareUrl())}
-              label="Copy summary"
-              copiedLabel="Summary copied"
-              onCopied={() => trackToolCopy(SLUG, "summary")}
-            />
-          </div>
+          <span className={styles.statLabel}>Host boundary</span>
+          <span className={styles.statValue}>
+            {input.host === "laptop" ? "Daily laptop" : input.host === "container" ? "Container" : "Separate VM"}
+          </span>
         </div>
       </div>
 
@@ -202,12 +194,30 @@ export default function PermissionsCheckTool() {
         {result.verdict}
       </p>
 
+      <div className={styles.actionBar}>
+        <span className={styles.actionBarLabel}>Share this permissions check</span>
+        <div className={styles.citeActions}>
+          <CopyButton
+            text={shareUrl}
+            label="Copy link"
+            copiedLabel="Link copied"
+            onCopied={() => trackToolShare(SLUG)}
+          />
+          <CopyButton
+            text={() => formatPermissionsSummary(input, result, shareUrl())}
+            label="Copy summary"
+            copiedLabel="Summary copied"
+            onCopied={() => trackToolCopy(SLUG, "summary")}
+          />
+        </div>
+      </div>
+
       {result.findings.length > 0 && (
-        <div className={styles.list}>
+        <div className={styles.findingList}>
           {result.findings.map((finding) => (
-            <div key={finding.id} className={styles.listRow}>
-              <div>
-                <span className={styles.listName}>{finding.title}</span>
+            <div key={finding.id} className={styles.findingCard}>
+              <div className={styles.findingHead}>
+                <h3 className={styles.findingTitle}>{finding.title}</h3>
                 <span
                   className={[
                     styles.badge,
@@ -219,11 +229,10 @@ export default function PermissionsCheckTool() {
                   {finding.severity === "high" ? "High risk" : "Moderate"}
                 </span>
               </div>
-              <div className={styles.listDetail}>
-                <span>
-                  {finding.detail} <strong>Fix:</strong> {finding.fix}
-                </span>
-              </div>
+              <p className={styles.findingDetail}>{finding.detail}</p>
+              <p className={styles.findingFix}>
+                <strong>Fix:</strong> {finding.fix}
+              </p>
             </div>
           ))}
         </div>

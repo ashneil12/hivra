@@ -1,5 +1,37 @@
 # Self-host Hivra quickstart
 
+## Option 1: One-command Docker install (Recommended)
+
+Run the standalone self-host stack (`postgres:17-alpine` + `postgrest` + `caddy` + prebuilt Hivra image). It requires only Docker Compose v2, uses ~250–350 MB RAM, needs no Node.js or Supabase CLI on the host, and finishes operator setup in your browser.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
+```
+
+To expose Hivra on your own domain with automatic Let's Encrypt HTTPS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --domain hivra.example.com
+```
+
+Or build directly from a local git checkout:
+
+```bash
+bash self-host/install.sh --from-source
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) (or your configured `--domain`). On first boot, Hivra detects that no operator exists yet and displays **Create your Hivra operator** right in the browser. Verify readiness at any time with:
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/self-host/health
+```
+
+**Using Claude Code, Codex, or another coding agent?** Point your agent at [`skills/hivra-self-host/SKILL.md`](../../skills/hivra-self-host/SKILL.md) — `install.sh` supports `--dry-run`, `--yes`, and `--json` for automated setup. See [the self-host and open-core split specification](../superpowers/specs/2026-12-01-self-host-and-repo-split-design.md) for the full architecture.
+
+---
+
+## Option 2: Source-checkout & recovery rehearsal path
+
 **Status: Single-operator preview.** This path runs the dashboard and database
 under your control without a Hivra Cloud or Clerk account. Hosted payment
 endpoints are disabled. For current availability across all paths, see

@@ -80,7 +80,7 @@ notify_provision_callback() {
   [[ "${HIVRA_CALLBACK_URL}" == https://* ]] || return 0
   (
     exec 8>&- 9>&- 2>/dev/null || true
-    curl -fsS --max-time 3 -X POST "${HIVRA_CALLBACK_URL}"       -H "Authorization: Bearer ${HIVRA_CALLBACK_TOKEN}"       -H "Content-Type: application/json"       -d "{\"agentId\":\"${HIVRA_CALLBACK_AGENT_ID}\",\"operationId\":\"${OPERATION_ID}\",\"stage\":\"${stage}\"}"       >/dev/null 2>&1 || true
+    curl -fsS --max-time 3 -X POST "${HIVRA_CALLBACK_URL}"       -H "X-Hivra-Callback-Token: ${HIVRA_CALLBACK_TOKEN}"       -H "Content-Type: application/json"       -d "{\"agentId\":\"${HIVRA_CALLBACK_AGENT_ID}\",\"operationId\":\"${OPERATION_ID}\",\"stage\":\"${stage}\"}"       >/dev/null 2>&1 || true
   ) &
 }
 launch_stage() {

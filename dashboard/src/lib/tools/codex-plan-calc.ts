@@ -28,29 +28,29 @@ export const CODEX_PLAN_DEFAULTS: CodexPlanInput = {
 };
 
 export const CODEX_SURFACE_OPTIONS: readonly { value: CodexSurface; label: string }[] = [
-  { value: "desktop-only", label: "ChatGPT desktop client only for quick tasks" },
+  { value: "desktop-only", label: "ChatGPT desktop client only" },
   { value: "cli-and-ide", label: "Codex CLI and IDE extension" },
-  { value: "cloud-and-cli", label: "Codex cloud (web/PRs) plus CLI" },
+  { value: "cloud-and-cli", label: "Codex cloud (web/PRs) + CLI" },
   { value: "ci-scripted", label: "CI pipelines or scripted codex exec" },
 ];
 
 export const CODEX_CADENCE_OPTIONS: readonly { value: CodexCadence; label: string }[] = [
   { value: "light", label: "Light (a few short sessions a week)" },
   { value: "steady", label: "Steady (daily focused sessions)" },
-  { value: "heavy", label: "Heavy (long multi-hour agent runs most days)" },
+  { value: "heavy", label: "Heavy (multi-hour runs most days)" },
 ];
 
 export const CODEX_PLUS_STOP_OPTIONS: readonly { value: CodexPlusStop; label: string }[] = [
-  { value: "unknown", label: "Haven't hit Plus limits yet / not on Plus" },
+  { value: "unknown", label: "Not on Plus / haven't hit limits" },
   { value: "never", label: "Plus never stops me" },
-  { value: "sometimes", label: "Plus stops me a couple of times a week" },
-  { value: "most-days", label: "Plus stops me most days or every long run" },
+  { value: "sometimes", label: "Plus stops me a few times a week" },
+  { value: "most-days", label: "Plus stops me most days" },
 ];
 
 export const CODEX_SPEED_OPTIONS: readonly { value: CodexSpeed; label: string }[] = [
-  { value: "standard", label: "Standard speed is fine" },
-  { value: "fast", label: "Fast mode when I need quicker turns" },
-  { value: "ultrafast", label: "Astra Ultrafast (fastest Pro tier)" },
+  { value: "standard", label: "Standard speed" },
+  { value: "fast", label: "Fast mode" },
+  { value: "ultrafast", label: "Astra Ultrafast (Pro 500 only)" },
 ];
 
 export type CodexFit = "recommended" | "fits" | "tight" | "missing";

@@ -1,0 +1,16 @@
+# Internal PostgREST adapter for @supabase/supabase-js (/rest/v1/*).
+# Not published on host ports; reachable only on the private Docker network.
+http://:8000 {
+	handle_path /rest/v1/* {
+		reverse_proxy postgrest:3000
+	}
+}
+
+# Public control-plane ingress. Defaults to plain HTTP on :80 (bound to
+# 127.0.0.1:3000 by docker-compose.yml). Setting HIVRA_CADDY_ADDRESS to a
+# domain name enables automatic Let's Encrypt HTTPS.
+{$HIVRA_CADDY_ADDRESS::80} {
+	reverse_proxy hivra:3000 {
+		flush_interval -1
+	}
+}

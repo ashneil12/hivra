@@ -54,26 +54,26 @@ export const PERMISSIONS_DEFAULTS: PermissionsInput = {
 };
 
 export const PERMISSIONS_AGENT_OPTIONS: readonly { value: PermissionsAgent; label: string }[] = [
-  { value: "claude-code", label: "Claude Code (--dangerously-skip-permissions)" },
-  { value: "codex", label: "Codex CLI (--dangerously-bypass-approvals-and-sandbox)" },
+  { value: "claude-code", label: "Claude Code (skip-permissions)" },
+  { value: "codex", label: "Codex CLI (bypass approvals)" },
 ];
 
 export const PERMISSIONS_MODE_OPTIONS: readonly { value: PermissionsMode; label: string }[] = [
-  { value: "skip-permissions", label: "Full bypass (skip permissions / sandbox)" },
-  { value: "limited", label: "Limited (no Bash or workspace-write sandbox)" },
-  { value: "sandbox-default", label: "Interactive prompts / read-only sandbox" },
+  { value: "skip-permissions", label: "Full bypass (no prompts or sandbox)" },
+  { value: "limited", label: "Limited (no Bash / workspace-write)" },
+  { value: "sandbox-default", label: "Interactive prompts / read-only" },
 ];
 
 export const PERMISSIONS_HOST_OPTIONS: readonly { value: PermissionsHost; label: string }[] = [
   { value: "laptop", label: "My daily laptop" },
   { value: "container", label: "Local Docker or dev container" },
-  { value: "separate-vm", label: "Separate VM or dedicated agent computer" },
+  { value: "separate-vm", label: "Separate VM or dedicated computer" },
 ];
 
 export const PERMISSIONS_REPO_OPTIONS: readonly { value: PermissionsRepoTrust; label: string }[] = [
   { value: "own-only", label: "Only my own private repos" },
-  { value: "mixed-oss", label: "My repos plus third-party packages and PRs" },
-  { value: "untrusted", label: "Untrusted repos, issues or arbitrary web content" },
+  { value: "mixed-oss", label: "My repos + third-party PRs & packages" },
+  { value: "untrusted", label: "Untrusted repos, issues or web content" },
 ];
 
 export const PERMISSIONS_CRED_OPTIONS: readonly { key: PermissionsCredKey; label: string }[] = [

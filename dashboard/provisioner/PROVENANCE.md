@@ -106,3 +106,5 @@ Release `2026.12.01.1` seals launch and provisioning speed improvements in `prov
 Release `2026.12.01.2` seals dependency CVE overrides in `deepseek-harness/package.json` and compacted `deepseek-harness/package-lock.json` (clearing all 53 reported OSV vulnerabilities while staying under the 2 MiB guest bundle cap). The host wake proxy, admission helper, and other guest runtime assets are unchanged.
 
 Release `2026.12.02.1` collapses sequential `qm set` calls, adds verified LVM-thin base-template linked clones, signed host-to-dashboard progress/ready push callbacks, automatic Docker `max-concurrent-downloads: 10` and host registry-mirror detection, and the `universal-base` baked-image fast path.
+
+Release `2026.12.02.2` switches signed host-to-dashboard progress/ready push callbacks to `X-Hivra-Callback-Token` so Clerk Bearer JWT middleware never intercepts callback tokens.

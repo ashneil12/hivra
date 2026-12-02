@@ -298,21 +298,24 @@ export default function HostingCostCalculatorTool() {
 
       <p className={styles.verdict} data-testid="hc-verdict">{verdict}</p>
 
-      <div className={styles.citeActions} style={{ marginBottom: 16 }}>
-        <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
-        <CopyButton
-          text={() =>
-            [
-              `12-month AI agent hosting comparison (${vps.label} vs ${hivra.label}):`,
-              `DIY total: ${formatUsd(diyTotal12)} | Hivra: ${formatUsd(hivraTotal12)}`,
-              verdict,
-              shareUrl(),
-            ].join("\n")
-          }
-          label="Copy summary"
-          copiedLabel="Summary copied"
-          onCopied={() => trackToolCopy(SLUG, "summary")}
-        />
+      <div className={styles.actionBar}>
+        <span className={styles.actionBarLabel}>Share this 12-month hosting comparison</span>
+        <div className={styles.citeActions}>
+          <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
+          <CopyButton
+            text={() =>
+              [
+                `12-month AI agent hosting comparison (${vps.label} vs ${hivra.label}):`,
+                `DIY total: ${formatUsd(diyTotal12)} | Hivra: ${formatUsd(hivraTotal12)}`,
+                verdict,
+                shareUrl(),
+              ].join("\n")
+            }
+            label="Copy summary"
+            copiedLabel="Summary copied"
+            onCopied={() => trackToolCopy(SLUG, "summary")}
+          />
+        </div>
       </div>
 
       <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Monthly cost breakdown">

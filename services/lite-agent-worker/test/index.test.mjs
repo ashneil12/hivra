@@ -61,7 +61,7 @@ async function worker(t, { script, bindings = {} } = {}) {
       const url = new URL(request.url);
       const raw = await request.text();
       const body = raw ? JSON.parse(raw) : null;
-      calls.push({ host: url.host, path: url.pathname, method: request.method, auth: request.headers.get('authorization'), body });
+      calls.push({ host: url.host, path: url.pathname, method: request.method, auth: request.headers.get('authorization'), headers: Object.fromEntries(request.headers.entries()), body });
       if (url.hostname === 'canary.hermesos.cloud') {
         const owner = request.headers.get('x-hivra-account');
         const timestamp = request.headers.get('x-hivra-timestamp');
@@ -636,4 +636,109 @@ test('Discord and custom webhooks verify secrets and return multi-bubble replies
   assert.equal(okWh.status, 200);
   const whJson = await okWh.json();
   assert.deepEqual(whJson.bubbles, ['First note', 'Second note']);
+});
+
+test('Hivra Shared Memory / GBrain bridge signs lite-brain|v1 calls, routes remember/recall, and falls back when opted out', async (t) => {
+  const brainCalls = [];
+  let optedIn = true;
+  let modelStep = 0;
+
+  const { call, calls } = await worker(t, {
+    bindings: {
+      BRAIN_BRIDGE_URL: 'https://brain.example.test/api/internal/lite-brain',
+      LITE_DAILY_MESSAGES: '20',
+    },
+    script(host, body, _calls, pathname) {
+      if (host === 'brain.example.test') {
+        assert.equal(pathname, '/api/internal/lite-brain');
+        const toolName = body.rpc.params.name;
+        brainCalls.push({ tool: toolName, args: body.rpc.params.arguments });
+        if (!optedIn) {
+          return { body: { optedIn: false, backend: null, rpc: null } };
+        }
+        return {
+          body: {
+            optedIn: true,
+            backend: 'gbrain',
+            rpc: {
+              jsonrpc: '2.0',
+              id: body.rpc.id,
+              result: {
+                content: [{ type: 'text', text: `gbrain:${toolName}:ok` }],
+              },
+            },
+          },
+        };
+      }
+      modelStep += 1;
+      if (modelStep === 1) {
+        assert.match(body.messages[0].content, /GBrain shared memory/i);
+        assert.match(body.messages[0].content, /gbrain:memory_brief:ok/);
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'b1',
+                    type: 'function',
+                    function: {
+                      name: 'remember',
+                      arguments: JSON.stringify({ title: 'Prefs', note: 'Prefers concise replies', pinned: true }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      if (modelStep === 2) {
+        const lastTool = body.messages[body.messages.length - 1];
+        assert.equal(lastTool.content, 'gbrain:memory_remember:ok');
+        return reply('Saved to GBrain.');
+      }
+      return reply('Local fallback reply.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const send1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Remember I prefer concise replies',
+  });
+  assert.equal(send1.status, 200);
+  assert.equal(send1.body.reply.content, 'Saved to GBrain.');
+  assert.deepEqual(
+    brainCalls.map((c) => c.tool),
+    ['memory_brief', 'memory_remember'],
+  );
+
+  // Verify the Worker sent valid lite-brain|v1 HMAC headers
+  const brainOutbound = calls.filter((c) => c.host === 'brain.example.test');
+  assert.equal(brainOutbound.length, 2);
+  for (const c of brainOutbound) {
+    assert.equal(c.headers['x-hivra-account'], 'user_alice');
+    assert.equal(c.headers['x-hivra-agent'], agentId);
+    const expected = createHmac('sha256', SECRET)
+      .update(`lite-brain|v1|POST|/api/internal/lite-brain|user_alice|${c.headers['x-hivra-timestamp']}|${sha(JSON.stringify(c.body))}`)
+      .digest('hex');
+    assert.equal(c.headers['x-hivra-signature'], expected);
+  }
+
+  // Agent view surfaces sharedMemoryBackend === 'gbrain'
+  const view1 = await call('user_alice', 'GET', `/v1/agents/${agentId}`);
+  assert.equal(view1.status, 200);
+  assert.equal(view1.body.agent.sharedMemoryConnected, true);
+  assert.equal(view1.body.agent.sharedMemoryBackend, 'gbrain');
+
+  // When user opts out of Shared Memory, agent clears brain_backend and falls back cleanly
+  optedIn = false;
+  const send2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Hello again',
+  });
+  assert.equal(send2.status, 200);
+  assert.equal(send2.body.reply.content, 'Local fallback reply.');
+  const view2 = await call('user_alice', 'GET', `/v1/agents/${agentId}`);
+  assert.equal(view2.body.agent.sharedMemoryBackend, null);
 });

@@ -180,25 +180,39 @@ export default function PlanCalculatorTool() {
       </div>
 
       <div className={styles.list}>
-        {result.planFits.map((plan) => (
-          <div key={plan.key} className={styles.listRow}>
-            <div>
-              <span className={styles.listName}>{plan.label}</span>
-              <span className={styles.listPrice}>{formatUsd(plan.priceUsd)}/mo</span>
+        {result.planFits.map((plan) => {
+          const cheapestFitKey = result.planFits.find((p) => p.fit === "headroom" || p.fit === "tight")?.key;
+          return (
+            <div
+              key={plan.key}
+              className={[
+                styles.listRow,
+                cheapestFitKey === plan.key ? styles.listRowFeatured : null,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <div>
+                <span className={styles.listName}>{plan.label}</span>
+                <span className={styles.listPrice}>{formatUsd(plan.priceUsd)}/mo</span>
+              </div>
+              <div className={styles.listDetail}>
+                <span>{plan.detail}</span>
+                {plan.fit ? <span className={[styles.badge, FIT_TONE[plan.fit]].filter(Boolean).join(" ")}>{FIT_LABELS[plan.fit]}</span> : null}
+              </div>
             </div>
-            <div className={styles.listDetail}>
-              <span>{plan.detail}</span>
-              {plan.fit ? <span className={[styles.badge, FIT_TONE[plan.fit]].filter(Boolean).join(" ")}>{FIT_LABELS[plan.fit]}</span> : null}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <p className={styles.verdict} data-testid="pc-verdict">{result.verdict}</p>
 
-      <div className={styles.citeActions} style={{ marginBottom: 16 }}>
-        <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
-        <CopyButton text={summaryText} label="Copy summary" copiedLabel="Summary copied" onCopied={() => trackToolCopy(SLUG, "summary")} />
+      <div className={styles.actionBar}>
+        <span className={styles.actionBarLabel}>Share this Claude Code estimate</span>
+        <div className={styles.citeActions}>
+          <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
+          <CopyButton text={summaryText} label="Copy summary" copiedLabel="Summary copied" onCopied={() => trackToolCopy(SLUG, "summary")} />
+        </div>
       </div>
 
       <p className={styles.note}>
