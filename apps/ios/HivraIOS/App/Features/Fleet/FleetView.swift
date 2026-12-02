@@ -14,6 +14,14 @@ struct FleetView: View {
             + appState.instances.filter { $0.isRunning }.count
     }
 
+    private var fleetSubtitle: String {
+        #if DEBUG
+        "Native control over every computer and specialist on \(appState.environment.displayName)."
+        #else
+        "Native control over every computer and specialist."
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -22,7 +30,7 @@ struct FleetView: View {
                         EditorialHeader(
                             eyebrow: "Power-user mode",
                             title: "Fleet & Computers",
-                            subtitle: "Native control over every computer and specialist on \(appState.environment.displayName)."
+                            subtitle: fleetSubtitle
                         )
                         Spacer()
                         Button {
