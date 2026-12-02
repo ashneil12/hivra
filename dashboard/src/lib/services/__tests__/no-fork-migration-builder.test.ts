@@ -252,16 +252,16 @@ c.close()`,
     expect(compare().status).toBe(1);
   });
 
-  it("allows internal _config_version bumps in config.yaml while still catching real setting changes", () => {
+  it("allows internal _config_version and default terminal docker_image bumps in config.yaml while still catching real setting changes", () => {
     const cfg = join(dir, "state", "config.yaml");
-    writeFileSync(cfg, "_config_version: 1\nmodel:\n  default: m1\nterminal:\n  cwd: /workspace\n");
+    writeFileSync(cfg, "_config_version: 1\nmodel:\n  default: m1\nterminal:\n  cwd: /workspace\n  docker_image: nikolaik/python-nodejs:python3.11-nodejs20\n");
     manifest("before.json");
 
-    writeFileSync(cfg, "_config_version: 2\nmodel:\n  default: m1\nterminal:\n  cwd: /workspace\n");
+    writeFileSync(cfg, "_config_version: 2\nmodel:\n  default: m1\nterminal:\n  cwd: /workspace\n  docker_image: nikolaik/python-nodejs:python3.11-nodejs22\n");
     manifest("after.json");
     expect(compare().status).toBe(0);
 
-    writeFileSync(cfg, "_config_version: 2\nmodel:\n  default: m2\nterminal:\n  cwd: /workspace\n");
+    writeFileSync(cfg, "_config_version: 2\nmodel:\n  default: m2\nterminal:\n  cwd: /workspace\n  docker_image: nikolaik/python-nodejs:python3.11-nodejs22\n");
     manifest("after.json");
     expect(compare().status).toBe(1);
   });
@@ -304,14 +304,17 @@ c.close()`,
   it("handles cron schedule/history churn, mcp-tokens refresh, and nested profile caches while protecting real data", () => {
     const state = join(dir, "state");
     mkdirSync(join(state, "mcp-tokens"), { recursive: true });
+    mkdirSync(join(state, "cron/output/job1"), { recursive: true });
     mkdirSync(join(state, "profiles/demo/cache"), { recursive: true });
     mkdirSync(join(state, "profiles/demo/memories"), { recursive: true });
     const cronJobs = join(state, "cron/jobs.json");
+    const cronOut = join(state, "cron/output/job1/2026-11-27_09-41-00.md");
     const mcpTok = join(state, "mcp-tokens/granola.json");
     const execDb = join(state, "cron/executions.db");
     const profCache = join(state, "profiles/demo/cache/mcp_schema_cache.json");
     const profMem = join(state, "profiles/demo/memories/MEMORY.md");
     writeFileSync(cronJobs, JSON.stringify({ jobs: [{ id: "j1", name: "briefing", last_run_at: "t1" }] }));
+    writeFileSync(cronOut, "old cron log\n");
     writeFileSync(mcpTok, JSON.stringify({ access_token: "tok-1", expires_at: 100 }));
     writeFileSync(profCache, '{"v":1}\n');
     writeFileSync(profMem, "remember profile\n");
@@ -323,6 +326,7 @@ c.close()`,
 
     // Benign runtime churn during startup/soak must pass.
     writeFileSync(cronJobs, JSON.stringify({ jobs: [{ id: "j1", name: "briefing", last_run_at: "t2" }] }));
+    rmSync(cronOut);
     writeFileSync(mcpTok, JSON.stringify({ access_token: "tok-2", expires_at: 200 }));
     writeFileSync(profCache, '{"v":2}\n');
     spawnSync("python3", [
