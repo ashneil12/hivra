@@ -1699,3 +1699,21 @@ html:has([data-public-site][data-variant="home"]) .hivra-cookie-consent {
     --btn-text: var(--hg-on-accent);
     color: var(--hg-text);
 }
+
+/* Prevent horizontal visual bleed on mobile viewports while preserving position: sticky */
+@media (max-width: 767px) {
+    html,
+    body {
+        overflow-x: clip;
+        background-color: var(--vellum-bg);
+    }
+}
+
+/* Native-app feel when launched as an installed standalone PWA on iOS/Android */
+@media (display-mode: standalone) {
+    html,
+    body {
+        overscroll-behavior-y: none;
+        -webkit-tap-highlight-color: transparent;
+    }
+}
