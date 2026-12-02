@@ -53,10 +53,24 @@ function readJsonBody(req, maxBytes = 16_384) {
   });
 }
 
-const STATIC_CLOUD_HUB_ORIGINS = new Map([
-  ["https://hivra.cloud", "https://hivra.cloud"],
-  ["https://www.hivra.cloud", "https://www.hivra.cloud"],
-]);
+const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
+  "https://hivra.cloud": {
+    origin: "https://hivra.cloud",
+    claimUrl: "https://hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "https://www.hivra.cloud": {
+    origin: "https://www.hivra.cloud",
+    claimUrl: "https://www.hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "http://127.0.0.1:3000": {
+    origin: "http://127.0.0.1:3000",
+    claimUrl: "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
+  },
+  "http://localhost:3000": {
+    origin: "http://localhost:3000",
+    claimUrl: "http://localhost:3000/api/infrastructure/lan-hosts/claim",
+  },
+});
 
 function resolvePrivateLanOrigin(parsed) {
   const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === "https:" ? 443 : 80;
@@ -91,8 +105,9 @@ export function assertSafeHubUrl(rawUrl, { allowCustomHttps = false } = {}) {
   } catch {
     throw new Error("Invalid hub URL.");
   }
-  const staticOrigin = STATIC_CLOUD_HUB_ORIGINS.get(parsed.origin);
-  if (staticOrigin) return staticOrigin;
+  if (Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, parsed.origin)) {
+    return ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS[parsed.origin].origin;
+  }
 
   const privateOrigin = resolvePrivateLanOrigin(parsed);
   if (privateOrigin) return privateOrigin;
@@ -223,8 +238,16 @@ export async function startHostDaemon({
 
       let claimedHost = null;
       if (rawHubUrl && claimToken) {
+        const staticEndpoint = Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, rawHubUrl)
+          ? ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS[rawHubUrl]
+          : null;
+        if (!staticEndpoint) {
+          return json(400, {
+            error: "Custom hub URLs must be paired directly on the host with --hub <url> --claim-token <hvc_...>.",
+          });
+        }
         try {
-          const claimed = await claimWithHub({ hubUrl: rawHubUrl, claimToken });
+          const claimed = await postStaticClaim(staticEndpoint, claimToken);
           claimedHost = claimed.host;
         } catch (error) {
           return json(502, {
@@ -304,9 +327,8 @@ export async function startHostDaemon({
 
   const actualDiscoveryPort = udpSocket.address().port;
 
-  async function claimWithHub({ hubUrl, claimToken, allowCustomHttps = false }) {
-    const safeHub = assertSafeHubUrl(hubUrl, { allowCustomHttps });
-    const payload = {
+  function buildRegistrationPayload() {
+    return {
       nodeId: identity.nodeId,
       name: identity.name,
       hostname: os.hostname(),
@@ -318,36 +340,56 @@ export async function startHostDaemon({
       sshHostFingerprintSha256: `SHA256:${sshFingerprintSha256}`,
       capabilities,
     };
-    const res = await fetchImpl(`${safeHub}/api/infrastructure/lan-hosts/claim`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${claimToken}`,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
-    });
+  }
+
+  async function finalizeClaimResponse(res, origin) {
     const parsed = await res.json().catch(() => ({}));
     const data = parsed?.data ?? parsed;
     if (!res.ok || typeof data?.heartbeatToken !== "string") {
       throw new Error(parsed?.error || `Hub claim failed (${res.status}).`);
     }
     identity = updateHostIdentity(
-      { pairedHubUrl: safeHub, heartbeatToken: data.heartbeatToken },
+      { pairedHubUrl: origin, heartbeatToken: data.heartbeatToken },
       cliDir,
     );
     scheduleHeartbeats();
     void sendHeartbeat();
-    return { host: data.host ?? null, hubUrl: safeHub };
+    return { host: data.host ?? null, hubUrl: origin };
+  }
+
+  // Called only from HTTP /v1/pair with a static constant endpoint entry so
+  // remote request input can never control outbound hostnames or URL paths.
+  async function postStaticClaim(endpoint, claimToken) {
+    const res = await fetchImpl(endpoint.claimUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(buildRegistrationPayload()),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return finalizeClaimResponse(res, endpoint.origin);
+  }
+
+  // Called only from local CLI startup args (--hub / --claim-token), never from HTTP.
+  async function claimFromStartupArgs(hubUrl, claimToken) {
+    const safeHub = assertSafeHubUrl(hubUrl, { allowCustomHttps: true });
+    const res = await fetchImpl(`${safeHub}/api/infrastructure/lan-hosts/claim`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(buildRegistrationPayload()),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return finalizeClaimResponse(res, safeHub);
   }
 
   let initialClaimResult = null;
   if (initialHubUrl && initialClaimToken) {
-    initialClaimResult = await claimWithHub({
-      hubUrl: initialHubUrl,
-      claimToken: initialClaimToken,
-      allowCustomHttps: true,
-    });
+    initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
   }
 
   scheduleHeartbeats();
@@ -361,7 +403,6 @@ export async function startHostDaemon({
     capabilities,
     powerResult,
     initialClaimResult,
-    claimWithHub,
     sendHeartbeat,
     async stop({ restorePower = false } = {}) {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
