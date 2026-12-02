@@ -68,6 +68,20 @@ export interface BrainSummarizerSecretRecord extends BrainSummarizerConfig {
   apiKeyEncrypted: string | null;
 }
 
+export type BrainEmbeddingProvider = "local" | "openrouter" | "openai_compatible";
+
+export interface BrainEmbeddingConfig {
+  provider: BrainEmbeddingProvider;
+  model: string | null;
+  baseUrl: string | null;
+  hasApiKey: boolean;
+  updatedAt: string | null;
+}
+
+export interface BrainEmbeddingSecretRecord extends BrainEmbeddingConfig {
+  apiKeyEncrypted: string | null;
+}
+
 export interface OrgBrainConfig {
   orgId: string;
   backend: BrainBackend;
@@ -81,6 +95,7 @@ export interface OrgBrainConfig {
   gbrainPoolProfile: Record<string, unknown>;
   maxPages: number;
   summarizer?: BrainSummarizerConfig;
+  embedding?: BrainEmbeddingConfig;
   updatedAt: string;
 }
 

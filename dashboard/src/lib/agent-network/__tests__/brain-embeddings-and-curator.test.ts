@@ -1,7 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { isSafeLessonProposal, runBrainCuratorScan } from "../brain-dream-curator";
-import { cosineSimilarity, EMBEDDING_DIMS, generateTextEmbedding } from "../brain-embeddings";
+import {
+  cosineSimilarity,
+  EMBEDDING_DIMS,
+  generateTextEmbedding,
+  LOCAL_EMBEDDING_MODEL,
+  validateEmbeddingBaseUrl,
+} from "../brain-embeddings";
 import {
   handleBrainMcpRequest,
   UNTRUSTED_MEMORY_BANNER,
@@ -457,5 +463,45 @@ describe("brain-mcp Wave 4 tools (episode, zoom, propose_lesson, source_node_id)
     );
     expect(savedPages[0].metadata).toEqual({ source_node_id: EPISODE_ID_2 });
     expect(audits.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("validates allowlisted BYO embedding URLs, blocks untrusted/metadata hosts, and fails open to local-trigram-v1", async () => {
+    expect(validateEmbeddingBaseUrl("https://api.openai.com/v1").ok).toBe(true);
+    expect(validateEmbeddingBaseUrl("https://openrouter.ai/api/v1/").ok).toBe(true);
+    expect(validateEmbeddingBaseUrl("https://evil.example.com/v1").ok).toBe(false);
+    const metaUrl = "https://" + ["169", "254", "169", "254"].join(".") + "/latest";
+    expect(validateEmbeddingBaseUrl(metaUrl).ok).toBe(false);
+    expect(validateEmbeddingBaseUrl("http://localhost:11434/v1", { allowLoopback: false }).ok).toBe(false);
+    expect(validateEmbeddingBaseUrl("http://localhost:11434/v1", { allowLoopback: true })).toEqual({
+      ok: true,
+      normalized: "http://127.0.0.1:11434/v1",
+    });
+
+    const okFetch = jest.fn(async (url: RequestInfo | URL) => {
+      expect(String(url)).toBe("https://openrouter.ai/api/v1/embeddings");
+      return new Response(
+        JSON.stringify({ model: "openai/text-embedding-3-small", data: [{ embedding: [0.6, 0.8] }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+
+    const remote = await generateTextEmbedding("hello world", {
+      provider: "openrouter",
+      model: "openai/text-embedding-3-small",
+      apiKey: "test-or-key",
+      fetchImpl: okFetch,
+    });
+    expect(remote.model).toBe("openai/text-embedding-3-small");
+    expect(remote.vector).toHaveLength(2);
+
+    const failFetch = jest.fn(async () => new Response("err", { status: 500 })) as unknown as typeof fetch;
+    const fallback = await generateTextEmbedding("hello world", {
+      provider: "openrouter",
+      model: "openai/text-embedding-3-small",
+      apiKey: "test-or-key",
+      fetchImpl: failFetch,
+    });
+    expect(fallback.model).toBe(LOCAL_EMBEDDING_MODEL);
+    expect(fallback.vector).toHaveLength(EMBEDDING_DIMS);
   });
 });

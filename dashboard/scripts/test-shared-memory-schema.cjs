@@ -45,6 +45,10 @@ const LOCAL_CLI_SUMMARIZER_MIGRATION = path.resolve(
   __dirname,
   "../supabase/migrations/20261202020000_shared_memory_local_cli_summarizer.sql"
 );
+const LOCAL_CLI_DEFAULT_EMBEDDINGS_MIGRATION = path.resolve(
+  __dirname,
+  "../supabase/migrations/20261202030000_shared_memory_local_cli_default_and_embeddings.sql"
+);
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const KEY = (n) => String(n).padStart(43, "B");
@@ -67,6 +71,7 @@ async function main() {
     const fixExternalClientSql = fs.readFileSync(FIX_EXTERNAL_CLIENT_MIGRATION, "utf8");
     const summarizerSql = fs.readFileSync(SUMMARIZER_MIGRATION, "utf8");
     const localCliSummarizerSql = fs.readFileSync(LOCAL_CLI_SUMMARIZER_MIGRATION, "utf8");
+    const localCliDefaultEmbSql = fs.readFileSync(LOCAL_CLI_DEFAULT_EMBEDDINGS_MIGRATION, "utf8");
 
     await db.exec(b1Sql);
     await db.exec(tierASql);
@@ -81,6 +86,8 @@ async function main() {
     await db.exec(summarizerSql); // 100% idempotent on re-run
     await db.exec(localCliSummarizerSql);
     await db.exec(localCliSummarizerSql); // 100% idempotent on re-run
+    await db.exec(localCliDefaultEmbSql);
+    await db.exec(localCliDefaultEmbSql); // 100% idempotent on re-run
 
     const one = async (q, args = []) => (await db.query(q, args)).rows[0];
     const rows = async (q, args = []) => (await db.query(q, args)).rows;
@@ -191,8 +198,9 @@ async function main() {
       "hivra_brain_resolve_proposal",
       "hivra_brain_set_summarizer_config",
       "hivra_brain_update_episode_summary",
+      "hivra_brain_set_embedding_config",
     ]);
-    assert.equal(exposedFns.size, 28);
+    assert.equal(exposedFns.size, 29);
     assert.ok(brainFns.length >= 30, `expected >=30 hivra_brain_* functions, got ${brainFns.length}`);
     // Ensure there is only ONE hivra_brain_put_page overload (no ambiguous 12-arg leftover)
     const putOverloads = brainFns.filter((f) => f.proname === "hivra_brain_put_page");
@@ -657,6 +665,25 @@ async function main() {
     );
     assert.equal(sumLocalCli.summarizer_provider, "local_cli");
     assert.equal(sumLocalCli.summarizer_model, "claude:haiku");
+
+    // Embedding config RPC: save -> preserve encrypted key -> clear key
+    const embSave = await callRow(
+      "public.hivra_brain_set_embedding_config($1,'openrouter','openai/text-embedding-3-small',null,'enc:e1',false,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(embSave.embedding_provider, "openrouter");
+    assert.equal(embSave.embedding_api_key_encrypted, "enc:e1");
+    const embPreserve = await callRow(
+      "public.hivra_brain_set_embedding_config($1,'openrouter','qwen/qwen3-embedding-8b',null,null,false,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(embPreserve.embedding_api_key_encrypted, "enc:e1");
+    const embClear = await callRow(
+      "public.hivra_brain_set_embedding_config($1,'local',null,null,null,true,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(embClear.embedding_provider, "local");
+    assert.equal(embClear.embedding_api_key_encrypted, null);
 
     // Update parent episode summary + merge semantic concept tags (level >= 1 succeeds; level = 0 raw leaf rejected with HN404)
     const updatedParent = await callRow(

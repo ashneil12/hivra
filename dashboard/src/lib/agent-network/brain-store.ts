@@ -5,6 +5,9 @@ import { log } from "@/lib/logger";
 import type {
   BrainBackend,
   BrainBriefResult,
+  BrainEmbeddingConfig,
+  BrainEmbeddingProvider,
+  BrainEmbeddingSecretRecord,
   BrainEnrollment,
   BrainEnrollmentStatus,
   BrainEpisodeNode,
@@ -97,6 +100,11 @@ interface OrgBrainConfigRow {
   summarizer_base_url?: string | null;
   summarizer_api_key_encrypted?: string | null;
   summarizer_updated_at?: string | null;
+  embedding_provider?: BrainEmbeddingProvider | null;
+  embedding_model?: string | null;
+  embedding_base_url?: string | null;
+  embedding_api_key_encrypted?: string | null;
+  embedding_updated_at?: string | null;
   updated_at: string;
 }
 
@@ -194,11 +202,18 @@ export function mapOrgBrainConfigRow(row: OrgBrainConfigRow): OrgBrainConfig {
     gbrainPoolProfile: row.gbrain_pool_profile ?? {},
     maxPages: Number(row.max_pages),
     summarizer: {
-      provider: row.summarizer_provider ?? "off",
-      model: row.summarizer_model ?? null,
+      provider: row.summarizer_provider ?? "local_cli",
+      model: row.summarizer_model ?? (row.summarizer_provider ? null : "auto"),
       baseUrl: row.summarizer_base_url ?? null,
       hasApiKey: Boolean(row.summarizer_api_key_encrypted),
       updatedAt: row.summarizer_updated_at ?? null,
+    },
+    embedding: {
+      provider: row.embedding_provider ?? "local",
+      model: row.embedding_model ?? null,
+      baseUrl: row.embedding_base_url ?? null,
+      hasApiKey: Boolean(row.embedding_api_key_encrypted),
+      updatedAt: row.embedding_updated_at ?? null,
     },
     updatedAt: row.updated_at,
   };
@@ -893,14 +908,67 @@ export async function getOrgBrainSummarizerSecretConfig(
     .maybeSingle();
   if (error) fail("load brain summarizer config", error as RpcError);
   const row = (data ?? null) as Partial<OrgBrainConfigRow> | null;
+  const provider = row?.summarizer_provider ?? "local_cli";
   return {
-    provider: row?.summarizer_provider ?? "off",
-    model: row?.summarizer_model ?? null,
+    provider,
+    model: row?.summarizer_model ?? (provider === "local_cli" ? "auto" : null),
     baseUrl: row?.summarizer_base_url ?? null,
     hasApiKey: Boolean(row?.summarizer_api_key_encrypted),
     apiKeyEncrypted: row?.summarizer_api_key_encrypted ?? null,
     updatedAt: row?.summarizer_updated_at ?? null,
   };
+}
+
+export async function getOrgBrainEmbeddingSecretConfig(
+  db: SupabaseClient,
+  orgId: string
+): Promise<BrainEmbeddingSecretRecord> {
+  const { data, error } = await db
+    .from("hivra_org_brain_config")
+    .select(
+      "embedding_provider, embedding_model, embedding_base_url, embedding_api_key_encrypted, embedding_updated_at"
+    )
+    .eq("org_id", orgId)
+    .maybeSingle();
+  if (error) fail("load brain embedding config", error as RpcError);
+  const row = (data ?? null) as Partial<OrgBrainConfigRow> | null;
+  return {
+    provider: row?.embedding_provider ?? "local",
+    model: row?.embedding_model ?? null,
+    baseUrl: row?.embedding_base_url ?? null,
+    hasApiKey: Boolean(row?.embedding_api_key_encrypted),
+    apiKeyEncrypted: row?.embedding_api_key_encrypted ?? null,
+    updatedAt: row?.embedding_updated_at ?? null,
+  };
+}
+
+export async function setOrgBrainEmbeddingConfig(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    provider: BrainEmbeddingProvider;
+    model?: string | null;
+    baseUrl?: string | null;
+    apiKeyEncrypted?: string | null;
+    clearApiKey?: boolean;
+    actorUserId?: string | null;
+  }
+): Promise<BrainEmbeddingConfig> {
+  const row = await rpc<OrgBrainConfigRow>(
+    db,
+    "hivra_brain_set_embedding_config",
+    {
+      p_org_id: input.orgId,
+      p_provider: input.provider,
+      p_model: input.model ?? null,
+      p_base_url: input.baseUrl ?? null,
+      p_api_key_encrypted: input.apiKeyEncrypted ?? null,
+      p_clear_api_key: Boolean(input.clearApiKey),
+      p_actor_user_id: input.actorUserId ?? null,
+    },
+    "set org brain embedding config"
+  );
+  return mapOrgBrainConfigRow(row).embedding!;
 }
 
 export async function setOrgBrainSummarizerConfig(

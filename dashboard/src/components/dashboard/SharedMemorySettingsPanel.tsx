@@ -405,11 +405,11 @@ export function SharedMemorySettingsPanel() {
   const [zoomedNodesById, setZoomedNodesById] = useState<Record<string, EpisodeZoomView>>({});
   const [zoomLoadingId, setZoomLoadingId] = useState<string | null>(null);
 
-  // Optional BYO Small-LLM Summarizer state
+  // Optional BYO Small-LLM Summarizer state (Agent's Own Subscription on by default)
   const [summarizerProvider, setSummarizerProvider] = useState<
     "off" | "local_cli" | "openrouter" | "openai_compatible" | "anthropic"
-  >("off");
-  const [summarizerModel, setSummarizerModel] = useState<string>("");
+  >("local_cli");
+  const [summarizerModel, setSummarizerModel] = useState<string>("auto");
   const [summarizerBaseUrl, setSummarizerBaseUrl] = useState<string>("");
   const [summarizerApiKey, setSummarizerApiKey] = useState<string>("");
   const [summarizerHasSavedKey, setSummarizerHasSavedKey] = useState<boolean>(false);
@@ -436,6 +436,30 @@ export function SharedMemorySettingsPanel() {
     anthropic: [{ id: "claude-haiku-4-5", label: "Claude Haiku 4.5" }],
   });
   const [summarizerResult, setSummarizerResult] = useState<string | null>(null);
+
+  // Optional BYO Semantic Embeddings state ($0 local hybrid by default)
+  const [embeddingProvider, setEmbeddingProvider] = useState<
+    "local" | "openrouter" | "openai_compatible"
+  >("local");
+  const [embeddingModel, setEmbeddingModel] = useState<string>("");
+  const [embeddingBaseUrl, setEmbeddingBaseUrl] = useState<string>("");
+  const [embeddingApiKey, setEmbeddingApiKey] = useState<string>("");
+  const [embeddingHasSavedKey, setEmbeddingHasSavedKey] = useState<boolean>(false);
+  const [embeddingClearKey, setEmbeddingClearKey] = useState<boolean>(false);
+  const [embeddingPresets, setEmbeddingPresets] = useState<
+    Record<string, Array<{ id: string; label: string }>>
+  >({
+    openrouter: [
+      { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small" },
+      { id: "qwen/qwen3-embedding-8b", label: "Qwen3 Embedding 8B" },
+      { id: "mistralai/mistral-embed", label: "Mistral Embed" },
+    ],
+    openai_compatible: [
+      { id: "text-embedding-3-small", label: "OpenAI text-embedding-3-small" },
+      { id: "nomic-embed-text", label: "nomic-embed-text (Ollama)" },
+    ],
+  });
+  const [embeddingResult, setEmbeddingResult] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -685,16 +709,32 @@ export function SharedMemorySettingsPanel() {
           baseUrl?: string | null;
           hasApiKey?: boolean;
         };
+        embedding?: {
+          provider?: "local" | "openrouter" | "openai_compatible";
+          model?: string | null;
+          baseUrl?: string | null;
+          hasApiKey?: boolean;
+        };
         presets?: Record<string, Array<{ id: string; label: string }>>;
+        embeddingPresets?: Record<string, Array<{ id: string; label: string }>>;
       }>(raw);
       if (data?.summarizer) {
-        setSummarizerProvider(data.summarizer.provider ?? "off");
-        setSummarizerModel(data.summarizer.model ?? "");
+        setSummarizerProvider(data.summarizer.provider ?? "local_cli");
+        setSummarizerModel(data.summarizer.model ?? "auto");
         setSummarizerBaseUrl(data.summarizer.baseUrl ?? "");
         setSummarizerHasSavedKey(Boolean(data.summarizer.hasApiKey));
       }
+      if (data?.embedding) {
+        setEmbeddingProvider(data.embedding.provider ?? "local");
+        setEmbeddingModel(data.embedding.model ?? "");
+        setEmbeddingBaseUrl(data.embedding.baseUrl ?? "");
+        setEmbeddingHasSavedKey(Boolean(data.embedding.hasApiKey));
+      }
       if (data?.presets && typeof data.presets === "object") {
         setSummarizerPresets(data.presets);
+      }
+      if (data?.embeddingPresets && typeof data.embeddingPresets === "object") {
+        setEmbeddingPresets(data.embeddingPresets);
       }
     } catch {
       // Best-effort optional settings load.
@@ -768,6 +808,75 @@ export function SharedMemorySettingsPanel() {
       }
     } catch {
       setError("Summarizer request failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleEmbeddingAction = async (
+    action: "save_embedding" | "test_embedding" | "reindex_embeddings",
+  ) => {
+    setBusyAction("embedding-" + action);
+    setError(null);
+    setNotice(null);
+    setEmbeddingResult(null);
+    try {
+      const body: Record<string, unknown> = {
+        action,
+        provider: embeddingProvider,
+        model: embeddingModel.trim(),
+        baseUrl: embeddingBaseUrl.trim(),
+        clearApiKey: embeddingClearKey,
+      };
+      if (embeddingApiKey.trim()) {
+        body.apiKey = embeddingApiKey.trim();
+      }
+      const res = await fetch("/api/account/shared-memory/summarizer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const raw = await res.json().catch(() => null);
+      if (!res.ok || raw?.success === false) {
+        setError(raw?.error || "Embedding settings request failed.");
+        return;
+      }
+      const data = unwrapPayload<{
+        embedding?: {
+          provider?: "local" | "openrouter" | "openai_compatible";
+          model?: string | null;
+          baseUrl?: string | null;
+          hasApiKey?: boolean;
+        };
+        model?: string;
+        dimensions?: number;
+        latencyMs?: number;
+        reindexedCount?: number;
+        scannedCount?: number;
+      }>(raw);
+      if (action === "save_embedding" && data?.embedding) {
+        setEmbeddingProvider(data.embedding.provider ?? "local");
+        setEmbeddingModel(data.embedding.model ?? "");
+        setEmbeddingBaseUrl(data.embedding.baseUrl ?? "");
+        setEmbeddingHasSavedKey(Boolean(data.embedding.hasApiKey));
+        setEmbeddingApiKey("");
+        setEmbeddingClearKey(false);
+        setNotice(
+          data.embedding.provider === "local"
+            ? "Embeddings set to built-in local hybrid mode ($0)."
+            : "Saved BYO embeddings (" + data.embedding.provider + " / " + (data.embedding.model ?? "") + "). Click Re-index Pages to refresh vectors.",
+        );
+      } else if (action === "test_embedding") {
+        setEmbeddingResult(
+          "Embedding OK (" + String(data?.latencyMs ?? 0) + "ms): " + (data?.model ?? "local") + " · " + String(data?.dimensions ?? 0) + " dims",
+        );
+      } else if (action === "reindex_embeddings") {
+        setEmbeddingResult(
+          "Re-indexed " + String(data?.reindexedCount ?? 0) + " of " + String(data?.scannedCount ?? 0) + " page(s) with " + (data?.model ?? "local-trigram-v1") + ".",
+        );
+      }
+    } catch {
+      setError("Embedding settings request failed.");
     } finally {
       setBusyAction(null);
     }
@@ -3075,8 +3184,8 @@ export function SharedMemorySettingsPanel() {
               }}
               disabled={busyAction !== null}
             >
-              <option value="off">Off — Deterministic SQL (default, $0)</option>
-              <option value="local_cli">Agent&apos;s Own Subscription — Claude Haiku / Codex ($0 extra, no API key)</option>
+              <option value="local_cli">Agent&apos;s Own Subscription — Claude Haiku / Codex (default, $0 extra)</option>
+              <option value="off">Off — Deterministic SQL only ($0)</option>
               <option value="openrouter">OpenRouter (any small model)</option>
               <option value="openai_compatible">OpenAI-Compatible / Local Endpoint</option>
               <option value="anthropic">Anthropic</option>
@@ -3207,6 +3316,162 @@ export function SharedMemorySettingsPanel() {
           {summarizerResult ? (
             <div className={styles.bannerInfo} role="status">
               {summarizerResult}
+            </div>
+          ) : null}
+        </div>
+
+        <hr style={{ margin: "1.5rem 0", opacity: 0.15 }} />
+
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>Hybrid Search Vectors</span>
+            <h3 className={styles.heading}>Semantic Embeddings (Optional Upgrade)</h3>
+          </div>
+          <span className={styles.badge}>
+            {embeddingProvider === "local"
+              ? "Built-in Local Hybrid ($0)"
+              : embeddingProvider + " · " + (embeddingModel || "custom")}
+          </span>
+        </div>
+
+        <p className={styles.subcopy}>
+          Built-in BM25 + local trigram vectors + concept tags run at zero cost by default.
+          Optionally plug in an OpenRouter, OpenAI-compatible, or local Ollama embedding model
+          for dense neural vectors.
+        </p>
+
+        <div className={styles.formStack}>
+          <div className={styles.field}>
+            <label htmlFor="embedding-provider" className={styles.fieldLabel}>
+              Embedding Provider
+            </label>
+            <select
+              id="embedding-provider"
+              className={styles.select}
+              value={embeddingProvider}
+              onChange={(e) => {
+                const next = e.target.value as "local" | "openrouter" | "openai_compatible";
+                setEmbeddingProvider(next);
+                if (next !== "local") {
+                  const first = embeddingPresets[next]?.[0]?.id ?? "";
+                  if (first) setEmbeddingModel(first);
+                }
+              }}
+              disabled={busyAction !== null}
+            >
+              <option value="local">Built-in Local Hybrid (default, $0)</option>
+              <option value="openrouter">OpenRouter Embeddings</option>
+              <option value="openai_compatible">OpenAI-Compatible / Local Ollama</option>
+            </select>
+          </div>
+
+          {embeddingProvider !== "local" ? (
+            <>
+              <div className={styles.field}>
+                <label htmlFor="embedding-model" className={styles.fieldLabel}>
+                  Embedding Model ID
+                </label>
+                <input
+                  id="embedding-model"
+                  className={styles.input}
+                  value={embeddingModel}
+                  onChange={(e) => setEmbeddingModel(e.target.value)}
+                  placeholder="e.g. openai/text-embedding-3-small"
+                  disabled={busyAction !== null}
+                />
+                {Array.isArray(embeddingPresets[embeddingProvider]) &&
+                embeddingPresets[embeddingProvider].length > 0 ? (
+                  <div className={styles.actionsRow}>
+                    {embeddingPresets[embeddingProvider].map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.secondaryButton + " " + styles.smallButton}
+                        disabled={busyAction !== null}
+                        onClick={() => setEmbeddingModel(preset.id)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {embeddingProvider === "openai_compatible" ? (
+                <div className={styles.field}>
+                  <label htmlFor="embedding-base-url" className={styles.fieldLabel}>
+                    Embedding Base URL
+                  </label>
+                  <input
+                    id="embedding-base-url"
+                    className={styles.input}
+                    value={embeddingBaseUrl}
+                    onChange={(e) => setEmbeddingBaseUrl(e.target.value)}
+                    placeholder="https://api.openai.com/v1"
+                    disabled={busyAction !== null}
+                  />
+                </div>
+              ) : null}
+
+              <div className={styles.field}>
+                <label htmlFor="embedding-api-key" className={styles.fieldLabel}>
+                  Embedding API Key {embeddingHasSavedKey ? "(saved & encrypted — leave blank to keep)" : ""}
+                </label>
+                <input
+                  id="embedding-api-key"
+                  type="password"
+                  className={styles.input}
+                  value={embeddingApiKey}
+                  onChange={(e) => setEmbeddingApiKey(e.target.value)}
+                  placeholder={embeddingHasSavedKey ? "•••••••• (saved)" : "Paste embedding API key"}
+                  autoComplete="off"
+                  disabled={busyAction !== null}
+                />
+                {embeddingHasSavedKey ? (
+                  <label className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      checked={embeddingClearKey}
+                      onChange={(e) => setEmbeddingClearKey(e.target.checked)}
+                      disabled={busyAction !== null}
+                    />
+                    <span>Clear saved embedding key on save</span>
+                  </label>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+
+          <div className={styles.actionsRow}>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={busyAction !== null}
+              onClick={() => void handleEmbeddingAction("save_embedding")}
+            >
+              {busyAction === "embedding-save_embedding" ? "Saving…" : "Save Embeddings"}
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              disabled={busyAction !== null}
+              onClick={() => void handleEmbeddingAction("test_embedding")}
+            >
+              {busyAction === "embedding-test_embedding" ? "Testing…" : "Test Embeddings"}
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              disabled={busyAction !== null}
+              onClick={() => void handleEmbeddingAction("reindex_embeddings")}
+            >
+              {busyAction === "embedding-reindex_embeddings" ? "Re-indexing…" : "Re-index Pages"}
+            </button>
+          </div>
+
+          {embeddingResult ? (
+            <div className={styles.bannerInfo} role="status">
+              {embeddingResult}
             </div>
           ) : null}
         </div>
