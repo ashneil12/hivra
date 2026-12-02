@@ -21,7 +21,7 @@ const SERVER_SOURCE = fs.readFileSync(SERVER_PATH, "utf8");
 type Hit = { method: string; url: string; body: string };
 
 async function freeCatalogPort(): Promise<number> {
-  for (let port = 3999; port >= 3200; port--) {
+  for (let port = 4999; port >= 3200; port--) {
     const free = await new Promise<boolean>((resolve) => {
       const probe = http.createServer();
       probe.once("error", () => resolve(false));
@@ -29,7 +29,7 @@ async function freeCatalogPort(): Promise<number> {
     });
     if (free) return port;
   }
-  throw new Error("no free catalog host port in 3200-3999");
+  throw new Error("no free catalog host port in 3200-4999");
 }
 
 describe("catalog-app gateway /login routing", () => {

@@ -230,7 +230,7 @@ function readCatalogAppMeta() {
     const raw = JSON.parse(fs.readFileSync(CATALOG_APP_META_FILE, "utf8"));
     if (!raw || typeof raw !== "object") return null;
     if (typeof raw.appId !== "string" || !/^[a-z][a-z0-9-]{1,38}[a-z0-9]$/.test(raw.appId)) return null;
-    const hostPort = Number.isInteger(raw.hostPort) && raw.hostPort >= 3200 && raw.hostPort <= 3999 ? raw.hostPort : null;
+    const hostPort = Number.isInteger(raw.hostPort) && raw.hostPort >= 3200 && raw.hostPort <= 4999 ? raw.hostPort : null;
     const healthPath = typeof raw.healthPath === "string" && raw.healthPath.startsWith("/") ? raw.healthPath : "/";
     const proxyMode = raw.proxyMode === "loopback-origin" ? "loopback-origin" : "standard";
     return {

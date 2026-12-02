@@ -21,7 +21,7 @@ const VERIFY_SCRIPT = path.join(SCRIPT_DIR, "verify-candidate.mjs");
 const EVIDENCE_DIR = path.join(DASHBOARD_DIR, "catalog-curation", "evidence");
 const LEDGER_PATH = path.join(DASHBOARD_DIR, "catalog-curation", "candidates.jsonl");
 const CATALOG_APP_PORT_MIN = 3200;
-const CATALOG_APP_PORT_MAX = 3999;
+const CATALOG_APP_PORT_MAX = 4999;
 const GITHUB_APP_HOST_PORT = 3500;
 
 function loadRegisteredManifestState() {
@@ -66,7 +66,7 @@ function nextFreePort(usedPorts) {
       return p;
     }
   }
-  throw new Error("Exhausted catalog hostPort range 3200-3999");
+  throw new Error("Exhausted catalog hostPort range 3200-4999");
 }
 
 function assignSpecPort(spec, port) {
