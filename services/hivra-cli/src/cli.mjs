@@ -51,6 +51,8 @@ function helpText() {
     "  hivra host status [--json]",
     "  hivra hosts list [--json]",
     "  hivra hosts pair <lan-ip> --code <CODE> [--port 41235] [--name <name>] [--json]",
+  "  hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]",
+  "  hivra screen <host-name-or-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
     "  hivra computers list [--json]",
@@ -180,6 +182,8 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       lidClosed,
       keepAwake: true,
       applyPower: flags["no-power"] !== true,
+      allowRemoteCommands: flags["no-commands"] !== true,
+      allowScreenStream: flags["no-screen"] !== true,
       hubUrl,
       claimToken,
     });
@@ -271,6 +275,37 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     const result = await client.connectHetzner({ name, apiToken });
     emit(result, { json, stdout });
     return 0;
+  }
+
+  if (cmd === "exec") {
+    const targetHost = positionals[1];
+    const command = positionals.slice(2).join(" ").trim();
+    if (!targetHost || !command) {
+      throw new Error("Usage: hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]");
+    }
+    const client = new HubClient({ cliDir: stateDir });
+    const res = await client.execOnHost(targetHost, {
+      kind: "shell",
+      command,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
+      timeoutSeconds: Number(flags.timeout || 60),
+    });
+    if (json) {
+      emit(res, { json: true, stdout });
+    } else {
+      if (res.command?.stdout) stdout.write(res.command.stdout);
+      if (res.command?.stderr) stderr.write(res.command.stderr);
+    }
+    return res.command?.exitCode === 0 ? 0 : 1;
+  }
+
+  if (cmd === "screen") {
+    const targetHost = positionals[1];
+    if (!targetHost) throw new Error("Usage: hivra screen <host-name-or-id> [--json]");
+    const client = new HubClient({ cliDir: stateDir });
+    const res = await client.execOnHost(targetHost, { kind: "screenshot", timeoutSeconds: 20 });
+    emit(res, { json, stdout });
+    return res.command?.status === "completed" ? 0 : 1;
   }
 
   if (cmd === "targets" && sub === "list") {

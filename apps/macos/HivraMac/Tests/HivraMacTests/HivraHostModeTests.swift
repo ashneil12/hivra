@@ -55,3 +55,25 @@ import Testing
     #expect(HivraLanDiscoveryCodec.maskPairingCode("ABCD-1234") == "AB**-**34")
     #expect(HivraMacPowerPolicy.keepAwakeArguments == ["-s", "-i"])
 }
+
+
+    @Test func deepLinkParserAcceptsHttpsAndPrivateLanAndRejectsPublicHttp() {
+        let validCloud = URL(string: "hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud&claim=hvc_valid_claim_token_12345&lid_closed=1&commands=1&screen=0&name=Spare%20Mac")!
+        let parsed = HivraHostDeepLinkParser.parse(validCloud)
+        #expect(parsed != nil)
+        #expect(parsed?.hubURL.absoluteString == "https://hivra.cloud")
+        #expect(parsed?.claimToken == "hvc_valid_claim_token_12345")
+        #expect(parsed?.settings.lidClosedAwake == true)
+        #expect(parsed?.settings.allowRemoteCommands == true)
+        #expect(parsed?.settings.allowScreenStream == false)
+        #expect(parsed?.name == "Spare Mac")
+
+        let validLocal = URL(string: "hivra://host/enable?hub=http%3A%2F%2F127.0.0.1%3A3000&claim=hvc_local_token_12345")!
+        #expect(HivraHostDeepLinkParser.parse(validLocal) != nil)
+
+        let insecurePublic = URL(string: "hivra://host/enable?hub=http%3A%2F%2Fexample.com&claim=hvc_public_token_12345")!
+        #expect(HivraHostDeepLinkParser.parse(insecurePublic) == nil)
+
+        let badClaim = URL(string: "hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud&claim=bad_token")!
+        #expect(HivraHostDeepLinkParser.parse(badClaim) == nil)
+    }

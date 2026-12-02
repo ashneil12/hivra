@@ -277,3 +277,87 @@ test("host daemon redeems single-use claimToken directly over HTTPS without rece
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("host daemon polls queued shell command over outbound HTTPS, runs it, and posts stdout back", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-exec-"));
+  let servedCommand = false;
+  const postedResults = [];
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/infrastructure/lan-hosts/claim")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            host: { id: "00000000-0000-4000-8000-000000000030", nodeId: JSON.parse(init.body).nodeId },
+            heartbeatToken: "hvn_poll_exec_secret",
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/poll")) {
+      assert.equal(init.headers?.authorization, "Bearer hvn_poll_exec_secret");
+      if (!servedCommand) {
+        servedCommand = true;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              ok: true,
+              hostId: "00000000-0000-4000-8000-000000000030",
+              settings: {
+                lidClosedAwake: true,
+                allowRemoteCommands: true,
+                allowScreenStream: true,
+                allowAgents: true,
+                lanDiscoverable: true,
+              },
+              command: {
+                id: "00000000-0000-4000-8000-000000000031",
+                kind: "shell",
+                command: "echo HIVRA_REMOTE_EXEC_OK",
+                timeoutSeconds: 15,
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: { ok: true, command: null } }), { status: 200 });
+    }
+    if (target.includes("/api/infrastructure/lan-hosts/commands/00000000-0000-4000-8000-000000000031/result")) {
+      postedResults.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "Exec-Test-Laptop",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 60_000,
+    heartbeatIntervalMs: 60_000,
+    hubUrl: "https://hivra.cloud",
+    claimToken: "hvc_startup_claim_12345",
+    fetchImpl,
+  });
+
+  try {
+    const polled = await daemon.pollOnce();
+    assert.equal(polled.polled, true);
+    assert.equal(polled.executedCommandId, "00000000-0000-4000-8000-000000000031");
+    assert.equal(postedResults.length, 1);
+    assert.equal(postedResults[0].status, "completed");
+    assert.equal(postedResults[0].exitCode, 0);
+    assert.match(postedResults[0].stdout, /HIVRA_REMOTE_EXEC_OK/);
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

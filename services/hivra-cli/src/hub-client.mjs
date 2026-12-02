@@ -193,4 +193,53 @@ export class HubClient {
     const res = await this.request("/api/hivra/agents");
     return res?.agents ?? res?.data?.agents ?? [];
   }
+
+  async resolveHostId(hostNameOrId) {
+    const { lanHosts } = await this.listHosts();
+    const needle = String(hostNameOrId || "").trim().toLowerCase();
+    const match = (lanHosts || []).find(
+      (h) =>
+        String(h.id).toLowerCase() === needle ||
+        String(h.nodeId).toLowerCase() === needle ||
+        String(h.name).toLowerCase() === needle,
+    );
+    if (!match) throw new Error(`No paired home host matching "${hostNameOrId}". Run \`hivra hosts list\`. `);
+    return match;
+  }
+
+  async updateHostSettings(hostId, settingsPatch) {
+    const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}`, {
+      method: "PATCH",
+      body: settingsPatch,
+    });
+    return res?.data ?? res;
+  }
+
+  async queueHostCommand(hostId, { kind = "shell", command = "", cwd, timeoutSeconds = 60 } = {}) {
+    const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands`, {
+      method: "POST",
+      body: { kind, command, ...(cwd ? { cwd } : {}), timeoutSeconds },
+    });
+    return res?.data?.command ?? res?.command ?? res;
+  }
+
+  async listHostCommands(hostId, limit = 20) {
+    const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?limit=${limit}`);
+    return res?.data?.commands ?? res?.commands ?? [];
+  }
+
+  async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, waitMs = 30_000 } = {}) {
+    const host = await this.resolveHostId(hostNameOrId);
+    const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds });
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      const list = await this.listHostCommands(host.id, 20);
+      const found = list.find((c) => c.id === queued.id);
+      if (found && (found.status === "completed" || found.status === "failed" || found.status === "timed_out" || found.status === "cancelled")) {
+        return { host, command: found };
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return { host, command: queued, timedOutWaiting: true };
+  }
 }

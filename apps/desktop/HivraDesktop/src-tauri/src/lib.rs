@@ -320,6 +320,18 @@ fn take_matching_pending(
 }
 
 fn handle_link(app: &AppHandle, url: &Url) {
+    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+        show(app);
+        let app = app.clone();
+        let http = app.state::<Shell>().http.clone();
+        tauri::async_runtime::spawn(async move {
+            let manager = app.state::<host_mode::HostModeManager>();
+            if let Err(err) = manager.enable_from_deep_link(host_req, http).await {
+                eprintln!("hivra: host mode deep-link enable failed: {err}");
+            }
+        });
+        return;
+    }
     let Some(callback) = sign_in::callback(url) else { return };
     show(app);
     let shell = app.state::<Shell>();
@@ -407,6 +419,17 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             platform()
         ))
         .on_navigation(move |url| {
+            if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+                let nav_handle = handle.clone();
+                let http = handle.state::<Shell>().http.clone();
+                tauri::async_runtime::spawn(async move {
+                    let manager = nav_handle.state::<host_mode::HostModeManager>();
+                    if let Err(err) = manager.enable_from_deep_link(host_req, http).await {
+                        eprintln!("hivra: host mode enable failed: {err}");
+                    }
+                });
+                return false;
+            }
             let shell = handle.state::<Shell>();
             if should_reset_embedded(url, &shell.connection) {
                 *shell.embedded.lock().unwrap() = false;
@@ -499,6 +522,14 @@ fn host_mode_disable(host: State<'_, host_mode::HostModeManager>) -> host_mode::
 }
 
 #[tauri::command]
+fn host_mode_update_settings(
+    host: State<'_, host_mode::HostModeManager>,
+    settings: host_mode::HostSettings,
+) -> host_mode::HostModeStatus {
+    host.update_settings(settings)
+}
+
+#[tauri::command]
 fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     host_mode::discover_lan_hosts_on(
         timeout_ms.unwrap_or(1500),
@@ -542,6 +573,7 @@ pub fn run() {
             host_mode_status,
             host_mode_enable,
             host_mode_disable,
+            host_mode_update_settings,
             discover_lan_hosts
         ])
         .setup(move |app| {

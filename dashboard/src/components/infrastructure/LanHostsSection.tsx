@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface LanHostCapabilities {
   cpuCores?: number;
@@ -8,6 +8,17 @@ interface LanHostCapabilities {
   dockerAvailable?: boolean;
   wslAvailable?: boolean;
   lidClosedAwake?: boolean;
+  sunshineAvailable?: boolean;
+  sunshinePort?: number;
+  screenCaptureAvailable?: boolean;
+}
+
+interface LanHostSettings {
+  lidClosedAwake: boolean;
+  allowRemoteCommands: boolean;
+  allowScreenStream: boolean;
+  allowAgents: boolean;
+  lanDiscoverable: boolean;
 }
 
 interface PairedLanHost {
@@ -22,6 +33,7 @@ interface PairedLanHost {
   status: "online" | "offline" | "revoked";
   lastSeenAt: string;
   capabilities: LanHostCapabilities;
+  settings?: LanHostSettings;
 }
 
 interface DiscoveredHost {
@@ -36,12 +48,55 @@ interface DiscoveredHost {
   capabilities: LanHostCapabilities;
 }
 
-const HOST_ENABLE_CMD = "npx @hivra/cli host enable --lid-closed";
+interface HostCommandRecord {
+  id: string;
+  kind: "shell" | "screenshot" | "input" | "desktop_stream_info" | "power";
+  command: string;
+  status: "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled";
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  resultJson: Record<string, unknown> | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+const DEFAULT_SETTINGS: LanHostSettings = {
+  lidClosedAwake: true,
+  allowRemoteCommands: true,
+  allowScreenStream: true,
+  allowAgents: true,
+  lanDiscoverable: true,
+};
+
+const AGENT_PROMPT =
+  "Use Hivra MCP to list my paired home hosts and run my project setup on my spare laptop.";
 
 function formatPlatform(platform: string): string {
   if (platform === "windows") return "Windows";
   if (platform === "darwin") return "macOS";
   return "Linux";
+}
+
+function buildDeepLinkUrl(params: {
+  hubUrl: string;
+  claimToken: string;
+  settings: LanHostSettings;
+  name?: string;
+}): string {
+  const query = new URLSearchParams({
+    hub: params.hubUrl,
+    claim: params.claimToken,
+    lid_closed: params.settings.lidClosedAwake ? "1" : "0",
+    commands: params.settings.allowRemoteCommands ? "1" : "0",
+    screen: params.settings.allowScreenStream ? "1" : "0",
+    agents: params.settings.allowAgents ? "1" : "0",
+    lan: params.settings.lanDiscoverable ? "1" : "0",
+  });
+  if (params.name?.trim()) {
+    query.set("name", params.name.trim());
+  }
+  return `hivra://host/enable?${query.toString()}`;
 }
 
 export function LanHostsSection() {
@@ -55,11 +110,36 @@ export function LanHostsSection() {
   const [pairingCode, setPairingCode] = useState("");
   const [pairing, setPairing] = useState(false);
   const [showManualPair, setShowManualPair] = useState(false);
+
+  // 1-button Host Mode + Customize state
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [showAdvancedCli, setShowAdvancedCli] = useState(false);
+  const [setupSettings, setSetupSettings] = useState<LanHostSettings>(DEFAULT_SETTINGS);
+  const [customHostName, setCustomHostName] = useState("");
+  const [enablingThisHost, setEnablingThisHost] = useState(false);
   const [generatingJoin, setGeneratingJoin] = useState(false);
-  const [joinInfo, setJoinInfo] = useState<{ joinCommand: string; expiresAt: string } | null>(null);
+  const [joinInfo, setJoinInfo] = useState<{
+    joinCommand: string;
+    deepLink: string;
+    expiresAt: string;
+  } | null>(null);
   const [copiedJoin, setCopiedJoin] = useState(false);
+
+  // Active Remote Control workspace state
+  const [activeHostId, setActiveHostId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"terminal" | "screen" | "settings">("terminal");
+  const [commands, setCommands] = useState<HostCommandRecord[]>([]);
+  const [shellInput, setShellInput] = useState("");
+  const [sendingCommand, setSendingCommand] = useState(false);
+  const [liveScreenAuto, setLiveScreenAuto] = useState(false);
+  const [remoteTypeInput, setRemoteTypeInput] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
+
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const screenImgRef = useRef<HTMLImageElement | null>(null);
+
+  const activeHost = hosts.find((h) => h.id === activeHostId) ?? null;
 
   const loadHosts = useCallback(async () => {
     try {
@@ -70,15 +150,173 @@ export function LanHostsSection() {
       if (Array.isArray(data?.hosts)) setHosts(data.hosts);
       setLocalDiscoverySupported(Boolean(data?.localDiscoverySupported));
     } catch {
-      // Keep UI quiet on transient load failure.
+      // Leave previous state on transient network error.
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const loadCommands = useCallback(async (hostId: string) => {
+    try {
+      const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}/commands?limit=20`, {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const body = await response.json();
+      const data = body?.data ?? body;
+      if (Array.isArray(data?.commands)) {
+        setCommands(data.commands as HostCommandRecord[]);
+      }
+    } catch {
+      // Transient fetch error.
     }
   }, []);
 
   useEffect(() => {
     void loadHosts();
   }, [loadHosts]);
+
+  useEffect(() => {
+    if (!activeHostId) return;
+    void loadCommands(activeHostId);
+    const interval = setInterval(() => {
+      void loadCommands(activeHostId);
+      void loadHosts();
+    }, 2500);
+    return () => clearInterval(interval);
+  }, [activeHostId, loadCommands, loadHosts]);
+
+  const queueCommand = useCallback(
+    async (
+      hostId: string,
+      payload: {
+        kind: "shell" | "screenshot" | "input" | "desktop_stream_info" | "power";
+        command?: string;
+        timeoutSeconds?: number;
+      },
+    ) => {
+      setSendingCommand(true);
+      setError(null);
+      try {
+        const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}/commands`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            kind: payload.kind,
+            command: payload.command ?? "",
+            timeoutSeconds: payload.timeoutSeconds ?? 60,
+          }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setError(body?.error || "Could not send command to host.");
+          return;
+        }
+        await loadCommands(hostId);
+      } catch {
+        setError("Could not reach Hivra to queue the command.");
+      } finally {
+        setSendingCommand(false);
+      }
+    },
+    [loadCommands],
+  );
+
+  useEffect(() => {
+    if (!activeHostId || !liveScreenAuto || activeTab !== "screen") return;
+    const interval = setInterval(() => {
+      void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [activeHostId, liveScreenAuto, activeTab, queueCommand]);
+
+  async function mintJoinInfo() {
+    const response = await fetch("/api/infrastructure/lan-hosts/claim-token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(customHostName.trim() ? { name: customHostName.trim() } : {}),
+    });
+    const body = await response.json().catch(() => ({}));
+    const data = body?.data ?? body;
+    if (!response.ok || typeof data?.claimToken !== "string" || typeof data?.hubUrl !== "string") {
+      throw new Error(body?.error || "Could not generate a host connection token.");
+    }
+    const deepLink = buildDeepLinkUrl({
+      hubUrl: data.hubUrl,
+      claimToken: data.claimToken,
+      settings: setupSettings,
+      name: customHostName,
+    });
+    const cliFlags = [
+      setupSettings.lidClosedAwake ? "--lid-closed" : "--lid-closed=false",
+      setupSettings.allowRemoteCommands ? "" : "--no-commands",
+      setupSettings.allowScreenStream ? "" : "--no-screen",
+      customHostName.trim() ? `--name "${customHostName.trim()}"` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const joinCommand = `npx @hivra/cli host enable ${cliFlags} --hub ${data.hubUrl} --claim-token ${data.claimToken}`;
+    return {
+      joinCommand,
+      deepLink,
+      expiresAt: typeof data.expiresAt === "string" ? data.expiresAt : "",
+    };
+  }
+
+  async function enableThisComputerOneButton() {
+    setEnablingThisHost(true);
+    setError(null);
+    setMessage(null);
+    setCopiedJoin(false);
+    try {
+      const info = await mintJoinInfo();
+      setJoinInfo(info);
+      // Hand off to the installed Hivra Desktop app (macOS, Windows, or Linux).
+      if (typeof window !== "undefined") {
+        const anchor = document.createElement("a");
+        anchor.href = info.deepLink;
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      setMessage(
+        "Opening the Hivra app to turn this computer into a Hivra Host. Once it appears Online below, close the lid and put it in the corner.",
+      );
+      setTimeout(() => {
+        void loadHosts();
+      }, 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not enable Host Mode.");
+    } finally {
+      setEnablingThisHost(false);
+    }
+  }
+
+  async function generateJoinCommand() {
+    setGeneratingJoin(true);
+    setError(null);
+    setMessage(null);
+    setCopiedJoin(false);
+    try {
+      const info = await mintJoinInfo();
+      setJoinInfo(info);
+      setShowAdvancedCli(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate a join command.");
+    } finally {
+      setGeneratingJoin(false);
+    }
+  }
+
+  async function copyText(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedJoin(true);
+    } catch {
+      setCopiedJoin(false);
+    }
+  }
 
   async function scanNetwork() {
     setScanning(true);
@@ -96,10 +334,10 @@ export function LanHostsSection() {
       }
       const list = Array.isArray(data?.hosts) ? (data.hosts as DiscoveredHost[]) : [];
       setDiscovered(list);
-      if (!data?.supported) {
-        setMessage("LAN auto-discovery runs in self-hosted Hivra or Hivra Desktop. Use manual LAN pairing or the Hivra CLI on hosted cloud.");
+      if (data?.supported === false) {
+        setMessage("Use the Hivra Desktop app on your Mac/PC for automatic Wi-Fi discovery.");
       } else if (list.length === 0) {
-        setMessage("No nearby Hivra Host laptops found yet. Run Host Mode on your spare PC/Mac and scan again.");
+        setMessage("No nearby Hivra Host laptops found yet. Open the Hivra app on your spare laptop and turn on Host Mode.");
       }
     } catch {
       setError("Network scan failed.");
@@ -134,53 +372,14 @@ export function LanHostsSection() {
         return;
       }
       setPairTarget(null);
-      setManualAddress("");
       setPairingCode("");
       setShowManualPair(false);
-      setMessage("Host paired and online.");
+      setMessage("Computer connected and online.");
       await loadHosts();
     } catch {
-      setError("Could not reach the host to complete pairing.");
+      setError("Could not reach the computer to complete pairing.");
     } finally {
       setPairing(false);
-    }
-  }
-
-  async function generateJoinCommand() {
-    setGeneratingJoin(true);
-    setError(null);
-    setMessage(null);
-    setCopiedJoin(false);
-    try {
-      const response = await fetch("/api/infrastructure/lan-hosts/claim-token", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const body = await response.json().catch(() => ({}));
-      const data = body?.data ?? body;
-      if (!response.ok || typeof data?.joinCommand !== "string") {
-        setError(body?.error || "Could not generate a join command.");
-        return;
-      }
-      setJoinInfo({
-        joinCommand: data.joinCommand,
-        expiresAt: typeof data.expiresAt === "string" ? data.expiresAt : "",
-      });
-    } catch {
-      setError("Could not generate a join command.");
-    } finally {
-      setGeneratingJoin(false);
-    }
-  }
-
-  async function copyJoinCommand() {
-    if (!joinInfo) return;
-    try {
-      await navigator.clipboard.writeText(joinInfo.joinCommand);
-      setCopiedJoin(true);
-    } catch {
-      setCopiedJoin(false);
     }
   }
 
@@ -191,14 +390,89 @@ export function LanHostsSection() {
         method: "DELETE",
       });
       if (!response.ok) {
-        setError("Could not remove host.");
+        setError("Could not disconnect computer.");
         return;
+      }
+      if (activeHostId === id) {
+        setActiveHostId(null);
+        setLiveScreenAuto(false);
       }
       setHosts((prev) => prev.filter((item) => item.id !== id));
     } catch {
-      setError("Could not remove host.");
+      setError("Could not disconnect computer.");
     }
   }
+
+  async function saveHostSettings(hostId: string, patch: Partial<LanHostSettings>) {
+    setSavingSettings(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const body = await response.json().catch(() => ({}));
+      const data = body?.data ?? body;
+      if (!response.ok || !data?.host) {
+        setError(body?.error || "Could not update host settings.");
+        return;
+      }
+      setHosts((prev) => prev.map((item) => (item.id === hostId ? data.host : item)));
+      setMessage("Host settings saved and synced.");
+    } catch {
+      setError("Could not save host settings.");
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function submitShellCommand(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeHostId || !shellInput.trim()) return;
+    const cmd = shellInput.trim();
+    setShellInput("");
+    await queueCommand(activeHostId, { kind: "shell", command: cmd });
+  }
+
+  async function handleScreenClick(event: React.MouseEvent<HTMLImageElement>) {
+    if (!activeHostId || !screenImgRef.current) return;
+    const rect = screenImgRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const normX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const normY = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    await queueCommand(activeHostId, {
+      kind: "input",
+      command: JSON.stringify({ action: "click", x: Number(normX.toFixed(4)), y: Number(normY.toFixed(4)) }),
+      timeoutSeconds: 15,
+    });
+    setTimeout(() => {
+      void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
+    }, 600);
+  }
+
+  async function submitRemoteType(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeHostId || !remoteTypeInput) return;
+    const text = remoteTypeInput;
+    setRemoteTypeInput("");
+    await queueCommand(activeHostId, {
+      kind: "input",
+      command: JSON.stringify({ action: "type", text, pressEnter: true }),
+      timeoutSeconds: 15,
+    });
+    setTimeout(() => {
+      void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
+    }, 600);
+  }
+
+  const latestScreenshotCmd = commands.find(
+    (c) => c.kind === "screenshot" && c.status === "completed" && typeof c.resultJson?.imageDataUrl === "string",
+  );
+  const latestScreenshotUrl =
+    typeof latestScreenshotCmd?.resultJson?.imageDataUrl === "string"
+      ? latestScreenshotCmd.resultJson.imageDataUrl
+      : null;
 
   return (
     <section
@@ -213,30 +487,47 @@ export function LanHostsSection() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <div>
           <p className="mono" style={{ fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", opacity: 0.7, margin: 0 }}>
-            Local Network &amp; Spare Laptops
+            Your Computers &amp; Spare Laptops
           </p>
           <h2 style={{ fontSize: 18, fontWeight: 600, margin: "4px 0 4px" }}>
             Home &amp; Spare-Laptop Hosts
           </h2>
           <p style={{ fontSize: 13, opacity: 0.78, margin: 0 }}>
-            Turn an old Windows, Mac, or Linux laptop into a lid-closed, low-power Hivra Host and discover it automatically on your Wi-Fi.
+            Press one button on any Windows, Mac, or Linux laptop, close the lid, and control it like a secondary desktop or agent server from anywhere.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"
-            onClick={generateJoinCommand}
-            disabled={generatingJoin}
+            onClick={enableThisComputerOneButton}
+            disabled={enablingThisHost}
+            style={{
+              padding: "9px 16px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: enablingThisHost ? "wait" : "pointer",
+              border: "1px solid currentColor",
+              background: "currentColor",
+              color: "var(--bg-page, #ffffff)",
+            }}
+          >
+            <span style={{ filter: "invert(1)" }}>
+              {enablingThisHost ? "Connecting…" : "Turn this computer into a Hivra Host"}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCustomize((prev) => !prev)}
             style={{
               padding: "8px 14px",
               fontSize: 12,
               fontWeight: 600,
-              cursor: generatingJoin ? "wait" : "pointer",
+              cursor: "pointer",
               border: "1px solid currentColor",
               background: "transparent",
             }}
           >
-            {generatingJoin ? "Generating…" : "Generate 5-min join command"}
+            {showCustomize ? "Hide Customize" : "Customize"}
           </button>
           {localDiscoverySupported ? (
             <button
@@ -255,35 +546,94 @@ export function LanHostsSection() {
               {scanning ? "Scanning LAN…" : "Scan local network"}
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              setPairTarget(null);
-              setShowManualPair((prev) => !prev);
-            }}
-            style={{
-              padding: "8px 14px",
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "1px solid currentColor",
-              background: "transparent",
-            }}
-          >
-            {showManualPair ? "Close manual pair" : "Pair by IP & code"}
-          </button>
         </div>
       </div>
 
-      {joinInfo ? (
-        <div style={{ marginTop: 12, padding: "12px 14px", fontSize: 12, border: "1px solid currentColor", background: "rgba(127,127,127,0.06)" }}>
+      {showCustomize ? (
+        <div
+          style={{
+            marginTop: 14,
+            padding: 14,
+            border: "1px solid var(--etched-border, rgba(0,0,0,0.16))",
+            background: "rgba(127,127,127,0.05)",
+            display: "grid",
+            gap: 10,
+            fontSize: 12,
+          }}
+        >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <strong>One-time 5-minute join command (works on any Wi-Fi, outbound HTTPS only):</strong>
+            <strong>Host Customization (1:1 parity with CLI)</strong>
+            <input
+              type="text"
+              placeholder="Optional computer name (e.g. Spare Windows)"
+              value={customHostName}
+              onChange={(e) => setCustomHostName(e.target.value)}
+              style={{ padding: "5px 8px", fontSize: 12, minWidth: 240 }}
+            />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={setupSettings.lidClosedAwake}
+                onChange={(e) => setSetupSettings((s) => ({ ...s, lidClosedAwake: e.target.checked }))}
+              />
+              Keep awake with lid closed on AC power
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={setupSettings.allowRemoteCommands}
+                onChange={(e) => setSetupSettings((s) => ({ ...s, allowRemoteCommands: e.target.checked }))}
+              />
+              Allow full remote terminal &amp; commands
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={setupSettings.allowScreenStream}
+                onChange={(e) => setSetupSettings((s) => ({ ...s, allowScreenStream: e.target.checked }))}
+              />
+              Allow secondary desktop screen view &amp; control
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={setupSettings.allowAgents}
+                onChange={(e) => setSetupSettings((s) => ({ ...s, allowAgents: e.target.checked }))}
+              />
+              Let my Hivra &amp; coding agents run tasks here
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={setupSettings.lanDiscoverable}
+                onChange={(e) => setSetupSettings((s) => ({ ...s, lanDiscoverable: e.target.checked }))}
+              />
+              Auto-discover on local Wi-Fi
+            </label>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 4 }}>
             <button
               type="button"
-              onClick={copyJoinCommand}
+              onClick={generateJoinCommand}
+              disabled={generatingJoin}
               style={{
-                padding: "4px 10px",
+                padding: "6px 12px",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: generatingJoin ? "wait" : "pointer",
+                border: "1px solid currentColor",
+                background: "transparent",
+              }}
+            >
+              {generatingJoin ? "Generating…" : "Generate 5-min join command"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowManualPair((prev) => !prev)}
+              style={{
+                padding: "6px 12px",
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: "pointer",
@@ -291,64 +641,133 @@ export function LanHostsSection() {
                 background: "transparent",
               }}
             >
-              {copiedJoin ? "Copied" : "Copy command"}
+              {showManualPair ? "Close manual IP pair" : "Pair by IP & code"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAdvancedCli((prev) => !prev)}
+              style={{
+                padding: "6px 12px",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+                border: "1px solid currentColor",
+                background: "transparent",
+              }}
+            >
+              {showAdvancedCli ? "Hide CLI & Agents" : "CLI & Coding Agents"}
             </button>
           </div>
-          <pre style={{ margin: "8px 0 4px", padding: "8px 10px", overflowX: "auto", fontSize: 11, background: "rgba(0,0,0,0.08)" }}>
-            <code>{joinInfo.joinCommand}</code>
-          </pre>
-          <span style={{ fontSize: 11, opacity: 0.72 }}>
-            Single-use token — exchanges directly over HTTPS so your permanent host key never crosses local Wi-Fi.
-          </span>
+
+          {showAdvancedCli ? (
+            <div style={{ padding: 10, background: "rgba(0,0,0,0.06)", display: "grid", gap: 6 }}>
+              <div>
+                <strong>1-sentence coding agent prompt (Claude Code / Codex / Cursor / Antigravity):</strong>
+                <div style={{ marginTop: 4 }}>
+                  <code>{AGENT_PROMPT}</code>
+                </div>
+              </div>
+              {joinInfo ? (
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <strong>Terminal join command (single-use, expires in 5 min, outbound HTTPS):</strong>
+                    <button
+                      type="button"
+                      onClick={() => copyText(joinInfo.joinCommand)}
+                      style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+                    >
+                      {copiedJoin ? "Copied" : "Copy command"}
+                    </button>
+                  </div>
+                  <pre style={{ margin: "6px 0 0", padding: "8px 10px", overflowX: "auto", fontSize: 11, background: "rgba(0,0,0,0.08)" }}>
+                    <code>{joinInfo.joinCommand}</code>
+                  </pre>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
-      <div style={{ marginTop: 12, padding: "10px 12px", fontSize: 12, background: "rgba(127,127,127,0.08)" }}>
-        <strong>On your spare laptop:</strong> open Hivra Desktop → <em>Host Mode</em>, or run{" "}
-        <code>{HOST_ENABLE_CMD}</code>
-      </div>
+      {joinInfo && !showCustomize ? (
+        <div style={{ marginTop: 12, padding: "10px 12px", fontSize: 12, border: "1px solid currentColor", background: "rgba(127,127,127,0.06)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>
+              <strong>Hivra Desktop app didn&apos;t open?</strong>{" "}
+              <a href={joinInfo.deepLink} style={{ textDecoration: "underline" }}>
+                Open Hivra app again
+              </a>{" "}
+              or copy the terminal command.
+            </span>
+            <button
+              type="button"
+              onClick={() => copyText(joinInfo.joinCommand)}
+              style={{ padding: "4px 10px", fontSize: 11, fontWeight: 600, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+            >
+              {copiedJoin ? "Copied CLI command" : "Copy CLI command"}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {error ? (
-        <p role="alert" style={{ marginTop: 12, fontSize: 12, color: "var(--red, #b91c1c)" }}>
+        <p role="alert" style={{ color: "#b91c1c", fontSize: 13, marginTop: 10 }}>
           {error}
         </p>
       ) : null}
       {message ? (
-        <p style={{ marginTop: 12, fontSize: 12, opacity: 0.85 }}>{message}</p>
+        <p style={{ fontSize: 13, marginTop: 10, opacity: 0.85 }}>{message}</p>
       ) : null}
 
       {discovered.length > 0 ? (
-        <div style={{ marginTop: 14 }}>
-          <p className="mono" style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.12em", opacity: 0.7 }}>
-            Nearby hosts discovered
-          </p>
-          <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
-            {discovered.map((host) => (
+        <div style={{ marginTop: 16 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+            Discovered on your local network ({discovered.length})
+          </h3>
+          <div style={{ display: "grid", gap: 8 }}>
+            {discovered.map((item) => (
               <div
-                key={host.nodeId}
+                key={item.nodeId}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
                   padding: "10px 12px",
-                  border: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
+                  border: "1px solid var(--etched-border, rgba(0,0,0,0.14))",
                   gap: 12,
                   flexWrap: "wrap",
                 }}
               >
-                <div style={{ fontSize: 13 }}>
-                  <strong>{host.name}</strong> ({formatPlatform(host.platform)}/{host.arch}) ·{" "}
-                  <code>{host.address}:{host.daemonPort}</code> · hint <code>{host.pairingHint}</code>
+                <div>
+                  <strong style={{ fontSize: 13 }}>{item.name}</strong>{" "}
+                  <span style={{ fontSize: 12, opacity: 0.75 }}>
+                    ({formatPlatform(item.platform)}/{item.arch} · {item.address}:{item.daemonPort})
+                  </span>
+                  <div style={{ fontSize: 11, opacity: 0.72, marginTop: 2 }}>
+                    {item.capabilities.cpuCores ? `${item.capabilities.cpuCores} CPU` : ""}
+                    {item.capabilities.memoryGb ? ` · ${item.capabilities.memoryGb} GB RAM` : ""}
+                    {item.capabilities.dockerAvailable ? " · Docker ready" : ""}
+                    {item.capabilities.lidClosedAwake ? " · Lid-closed awake" : ""}
+                    {` · Code hint: ${item.pairingHint}`}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setPairTarget(host);
-                    setShowManualPair(true);
+                    setPairTarget(item);
+                    setShowManualPair(false);
+                    setPairingCode("");
                   }}
-                  style={{ padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                  style={{
+                    padding: "6px 12px",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    border: "1px solid currentColor",
+                    background: "transparent",
+                  }}
                 >
-                  Pair
+                  Connect
                 </button>
               </div>
             ))}
@@ -356,10 +775,25 @@ export function LanHostsSection() {
         </div>
       ) : null}
 
-      {showManualPair ? (
-        <form onSubmit={submitPair} style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-          {!pairTarget ? (
-            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+      {pairTarget || showManualPair ? (
+        <form
+          onSubmit={submitPair}
+          style={{
+            marginTop: 14,
+            padding: 14,
+            border: "1px solid var(--etched-border, rgba(0,0,0,0.18))",
+            display: "flex",
+            gap: 10,
+            flexWrap: "wrap",
+            alignItems: "flex-end",
+          }}
+        >
+          {pairTarget ? (
+            <div style={{ fontSize: 12 }}>
+              <strong>Connecting {pairTarget.name}</strong> ({pairTarget.address})
+            </div>
+          ) : (
+            <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
               LAN IP address
               <input
                 type="text"
@@ -367,85 +801,363 @@ export function LanHostsSection() {
                 value={manualAddress}
                 onChange={(e) => setManualAddress(e.target.value)}
                 required
-                style={{ padding: "7px 10px", border: "1px solid var(--etched-border, rgba(0,0,0,0.2))", minWidth: 160 }}
+                style={{ padding: "6px 8px", fontSize: 12, minWidth: 160 }}
               />
             </label>
-          ) : (
-            <div style={{ fontSize: 12, padding: "8px 0" }}>
-              Pairing <strong>{pairTarget.name}</strong> ({pairTarget.address})
-            </div>
           )}
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-            Pairing code
+          <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+            One-time pairing code
             <input
               type="text"
               placeholder="ABCD-1234"
               value={pairingCode}
               onChange={(e) => setPairingCode(e.target.value)}
               required
-              style={{ padding: "7px 10px", border: "1px solid var(--etched-border, rgba(0,0,0,0.2))", minWidth: 140 }}
+              style={{ padding: "6px 8px", fontSize: 12, minWidth: 140, textTransform: "uppercase" }}
             />
           </label>
           <button
             type="submit"
             disabled={pairing}
-            style={{ padding: "8px 14px", fontSize: 12, fontWeight: 600, cursor: pairing ? "wait" : "pointer" }}
+            style={{
+              padding: "7px 14px",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: pairing ? "wait" : "pointer",
+              border: "1px solid currentColor",
+              background: "transparent",
+            }}
           >
-            {pairing ? "Pairing…" : "Confirm pair"}
+            {pairing ? "Connecting…" : "Confirm"}
           </button>
         </form>
       ) : null}
 
-      {!loading && hosts.length > 0 ? (
-        <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
-          {hosts.map((host) => (
-            <div
-              key={host.id}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "12px 14px",
-                border: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <strong style={{ fontSize: 14 }}>{host.name}</strong>
-                  <span
+      <div style={{ marginTop: 16 }}>
+        {loading ? (
+          <p style={{ fontSize: 13, opacity: 0.7 }}>Checking connected computers…</p>
+        ) : hosts.length === 0 ? (
+          <p style={{ fontSize: 13, opacity: 0.72 }}>
+            No home computers connected yet. Open Hivra on your spare laptop and press <strong>Turn this computer into a Hivra Host</strong> — it will show up here automatically.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: 10 }}>
+            {hosts.map((host) => {
+              const isOpen = activeHostId === host.id;
+              return (
+                <div
+                  key={host.id}
+                  style={{
+                    border: "1px solid var(--etched-border, rgba(0,0,0,0.14))",
+                    padding: "12px 14px",
+                  }}
+                >
+                  <div
                     style={{
-                      fontSize: 11,
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      background: host.status === "online" ? "rgba(22,163,74,0.14)" : "rgba(127,127,127,0.15)",
-                      color: host.status === "online" ? "#15803d" : "inherit",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 12,
+                      flexWrap: "wrap",
                     }}
                   >
-                    {host.status === "online" ? "Online" : "Offline"}
-                  </span>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <strong style={{ fontSize: 14 }}>{host.name}</strong>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            padding: "2px 7px",
+                            borderRadius: 999,
+                            background: host.status === "online" ? "rgba(22,163,74,0.14)" : "rgba(107,114,128,0.16)",
+                            color: host.status === "online" ? "#15803d" : "inherit",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {host.status === "online" ? "Online" : "Offline"}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, opacity: 0.75, marginTop: 3 }}>
+                        {formatPlatform(host.platform)}/{host.arch}
+                        {host.capabilities.cpuCores ? ` · ${host.capabilities.cpuCores} CPU` : ""}
+                        {host.capabilities.memoryGb ? ` · ${host.capabilities.memoryGb} GB RAM` : ""}
+                        {host.capabilities.dockerAvailable ? " · Docker" : ""}
+                        {host.capabilities.lidClosedAwake ? " · Lid-closed awake" : ""}
+                        {host.lanAddresses[0] ? ` · ${host.lanAddresses[0]}` : ""}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isOpen) {
+                            setActiveHostId(null);
+                            setLiveScreenAuto(false);
+                          } else {
+                            setActiveHostId(host.id);
+                            setActiveTab("terminal");
+                            setCommands([]);
+                          }
+                        }}
+                        style={{
+                          padding: "6px 12px",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          border: "1px solid currentColor",
+                          background: "transparent",
+                        }}
+                      >
+                        {isOpen ? "Close Computer" : "Open Computer"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeHost(host.id)}
+                        style={{
+                          padding: "5px 10px",
+                          fontSize: 11,
+                          cursor: "pointer",
+                          border: "1px solid rgba(185,28,28,0.4)",
+                          color: "#b91c1c",
+                          background: "transparent",
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+
+                  {isOpen && activeHost ? (
+                    <div
+                      style={{
+                        marginTop: 14,
+                        paddingTop: 14,
+                        borderTop: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
+                      }}
+                    >
+                      <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+                        {(["terminal", "screen", "settings"] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(tab);
+                              if (tab === "screen") {
+                                void queueCommand(host.id, { kind: "screenshot", timeoutSeconds: 20 });
+                              }
+                            }}
+                            style={{
+                              padding: "6px 12px",
+                              fontSize: 12,
+                              fontWeight: activeTab === tab ? 700 : 500,
+                              cursor: "pointer",
+                              border: "1px solid currentColor",
+                              opacity: activeTab === tab ? 1 : 0.65,
+                              background: "transparent",
+                            }}
+                          >
+                            {tab === "terminal"
+                              ? "Terminal & Commands"
+                              : tab === "screen"
+                                ? "Desktop Screen"
+                                : "Host Settings"}
+                          </button>
+                        ))}
+                      </div>
+
+                      {activeTab === "terminal" ? (
+                        <div style={{ display: "grid", gap: 10 }}>
+                          <form onSubmit={submitShellCommand} style={{ display: "flex", gap: 8 }}>
+                            <input
+                              type="text"
+                              aria-label="Remote command"
+                              placeholder={`Run any command on ${host.name} (e.g. uname -a, docker ps, git status)`}
+                              value={shellInput}
+                              onChange={(e) => setShellInput(e.target.value)}
+                              style={{ flex: 1, padding: "8px 10px", fontSize: 12, fontFamily: "monospace" }}
+                            />
+                            <button
+                              type="submit"
+                              disabled={sendingCommand || !shellInput.trim()}
+                              style={{
+                                padding: "8px 14px",
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: sendingCommand ? "wait" : "pointer",
+                                border: "1px solid currentColor",
+                                background: "transparent",
+                              }}
+                            >
+                              {sendingCommand ? "Sending…" : "Run"}
+                            </button>
+                          </form>
+                          <div
+                            style={{
+                              maxHeight: 280,
+                              overflowY: "auto",
+                              background: "rgba(0,0,0,0.06)",
+                              padding: 10,
+                              fontFamily: "monospace",
+                              fontSize: 11,
+                              display: "grid",
+                              gap: 10,
+                            }}
+                          >
+                            {commands.filter((c) => c.kind === "shell").length === 0 ? (
+                              <span style={{ opacity: 0.7 }}>
+                                No commands run yet. Type a command above to run it directly on {host.name}.
+                              </span>
+                            ) : (
+                              commands
+                                .filter((c) => c.kind === "shell")
+                                .map((cmd) => (
+                                  <div key={cmd.id} style={{ borderBottom: "1px solid rgba(127,127,127,0.2)", paddingBottom: 8 }}>
+                                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                                      <strong>$ {cmd.command}</strong>
+                                      <span style={{ opacity: 0.7 }}>
+                                        {cmd.status}
+                                        {cmd.exitCode !== null ? ` (exit ${cmd.exitCode})` : ""}
+                                      </span>
+                                    </div>
+                                    {cmd.stdout ? (
+                                      <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{cmd.stdout}</pre>
+                                    ) : null}
+                                    {cmd.stderr ? (
+                                      <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", color: "#b91c1c" }}>
+                                        {cmd.stderr}
+                                      </pre>
+                                    ) : null}
+                                  </div>
+                                ))
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {activeTab === "screen" ? (
+                        <div style={{ display: "grid", gap: 10 }}>
+                          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              onClick={() => queueCommand(host.id, { kind: "screenshot", timeoutSeconds: 20 })}
+                              disabled={sendingCommand}
+                              style={{
+                                padding: "6px 12px",
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                border: "1px solid currentColor",
+                                background: "transparent",
+                              }}
+                            >
+                              Refresh Screen
+                            </button>
+                            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={liveScreenAuto}
+                                onChange={(e) => setLiveScreenAuto(e.target.checked)}
+                              />
+                              Live auto-refresh (every 3s)
+                            </label>
+                            {host.capabilities.sunshineAvailable && host.lanAddresses[0] ? (
+                              <a
+                                href={`moonlight://${host.lanAddresses[0]}`}
+                                style={{
+                                  padding: "6px 12px",
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  border: "1px solid currentColor",
+                                  textDecoration: "none",
+                                }}
+                              >
+                                Launch 60fps Stream (Moonlight)
+                              </a>
+                            ) : null}
+                          </div>
+
+                          {latestScreenshotUrl ? (
+                            <div>
+                              <img
+                                ref={screenImgRef}
+                                src={latestScreenshotUrl}
+                                alt={`Live desktop screen of ${host.name}`}
+                                onClick={handleScreenClick}
+                                style={{
+                                  width: "100%",
+                                  maxHeight: 460,
+                                  objectFit: "contain",
+                                  border: "1px solid var(--etched-border, rgba(0,0,0,0.18))",
+                                  cursor: "crosshair",
+                                  background: "#000",
+                                }}
+                              />
+                              <form onSubmit={submitRemoteType} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                                <input
+                                  type="text"
+                                  placeholder="Click anywhere on the screen above, or type text + press Enter…"
+                                  value={remoteTypeInput}
+                                  onChange={(e) => setRemoteTypeInput(e.target.value)}
+                                  style={{ flex: 1, padding: "7px 10px", fontSize: 12 }}
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={!remoteTypeInput}
+                                  style={{
+                                    padding: "7px 12px",
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                    border: "1px solid currentColor",
+                                    background: "transparent",
+                                  }}
+                                >
+                                  Send Keys
+                                </button>
+                              </form>
+                            </div>
+                          ) : (
+                            <p style={{ fontSize: 12, opacity: 0.75 }}>
+                              Waiting for live desktop frame from {host.name}… Make sure Host Mode is running and screen capture is enabled.
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+
+                      {activeTab === "settings" ? (
+                        <div style={{ display: "grid", gap: 8, fontSize: 12 }}>
+                          {(
+                            [
+                              ["lidClosedAwake", "Keep awake with lid closed on AC power"],
+                              ["allowRemoteCommands", "Allow full remote terminal & commands"],
+                              ["allowScreenStream", "Allow desktop screen view & remote click/type"],
+                              ["allowAgents", "Let my Hivra & coding agents run tasks here"],
+                              ["lanDiscoverable", "Auto-discover on local Wi-Fi"],
+                            ] as const
+                          ).map(([key, label]) => {
+                            const currentVal = (host.settings ?? DEFAULT_SETTINGS)[key];
+                            return (
+                              <label key={key} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                                <input
+                                  type="checkbox"
+                                  checked={currentVal}
+                                  disabled={savingSettings}
+                                  onChange={(e) => saveHostSettings(host.id, { [key]: e.target.checked })}
+                                />
+                                {label}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
-                <div style={{ fontSize: 12, opacity: 0.78, marginTop: 4 }}>
-                  {formatPlatform(host.platform)}/{host.arch}
-                  {host.capabilities.cpuCores ? ` · ${host.capabilities.cpuCores} CPU` : ""}
-                  {host.capabilities.memoryGb ? ` · ${host.capabilities.memoryGb} GB RAM` : ""}
-                  {host.capabilities.dockerAvailable ? " · Docker" : ""}
-                  {host.capabilities.lidClosedAwake ? " · Lid-closed awake" : ""}
-                  {host.lanAddresses[0] ? ` · ${host.lanAddresses[0]}` : ""}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => removeHost(host.id)}
-                style={{ padding: "6px 12px", fontSize: 12, cursor: "pointer" }}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
+              );
+            })}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

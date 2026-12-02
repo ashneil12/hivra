@@ -71,6 +71,33 @@ export const MCP_TOOLS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "hivra_exec_on_host",
+    description:
+      "Run a shell command on a paired home laptop or spare-laptop Hivra Host over outbound HTTPS and return stdout, stderr, and exit code.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID" },
+        command: { type: "string", description: "Shell command to execute on the host" },
+        cwd: { type: "string", description: "Optional working directory on the host" },
+        timeoutSeconds: { type: "number", description: "Timeout in seconds (5-300, default 60)" },
+      },
+      required: ["host", "command"],
+    },
+  },
+  {
+    name: "hivra_capture_host_screen",
+    description:
+      "Capture a live desktop screen frame or inspect desktop streaming availability on a paired Hivra Host.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID" },
+      },
+      required: ["host"],
+    },
+  },
+  {
     name: "hivra_connect_hetzner",
     description: "Connect a Hetzner Cloud project API token read from a local environment variable name (never pass raw tokens in tool arguments).",
     inputSchema: {
@@ -160,6 +187,24 @@ export async function callHubTool(
       case "hivra_list_computers": {
         const computers = await client.listComputers();
         return toolResult({ count: computers.length, computers });
+      }
+
+      case "hivra_exec_on_host": {
+        const res = await client.execOnHost(String(args?.host || ""), {
+          kind: "shell",
+          command: String(args?.command || ""),
+          cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
+          timeoutSeconds: typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
+        });
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_capture_host_screen": {
+        const res = await client.execOnHost(String(args?.host || ""), {
+          kind: "screenshot",
+          timeoutSeconds: 20,
+        });
+        return toolResult(res, res.command?.status === "failed");
       }
 
       case "hivra_connect_hetzner": {
