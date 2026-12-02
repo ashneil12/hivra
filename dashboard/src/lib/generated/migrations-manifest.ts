@@ -579,4 +579,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261201202500", name: "provider_release_admission_2026_12_01_2" },
   { version: "20261201230000", name: "hivra_universal_standby_slots" },
   { version: "20261201230500", name: "provider_release_admission_2026_12_02_1" },
+  { version: "20261202003000", name: "provider_release_admission_2026_12_02_2" },
 ];

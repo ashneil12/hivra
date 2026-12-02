@@ -23,7 +23,39 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ "$(id -u)" = "0" ] || { echo "must run as root" >&2; exit 1; }
-command -v docker >/dev/null 2>&1 || { echo "install docker.io on the Proxmox host first" >&2; exit 1; }
+if ! command -v docker >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y docker-registry >/dev/null
+  install -d -o root -g root -m 0755 "$CACHE_DIR" /etc/docker/registry
+  cat > /etc/docker/registry/config.yml <<EOF
+version: 0.1
+log:
+  fields:
+    service: registry
+storage:
+  cache:
+    blobdescriptor: inmemory
+  filesystem:
+    rootdirectory: ${CACHE_DIR}
+  delete:
+    enabled: true
+http:
+  addr: ${GW}:5000
+proxy:
+  remoteurl: https://registry-1.docker.io
+EOF
+  systemctl enable --now docker-registry
+  systemctl restart docker-registry
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -C INPUT -p tcp -d "$GW" --dport 5000 -s "$SUBNET" -j ACCEPT 2>/dev/null \
+      || iptables -I INPUT -p tcp -d "$GW" --dport 5000 -s "$SUBNET" -j ACCEPT
+    iptables -C INPUT -p tcp -d "$GW" --dport 5000 -j DROP 2>/dev/null \
+      || iptables -A INPUT -p tcp -d "$GW" --dport 5000 -j DROP
+  fi
+  curl -fsS --max-time 5 "http://${GW}:5000/v2/" >/dev/null
+  echo "[mirror] native docker-registry pull-through mirror is live at http://${GW}:5000 (allowed: ${SUBNET})"
+  exit 0
+fi
 
 install -d -o root -g root -m 0755 "$CACHE_DIR"
 docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
