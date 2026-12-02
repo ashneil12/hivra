@@ -211,7 +211,7 @@ describe("POST /api/internal/lite-compute", () => {
         action: "exec_home",
         computerId: COMPUTER_ID,
         argv: ["ls"],
-        cwd: "/Users/ash/Projects",
+        cwd: "/workspace/Projects",
         ownerApproved: true,
       }),
     );
@@ -222,7 +222,7 @@ describe("POST /api/internal/lite-compute", () => {
     expect(mockExecViaRelay).toHaveBeenCalledWith(
       COMPUTER_ID,
       "ticket-123",
-      expect.objectContaining({ argv: ["ls"], cwd: "/Users/ash/Projects" }),
+      expect.objectContaining({ argv: ["ls"], cwd: "/workspace/Projects" }),
     );
   });
 });
