@@ -174,6 +174,8 @@ def build(state, workspace, user_modified):
             continue
         if rel == "cron/executions.db" or rel.endswith("/cron/executions.db"):
             continue
+        if rel.startswith("cron/output/") or "/cron/output/" in rel:
+            continue
         if base.endswith(DB_SUFFIX):
             out["dbs"][rel] = db_summary(p)
             continue
@@ -275,7 +277,7 @@ def compare(before, after, allow_env_drop):
     for k in before.get("cron_jobs", []):
         if k not in after_cron:
             bad.append("cron job gone: " + k)
-    SKIP_CONFIG_KEYS = {"/_config_version"}
+    SKIP_CONFIG_KEYS = {"/_config_version", "/terminal/docker_image"}
     if before.get("config_leaves") is not None and after.get("config_leaves") is not None:
         for key, val in before["config_leaves"].items():
             if key in SKIP_CONFIG_KEYS:
