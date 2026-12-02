@@ -419,7 +419,7 @@ test('current-tree secret scanning cannot be weakened with broad allowlists or p
   // Every path entry names the rule(s) it applies to; targetRules is otherwise not used.
   for (const block of config.split(/^(?=\[\[allowlists\]\])/m).filter((part) => part.startsWith('[[allowlists]]'))) {
     if (/^\s*paths\s*=/m.test(block)) {
-      assert.match(block, /^\s*targetRules\s*=\s*\[(?:\s*"[a-z0-9-]+"\s*,?)+\]/m, 'a path allowlist must be scoped to rules with targetRules');
+      assert.match(block, /^\s*targetRules\s*=\s*\[\s*"[a-z0-9-]+"(?:\s*,\s*"[a-z0-9-]+")*\s*,?\s*\]/m, 'a path allowlist must be scoped to rules with targetRules');
     } else {
       assert.doesNotMatch(block, /^\s*targetRules\s*=/m, 'targetRules is only for path entries');
     }

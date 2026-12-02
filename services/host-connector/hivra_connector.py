@@ -128,13 +128,19 @@ def encode_frame(opcode, payload, mask_key=None):
     return bytes(header) + mask_key + apply_mask(payload, mask_key)
 
 
+def create_tls_context():
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 class WebSocket:
     def __init__(self, url, headers, timeout=15):
         parsed = urllib.parse.urlparse(url)
         port = parsed.port or (443 if parsed.scheme == "wss" else 80)
         raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
         if parsed.scheme == "wss":
-            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
+            raw = create_tls_context().wrap_socket(raw, server_hostname=parsed.hostname)
         self.sock = raw
         self.buffer = bytearray()
         self.read_offset = 0

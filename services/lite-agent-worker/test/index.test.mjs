@@ -248,3 +248,17 @@ test('validates input', async (t) => {
   assert.equal(long.body.error, 'content_too_long');
   assert.equal((await call('user_alice', 'GET', '/v1/agents/not-an-id')).status, 404);
 });
+
+test('trims long trailing slash runs on model baseUrl linearly', async (t) => {
+  const models = JSON.stringify([
+    { id: 'primary', baseUrl: 'https://primary.example.test/v1' + '/'.repeat(2000), model: 'fast-model', keySecret: 'KEY_PRIMARY' },
+  ]);
+  const start = performance.now();
+  const { call, calls } = await worker(t, { bindings: { LITE_MODELS: models } });
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'hi' });
+  const elapsedMs = performance.now() - start;
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].host, 'primary.example.test');
+  assert.ok(elapsedMs < 5000, `expected fast trailing-slash trim, took ${elapsedMs}ms`);
+});
