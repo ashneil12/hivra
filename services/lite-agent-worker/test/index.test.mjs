@@ -742,3 +742,53 @@ test('Hivra Shared Memory / GBrain bridge signs lite-brain|v1 calls, routes reme
   const view2 = await call('user_alice', 'GET', `/v1/agents/${agentId}`);
   assert.equal(view2.body.agent.sharedMemoryBackend, null);
 });
+
+test('Managed Venice bridge uses deepseek-v4-1-flash as default model with lite-chat|v1 HMAC and propagates 402', async (t) => {
+  let bridgeStatus = 200;
+  const { call, calls } = await worker(t, {
+    bindings: {
+      LITE_MODELS: '[]',
+      MANAGED_CHAT_BRIDGE_URL: 'https://chat.example.test/api/internal/lite-chat',
+      MANAGED_DEFAULT_MODEL: 'deepseek-v4-1-flash',
+      LITE_DAILY_MESSAGES: '20',
+    },
+    script(host, body, _calls, pathname) {
+      if (host === 'chat.example.test') {
+        assert.equal(pathname, '/api/internal/lite-chat');
+        assert.equal(body.model, 'deepseek-v4-1-flash');
+        if (bridgeStatus === 402) {
+          return { status: 402, body: { error: 'managed_credits_required' } };
+        }
+        return reply('Hello from Managed Venice DeepSeek V4.1 Flash!');
+      }
+      throw new Error(`unexpected host ${host}`);
+    },
+  });
+
+  const me = await call('user_alice', 'GET', '/v1/me');
+  assert.equal(me.status, 200);
+  assert.equal(me.body.modelsConfigured, true);
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sendOk = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Say hi',
+  });
+  assert.equal(sendOk.status, 200);
+  assert.equal(sendOk.body.model, 'hivra-managed-venice');
+  assert.equal(sendOk.body.reply.content, 'Hello from Managed Venice DeepSeek V4.1 Flash!');
+
+  const managedCall = calls.find((c) => c.host === 'chat.example.test');
+  assert.ok(managedCall);
+  const expectedSig = createHmac('sha256', SECRET)
+    .update(`lite-chat|v1|POST|/api/internal/lite-chat|user_alice|${managedCall.headers['x-hivra-timestamp']}|${sha(JSON.stringify(managedCall.body))}`)
+    .digest('hex');
+  assert.equal(managedCall.headers['x-hivra-signature'], expectedSig);
+
+  // Propagates 402 cleanly when credits are exhausted
+  bridgeStatus = 402;
+  const send402 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Another message',
+  });
+  assert.equal(send402.status, 402);
+  assert.equal(send402.body.error, 'managed_credits_required');
+});

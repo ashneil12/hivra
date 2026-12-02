@@ -9,6 +9,9 @@ export const LITE_MANAGED_QA_SIGNATURE_VERSION = "lite-managed-qa|v1";
 export const LITE_MANAGED_QA_CALLBACK_PATH = "/api/internal/lite-managed-qa";
 export const LITE_BRAIN_SIGNATURE_VERSION = "lite-brain|v1";
 export const LITE_BRAIN_CALLBACK_PATH = "/api/internal/lite-brain";
+export const LITE_CHAT_SIGNATURE_VERSION = "lite-chat|v1";
+export const LITE_CHAT_CALLBACK_PATH = "/api/internal/lite-chat";
+export const DEFAULT_LITE_MANAGED_VENICE_MODEL = "deepseek-v4-1-flash";
 export const LITE_MANAGED_QA_MAX_PROMPT = 1_000;
 
 export function liteSignedMessage(

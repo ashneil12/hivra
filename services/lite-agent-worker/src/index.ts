@@ -34,6 +34,8 @@ export interface Env {
   MEMORY_WORKER_URL?: string;
   MEMORY_WORKER_SECRET?: string;
   BRAIN_BRIDGE_URL?: string;
+  MANAGED_CHAT_BRIDGE_URL?: string;
+  MANAGED_DEFAULT_MODEL?: string;
   [secret: string]: unknown;
 }
 
@@ -128,28 +130,51 @@ function isHttpsUrl(value: string): boolean {
 
 export interface ModelProvider {
   id: string;
+  kind?: "openai" | "hivra-managed";
   baseUrl: string;
   model: string;
   apiKey: string;
 }
 
+const MANAGED_CHAT_SIGNATURE_VERSION = "lite-chat|v1";
+const DEFAULT_MANAGED_MODEL = "deepseek-v4-1-flash";
+
 /** The configured fallback chain, dropping entries whose key secret is missing. */
 export function configuredModels(env: Env): ModelProvider[] {
-  let raw: unknown;
+  const out: ModelProvider[] = [];
+  let raw: unknown = [];
   try {
     raw = JSON.parse(env.LITE_MODELS || "[]");
   } catch {
-    return [];
+    raw = [];
   }
-  if (!Array.isArray(raw)) return [];
-  const out: ModelProvider[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object") continue;
-    const { id, baseUrl, model, keySecret } = entry as Record<string, unknown>;
-    if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl) || typeof model !== "string" || !model) continue;
-    const apiKey = typeof keySecret === "string" ? env[keySecret] : undefined;
-    if (typeof apiKey !== "string" || !apiKey) continue;
-    out.push({ id: typeof id === "string" && id ? id : model, baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey });
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (!entry || typeof entry !== "object") continue;
+      const { id, baseUrl, model, keySecret } = entry as Record<string, unknown>;
+      if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl) || typeof model !== "string" || !model) continue;
+      const apiKey = typeof keySecret === "string" ? env[keySecret] : undefined;
+      if (typeof apiKey !== "string" || !apiKey) continue;
+      out.push({ id: typeof id === "string" && id ? id : model, kind: "openai", baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey });
+    }
+  }
+  const bridgeRaw = env.MANAGED_CHAT_BRIDGE_URL?.trim();
+  const secret = env.LITE_AGENT_SECRET?.trim();
+  if (bridgeRaw && secret && secret.length >= MIN_SECRET_LENGTH) {
+    try {
+      const parsed = new URL(bridgeRaw);
+      if (parsed.protocol === "https:" || parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") {
+        out.push({
+          id: "hivra-managed-venice",
+          kind: "hivra-managed",
+          baseUrl: parsed.toString(),
+          model: env.MANAGED_DEFAULT_MODEL?.trim() || DEFAULT_MANAGED_MODEL,
+          apiKey: secret,
+        });
+      }
+    } catch {
+      // Ignore invalid managed bridge URL.
+    }
   }
   return out;
 }
@@ -417,23 +442,50 @@ async function callModel(
   withTools: boolean,
   qa = false,
   toolDefs: readonly unknown[] = TOOLS,
+  owner?: string,
 ): Promise<CompletionChoice> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
   try {
-    const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+    const payload = JSON.stringify({
+      model: provider.model,
+      messages,
+      ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
+      max_tokens: qa ? 128 : 1500,
+      stream: false,
+    });
+    let targetUrl = `${provider.baseUrl}/chat/completions`;
+    let headers: Record<string, string> = {
+      "content-type": "application/json",
+      authorization: `Bearer ${provider.apiKey}`,
+    };
+    if (provider.kind === "hivra-managed") {
+      if (!owner) throw new Error("managed chat bridge requires owner account");
+      const parsed = new URL(provider.baseUrl);
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const digest = await sha256Hex(payload);
+      const signature = await hmacHex(
+        provider.apiKey,
+        `${MANAGED_CHAT_SIGNATURE_VERSION}|POST|${parsed.pathname}|${owner}|${timestamp}|${digest}`,
+      );
+      targetUrl = parsed.toString();
+      headers = {
+        "content-type": "application/json",
+        "x-hivra-account": owner,
+        "x-hivra-timestamp": timestamp,
+        "x-hivra-signature": signature,
+      };
+    }
+    const response = await fetch(targetUrl, {
       method: "POST",
       signal: controller.signal,
       ...(qa ? { redirect: "manual" } : {}),
-      headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
-      body: JSON.stringify({
-        model: provider.model,
-        messages,
-        ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
-        max_tokens: qa ? 128 : 1500,
-        stream: false,
-      }),
+      headers,
+      body: payload,
     });
+    if (provider.kind === "hivra-managed" && response.status === 402) {
+      throw new HttpError(402, "managed_credits_required");
+    }
     if (!response.ok) throw new Error(`model ${provider.id} answered ${response.status}`);
     const body = (await response.json()) as {
       model?: unknown;
@@ -941,6 +993,9 @@ export class LiteAgent extends DurableObject<Env> {
           { role: "user", content: `Task: ${existing.title}\n\n${existing.instructions}` },
         ],
         false,
+        false,
+        TOOLS,
+        this.get("owner") ?? undefined,
       );
       const currentStatus = this.sql.exec<{ status: TaskStatus }>(`SELECT status FROM tasks WHERE id = ?`, taskId).toArray()[0]?.status;
       if (currentStatus === "cancelled") return;
@@ -1411,6 +1466,7 @@ export class LiteAgent extends DurableObject<Env> {
     }
     if (settings.requireOwnKey) throw new HttpError(502, "own_key_failed");
     if (!ownKey) await account.refund(day);
+    if (lastError instanceof HttpError && lastError.status === 402) throw lastError;
     throw new HttpError(502, ownKey ? "own_key_failed" : "model_unavailable", { detail: String(lastError) });
   }
 
@@ -1431,7 +1487,7 @@ export class LiteAgent extends DurableObject<Env> {
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const withTools = round < MAX_TOOL_ROUNDS;
-      const choice = await callModel(provider, messages, withTools, false, toolDefs);
+      const choice = await callModel(provider, messages, withTools, false, toolDefs, owner);
       if (choice.toolCalls.length === 0 || !withTools) {
         const text = (choice.content ?? "").trim();
         if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
