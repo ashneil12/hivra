@@ -3,12 +3,21 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
-import { deleteLanHostNode } from "@/lib/infrastructure/lan-hosts";
+import {
+  LanHostSettingsPatchSchema,
+  deleteLanHostNode,
+  updateLanHostSettings,
+} from "@/lib/infrastructure/lan-hosts";
 import { readBearerToken } from "@/lib/self-host/session-token";
-import { isSameOriginMutationRequest } from "../../connections/request-security";
+import {
+  hasStrictJsonContentType,
+  isSameOriginMutationRequest,
+  MAX_CAPACITY_REQUEST_BODY_BYTES,
+  readBoundedJson,
+} from "../../connections/request-security";
 
 function noStore(response: Response): Response {
   response.headers.set("Cache-Control", "no-store");
@@ -20,7 +29,8 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { userId } = await auth();
+    const resolved = await resolveHubUserId(request);
+    const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!readBearerToken(request.headers.get("authorization")) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
@@ -44,5 +54,39 @@ export async function DELETE(
         500,
       ),
     );
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const resolved = await resolveHubUserId(request);
+    const userId = resolved?.userId ?? null;
+    if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (
+      !readBearerToken(request.headers.get("authorization")) &&
+      !isSameOriginMutationRequest(request)
+    ) {
+      return noStore(apiError("Same-origin request required.", 403));
+    }
+    if (!hasStrictJsonContentType(request)) {
+      return noStore(apiError("Content-Type must be application/json.", 415));
+    }
+
+    const { id } = await context.params;
+    const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
+    if (!parsed.ok) return noStore(apiError("Invalid settings payload.", 400));
+
+    const validated = LanHostSettingsPatchSchema.safeParse(parsed.body);
+    if (!validated.success) return noStore(apiError("Invalid host settings.", 400));
+
+    const updated = await updateLanHostSettings(userId, id, validated.data);
+    if (!updated) return noStore(apiError("Host node not found.", 404));
+    return noStore(apiSuccess({ host: updated }));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to update host settings.";
+    return noStore(apiError(message, 500));
   }
 }

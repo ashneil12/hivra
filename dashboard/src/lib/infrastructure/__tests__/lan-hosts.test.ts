@@ -1,6 +1,10 @@
 import {
   claimLanHostWithToken,
+  completeLanHostCommand,
   createLanHostClaimToken,
+  pollLanHostCommand,
+  queueLanHostCommand,
+  updateLanHostSettings,
   hashHostHeartbeatToken,
   isAllowedLanPairAddress,
   issueHostClaimToken,
@@ -115,6 +119,65 @@ describe("lan-hosts library", () => {
         capabilities: {},
       });
       expect(replayed).toBeNull();
+    });
+  });
+
+  describe("remote control commands and settings", () => {
+    it("refuses queuing shell commands when allowRemoteCommands is disabled", async () => {
+      const maybeSingle = jest.fn().mockResolvedValue({
+        data: {
+          id: "00000000-0000-4000-8000-000000000001",
+          user_id: "user_1",
+          status: "online",
+          settings: {
+            lidClosedAwake: true,
+            allowRemoteCommands: false,
+            allowScreenStream: true,
+            allowAgents: true,
+            lanDiscoverable: true,
+          },
+        },
+        error: null,
+      });
+      const neq = jest.fn(() => ({ maybeSingle }));
+      const eq2 = jest.fn(() => ({ neq }));
+      const eq1 = jest.fn(() => ({ eq: eq2 }));
+      const select = jest.fn(() => ({ eq: eq1 }));
+      mockFrom.mockReturnValue({ select });
+
+      await expect(
+        queueLanHostCommand("user_1", "00000000-0000-4000-8000-000000000001", {
+          kind: "shell",
+          command: "uname -a",
+          timeoutSeconds: 30,
+        }),
+      ).rejects.toThrow(/disabled/i);
+    });
+
+    it("rejects invalid hvn_ token on poll and complete", async () => {
+      const pollRes = await pollLanHostCommand("bad_token", { nodeId: "node-1" });
+      expect(pollRes).toEqual({ ok: false });
+
+      const compRes = await completeLanHostCommand("bad_token", "00000000-0000-4000-8000-000000000002", {
+        status: "completed",
+        stdout: "",
+        stderr: "",
+      });
+      expect(compRes).toBeNull();
+    });
+
+    it("returns null from updateLanHostSettings when host does not exist", async () => {
+      const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+      const neq = jest.fn(() => ({ maybeSingle }));
+      const eq2 = jest.fn(() => ({ neq }));
+      const eq1 = jest.fn(() => ({ eq: eq2 }));
+      const select = jest.fn(() => ({ eq: eq1 }));
+      mockFrom.mockReturnValue({ select });
+
+      const res = await updateLanHostSettings("user_1", "00000000-0000-4000-8000-000000000099", {
+        allowRemoteCommands: false,
+      });
+      expect(res).toBeNull();
     });
   });
 

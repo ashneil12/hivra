@@ -8,6 +8,7 @@ struct HivraMacApp: App {
     @StateObject private var signIn = HivraBrowserSignInCoordinator()
     @StateObject private var updates = HivraUpdates()
     @StateObject private var localRuntime = HivraLocalRuntimeManager()
+    @StateObject private var hostMode = HivraHostModeManager()
     @AppStorage("hivra.mac.appearance") private var appearance = HivraAppearance.system.rawValue
 
     var body: some Scene {
@@ -17,7 +18,11 @@ struct HivraMacApp: App {
                 .environmentObject(signIn)
                 .onAppear {
                     let coordinator = signIn
-                    appDelegate.onOpenURL { [weak coordinator] in coordinator?.handle($0) }
+                    let hostManager = hostMode
+                    appDelegate.onOpenURL { [weak coordinator, weak hostManager] url in
+                        if hostManager?.handleDeepLink(url) == true { return }
+                        coordinator?.handle(url)
+                    }
                 }
                 .preferredColorScheme(HivraAppearance(rawValue: appearance)?.colorScheme)
                 .frame(minWidth: 900, minHeight: 600)
@@ -42,7 +47,7 @@ struct HivraMacApp: App {
         .defaultSize(width: 1180, height: 760)
 
         Settings {
-            HivraAppSettingsView(runtime: localRuntime)
+            HivraAppSettingsView(runtime: localRuntime, hostMode: hostMode)
                 .environmentObject(profileStore)
                 .preferredColorScheme(HivraAppearance(rawValue: appearance)?.colorScheme)
         }

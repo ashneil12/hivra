@@ -1,7 +1,10 @@
 import { NextRequest } from "next/server";
 
 import { GET, POST } from "../route";
-import { DELETE } from "../[id]/route";
+import { DELETE, PATCH } from "../[id]/route";
+import { GET as commandsGET, POST as commandsPOST } from "../[id]/commands/route";
+import { POST as pollPOST } from "../poll/route";
+import { POST as resultPOST } from "../commands/[commandId]/result/route";
 import { POST as heartbeatPOST } from "../heartbeat/route";
 import { POST as discoverPOST } from "../discover/route";
 import { POST as pairPOST } from "../pair/route";
@@ -17,6 +20,11 @@ const mockProbeLanHostsFromControlPlane = jest.fn();
 const mockPairLanHostFromControlPlane = jest.fn();
 const mockCreateLanHostClaimToken = jest.fn();
 const mockClaimLanHostWithToken = jest.fn();
+const mockUpdateLanHostSettings = jest.fn();
+const mockListLanHostCommands = jest.fn();
+const mockQueueLanHostCommand = jest.fn();
+const mockPollLanHostCommand = jest.fn();
+const mockCompleteLanHostCommand = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
@@ -42,6 +50,16 @@ jest.mock("@/lib/infrastructure/lan-hosts", () => {
       mockCreateLanHostClaimToken(...args),
     claimLanHostWithToken: (...args: unknown[]) =>
       mockClaimLanHostWithToken(...args),
+    updateLanHostSettings: (...args: unknown[]) =>
+      mockUpdateLanHostSettings(...args),
+    listLanHostCommands: (...args: unknown[]) =>
+      mockListLanHostCommands(...args),
+    queueLanHostCommand: (...args: unknown[]) =>
+      mockQueueLanHostCommand(...args),
+    pollLanHostCommand: (...args: unknown[]) =>
+      mockPollLanHostCommand(...args),
+    completeLanHostCommand: (...args: unknown[]) =>
+      mockCompleteLanHostCommand(...args),
   };
 });
 
@@ -317,5 +335,125 @@ describe("LAN hosts API routes", () => {
     expect(hostRes.status).toBe(201);
     const hostBody = await hostRes.json();
     expect(hostBody.data.heartbeatToken).toBe("hvn_issued_over_https");
+  });
+
+  it("PATCH /api/infrastructure/lan-hosts/[id] updates host Customize settings", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockUpdateLanHostSettings.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000001",
+      settings: { allowRemoteCommands: false },
+    });
+
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000001",
+      {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ allowRemoteCommands: false }),
+      },
+    );
+    const res = await PATCH(req, {
+      params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000001" }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("GET and POST /api/infrastructure/lan-hosts/[id]/commands list and queue commands", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockListLanHostCommands.mockResolvedValue([
+      { id: "00000000-0000-4000-8000-000000000040", kind: "shell", command: "uname -a", status: "completed" },
+    ]);
+    mockQueueLanHostCommand.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000041",
+      kind: "shell",
+      command: "docker ps",
+      status: "queued",
+    });
+
+    const getReq = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000001/commands",
+    );
+    const getRes = await commandsGET(getReq, {
+      params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000001" }),
+    });
+    expect(getRes.status).toBe(200);
+    const getBody = await getRes.json();
+    expect(getBody.data.commands).toHaveLength(1);
+
+    const postReq = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000001/commands",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer sh_cli_token",
+        },
+        body: JSON.stringify({ kind: "shell", command: "docker ps" }),
+      },
+    );
+    const postRes = await commandsPOST(postReq, {
+      params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000001" }),
+    });
+    expect(postRes.status).toBe(201);
+  });
+
+  it("POST /poll and /commands/[commandId]/result reject browser origins and accept host hvn_ tokens", async () => {
+    const browserPoll = new NextRequest("http://127.0.0.1:3000/api/infrastructure/lan-hosts/poll", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://evil.example",
+        authorization: "Bearer hvn_valid",
+      },
+      body: JSON.stringify({ nodeId: "node-1" }),
+    });
+    expect((await pollPOST(browserPoll)).status).toBe(403);
+
+    mockPollLanHostCommand.mockResolvedValue({
+      ok: true,
+      hostId: "00000000-0000-4000-8000-000000000001",
+      settings: { allowRemoteCommands: true },
+      command: { id: "00000000-0000-4000-8000-000000000041", kind: "shell", command: "uname -a" },
+    });
+
+    const hostPoll = new NextRequest("http://127.0.0.1:3000/api/infrastructure/lan-hosts/poll", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer hvn_valid_token",
+      },
+      body: JSON.stringify({ nodeId: "node-1" }),
+    });
+    expect((await pollPOST(hostPoll)).status).toBe(200);
+
+    mockCompleteLanHostCommand.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000041",
+      status: "completed",
+      stdout: "Linux\n",
+    });
+
+    const resultReq = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/commands/00000000-0000-4000-8000-000000000041/result",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer hvn_valid_token",
+        },
+        body: JSON.stringify({ status: "completed", exitCode: 0, stdout: "Linux\n", stderr: "" }),
+      },
+    );
+    expect(
+      (
+        await resultPOST(resultReq, {
+          params: Promise.resolve({ commandId: "00000000-0000-4000-8000-000000000041" }),
+        })
+      ).status,
+    ).toBe(200);
   });
 });

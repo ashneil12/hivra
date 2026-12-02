@@ -569,6 +569,15 @@ extension HivraBrowserModel: WKNavigationDelegate {
         let url = navigationAction.request.url
         let targetsMainFrame = navigationAction.targetFrame?.isMainFrame == true
         let source = navigationAction.sourceFrame
+        if let url,
+           targetsMainFrame,
+           source.isMainFrame,
+           isConnectionOrigin(source),
+           (HivraHostDeepLinkParser.parse(url) != nil || HivraHostDeepLinkParser.parseAgentsConnect(url) != nil) {
+            NotificationCenter.default.post(name: .hivraHostEnableDeepLink, object: url)
+            decisionHandler(.cancel)
+            return
+        }
         switch HivraWebContentPolicy.navigation(
             url: url,
             targetsMainFrame: targetsMainFrame,

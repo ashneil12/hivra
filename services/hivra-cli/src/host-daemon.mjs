@@ -1,7 +1,10 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import dgram from "node:dgram";
+import { readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
+import path from "node:path";
 
 import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import {
@@ -128,6 +131,9 @@ export async function startHostDaemon({
   keepAwake = true,
   applyPower = false,
   heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
+  pollIntervalMs = 2000,
+  allowRemoteCommands = true,
+  allowScreenStream = true,
   hubUrl: initialHubUrl = "",
   claimToken: initialClaimToken = "",
   fetchImpl = globalThis.fetch,
@@ -137,6 +143,15 @@ export async function startHostDaemon({
   let failedAttempts = 0;
   let lockedUntilMs = 0;
   let heartbeatTimer = null;
+  let pollTimer = null;
+  let pollingBusy = false;
+  let hostSettings = {
+    lidClosedAwake: lidClosed,
+    allowRemoteCommands,
+    allowScreenStream,
+    allowAgents: true,
+    lanDiscoverable: true,
+  };
 
   const powerResult = applyPower
     ? applyPowerPolicy({ lidClosed, keepAwake, dryRun: false, cliDir })
@@ -173,13 +188,176 @@ export async function startHostDaemon({
     }
   };
 
+  function runRemoteShell(command, { cwd, timeoutSeconds = 60 } = {}) {
+    return new Promise((resolve) => {
+      const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+      const shellArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
+      const child = spawn(shellBin, shellArgs, {
+        cwd: cwd || undefined,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      const cap = 65536;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try { child.kill("SIGTERM"); } catch {}
+      }, Math.max(5, Math.min(300, timeoutSeconds)) * 1000);
+
+      child.stdout?.on("data", (chunk) => {
+        if (stdout.length < cap) stdout += chunk.toString("utf8").slice(0, cap - stdout.length);
+      });
+      child.stderr?.on("data", (chunk) => {
+        if (stderr.length < cap) stderr += chunk.toString("utf8").slice(0, cap - stderr.length);
+      });
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        resolve({ status: "failed", exitCode: 1, stdout, stderr: err.message });
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        const exitCode = typeof code === "number" ? code : 1;
+        resolve({
+          status: timedOut ? "timed_out" : exitCode === 0 ? "completed" : "failed",
+          exitCode,
+          stdout,
+          stderr,
+        });
+      });
+    });
+  }
+
+  function captureScreenJpeg() {
+    return new Promise((resolve) => {
+      const tmpPath = path.join(os.tmpdir(), `hivra-screen-${randomUUID()}.jpg`);
+      const finish = (err) => {
+        if (err) {
+          try { rmSync(tmpPath, { force: true }); } catch {}
+          resolve({ status: "failed", exitCode: 1, stdout: "", stderr: err.message || "Screen capture failed." });
+          return;
+        }
+        try {
+          const data = readFileSync(tmpPath);
+          rmSync(tmpPath, { force: true });
+          resolve({
+            status: "completed",
+            exitCode: 0,
+            stdout: "",
+            stderr: "",
+            resultJson: {
+              imageDataUrl: `data:image/jpeg;base64,${data.toString("base64")}`,
+              bytes: data.length,
+            },
+          });
+        } catch (readErr) {
+          resolve({ status: "failed", exitCode: 1, stdout: "", stderr: readErr.message });
+        }
+      };
+
+      if (process.platform === "darwin") {
+        execFile("/usr/sbin/screencapture", ["-x", "-t", "jpg", tmpPath], { timeout: 15_000 }, (err) => {
+          if (err) return finish(err);
+          execFile("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "60", tmpPath], { timeout: 10_000 }, () => finish(null));
+        });
+      } else if (process.platform === "win32") {
+        const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save('${tmpPath}',[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`;
+        execFile("powershell", ["-NoProfile", "-Command", ps], { timeout: 15_000 }, (err) => finish(err));
+      } else {
+        execFile("scrot", [tmpPath], { timeout: 15_000 }, (err) => {
+          if (!err) return finish(null);
+          execFile("grim", ["-t", "jpeg", tmpPath], { timeout: 15_000 }, (err2) => finish(err2));
+        });
+      }
+    });
+  }
+
+  const pollOnce = async () => {
+    if (pollingBusy || !identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function") {
+      return { polled: false };
+    }
+    pollingBusy = true;
+    try {
+      const response = await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/poll`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${identity.heartbeatToken}`,
+        },
+        body: JSON.stringify({
+          nodeId: identity.nodeId,
+          lanAddresses: listLanIpv4Addresses(),
+          daemonPort: actualDaemonPort,
+          capabilities,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) return { polled: false, status: response.status };
+      const parsed = await response.json().catch(() => ({}));
+      const data = parsed?.data ?? parsed;
+      if (data?.settings && typeof data.settings === "object") {
+        hostSettings = { ...hostSettings, ...data.settings };
+      }
+      const cmd = data?.command;
+      if (cmd && typeof cmd.id === "string") {
+        let result;
+        if (cmd.kind === "shell") {
+          result = hostSettings.allowRemoteCommands
+            ? await runRemoteShell(String(cmd.command || ""), {
+                cwd: typeof cmd.cwd === "string" ? cmd.cwd : undefined,
+                timeoutSeconds: typeof cmd.timeoutSeconds === "number" ? cmd.timeoutSeconds : 60,
+              })
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands disabled in host Customize settings." };
+        } else if (cmd.kind === "screenshot") {
+          result = hostSettings.allowScreenStream
+            ? await captureScreenJpeg()
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture disabled in host Customize settings." };
+        } else if (cmd.kind === "desktop_stream_info") {
+          result = {
+            status: "completed",
+            exitCode: 0,
+            stdout: "",
+            stderr: "",
+            resultJson: {
+              screenCaptureAvailable: true,
+              lanAddresses: listLanIpv4Addresses(),
+            },
+          };
+        } else {
+          result = { status: "completed", exitCode: 0, stdout: "ok", stderr: "" };
+        }
+
+        await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/commands/${encodeURIComponent(cmd.id)}/result`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${identity.heartbeatToken}`,
+          },
+          body: JSON.stringify(result),
+          signal: AbortSignal.timeout(20_000),
+        });
+        return { polled: true, executedCommandId: cmd.id };
+      }
+      return { polled: true, executedCommandId: null };
+    } catch {
+      return { polled: false };
+    } finally {
+      pollingBusy = false;
+    }
+  };
+
   const scheduleHeartbeats = () => {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (pollTimer) clearInterval(pollTimer);
     if (!identity.pairedHubUrl || !identity.heartbeatToken) return;
     heartbeatTimer = setInterval(() => {
       void sendHeartbeat();
     }, heartbeatIntervalMs);
     heartbeatTimer.unref();
+    pollTimer = setInterval(() => {
+      void pollOnce();
+    }, Math.max(250, pollIntervalMs));
+    pollTimer.unref();
   };
 
   const httpServer = http.createServer(async (req, res) => {
@@ -404,8 +582,10 @@ export async function startHostDaemon({
     powerResult,
     initialClaimResult,
     sendHeartbeat,
+    pollOnce,
     async stop({ restorePower = false } = {}) {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (pollTimer) clearInterval(pollTimer);
       try {
         udpSocket.close();
       } catch {

@@ -1,6 +1,17 @@
+import {
+  defaultMcpServerEntry,
+  detectCodingAgents,
+  installHivraForAgents,
+  uninstallHivraForAgents,
+} from "./agent-installer.mjs";
 import { loadCliConfig, loadOrCreateHostIdentity, saveCliConfig } from "./config.mjs";
 import { startHostDaemon } from "./host-daemon.mjs";
-import { HubClient, loginSelfHost } from "./hub-client.mjs";
+import {
+  exchangeOneTimeCode,
+  HubClient,
+  loginSelfHost,
+  loginWithBrowser,
+} from "./hub-client.mjs";
 import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, discoverLanHosts } from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
@@ -40,10 +51,13 @@ function emit(payload, { json = false, lines = null, stdout = process.stdout } =
 
 function helpText() {
   return [
-    "Hivra CLI — control plane hub, spare-laptop Host Mode, LAN discovery, and MCP server.",
+    "Hivra CLI — control plane hub, spare-laptop Host Mode, LAN discovery, coding-agent installer, and MCP server.",
     "",
     "Commands:",
-    "  hivra login --url <url> --email <email> [--password-env <VAR> | --token <TOKEN>]",
+    "  hivra login --url <url> [--label <name>] [--no-browser] [--email <email> --password-env <VAR> | --token <TOKEN>]",
+    "  hivra agents status [--json]",
+    "  hivra agents install [--hub <url> --code <hvx_...>] [--agent t3-code,claude-code,codex,cursor,windsurf,antigravity|all] [--config <path>] [--dry-run] [--json]",
+    "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
     "  hivra status [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
     "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
@@ -51,15 +65,29 @@ function helpText() {
     "  hivra host status [--json]",
     "  hivra hosts list [--json]",
     "  hivra hosts pair <lan-ip> --code <CODE> [--port 41235] [--name <name>] [--json]",
+    "  hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]",
+    "  hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]",
+    "  hivra screen <host-name-or-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
     "  hivra computers list [--json]",
     "  hivra mcp",
-    "  hivra mcp-config [--client claude|codex|cursor]",
+    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity]",
   ].join("\n");
 }
 
-export async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, cliDir } = {}) {
+function parseAgentList(flagValue) {
+  if (typeof flagValue !== "string" || !flagValue.trim()) return null;
+  return flagValue
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export async function runCli(
+  argv,
+  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch } = {},
+) {
   const { positionals, flags } = parseFlags(argv);
   const json = Boolean(flags.json);
   const stateDir = typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir;
@@ -72,8 +100,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
   }
 
   if (cmd === "login") {
-    const url = typeof flags.url === "string" ? flags.url : "";
-    if (!url) throw new Error("Missing --url <hub-url>.");
+    const url = typeof flags.url === "string" ? flags.url : "https://hivra.cloud";
     if (typeof flags.token === "string" && flags.token.trim()) {
       const saved = saveCliConfig({ url, token: flags.token, email: flags.email || null }, stateDir);
       emit({ ok: true, url: saved.config.url, filePath: saved.filePath }, {
@@ -83,25 +110,135 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       });
       return 0;
     }
-    const email = typeof flags.email === "string" ? flags.email : "";
-    const passwordEnv = typeof flags["password-env"] === "string" ? flags["password-env"] : "HIVRA_OPERATOR_PASSWORD";
-    const password = process.env[passwordEnv] || "";
-    if (!email || !password) {
-      throw new Error(`Provide --email and set ${passwordEnv} (or use --token).`);
+    if (typeof flags.code === "string" && flags.code.trim()) {
+      const res = await exchangeOneTimeCode({
+        url,
+        code: flags.code,
+        label: typeof flags.label === "string" ? flags.label : "Hivra CLI",
+        cliDir: stateDir,
+        fetchImpl,
+      });
+      emit({ ok: true, ...res }, {
+        json,
+        stdout,
+        lines: [`READY  Connected CLI to ${res.url} (${res.label})`],
+      });
+      return 0;
     }
-    const res = await loginSelfHost({ url, email, password, cliDir: stateDir });
+    if (typeof flags.email === "string" && flags.email.trim()) {
+      const email = flags.email.trim();
+      const passwordEnv = typeof flags["password-env"] === "string" ? flags["password-env"] : "HIVRA_OPERATOR_PASSWORD";
+      const password = process.env[passwordEnv] || "";
+      if (!password) {
+        throw new Error(`Set ${passwordEnv} when signing in with --email (or omit --email for browser login).`);
+      }
+      const res = await loginSelfHost({ url, email, password, cliDir: stateDir, fetchImpl });
+      emit({ ok: true, ...res }, {
+        json,
+        stdout,
+        lines: [`READY  Signed in to ${res.url} as ${res.email}`],
+      });
+      return 0;
+    }
+
+    const res = await loginWithBrowser({
+      url,
+      label: typeof flags.label === "string" ? flags.label : "Hivra CLI",
+      cliDir: stateDir,
+      fetchImpl,
+      openBrowser: flags["no-browser"] !== true,
+      onUserCode: ({ userCode, verificationUrl, browserOpened }) => {
+        if (!json) {
+          stdout.write(`\nVerification code: ${userCode}\n`);
+          stdout.write(`${browserOpened ? "Opened" : "Open"} in browser: ${verificationUrl}\n`);
+          stdout.write("Waiting for approval...\n");
+        }
+      },
+    });
     emit({ ok: true, ...res }, {
       json,
       stdout,
-      lines: [`READY  Signed in to ${res.url} as ${res.email}`],
+      lines: [`READY  Connected CLI to ${res.url} (${res.label})`],
     });
     return 0;
+  }
+
+  if (cmd === "agents") {
+    const action = sub || "status";
+    if (action === "status") {
+      const agents = detectCodingAgents({ homeDir });
+      emit({ count: agents.length, agents }, {
+        json,
+        stdout,
+        lines: agents.map(
+          (a) =>
+            `${a.name.padEnd(13)} detected=${a.detected ? "yes" : "no "}  hivra=${a.configured ? "connected" : "not set  "}  (${a.configPath})`,
+        ),
+      });
+      return 0;
+    }
+
+    if (action === "install") {
+      let authResult = null;
+      const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : "";
+      const code = typeof flags.code === "string" ? flags.code.trim() : "";
+      if (hubUrl && code && !flags["dry-run"]) {
+        authResult = await exchangeOneTimeCode({
+          url: hubUrl,
+          code,
+          label: typeof flags.label === "string" ? flags.label : "Coding Agents",
+          cliDir: stateDir,
+          fetchImpl,
+        });
+      }
+
+      const result = installHivraForAgents({
+        agents: parseAgentList(flags.agent),
+        customConfigPath: typeof flags.config === "string" ? flags.config : null,
+        homeDir,
+        stateDir,
+        dryRun: Boolean(flags["dry-run"]),
+      });
+      const payload = { ...result, ...(authResult ? { auth: authResult } : {}) };
+      emit(payload, {
+        json,
+        stdout,
+        lines: [
+          ...(authResult ? [`READY  Authenticated with ${authResult.url}`] : []),
+          ...(result.installed.length > 0
+            ? result.installed.map((item) => `READY  Wired Hivra MCP into ${item.name} -> ${item.configPath}`)
+            : ["No installed coding agents detected. Pass --agent t3-code,claude-code,cursor or --config <path>."]),
+          `Skill  ${result.universalSkillPath}`,
+        ],
+      });
+      return result.ok ? 0 : 1;
+    }
+
+    if (action === "uninstall") {
+      const result = uninstallHivraForAgents({
+        agents: parseAgentList(flags.agent),
+        customConfigPath: typeof flags.config === "string" ? flags.config : null,
+        homeDir,
+        dryRun: Boolean(flags["dry-run"]),
+      });
+      emit(result, {
+        json,
+        stdout,
+        lines:
+          result.removed.length > 0
+            ? result.removed.map((item) => `REMOVED  ${item.name} (${item.configPath})`)
+            : ["No Hivra MCP entries found to remove."],
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra agents <status|install|uninstall>");
   }
 
   if (cmd === "status") {
     const cfg = loadCliConfig(stateDir);
     const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
-    const client = new HubClient({ cliDir: stateDir });
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
     let health = null;
     if (cfg.url) {
       try {
@@ -180,6 +317,8 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       lidClosed,
       keepAwake: true,
       applyPower: flags["no-power"] !== true,
+      allowRemoteCommands: flags["no-commands"] !== true,
+      allowScreenStream: flags["no-screen"] !== true,
       hubUrl,
       claimToken,
     });
@@ -239,7 +378,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
   }
 
   if (cmd === "hosts" && sub === "list") {
-    const client = new HubClient({ cliDir: stateDir });
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
     const hosts = await client.listHosts();
     emit(hosts, { json, stdout });
     return 0;
@@ -251,7 +390,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     if (!address || !code) {
       throw new Error("Usage: hivra hosts pair <lan-ip> --code <PAIRING_CODE> [--port 41235]");
     }
-    const client = new HubClient({ cliDir: stateDir });
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
     const result = await client.pairLanHost({
       address,
       port: Number(flags.port || DEFAULT_DAEMON_PORT),
@@ -267,37 +406,84 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     const tokenEnv = typeof flags["token-env"] === "string" ? flags["token-env"] : "HETZNER_API_TOKEN";
     const apiToken = process.env[tokenEnv]?.trim();
     if (!apiToken) throw new Error(`Environment variable ${tokenEnv} is not set.`);
-    const client = new HubClient({ cliDir: stateDir });
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
     const result = await client.connectHetzner({ name, apiToken });
     emit(result, { json, stdout });
     return 0;
   }
 
+  if (cmd === "exec") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (typeof flags.computer === "string" && flags.computer.trim()) {
+      const command = positionals.slice(1).join(" ").trim();
+      if (!command) {
+        throw new Error("Usage: hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]");
+      }
+      const res = await client.execOnCloudComputer(flags.computer.trim(), { command });
+      if (json) {
+        emit(res, { json: true, stdout });
+      } else {
+        if (res.result?.stdout) stdout.write(res.result.stdout);
+        if (res.result?.stderr) stderr.write(res.result.stderr);
+      }
+      return res.result?.exitCode === 0 ? 0 : 1;
+    }
+
+    const targetHost = positionals[1];
+    const command = positionals.slice(2).join(" ").trim();
+    if (!targetHost || !command) {
+      throw new Error("Usage: hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]");
+    }
+    const res = await client.execOnHost(targetHost, {
+      kind: "shell",
+      command,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
+      timeoutSeconds: Number(flags.timeout || 60),
+    });
+    if (json) {
+      emit(res, { json: true, stdout });
+    } else {
+      if (res.command?.stdout) stdout.write(res.command.stdout);
+      if (res.command?.stderr) stderr.write(res.command.stderr);
+    }
+    return res.command?.exitCode === 0 ? 0 : 1;
+  }
+
+  if (cmd === "screen") {
+    const targetHost = positionals[1];
+    if (!targetHost) throw new Error("Usage: hivra screen <host-name-or-id> [--json]");
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const res = await client.execOnHost(targetHost, { kind: "screenshot", timeoutSeconds: 20 });
+    emit(res, { json, stdout });
+    return res.command?.status === "completed" ? 0 : 1;
+  }
+
   if (cmd === "targets" && sub === "list") {
-    const client = new HubClient({ cliDir: stateDir });
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
     const targets = await client.listTargets();
     emit({ count: targets.length, targets }, { json, stdout });
     return 0;
   }
 
   if (cmd === "computers" && sub === "list") {
-    const client = new HubClient({ cliDir: stateDir });
-    const computers = await client.listComputers();
-    emit({ count: computers.length, computers }, { json, stdout });
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const all = await client.listAllComputersAndHosts();
+    emit({ count: all.computers.length, computers: all.computers, lanHostCount: all.lanHosts.length, lanHosts: all.lanHosts }, { json, stdout });
     return 0;
   }
 
   if (cmd === "mcp") {
-    startMcpStdio({ cliDir: stateDir });
+    startMcpStdio({ cliDir: stateDir, fetchImpl });
     return 0;
   }
 
   if (cmd === "mcp-config") {
-    const clientName = typeof flags.client === "string" ? flags.client : "claude";
+    const clientName = typeof flags.client === "string" ? flags.client : "t3-code";
+    const entry = defaultMcpServerEntry({ stateDir });
     const snippet =
       clientName === "codex"
-        ? `[mcp_servers.hivra]\ncommand = "node"\nargs = ["services/hivra-cli/bin/hivra.mjs", "mcp"]\n`
-        : `${JSON.stringify({ mcpServers: { hivra: { command: "node", args: ["services/hivra-cli/bin/hivra.mjs", "mcp"] } } }, null, 2)}\n`;
+        ? `[mcp_servers.hivra]\ncommand = "${entry.command}"\nargs = [${entry.args.map((a) => `"${a}"`).join(", ")}]\n`
+        : `${JSON.stringify({ mcpServers: { hivra: entry } }, null, 2)}\n`;
     stdout.write(snippet);
     return 0;
   }
