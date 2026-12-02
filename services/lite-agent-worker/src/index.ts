@@ -129,6 +129,12 @@ function cleanText(value: unknown, max: number, field: string, { required = true
   return text;
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 function isHttpsUrl(value: string): boolean {
   try {
     const url = new URL(value);
@@ -174,7 +180,7 @@ export function configuredModels(env: Env): OpenAiModelProvider[] {
     if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl) || typeof model !== "string" || !model) continue;
     const apiKey = typeof keySecret === "string" ? env[keySecret] : undefined;
     if (typeof apiKey !== "string" || !apiKey) continue;
-    out.push({ kind: "openai", id: typeof id === "string" && id ? id : model, baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey });
+    out.push({ kind: "openai", id: typeof id === "string" && id ? id : model, baseUrl: trimTrailingSlashes(baseUrl), model, apiKey });
   }
   return out;
 }
