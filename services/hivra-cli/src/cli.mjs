@@ -86,6 +86,9 @@ function helpText() {
     "  hivra screen <host-name-or-id> [--json]",
     "  hivra files read <host-name-or-id> <remote-path> [--out <local-file>] [--json]",
     "  hivra files write <host-name-or-id> <local-file> <remote-path> [--json]",
+    "  hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2] [--json]",
+    "  hivra jobs list|logs|kill <host-name-or-id> [job-id] [--tail 200] [--json]",
+    "  hivra auth keys|revoke <key-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
     "  hivra computers list [--json]",
@@ -533,6 +536,76 @@ export async function runCli(
       return res.command?.status === "completed" ? 0 : 1;
     }
     throw new Error("Usage: hivra files <read|write> ...");
+  }
+
+  if (cmd === "jobs") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (sub === "start") {
+      const targetHost = positionals[2];
+      const command = positionals.slice(3).join(" ").trim();
+      if (!targetHost || !command) {
+        throw new Error("Usage: hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2]");
+      }
+      const env = {};
+      if (typeof flags["env-from"] === "string") {
+        for (const varName of flags["env-from"].split(",").map((s) => s.trim()).filter(Boolean)) {
+          if (process.env[varName] !== undefined) env[varName] = process.env[varName];
+        }
+      }
+      const res = await client.startHostJob(targetHost, {
+        command,
+        cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
+        env,
+      });
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "list" || sub === "status") {
+      const targetHost = positionals[2];
+      if (!targetHost) throw new Error("Usage: hivra jobs list <host-name-or-id>");
+      const res = await client.listHostJobs(targetHost);
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "logs") {
+      const targetHost = positionals[2];
+      const jobId = positionals[3];
+      if (!targetHost || !jobId) throw new Error("Usage: hivra jobs logs <host-name-or-id> <job-id> [--tail 200]");
+      const res = await client.getHostJobLogs(targetHost, jobId, { tailLines: Number(flags.tail || 200) });
+      if (json) {
+        emit(res, { json: true, stdout });
+      } else {
+        if (res.command?.stdout) stdout.write(res.command.stdout);
+        if (res.command?.stderr) stderr.write(res.command.stderr);
+      }
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "kill") {
+      const targetHost = positionals[2];
+      const jobId = positionals[3];
+      if (!targetHost || !jobId) throw new Error("Usage: hivra jobs kill <host-name-or-id> <job-id>");
+      const res = await client.killHostJob(targetHost, jobId);
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    throw new Error("Usage: hivra jobs <start|list|logs|kill> ...");
+  }
+
+  if (cmd === "auth") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "keys" || sub === "list") {
+      const data = await client.listCliSessions();
+      emit(data, { json, stdout });
+      return 0;
+    }
+    if (sub === "revoke") {
+      const keyId = positionals[2];
+      if (!keyId) throw new Error("Usage: hivra auth revoke <key-id>");
+      const res = await client.revokeCliSession(keyId);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra auth <keys|revoke>");
   }
 
   if (cmd === "screen") {

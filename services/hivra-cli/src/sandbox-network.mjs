@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -190,6 +191,19 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
       results.push({ command: cmd, status: "already_exists" });
       continue;
     }
+    if (cmd[0] === "iptables" && cmd[1] === "-I") {
+      try {
+        execImpl("iptables", ["-C", ...cmd.slice(2)], {
+          encoding: "utf8",
+          timeout: 5_000,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        results.push({ command: cmd, status: "already_exists" });
+        continue;
+      } catch {
+        // Rule not yet present; fall through and insert it.
+      }
+    }
     try {
       execImpl(cmd[0], cmd.slice(1), {
         encoding: "utf8",
@@ -250,6 +264,19 @@ export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
   return resolved;
 }
 
+export function writeEphemeralEnvFile(envVars = {}, dir = "/tmp") {
+  const lines = [];
+  for (const [key, value] of Object.entries(envVars || {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) && typeof value === "string" && !value.includes("\n") && !value.includes("\r") && !value.includes("\0")) {
+      lines.push(`${key}=${value}`);
+    }
+  }
+  if (lines.length === 0) return null;
+  const filePath = path.join(dir, `hivra-env-${Date.now()}-${randomBytes(12).toString("hex")}.env`);
+  fs.writeFileSync(filePath, `${lines.join("\n")}\n`, { mode: 0o600, flag: "wx" });
+  return filePath;
+}
+
 export function scrubSensitiveHostEnv(baseEnv = process.env, extraEnv = {}) {
   const clean = {};
   for (const [k, v] of Object.entries(baseEnv || {})) {
@@ -275,7 +302,7 @@ export function buildIsolatedDockerExecArgs({
   egressPolicy = "internet-no-lan",
   maxCpu = 2,
   maxMemoryGb = 4,
-  envVars = {},
+  envFilePath = null,
 } = {}) {
   const realWorkspace = assertWithinWorkspace(workspaceRoot || process.cwd());
   const effectiveCwd = cwd ? assertWithinWorkspace(realWorkspace, cwd) : realWorkspace;
@@ -310,10 +337,8 @@ export function buildIsolatedDockerExecArgs({
     containerWorkdir,
   ];
 
-  for (const [key, value] of Object.entries(envVars || {})) {
-    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) && typeof value === "string") {
-      args.push("-e", `${key}=${value}`);
-    }
+  if (typeof envFilePath === "string" && envFilePath.trim()) {
+    args.push("--env-file", envFilePath.trim());
   }
 
   args.push(image, "/bin/sh", "-lc", String(command || ""));

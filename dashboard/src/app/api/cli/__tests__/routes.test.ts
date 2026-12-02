@@ -7,7 +7,10 @@ const mockApproveCliDeviceSession = jest.fn();
 const mockPollCliDeviceSession = jest.fn();
 const mockCreateCliExchangeCode = jest.fn();
 const mockRedeemCliExchangeCode = jest.fn();
+const mockListCliHubTokens = jest.fn();
+const mockRevokeCliHubToken = jest.fn();
 const mockListLanHostNodes = jest.fn();
+const mockUpdateLanHostSettings = jest.fn();
 const mockExecuteGvisor = jest.fn();
 const mockObserveGvisor = jest.fn();
 const mockMutateGvisor = jest.fn();
@@ -34,12 +37,19 @@ jest.mock("@/lib/infrastructure/cli-auth", () => {
     pollCliDeviceSession: (...args: unknown[]) => mockPollCliDeviceSession(...args),
     createCliExchangeCode: (...args: unknown[]) => mockCreateCliExchangeCode(...args),
     redeemCliExchangeCode: (...args: unknown[]) => mockRedeemCliExchangeCode(...args),
+    listCliHubTokens: (...args: unknown[]) => mockListCliHubTokens(...args),
+    revokeCliHubToken: (...args: unknown[]) => mockRevokeCliHubToken(...args),
   };
 });
 
-jest.mock("@/lib/infrastructure/lan-hosts", () => ({
-  listLanHostNodes: (...args: unknown[]) => mockListLanHostNodes(...args),
-}));
+jest.mock("@/lib/infrastructure/lan-hosts", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/lan-hosts");
+  return {
+    ...actual,
+    listLanHostNodes: (...args: unknown[]) => mockListLanHostNodes(...args),
+    updateLanHostSettings: (...args: unknown[]) => mockUpdateLanHostSettings(...args),
+  };
+});
 
 jest.mock("@/lib/hivra/gvisor-computer-service", () => {
   class MockGvisorComputerError extends Error {
@@ -69,6 +79,9 @@ jest.mock("@/lib/hivra/launch-agent", () => ({
 import { GET as getComputers, POST as postLaunchComputer } from "../computers/route";
 import { GET as getComputerById, PATCH as patchComputerById, DELETE as deleteComputerById } from "../computers/[id]/route";
 import { POST as postComputerExec } from "../computers/[id]/exec/route";
+import { GET as getSessions } from "../sessions/route";
+import { DELETE as deleteSession } from "../sessions/[id]/route";
+import { PATCH as patchLanHost } from "../../infrastructure/lan-hosts/[id]/route";
 import { GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
 
 describe("/api/cli/* routes", () => {
@@ -345,5 +358,94 @@ describe("/api/cli/* routes", () => {
       { params: Promise.resolve({ id: "not-a-uuid" }) },
     );
     expect(badId.status).toBe(400);
+  });
+
+  it("lists and revokes connected coding-agent keys on /api/cli/sessions", async () => {
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockListCliHubTokens.mockResolvedValueOnce([
+      {
+        id: "00000000-0000-4000-8000-000000000088",
+        label: "T3 Code",
+        scopes: ["computers:read", "computers:exec"],
+        lastUsedAt: null,
+        createdAt: "2026-12-02T00:00:00.000Z",
+      },
+    ]);
+    const listRes = await getSessions(new NextRequest("https://hivra.cloud/api/cli/sessions"));
+    expect(listRes.status).toBe(200);
+    expect((await listRes.json()).data.sessions).toHaveLength(1);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockRevokeCliHubToken.mockResolvedValueOnce(true);
+    const delRes = await deleteSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions/00000000-0000-4000-8000-000000000088", {
+        method: "DELETE",
+        headers: { origin: "https://hivra.cloud", "sec-fetch-site": "same-origin" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
+    );
+    expect(delRes.status).toBe(200);
+    expect((await delRes.json()).data.revoked).toBe(true);
+  });
+
+  it("blocks cli_token from self-unpausing agents or weakening isolation on PATCH /api/infrastructure/lan-hosts/[id]", async () => {
+    const hostId = "00000000-0000-4000-8000-000000000091";
+    const weakeningPayloads = [
+      { allowAgents: true },
+      { allowRemoteCommands: true },
+      { agentIsolationMode: "host" },
+      { agentEgressPolicy: "lan-allowed" },
+      { workspaceRoot: "/etc" },
+    ];
+    for (const payload of weakeningPayloads) {
+      mockResolveHubUserId.mockResolvedValueOnce({
+        userId: "user_1",
+        authMethod: "cli_token",
+        scopes: ["hosts:write"],
+      });
+      const res = await patchLanHost(
+        new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+          body: JSON.stringify(payload),
+        }),
+        { params: Promise.resolve({ id: hostId }) },
+      );
+      expect(res.status).toBe(403);
+    }
+
+    // Tightening policy (pausing agents) is still allowed for cli_token
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:write"],
+    });
+    mockUpdateLanHostSettings.mockResolvedValueOnce({ id: hostId, settings: { allowAgents: false } });
+    const pauseRes = await patchLanHost(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+        body: JSON.stringify({ allowAgents: false }),
+      }),
+      { params: Promise.resolve({ id: hostId }) },
+    );
+    expect(pauseRes.status).toBe(200);
+
+    // Dashboard session CAN resume agents
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockUpdateLanHostSettings.mockResolvedValueOnce({ id: hostId, settings: { allowAgents: true } });
+    const resumeRes = await patchLanHost(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://hivra.cloud",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ allowAgents: true }),
+      }),
+      { params: Promise.resolve({ id: hostId }) },
+    );
+    expect(resumeRes.status).toBe(200);
   });
 });

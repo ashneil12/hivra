@@ -483,6 +483,50 @@ export class HubClient {
     });
   }
 
+  async listCliSessions() {
+    const res = await this.request("/api/cli/sessions");
+    return res?.data ?? res;
+  }
+
+  async revokeCliSession(sessionId) {
+    const res = await this.request(`/api/cli/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    });
+    return res?.data ?? res;
+  }
+
+  async startHostJob(hostNameOrId, { command, cwd, env = {}, waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_start",
+      command: JSON.stringify({ command, ...(cwd ? { cwd } : {}), ...(Object.keys(env).length ? { env } : {}) }),
+      cwd,
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async listHostJobs(hostNameOrId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, { kind: "job_status", command: "{}", timeoutSeconds: 15, waitMs });
+  }
+
+  async getHostJobLogs(hostNameOrId, jobId, { tailLines = 200, waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_logs",
+      command: JSON.stringify({ jobId, tailLines }),
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
+  async killHostJob(hostNameOrId, jobId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_kill",
+      command: JSON.stringify({ jobId }),
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
   async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, waitMs = 30_000 } = {}) {
     const host = await this.resolveHostId(hostNameOrId);
     const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds });

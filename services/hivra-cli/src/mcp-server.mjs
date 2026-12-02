@@ -174,6 +174,54 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_start_host_job",
+    description:
+      "Start a non-blocking async background job (build, test suite, dev server, or subagent) on a paired Hivra Host and return its jobId immediately.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "command"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        command: { type: "string", description: "Shell command to run in the background." },
+        cwd: { type: "string", description: "Optional working directory (jailed if workspaceRoot is set)." },
+        envVarNames: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional local environment variable names to forward safely without putting secrets into prompts.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_host_jobs",
+    description:
+      "List background jobs, tail job logs, or kill a running process group on a paired Hivra Host.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "action"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        action: { type: "string", enum: ["list", "logs", "kill"] },
+        jobId: { type: "string", description: "Required for logs and kill actions." },
+        tailLines: { type: "number", description: "Optional tail line count for logs (default 200)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_cli_keys",
+    description:
+      "List active connected CLI and coding-agent hub keys, their scopes, and last-used timestamps (or revoke one by ID).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        revokeId: { type: "string", description: "Optional key UUID to revoke immediately." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_capture_host_screen",
     description:
       "Capture a live desktop screen frame or inspect desktop streaming availability on a paired Hivra Host.",
@@ -382,6 +430,51 @@ export async function callHubTool(
           : Buffer.from(String(args?.content ?? ""), "utf8").toString("base64");
         const res = await client.writeHostFile(String(args?.host || ""), String(args?.path || ""), b64);
         return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_start_host_job": {
+        const env = {};
+        if (Array.isArray(args?.envVarNames)) {
+          for (const rawName of args.envVarNames) {
+            const name = String(rawName || "").trim();
+            if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && process.env[name] !== undefined) {
+              env[name] = process.env[name];
+            }
+          }
+        }
+        const res = await client.startHostJob(String(args?.host || ""), {
+          command: String(args?.command || ""),
+          cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
+          env,
+        });
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_host_jobs": {
+        const host = String(args?.host || "");
+        const action = String(args?.action || "list");
+        if (action === "list") {
+          const res = await client.listHostJobs(host);
+          return toolResult(res, res.command?.status === "failed");
+        }
+        if (action === "logs") {
+          const res = await client.getHostJobLogs(host, String(args?.jobId || ""), {
+            tailLines: typeof args?.tailLines === "number" ? args.tailLines : 200,
+          });
+          return toolResult(res, res.command?.status === "failed");
+        }
+        if (action === "kill") {
+          const res = await client.killHostJob(host, String(args?.jobId || ""));
+          return toolResult(res, res.command?.status === "failed");
+        }
+        return toolResult({ error: "Action must be list, logs, or kill." }, true);
+      }
+
+      case "hivra_list_cli_keys": {
+        if (typeof args?.revokeId === "string" && args.revokeId.trim()) {
+          return toolResult(await client.revokeCliSession(args.revokeId.trim()));
+        }
+        return toolResult(await client.listCliSessions());
       }
 
       case "hivra_capture_host_screen": {

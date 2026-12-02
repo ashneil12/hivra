@@ -20,6 +20,7 @@ import { loadCliConfig, saveCliConfig } from "../src/config.mjs";
 import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
+import { HostJobManager } from "../src/job-manager.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
 import {
@@ -27,8 +28,10 @@ import {
   buildIsolatedDockerExecArgs,
   pickNonCollidingSubnet,
   planAgentSubnet,
+  applyAgentSubnet,
   scrubSensitiveHostEnv,
   validateSubnetCidr,
+  writeEphemeralEnvFile,
 } from "../src/sandbox-network.mjs";
 import { symlinkSync } from "node:fs";
 
@@ -959,6 +962,81 @@ test("host daemon executes workspace-jailed file_write & file_read atomically an
     assert.match(results[2].stderr, /escapes/);
   } finally {
     await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("HostJobManager starts async background jobs, captures logs, and kills detached process groups cleanly", async () => {
+  const mgr = new HostJobManager();
+  try {
+    const quick = mgr.start({ command: "echo JOB_LINE_1 && echo JOB_LINE_2" });
+    assert.ok(quick.id.startsWith("job-"));
+    const deadline = Date.now() + 2000;
+    while (mgr.list().find((j) => j.id === quick.id)?.status === "running" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const logs = mgr.logs(quick.id, { tailLines: 50 });
+    assert.equal(logs.job.status, "completed");
+    assert.match(logs.stdout, /JOB_LINE_1/);
+    assert.match(logs.stdout, /JOB_LINE_2/);
+
+    const sleeper = mgr.start({ command: "sleep 30" });
+    assert.equal(sleeper.status, "running");
+    await new Promise((r) => setTimeout(r, 60));
+    const killed = mgr.kill(sleeper.id);
+    assert.equal(killed.status, "killed");
+    if (sleeper.pid && process.platform !== "win32") {
+      const killDeadline = Date.now() + 2000;
+      let alive = true;
+      while (Date.now() < killDeadline) {
+        try {
+          process.kill(sleeper.pid, 0);
+          await new Promise((r) => setTimeout(r, 30));
+        } catch {
+          alive = false;
+          break;
+        }
+      }
+      assert.equal(alive, false, "killed job process should have exited");
+    }
+  } finally {
+    mgr.stopAll();
+  }
+});
+
+test("writeEphemeralEnvFile creates 0600 env file and applyAgentSubnet is idempotent via iptables -C", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-env-test-"));
+  try {
+    const envPath = writeEphemeralEnvFile({ SAFE_VAR: "hello", BAD_MULTILINE: "a\nb", "1BAD": "x" }, dir);
+    assert.ok(envPath);
+    const content = readFileSync(envPath, "utf8");
+    assert.equal(content, "SAFE_VAR=hello\n");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(envPath).mode & 0o777, 0o600);
+    }
+
+    const executed = [];
+    const res = applyAgentSubnet(
+      {
+        subnetCidr: [10, 240, 44, 0].join(".") + "/24",
+        egressPolicy: "internet-no-lan",
+        platform: "linux",
+        lanAddresses: [],
+      },
+      {
+        execImpl: (bin, args) => {
+          executed.push([bin, ...args]);
+          if (bin === "docker" && args[0] === "network" && args[1] === "inspect") return "[]";
+          if (bin === "iptables" && args[0] === "-C") return ""; // already exists
+          return "";
+        },
+      },
+    );
+    assert.equal(res.ok, true);
+    assert.ok(res.results.every((r) => r.status === "already_exists"));
+    assert.equal(executed.some((c) => c[0] === "iptables" && c[1] === "-I"), false);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

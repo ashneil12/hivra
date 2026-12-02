@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -11,7 +11,7 @@ import {
   deleteLanHostNode,
   updateLanHostSettings,
 } from "@/lib/infrastructure/lan-hosts";
-import { readBearerToken } from "@/lib/self-host/session-token";
+
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
@@ -33,7 +33,7 @@ export async function DELETE(
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
-    if (!readBearerToken(request.headers.get("authorization")) && !isSameOriginMutationRequest(request)) {
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
 
@@ -67,10 +67,7 @@ export async function PATCH(
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
-    if (
-      !readBearerToken(request.headers.get("authorization")) &&
-      !isSameOriginMutationRequest(request)
-    ) {
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
     if (!hasStrictJsonContentType(request)) {
@@ -83,6 +80,24 @@ export async function PATCH(
 
     const validated = LanHostSettingsPatchSchema.safeParse(parsed.body);
     if (!validated.success) return noStore(apiError("Invalid host settings.", 400));
+
+    if (resolved?.authMethod === "cli_token") {
+      const p = validated.data;
+      const weakensSecurity =
+        p.allowAgents === true ||
+        p.allowRemoteCommands === true ||
+        p.agentIsolationMode === "host" ||
+        p.agentEgressPolicy === "lan-allowed" ||
+        p.workspaceRoot !== undefined;
+      if (weakensSecurity) {
+        return noStore(
+          apiError(
+            "CLI tokens cannot re-enable paused agents or weaken host isolation; change this from the Hivra dashboard.",
+            403,
+          ),
+        );
+      }
+    }
 
     const updated = await updateLanHostSettings(userId, id, validated.data);
     if (!updated) return noStore(apiError("Host node not found.", 404));

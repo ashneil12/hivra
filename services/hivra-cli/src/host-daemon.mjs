@@ -7,8 +7,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
+import { HostJobManager } from "./job-manager.mjs";
 import {
   collectLocalCapabilities,
+  collectLocalCapabilitiesAsync,
   DEFAULT_DAEMON_PORT,
   DEFAULT_DISCOVERY_PORT,
   formatHostBeacon,
@@ -26,6 +28,7 @@ import {
   DEFAULT_AGENT_NETWORK_NAME,
   DEFAULT_AGENT_SUBNET_CIDR,
   scrubSensitiveHostEnv,
+  writeEphemeralEnvFile,
 } from "./sandbox-network.mjs";
 
 const MAX_PAIR_FAILURES = 5;
@@ -175,9 +178,23 @@ export async function startHostDaemon({
     ? applyPowerPolicy({ lidClosed, keepAwake, dryRun: false, cliDir })
     : { applied: false, dryRun: true, plan: null, child: null };
 
-  const capabilities = collectLocalCapabilities({
+  let capabilities = collectLocalCapabilities({
     lidClosedAwake: Boolean(lidClosed && (powerResult.applied || !applyPower)),
   });
+  let stopped = false;
+  const refreshCapabilitiesAsync = async () => {
+    if (stopped) return;
+    try {
+      const next = await collectLocalCapabilitiesAsync({
+        lidClosedAwake: Boolean(lidClosed && (powerResult.applied || !applyPower)),
+      });
+      if (!stopped) capabilities = next;
+    } catch {
+      // Keep previous capability snapshot on transient probe error.
+    }
+  };
+  void refreshCapabilitiesAsync();
+  const jobManager = new HostJobManager();
   const sshFingerprintSha256 = createHash("sha256")
     .update(identity.publicKeyPem)
     .digest("base64");
@@ -212,9 +229,11 @@ export async function startHostDaemon({
       let spawnArgs;
       let spawnCwd;
       let spawnEnv;
+      let tempEnvFile = null;
       try {
         const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
         if (hostSettings.agentIsolationMode === "docker-subnet") {
+          tempEnvFile = writeEphemeralEnvFile(envVars, os.tmpdir());
           spawnBin = "docker";
           spawnArgs = buildIsolatedDockerExecArgs({
             workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
@@ -224,7 +243,7 @@ export async function startHostDaemon({
             egressPolicy: hostSettings.agentEgressPolicy || "internet-no-lan",
             maxCpu: hostSettings.maxAgentCpu || 2,
             maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
-            envVars,
+            envFilePath: tempEnvFile,
           });
           spawnCwd = undefined;
           spawnEnv = process.env;
@@ -235,6 +254,10 @@ export async function startHostDaemon({
           spawnEnv = scrubSensitiveHostEnv(process.env, envVars);
         }
       } catch (guardErr) {
+        if (tempEnvFile) {
+          try { rmSync(tempEnvFile, { force: true }); } catch {}
+          tempEnvFile = null;
+        }
         resolve({
           status: "failed",
           exitCode: 1,
@@ -264,12 +287,20 @@ export async function startHostDaemon({
       child.stderr?.on("data", (chunk) => {
         if (stderr.length < cap) stderr += chunk.toString("utf8").slice(0, cap - stderr.length);
       });
+      const cleanupEnv = () => {
+        if (tempEnvFile) {
+          try { rmSync(tempEnvFile, { force: true }); } catch {}
+          tempEnvFile = null;
+        }
+      };
       child.on("error", (err) => {
         clearTimeout(timer);
+        cleanupEnv();
         resolve({ status: "failed", exitCode: 1, stdout, stderr: err.message });
       });
       child.on("close", (code) => {
         clearTimeout(timer);
+        cleanupEnv();
         const exitCode = typeof code === "number" ? code : 1;
         resolve({
           status: timedOut ? "timed_out" : exitCode === 0 ? "completed" : "failed",
@@ -449,6 +480,47 @@ export async function startHostDaemon({
           result = hostSettings.allowRemoteCommands
             ? executeHostFileWrite(cmd.command)
             : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands/files disabled in host settings." };
+        } else if (cmd.kind === "job_start") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            try {
+              const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+                ? JSON.parse(cmd.command)
+                : { command: String(cmd.command || "") };
+              const job = jobManager.start({
+                command: String(payload?.command || ""),
+                cwd: typeof payload?.cwd === "string" ? payload.cwd : (typeof cmd.cwd === "string" ? cmd.cwd : undefined),
+                envVars: payload?.env && typeof payload.env === "object" ? payload.env : {},
+                hostSettings,
+              });
+              result = { status: "completed", exitCode: 0, stdout: `Started ${job.id} (pid=${job.pid ?? "?"})`, stderr: "", resultJson: { job } };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "job_status") {
+          result = { status: "completed", exitCode: 0, stdout: "", stderr: "", resultJson: { jobs: jobManager.list() } };
+        } else if (cmd.kind === "job_logs") {
+          try {
+            const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+              ? JSON.parse(cmd.command)
+              : { jobId: String(cmd.command || "").trim() };
+            const logsRes = jobManager.logs(payload.jobId, { tailLines: payload.tailLines });
+            result = { status: "completed", exitCode: 0, stdout: logsRes.stdout.slice(0, 65536), stderr: logsRes.stderr.slice(0, 65536), resultJson: logsRes };
+          } catch (err) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          }
+        } else if (cmd.kind === "job_kill") {
+          try {
+            const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+              ? JSON.parse(cmd.command)
+              : { jobId: String(cmd.command || "").trim() };
+            const killed = jobManager.kill(payload.jobId);
+            result = { status: "completed", exitCode: 0, stdout: `Stopped ${killed.id}`, stderr: "", resultJson: { job: killed } };
+          } catch (err) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          }
         } else if (cmd.kind === "desktop_stream_info") {
           result = {
             status: "completed",
@@ -727,6 +799,8 @@ export async function startHostDaemon({
     sendHeartbeat,
     pollOnce,
     async stop({ restorePower = false } = {}) {
+      stopped = true;
+      jobManager.stopAll();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (pollTimer) clearInterval(pollTimer);
       try {

@@ -158,4 +158,86 @@ describe("LanHostsSection", () => {
     });
     expect(screen.getByText(/Connect T3 Code, Claude Code, Codex, Cursor, Windsurf & Antigravity/)).toBeTruthy();
   });
+
+  it("toggles Pause Agents and lists/revokes Connected Keys via /api/cli/sessions", async () => {
+    const sampleHost = {
+      id: "00000000-0000-4000-8000-000000000002",
+      nodeId: "node-pause-1",
+      name: "Workstation Mac",
+      hostname: "workstation.local",
+      platform: "macos",
+      arch: "arm64",
+      lanAddresses: ["192.168.1.50"],
+      daemonPort: 45821,
+      sshPort: 22,
+      status: "online",
+      lastSeenAt: "2026-12-02T00:00:00.000Z",
+      capabilities: { cpuCount: 10, memoryGb: 32, lidClosedAwake: true },
+      settings: {
+        lidClosedAwake: true,
+        allowRemoteCommands: true,
+        allowDesktopStream: true,
+        allowAgents: true,
+        lanDiscoverable: true,
+        agentIsolationMode: "docker-subnet",
+        agentSubnetCidr: "10.240.42.0/24",
+        agentEgressPolicy: "internet-no-lan",
+        workspaceRoot: "",
+        maxAgentCpu: 2,
+        maxAgentMemoryGb: 4,
+      },
+    };
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { hosts: [sampleHost], localDiscoverySupported: false } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: { host: { ...sampleHost, settings: { ...sampleHost.settings, allowAgents: false } } },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            sessions: [
+              {
+                id: "00000000-0000-4000-8000-000000000077",
+                label: "Claude Code Laptop",
+                tokenPrefix: "hvu_abcd",
+                scopes: ["hosts:read", "hosts:write"],
+                lastUsedAt: null,
+                createdAt: "2026-12-02T00:00:00.000Z",
+              },
+            ],
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { revoked: true } }),
+      });
+
+    render(<LanHostsSection />);
+
+    const pauseBtn = await screen.findByRole("button", { name: /pause agents/i });
+    fireEvent.click(pauseBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /resume agents/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /connected keys/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Claude Code Laptop")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
+    await waitFor(() => {
+      expect(screen.queryByText("Claude Code Laptop")).toBeNull();
+    });
+  });
 });
