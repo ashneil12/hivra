@@ -53,7 +53,37 @@ function readJsonBody(req, maxBytes = 16_384) {
   });
 }
 
-export function assertSafeHubUrl(rawUrl) {
+const STATIC_CLOUD_HUB_ORIGINS = new Map([
+  ["https://hivra.cloud", "https://hivra.cloud"],
+  ["https://www.hivra.cloud", "https://www.hivra.cloud"],
+]);
+
+function resolvePrivateLanOrigin(parsed) {
+  const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+  const proto = parsed.protocol === "https:" ? "https:" : parsed.protocol === "http:" ? "http:" : null;
+  if (!proto) return null;
+  const defaultPort = proto === "https:" ? 443 : 80;
+  const portSuffix = portNum === defaultPort ? "" : `:${portNum}`;
+
+  if (parsed.hostname === "localhost") {
+    return `${proto}//localhost${portSuffix}`;
+  }
+  const parts = parsed.hostname.split(".");
+  if (parts.length !== 4) return null;
+  const octets = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number.parseInt(p, 10) : -1));
+  if (octets.some((n) => n < 0 || n > 255)) return null;
+  const [a, b, c, d] = octets;
+  const isPrivate =
+    (a === 127 && b === 0 && c === 0 && d === 1) ||
+    a === 10 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31);
+  if (!isPrivate) return null;
+  return `${proto}//${a}.${b}.${c}.${d}${portSuffix}`;
+}
+
+export function assertSafeHubUrl(rawUrl, { allowCustomHttps = false } = {}) {
   const cleaned = stripTrailingSlashes(rawUrl);
   let parsed;
   try {
@@ -61,18 +91,16 @@ export function assertSafeHubUrl(rawUrl) {
   } catch {
     throw new Error("Invalid hub URL.");
   }
-  if (parsed.protocol === "https:") return cleaned;
-  if (parsed.protocol === "http:") {
-    const host = parsed.hostname;
-    const isPrivate =
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
-      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host);
-    if (isPrivate) return cleaned;
+  const staticOrigin = STATIC_CLOUD_HUB_ORIGINS.get(parsed.origin);
+  if (staticOrigin) return staticOrigin;
+
+  const privateOrigin = resolvePrivateLanOrigin(parsed);
+  if (privateOrigin) return privateOrigin;
+
+  if (allowCustomHttps && parsed.protocol === "https:") {
+    return parsed.origin;
   }
-  throw new Error("Refusing to send claim credentials over insecure http:// to a public host. Use https://.");
+  throw new Error("Hub URL must be https://hivra.cloud or a private LAN address (use --hub on startup for custom HTTPS domains).");
 }
 
 export async function startHostDaemon({
@@ -276,8 +304,8 @@ export async function startHostDaemon({
 
   const actualDiscoveryPort = udpSocket.address().port;
 
-  async function claimWithHub({ hubUrl, claimToken }) {
-    const safeHub = assertSafeHubUrl(hubUrl);
+  async function claimWithHub({ hubUrl, claimToken, allowCustomHttps = false }) {
+    const safeHub = assertSafeHubUrl(hubUrl, { allowCustomHttps });
     const payload = {
       nodeId: identity.nodeId,
       name: identity.name,
@@ -318,6 +346,7 @@ export async function startHostDaemon({
     initialClaimResult = await claimWithHub({
       hubUrl: initialHubUrl,
       claimToken: initialClaimToken,
+      allowCustomHttps: true,
     });
   }
 
