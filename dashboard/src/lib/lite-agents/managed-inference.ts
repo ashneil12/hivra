@@ -29,6 +29,11 @@ export type { LiteManagedBillingReceipt, LiteStarterAllowanceSnapshot };
 export { buildStarterAllowanceSnapshot };
 
 export const LITE_VENICE_DEFAULT_MODEL = "deepseek-v4-1-flash";
+export const LITE_VENICE_VISION_MODEL = "qwen3-vl-235b-a22b";
+const INLINE_IMAGE_DATA_URL_PATTERN = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_INLINE_IMAGES_PER_MESSAGE = 4;
+const MAX_INLINE_IMAGE_DATA_URL_CHARS = 650_000;
+const MAX_CONTENT_PARTS = 12;
 const MIN_AFFORDABLE_OUTPUT_TOKENS = 16;
 const DEFAULT_MAX_TOKENS = 1500;
 const HARD_MAX_TOKENS = 4096;
@@ -154,12 +159,14 @@ function computeActualCostMicroUsd(
 }
 
 /**
- * Accepts only text-only chat messages (preventing unpriced image_url/file/video
- * parts from reaching Venice through the Lite inference callback).
+ * Accepts text chat messages plus strictly validated inline base64 images on
+ * user turns. Rejects external URLs (SSRF/unbounded fetches), video_url, file,
+ * and unknown content part types so Venice billing holds remain bounded.
  */
-function validateMessages(raw: unknown): Array<Record<string, unknown>> | null {
+function validateMessages(raw: unknown): { messages: Array<Record<string, unknown>>; hasImages: boolean } | null {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_MESSAGES) return null;
   const out: Array<Record<string, unknown>> = [];
+  let hasImages = false;
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return null;
     const rec = item as Record<string, unknown>;
@@ -168,12 +175,46 @@ function validateMessages(raw: unknown): Array<Record<string, unknown>> | null {
       return null;
     }
     const content = rec.content;
-    if (content !== null && content !== undefined && typeof content !== "string") {
+    let cleanContent: unknown = null;
+    if (content === null || content === undefined || typeof content === "string") {
+      cleanContent = content ?? null;
+    } else if (role === "user" && Array.isArray(content) && content.length > 0 && content.length <= MAX_CONTENT_PARTS) {
+      const parts: Array<Record<string, unknown>> = [];
+      let imageCount = 0;
+      for (const part of content) {
+        if (!part || typeof part !== "object" || Array.isArray(part)) return null;
+        const p = part as Record<string, unknown>;
+        if (p.type === "text" && typeof p.text === "string") {
+          parts.push({ type: "text", text: p.text });
+        } else if (
+          p.type === "image_url" &&
+          p.image_url &&
+          typeof p.image_url === "object" &&
+          !Array.isArray(p.image_url)
+        ) {
+          const url = (p.image_url as Record<string, unknown>).url;
+          if (
+            typeof url !== "string" ||
+            url.length > MAX_INLINE_IMAGE_DATA_URL_CHARS ||
+            !INLINE_IMAGE_DATA_URL_PATTERN.test(url)
+          ) {
+            return null;
+          }
+          imageCount += 1;
+          if (imageCount > MAX_INLINE_IMAGES_PER_MESSAGE) return null;
+          hasImages = true;
+          parts.push({ type: "image_url", image_url: { url } });
+        } else {
+          return null;
+        }
+      }
+      cleanContent = parts;
+    } else {
       return null;
     }
     const clean: Record<string, unknown> = {
       role,
-      content: content ?? null,
+      content: cleanContent,
     };
     if (role === "assistant" && Array.isArray(rec.tool_calls)) {
       clean.tool_calls = rec.tool_calls;
@@ -184,7 +225,7 @@ function validateMessages(raw: unknown): Array<Record<string, unknown>> | null {
     }
     out.push(clean);
   }
-  return out;
+  return { messages: out, hasImages };
 }
 
 /** Accepts only standard function tools so billed Venice native tools cannot sneak in. */
@@ -256,10 +297,11 @@ export async function runLiteManagedInference(
     ...overrides,
   };
 
-  const messages = validateMessages(input.messages);
-  if (!messages) {
+  const validatedMessages = validateMessages(input.messages);
+  if (!validatedMessages) {
     return { ok: false, status: 400, body: { error: "invalid_messages" } };
   }
+  const { messages, hasImages } = validatedMessages;
   const tools = validateTools(input.tools);
   if (tools === null) {
     return { ok: false, status: 400, body: { error: "invalid_tools" } };
@@ -277,7 +319,7 @@ export async function runLiteManagedInference(
     deps.getPricingMap(),
   ]);
   let starterSnapshot = buildStarterAllowanceSnapshot(claim, now);
-  const model = resolveLiteVeniceModelId(claim?.default_model);
+  const model = hasImages ? LITE_VENICE_VISION_MODEL : resolveLiteVeniceModelId(claim?.default_model);
 
   const referenceId = deps.randomId();
   const upstreamKey = deps.resolveUpstreamKey({

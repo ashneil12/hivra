@@ -14,6 +14,9 @@ const mockMintBridgeTicket = jest.fn();
 const mockExecViaRelay = jest.fn();
 const mockDecryptSecret = jest.fn();
 const mockExecuteGvisor = jest.fn();
+const mockMutateGvisor = jest.fn();
+const mockReserveManagedGvisor = jest.fn();
+const mockCheckManagedGvisorAuthority = jest.fn();
 const mockLoadOwnedRow = jest.fn();
 const mockRunLinkedCommand = jest.fn();
 
@@ -59,11 +62,17 @@ jest.mock("@/lib/crypto", () => ({
 
 jest.mock("@/lib/hivra/gvisor-computer-service", () => ({
   executeGvisorComputerCommand: (...args: unknown[]) => mockExecuteGvisor(...args),
+  mutateGvisorComputer: (...args: unknown[]) => mockMutateGvisor(...args),
+  reserveAndDispatchManagedGvisor: (...args: unknown[]) => mockReserveManagedGvisor(...args),
   GvisorComputerError: class GvisorComputerError extends Error {
     constructor(readonly code: string, message: string) {
       super(message);
     }
   },
+}));
+
+jest.mock("@/lib/hivra/managed-gvisor-authority", () => ({
+  checkManagedGvisorLaunchAuthority: (...args: unknown[]) => mockCheckManagedGvisorAuthority(...args),
 }));
 
 jest.mock("@/lib/agent-links/store", () => ({
@@ -312,5 +321,18 @@ describe("POST /api/internal/lite-compute", () => {
       "ticket-123",
       expect.objectContaining({ argv: ["ls"], cwd: "/workspace/Projects" }),
     );
+  });
+
+  it("returns an already-running cloud sandbox immediately on ensure_sandbox", async () => {
+    const res = await POST(signedReq({ action: "ensure_sandbox", agentName: "Pip" }));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toMatchObject({
+      ok: true,
+      status: "ready",
+      created: false,
+      target: { id: SANDBOX_ID, kind: "gvisor_sandbox", online: true },
+    });
+    expect(mockReserveManagedGvisor).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,7 @@ import {
 } from "./bridge";
 import { callComputeBridge, resolveComputeConfig } from "./compute";
 import { callMemoryApi, mintMemoryKey, resolveMemoryConfig } from "./memory";
+import { callNotifyBridge, resolveNotifyConfig } from "./notify";
 
 export interface Env {
   LITE_AGENT: DurableObjectNamespace<LiteAgent>;
@@ -47,12 +48,22 @@ export interface Env {
   INFERENCE_BRIDGE_URL?: string;
   SEARCH_BRIDGE_URL?: string;
   COMPUTE_BRIDGE_URL?: string;
+  NOTIFY_BRIDGE_URL?: string;
   [secret: string]: unknown;
 }
 
 const MIN_SECRET_LENGTH = 32;
 const CLOCK_SKEW_SECONDS = 300;
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_AVATAR_BODY_BYTES = 160 * 1024;
+const MAX_MESSAGE_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_AVATAR_DATA_URL_CHARS = 110_000;
+const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+const MAX_IMAGE_ATTACHMENT_DATA_URL_CHARS = 480_000;
+const MAX_HISTORY_INLINE_IMAGE_CHARS = 1_500_000;
+const TELEGRAM_BOT_TOKEN_PATTERN = /^\d+:[A-Za-z0-9_-]{3,120}$/;
+const MAX_TEXT_ATTACHMENT_CHARS = 48_000;
+const INLINE_IMAGE_DATA_URL = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 const MAX_MESSAGE_CHARS = 8000;
 const MAX_MANAGED_QA_MESSAGE_CHARS = 1000;
 const MANAGED_QA_CALLBACK = "https://canary.hermesos.cloud/api/internal/lite-managed-qa";
@@ -71,6 +82,42 @@ const OBJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 const encoder = new TextEncoder();
 
 // ── Small helpers ───────────────────────────────────────────────────────────
+
+function ensureColumn(
+  sql: SqlStorage,
+  table: "agents" | "messages",
+  column: "avatar_url" | "bubbles_json" | "attachments_json",
+  definition: "TEXT",
+): void {
+  const existing = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
+  if (!existing.some((c) => c.name === column)) {
+    sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function parseStoredAttachments(raw: string | null): MessageAttachment[] | undefined {
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  const out: MessageAttachment[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.name !== "string" || typeof rec.mimeType !== "string") continue;
+    const sizeBytes = typeof rec.sizeBytes === "number" ? rec.sizeBytes : undefined;
+    if (rec.kind === "image" && typeof rec.dataUrl === "string") {
+      out.push({ kind: "image", name: rec.name, mimeType: rec.mimeType, dataUrl: rec.dataUrl, ...(sizeBytes !== undefined ? { sizeBytes } : {}) });
+    } else if (rec.kind === "text" && typeof rec.textContent === "string") {
+      out.push({ kind: "text", name: rec.name, mimeType: rec.mimeType, textContent: rec.textContent, ...(sizeBytes !== undefined ? { sizeBytes } : {}) });
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
 
 export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, readonly extra: Record<string, unknown> = {}) {
@@ -185,10 +232,19 @@ export function configuredModels(env: Env): OpenAiModelProvider[] {
   return out;
 }
 
+type UserContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 type ChatMessage =
-  | { role: "system" | "user"; content: string }
+  | { role: "system"; content: string }
+  | { role: "user"; content: string | UserContentPart[] }
   | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
   | { role: "tool"; content: string; tool_call_id: string };
+
+export type MessageAttachment =
+  | { kind: "image"; name: string; mimeType: string; dataUrl: string; sizeBytes?: number }
+  | { kind: "text"; name: string; mimeType: string; textContent: string; sizeBytes?: number };
 
 interface ToolCall {
   id: string;
@@ -480,7 +536,7 @@ const COMPUTE_TOOLS = [
     function: {
       name: "run_command",
       description:
-        "Run a command on a connected Hivra Cloud computer, gVisor sandbox, or the owner's home computer. Always call `list_computers` first to get a valid targetId and targetKind. Commands on a cloud computer or sandbox run directly; commands on a home computer pause for the owner's explicit Approve click before running.",
+        "Run a command on a connected Hivra Cloud computer, gVisor sandbox, or the owner's home computer. Always call `list_computers` first to get a valid targetId and targetKind (or `ensure_sandbox` to spin up an automatic cloud Linux sandbox if none is running). Commands on a cloud computer or sandbox run directly; commands on a home computer pause for the owner's explicit Approve click before running.",
       parameters: {
         type: "object",
         properties: {
@@ -500,6 +556,15 @@ const COMPUTE_TOOLS = [
         },
         required: ["targetId", "targetKind", "argv"],
       },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ensure_sandbox",
+      description:
+        "Automatically start or spin up a managed gVisor Linux cloud sandbox for the owner if they don't already have an online cloud computer or sandbox (requires a paid Hivra plan). Call this when the user asks you to run code or commands and list_computers shows no online cloud computer/sandbox.",
+      parameters: { type: "object", properties: {} },
     },
   },
 ] as const;
@@ -606,6 +671,7 @@ function mergeBillingReceipt(
 export interface AgentSummary {
   id: string;
   name: string;
+  avatarUrl?: string | null;
   createdAt: string;
 }
 
@@ -621,15 +687,16 @@ export class LiteAccount extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT, created_at TEXT NOT NULL)`);
+    ensureColumn(this.sql, "agents", "avatar_url", "TEXT");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, used INTEGER NOT NULL)`);
   }
 
   listAgents(): AgentSummary[] {
     return this.sql
-      .exec<{ id: string; name: string; created_at: string }>(`SELECT id, name, created_at FROM agents ORDER BY created_at`)
+      .exec<{ id: string; name: string; avatar_url: string | null; created_at: string }>(`SELECT id, name, avatar_url, created_at FROM agents ORDER BY created_at`)
       .toArray()
-      .map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at }));
+      .map((row) => ({ id: row.id, name: row.name, avatarUrl: row.avatar_url ?? null, createdAt: row.created_at }));
   }
 
   owns(agentId: string): boolean {
@@ -640,12 +707,22 @@ export class LiteAccount extends DurableObject<Env> {
   addAgent(agent: AgentSummary, maxAgents: number): { ok: true } | { ok: false; limit: number } {
     const count = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM agents`).one().n;
     if (count >= maxAgents) return { ok: false, limit: maxAgents };
-    this.sql.exec(`INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)`, agent.id, agent.name, agent.createdAt);
+    this.sql.exec(
+      `INSERT INTO agents (id, name, avatar_url, created_at) VALUES (?, ?, ?, ?)`,
+      agent.id,
+      agent.name,
+      agent.avatarUrl ?? null,
+      agent.createdAt,
+    );
     return { ok: true };
   }
 
   renameAgent(agentId: string, name: string): void {
     this.sql.exec(`UPDATE agents SET name = ? WHERE id = ?`, name, agentId);
+  }
+
+  setAgentAvatar(agentId: string, avatarUrl: string | null): void {
+    this.sql.exec(`UPDATE agents SET avatar_url = ? WHERE id = ?`, avatarUrl, agentId);
   }
 
   removeAgent(agentId: string): void {
@@ -685,6 +762,7 @@ export interface TelegramChannelConfig {
   botToken: string;
   webhookSecret: string;
   allowedChatIds?: string[];
+  botUsername?: string;
 }
 
 export interface WhatsappChannelConfig {
@@ -692,6 +770,7 @@ export interface WhatsappChannelConfig {
   accessToken: string;
   appSecret: string;
   verifyToken: string;
+  ownerPhone?: string;
 }
 
 export interface DiscordChannelConfig {
@@ -705,7 +784,7 @@ export interface CustomWebhookConfig {
   outboundUrl?: string;
 }
 
-export type ScheduleChannel = "web" | "telegram" | "discord" | "webhook";
+export type ScheduleChannel = "web" | "push" | "telegram" | "whatsapp" | "discord" | "webhook";
 
 export interface ScheduleView {
   id: string;
@@ -742,6 +821,7 @@ export interface FleetConfig {
 export interface AgentView {
   id: string;
   name: string;
+  avatarUrl: string | null;
   persona: string;
   createdAt: string;
   usesOwnKey: boolean;
@@ -750,9 +830,16 @@ export interface AgentView {
   sharedMemoryBackend: BrainBackend | "memory_worker" | null;
   channels: {
     telegramConnected: boolean;
+    telegramBotUsername?: string | null;
     whatsappConnected: boolean;
     discordConnected: boolean;
     webhookConnected: boolean;
+  };
+  webhookUrls?: {
+    telegram: string;
+    whatsapp: string;
+    discord: string;
+    webhook: string;
   };
   fleet: FleetConfig | null;
   notes: Array<{ id: number; text: string; createdAt: string }>;
@@ -764,6 +851,7 @@ export interface MessageView {
   role: "user" | "assistant";
   content: string;
   bubbles: string[];
+  attachments?: MessageAttachment[];
   createdAt: string;
 }
 
@@ -779,13 +867,10 @@ export class LiteAgent extends DurableObject<Env> {
       `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     );
     this.sql.exec(
-      `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, bubbles_json TEXT, created_at TEXT NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, bubbles_json TEXT, attachments_json TEXT, created_at TEXT NOT NULL)`,
     );
-    try {
-      this.sql.exec(`ALTER TABLE messages ADD COLUMN bubbles_json TEXT`);
-    } catch {
-      // Column already present on freshly created tables.
-    }
+    ensureColumn(this.sql, "messages", "bubbles_json", "TEXT");
+    ensureColumn(this.sql, "messages", "attachments_json", "TEXT");
     this.sql.exec(`CREATE INDEX IF NOT EXISTS messages_session ON messages (session_id, id)`);
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT NOT NULL, status TEXT NOT NULL, approval_summary TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -816,13 +901,43 @@ export class LiteAgent extends DurableObject<Env> {
     if (this.get("owner") !== owner) throw new HttpError(404, "agent_not_found");
   }
 
-  init(owner: string, name: string, persona: string, createdAt: string, agentId?: string): void {
+  init(
+    owner: string,
+    name: string,
+    persona: string,
+    createdAt: string,
+    agentId?: string,
+    options?: { avatarUrl?: string | null; seedWelcome?: boolean },
+  ): void {
     if (this.get("owner")) throw new HttpError(409, "agent_exists");
     this.set("owner", owner);
     this.set("name", name);
     this.set("persona", persona);
     this.set("created_at", createdAt);
     if (agentId) this.set("agent_id", agentId);
+    if (options?.avatarUrl) this.set("avatar_url", options.avatarUrl);
+    if (options?.seedWelcome) {
+      const sessionId = crypto.randomUUID();
+      const welcomeBubbles = [
+        `Hey — I'm ${name}. I just came online and I don't know you yet.`,
+        "Tell me what you do and what's eating your time right now. I'll remember what matters, help you knock out your first win right here, or set up a daily check-in so I can keep things moving for you.",
+      ];
+      const welcomeContent = welcomeBubbles.join("\n\n");
+      this.sql.exec(
+        `INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+        sessionId,
+        "New chat",
+        createdAt,
+        createdAt,
+      );
+      this.sql.exec(
+        `INSERT INTO messages (session_id, role, content, bubbles_json, created_at) VALUES (?, 'assistant', ?, ?, ?)`,
+        sessionId,
+        welcomeContent,
+        JSON.stringify(welcomeBubbles),
+        createdAt,
+      );
+    }
   }
 
   private cachedBrainBackend(): BrainBackend | null {
@@ -830,16 +945,19 @@ export class LiteAgent extends DurableObject<Env> {
     return raw === "gbrain" || raw === "hivra_pg" ? raw : null;
   }
 
-  view(owner: string, agentId: string): AgentView {
+  view(owner: string, agentId: string, workerOrigin?: string): AgentView {
     this.assertOwner(owner);
     if (!this.get("agent_id")) this.set("agent_id", agentId);
     const ownKey = this.ownKey();
+    const tg = this.telegramConfig();
     const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
     const sharedMemoryBackend: BrainBackend | "memory_worker" | null =
       brainBackend ?? (resolveMemoryConfig(this.env) !== null ? "memory_worker" : null);
+    const cleanOrigin = workerOrigin?.replace(/\/+$/, "");
     return {
       id: agentId,
       name: this.get("name") ?? "",
+      avatarUrl: this.get("avatar_url"),
       persona: this.get("persona") ?? "",
       createdAt: this.get("created_at") ?? "",
       usesOwnKey: ownKey !== null,
@@ -847,11 +965,22 @@ export class LiteAgent extends DurableObject<Env> {
       sharedMemoryConnected: sharedMemoryBackend !== null,
       sharedMemoryBackend,
       channels: {
-        telegramConnected: this.telegramConfig() !== null,
+        telegramConnected: tg !== null,
+        ...(tg?.botUsername ? { telegramBotUsername: tg.botUsername } : {}),
         whatsappConnected: this.whatsappConfig() !== null,
         discordConnected: this.discordConfig() !== null,
         webhookConnected: this.webhookConfig() !== null,
       },
+      ...(cleanOrigin
+        ? {
+            webhookUrls: {
+              telegram: `${cleanOrigin}/telegram/webhook/${agentId}`,
+              whatsapp: `${cleanOrigin}/whatsapp/webhook/${agentId}`,
+              discord: `${cleanOrigin}/discord/webhook/${agentId}`,
+              webhook: `${cleanOrigin}/webhook/${agentId}`,
+            },
+          }
+        : {}),
       fleet: this.fleetConfig(),
       notes: this.sql
         .exec<{ id: number; text: string; created_at: string }>(`SELECT id, text, created_at FROM notes ORDER BY id`)
@@ -868,6 +997,7 @@ export class LiteAgent extends DurableObject<Env> {
     owner: string,
     patch: {
       name?: string;
+      avatarUrl?: string | null;
       persona?: string;
       ownKey?: OwnKey | null;
       deleteNote?: number;
@@ -880,6 +1010,7 @@ export class LiteAgent extends DurableObject<Env> {
   ): void {
     this.assertOwner(owner);
     if (patch.name !== undefined) this.set("name", patch.name);
+    if (patch.avatarUrl !== undefined) this.set("avatar_url", patch.avatarUrl);
     if (patch.persona !== undefined) this.set("persona", patch.persona);
     if (patch.ownKey !== undefined) this.set("own_key", patch.ownKey ? JSON.stringify(patch.ownKey) : null);
     if (patch.telegram !== undefined) this.set("telegram_config", patch.telegram ? JSON.stringify(patch.telegram) : null);
@@ -946,8 +1077,20 @@ export class LiteAgent extends DurableObject<Env> {
     await this.ctx.storage.deleteAll();
   }
 
-  createSession(owner: string, maxSessions: number): { id: string } {
+  createSession(owner: string, maxSessions: number, options?: { reuseEmpty?: boolean }): { id: string; reused?: boolean } {
     this.assertOwner(owner);
+    if (options?.reuseEmpty) {
+      const empty = this.sql
+        .exec<{ id: string }>(
+          `SELECT s.id FROM sessions s WHERE s.title = 'New chat' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user') ORDER BY s.updated_at DESC LIMIT 1`,
+        )
+        .toArray()[0];
+      if (empty) {
+        const now = new Date().toISOString();
+        this.sql.exec(`UPDATE sessions SET updated_at = ? WHERE id = ?`, now, empty.id);
+        return { id: empty.id, reused: true };
+      }
+    }
     const count = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM sessions`).one().n;
     if (count >= maxSessions) throw new HttpError(409, "session_limit", { limit: maxSessions });
     const id = crypto.randomUUID();
@@ -966,8 +1109,15 @@ export class LiteAgent extends DurableObject<Env> {
     this.assertOwner(owner);
     this.assertSession(sessionId);
     return this.sql
-      .exec<{ id: number; role: "user" | "assistant"; content: string; bubbles_json: string | null; created_at: string }>(
-        `SELECT id, role, content, bubbles_json, created_at FROM messages WHERE session_id = ? ORDER BY id`,
+      .exec<{
+        id: number;
+        role: "user" | "assistant";
+        content: string;
+        bubbles_json: string | null;
+        attachments_json: string | null;
+        created_at: string;
+      }>(
+        `SELECT id, role, content, bubbles_json, attachments_json, created_at FROM messages WHERE session_id = ? ORDER BY id`,
         sessionId,
       )
       .toArray()
@@ -981,7 +1131,15 @@ export class LiteAgent extends DurableObject<Env> {
             // fallback to single bubble
           }
         }
-        return { id: m.id, role: m.role, content: m.content, bubbles, createdAt: m.created_at };
+        const attachments = parseStoredAttachments(m.attachments_json);
+        return {
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          bubbles,
+          ...(attachments ? { attachments } : {}),
+          createdAt: m.created_at,
+        };
       });
   }
 
@@ -1350,11 +1508,22 @@ export class LiteAgent extends DurableObject<Env> {
           ]
         : []),
       resolveComputeConfig(this.env)
-        ? "You can grow with your owner without switching agents: call `list_computers` to check their connected home computers (Builder+ tier), Hivra Cloud computers (Linux VM / Ubuntu Desktop), or gVisor Linux sandboxes (Pro/Power/Command or paid plan), and call `run_command` to run commands there. Cloud computers and sandboxes execute directly; commands on a home computer always pause for the owner's explicit Approve click. If no computer or sandbox is connected yet, explain plainly how to connect one in the Connect drawer or launch a cloud computer while keeping you and their shared memory."
+        ? "You can grow with your owner without switching agents: call `list_computers` to check their connected home computers (Builder+ tier), Hivra Cloud computers (Linux VM / Ubuntu Desktop), or gVisor Linux sandboxes (paid plans), and call `run_command` to run commands there. If they ask you to run code or commands and `list_computers` shows no online cloud computer or sandbox, call `ensure_sandbox` to automatically start or spin up a Linux cloud sandbox for them on the fly (paid plans), then run the command there. Cloud computers and sandboxes execute directly; commands on a home computer always pause for the owner's explicit Approve click. If `ensure_sandbox` says a paid plan is required, explain plainly how they can upgrade or connect their own computer."
         : allowWebSearch
           ? "You cannot run code or operate a full desktop computer directly here. If asked, say so plainly and suggest giving the agent a computer on Hivra."
           : "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
     ];
+    const totalUserMessages = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE role = 'user'`).one().n;
+    if (totalUserMessages <= 3) {
+      lines.push(
+        "",
+        "Early onboarding (get to know your owner & get them to a real first win fast):",
+        "- Don't interrogate or run a survey. Talk naturally like a sharp personal operator.",
+        "- Learn who they are by helping them immediately: once they share what they do or what's eating their time, take the first real piece of it and deliver real output right away — not a plan to make output.",
+        "- Automatically call `remember` for lasting facts they share (role, goals, preferences, recurring workflows).",
+        "- Offer 2 or 3 specific ongoing things you can take off their plate (like a daily Morning brief or check-in reminder) and mention they can turn on alerts or connect Telegram in Settings so you can reach them when something finishes.",
+      );
+    }
     if (persona) lines.push("", "Your personality and instructions from your owner:", persona);
 
     if (memoryMode === "brain") {
@@ -1466,6 +1635,23 @@ export class LiteAgent extends DurableObject<Env> {
       }
     }
 
+    if (call.function.name === "ensure_sandbox") {
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return JSON.stringify({ ok: false, error: "computer_bridge_not_configured" });
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          payload: { action: "ensure_sandbox", agentName: this.get("name") || "Personal Agent" },
+        });
+        if (res.body?.created === true) ctx.onSideEffect?.();
+        return JSON.stringify(res.body);
+      } catch (error) {
+        return `error: failed to spin up cloud sandbox (${String(error)})`;
+      }
+    }
+
     if (call.function.name === "run_command") {
       const computeConfig = resolveComputeConfig(this.env);
       const agentId = this.get("agent_id");
@@ -1527,6 +1713,7 @@ export class LiteAgent extends DurableObject<Env> {
         now,
         now,
       );
+      ctx.onSideEffect?.();
       return JSON.stringify({
         taskId,
         status: "awaiting_approval",
@@ -1699,6 +1886,7 @@ export class LiteAgent extends DurableObject<Env> {
       requireOwnKey?: boolean;
       isWebhook?: boolean;
       disableManagedSearch?: boolean;
+      attachments?: MessageAttachment[];
     },
   ): Promise<{
     reply: MessageView;
@@ -1733,22 +1921,80 @@ export class LiteAgent extends DurableObject<Env> {
     }
 
     const now = new Date().toISOString();
+    const attachments = settings.attachments && settings.attachments.length > 0 ? settings.attachments : undefined;
+    const attachmentsJson = attachments ? JSON.stringify(attachments) : null;
     const userRow = this.sql
       .exec<{ id: number }>(
-        `INSERT INTO messages (session_id, role, content, created_at) VALUES (?, 'user', ?, ?) RETURNING id`,
+        `INSERT INTO messages (session_id, role, content, attachments_json, created_at) VALUES (?, 'user', ?, ?, ?) RETURNING id`,
         sessionId,
         content,
+        attachmentsJson,
         now,
       )
       .one();
 
-    const history = this.sql
-      .exec<{ role: "user" | "assistant"; content: string }>(
-        `SELECT role, content FROM (SELECT id, role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
+    const rawHistory = this.sql
+      .exec<{ role: "user" | "assistant"; content: string; attachments_json: string | null }>(
+        `SELECT role, content, attachments_json FROM (SELECT id, role, content, attachments_json FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
         sessionId,
         HISTORY_MESSAGES,
       )
       .toArray();
+
+    const imageTurnIndices = new Set<number>();
+    let keptImageChars = 0;
+    let keptImageTurns = 0;
+    for (let idx = rawHistory.length - 1; idx >= 0; idx--) {
+      const row = rawHistory[idx];
+      if (row.role !== "user" || !row.attachments_json || keptImageTurns >= 2) continue;
+      if (!row.attachments_json.includes('"kind":"image"')) continue;
+      const turnBytes = row.attachments_json.length;
+      if (keptImageTurns > 0 && keptImageChars + turnBytes > MAX_HISTORY_INLINE_IMAGE_CHARS) break;
+      imageTurnIndices.add(idx);
+      keptImageChars += turnBytes;
+      keptImageTurns += 1;
+    }
+
+    const history: Array<{ role: "user"; content: string | UserContentPart[] } | { role: "assistant"; content: string }> = rawHistory.map(
+      (row, idx) => {
+        if (row.role === "assistant") {
+          return { role: "assistant", content: row.content };
+        }
+        if (!row.attachments_json) {
+          return { role: "user", content: row.content };
+        }
+        let parsedAtts: MessageAttachment[] = [];
+        try {
+          const parsed = JSON.parse(row.attachments_json);
+          if (Array.isArray(parsed)) parsedAtts = parsed as MessageAttachment[];
+        } catch {
+          return { role: row.role, content: row.content };
+        }
+        const textBlocks: string[] = [];
+        if (row.content.trim()) textBlocks.push(row.content);
+        const imageParts: UserContentPart[] = [];
+        const includeRawImages = imageTurnIndices.has(idx);
+        for (const att of parsedAtts) {
+          if (att.kind === "text") {
+            textBlocks.push(`[Attached file: ${att.name}]\n${att.textContent}\n[/Attached file]`);
+          } else if (att.kind === "image") {
+            if (includeRawImages) {
+              imageParts.push({ type: "image_url", image_url: { url: att.dataUrl } });
+            } else {
+              textBlocks.push(`[Previously attached image: ${att.name}]`);
+            }
+          }
+        }
+        const combinedText = textBlocks.join("\n\n").trim() || "Please look at the attached image(s).";
+        if (imageParts.length > 0) {
+          return {
+            role: "user",
+            content: [{ type: "text", text: combinedText }, ...imageParts],
+          };
+        }
+        return { role: "user", content: combinedText };
+      },
+    );
 
     let lastError: unknown = null;
     const turnState = { sideEffectsCommitted: false };
@@ -1793,7 +2039,10 @@ export class LiteAgent extends DurableObject<Env> {
           )
           .one();
         const title = this.sql.exec<{ title: string }>(`SELECT title FROM sessions WHERE id = ?`, sessionId).one().title;
-        const nextTitle = title === "New chat" ? content.replace(/\s+/g, " ").slice(0, 60) : title;
+        const fallbackTitle =
+          content.replace(/\s+/g, " ").trim().slice(0, 60) ||
+          (attachments?.[0]?.name ? `Attachment: ${attachments[0].name}`.slice(0, 60) : "New chat");
+        const nextTitle = title === "New chat" ? fallbackTitle : title;
         this.sql.exec(`UPDATE sessions SET updated_at = ?, title = ? WHERE id = ?`, createdAt, nextTitle, sessionId);
         return {
           reply: { id: row.id, role: "assistant", content: displayContent, bubbles, createdAt },
@@ -1830,7 +2079,7 @@ export class LiteAgent extends DurableObject<Env> {
   private async converse(
     owner: string,
     provider: ModelProvider,
-    history: Array<{ role: "user" | "assistant"; content: string }>,
+    history: Array<{ role: "user"; content: string | UserContentPart[] } | { role: "assistant"; content: string }>,
     ctx: {
       sessionId: string;
       maxConcurrentTasks: number;
@@ -1944,6 +2193,7 @@ export class LiteAgent extends DurableObject<Env> {
       return { ok: true, ignored: true };
     }
 
+    if (!isGroup && chatId) this.set("telegram_last_chat_id", chatId);
     let sessionId = this.get(sessionKey);
     if (!sessionId) {
       sessionId = crypto.randomUUID();
@@ -1999,6 +2249,7 @@ export class LiteAgent extends DurableObject<Env> {
     const owner = this.get("owner");
     if (!owner) throw new HttpError(404, "agent_not_found");
 
+    this.set("whatsapp_last_from", from);
     const sessionKey = `whatsapp:${from}`;
     let sessionId = this.get(sessionKey);
     if (!sessionId) {
@@ -2041,7 +2292,11 @@ export class LiteAgent extends DurableObject<Env> {
     created_at: string;
   }): ScheduleView {
     const channel: ScheduleChannel =
-      row.channel === "telegram" || row.channel === "discord" || row.channel === "webhook"
+      row.channel === "push" ||
+      row.channel === "telegram" ||
+      row.channel === "whatsapp" ||
+      row.channel === "discord" ||
+      row.channel === "webhook"
         ? row.channel
         : "web";
     return {
@@ -2205,10 +2460,28 @@ export class LiteAgent extends DurableObject<Env> {
     await this.rearmNextAlarm();
   }
 
-  private async deliverScheduledReply(channel: ScheduleChannel, title: string, bubbles: string[]): Promise<void> {
+  private async deliverScheduledReply(owner: string, channel: ScheduleChannel, title: string, bubbles: string[]): Promise<void> {
+    if (channel === "push") {
+      const notifyCfg = resolveNotifyConfig(this.env);
+      const agentId = this.get("agent_id");
+      const agentName = this.get("name") || "Personal agent";
+      if (notifyCfg && agentId) {
+        const res = await callNotifyBridge(notifyCfg, {
+          account: owner,
+          agentId,
+          title: `${agentName} · ${title}`.slice(0, 120),
+          body: bubbles.join(" ").slice(0, 260),
+          tag: `lite-checkin-${agentId}`,
+        }).catch(() => ({ ok: false, status: 0 }));
+        if (!res.ok) {
+          console.warn(JSON.stringify({ event: "lite_schedule_push_failed", status: res.status, agentId }));
+        }
+      }
+      return;
+    }
     if (channel === "telegram") {
       const tg = this.telegramConfig();
-      const chatId = tg?.allowedChatIds?.[0];
+      const chatId = tg?.allowedChatIds?.[0] || this.get("telegram_last_chat_id");
       if (tg && chatId) {
         for (const bubble of bubbles) {
           await fetch(`https://api.telegram.org/bot${tg.botToken}/sendMessage`, {
@@ -2216,6 +2489,31 @@ export class LiteAgent extends DurableObject<Env> {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
           }).catch(() => {});
+        }
+      }
+      return;
+    }
+    if (channel === "whatsapp") {
+      const wa = this.whatsappConfig();
+      const recipient = wa?.ownerPhone || this.get("whatsapp_last_from");
+      if (wa && recipient) {
+        for (const bubble of bubbles) {
+          await fetch(`https://graph.facebook.com/v21.0/${wa.phoneNumberId}/messages`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${wa.accessToken}`,
+            },
+            body: JSON.stringify({
+              messaging_product: "whatsapp",
+              to: recipient,
+              type: "text",
+              text: { body: bubble },
+            }),
+            signal: AbortSignal.timeout(10_000),
+          }).catch((error) => {
+            console.warn(JSON.stringify({ event: "lite_schedule_whatsapp_failed", error: String(error) }));
+          });
         }
       }
       return;
@@ -2274,8 +2572,14 @@ export class LiteAgent extends DurableObject<Env> {
       row.id,
     );
     const channel: ScheduleChannel =
-      row.channel === "telegram" || row.channel === "discord" || row.channel === "webhook" ? row.channel : "web";
-    await this.deliverScheduledReply(channel, row.title, sent.reply.bubbles);
+      row.channel === "push" ||
+      row.channel === "telegram" ||
+      row.channel === "whatsapp" ||
+      row.channel === "discord" ||
+      row.channel === "webhook"
+        ? row.channel
+        : "web";
+    await this.deliverScheduledReply(owner, channel, row.title, sent.reply.bubbles);
     return { reply: sent.reply, usedToday, dailyLimit: dailyCronLimit };
   }
 
@@ -2463,33 +2767,119 @@ function parseOwnKey(value: unknown): OwnKey | null {
   return { baseUrl: trimTrailingSlashes(baseUrl), model: model.trim(), apiKey: apiKey.trim() };
 }
 
+function parseAvatarUrl(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || value.length > MAX_AVATAR_DATA_URL_CHARS || !INLINE_IMAGE_DATA_URL.test(value)) {
+    throw new HttpError(400, "avatar_invalid");
+  }
+  return value;
+}
+
+function parseAttachments(value: unknown): MessageAttachment[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  if (value.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new HttpError(400, "too_many_attachments");
+  const out: MessageAttachment[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "attachment_invalid");
+    const rec = raw as Record<string, unknown>;
+    const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim().slice(0, 120) : "attachment";
+    const mimeType = typeof rec.mimeType === "string" && rec.mimeType.trim() ? rec.mimeType.trim().slice(0, 80) : "application/octet-stream";
+    const sizeBytes = typeof rec.sizeBytes === "number" && Number.isFinite(rec.sizeBytes) && rec.sizeBytes >= 0 ? Math.trunc(rec.sizeBytes) : undefined;
+    if (rec.kind === "image") {
+      if (
+        typeof rec.dataUrl !== "string" ||
+        rec.dataUrl.length > MAX_IMAGE_ATTACHMENT_DATA_URL_CHARS ||
+        !INLINE_IMAGE_DATA_URL.test(rec.dataUrl)
+      ) {
+        throw new HttpError(400, "attachment_invalid");
+      }
+      out.push({ kind: "image", name, mimeType, dataUrl: rec.dataUrl, ...(sizeBytes !== undefined ? { sizeBytes } : {}) });
+    } else if (rec.kind === "text") {
+      if (typeof rec.textContent !== "string" || rec.textContent.length > MAX_TEXT_ATTACHMENT_CHARS) {
+        throw new HttpError(400, "attachment_invalid");
+      }
+      out.push({ kind: "text", name, mimeType, textContent: rec.textContent, ...(sizeBytes !== undefined ? { sizeBytes } : {}) });
+    } else {
+      throw new HttpError(400, "attachment_invalid");
+    }
+  }
+  return out;
+}
+
 function parseTelegramConfig(value: unknown): TelegramChannelConfig | null {
   if (value === null) return null;
   if (!value || typeof value !== "object") throw new HttpError(400, "telegram_config_invalid");
   const { botToken, webhookSecret, allowedChatIds } = value as Record<string, unknown>;
-  if (typeof botToken !== "string" || !botToken.trim() || botToken.length > 200) throw new HttpError(400, "telegram_bot_token_invalid");
-  if (typeof webhookSecret !== "string" || webhookSecret.trim().length < 16 || webhookSecret.length > 256) {
+  if (typeof botToken !== "string" || !TELEGRAM_BOT_TOKEN_PATTERN.test(botToken.trim())) {
+    throw new HttpError(400, "telegram_bot_token_invalid");
+  }
+  let secret: string;
+  if (webhookSecret === undefined || webhookSecret === null || (typeof webhookSecret === "string" && !webhookSecret.trim())) {
+    secret = `tg_${crypto.randomUUID().replace(/-/g, "")}`;
+  } else if (typeof webhookSecret === "string" && webhookSecret.trim().length >= 16 && webhookSecret.length <= 256) {
+    secret = webhookSecret.trim();
+  } else {
     throw new HttpError(400, "telegram_webhook_secret_invalid");
   }
   const allowed = Array.isArray(allowedChatIds)
     ? allowedChatIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim())
     : undefined;
-  return { botToken: botToken.trim(), webhookSecret: webhookSecret.trim(), ...(allowed ? { allowedChatIds: allowed } : {}) };
+  return { botToken: botToken.trim(), webhookSecret: secret, ...(allowed ? { allowedChatIds: allowed } : {}) };
+}
+
+async function registerTelegramWebhook(
+  cfg: TelegramChannelConfig,
+  workerOrigin: string,
+  agentId: string,
+): Promise<{ botUsername?: string; webhookRegistered: boolean }> {
+  try {
+    const parsedOrigin = new URL(workerOrigin);
+    if (parsedOrigin.protocol !== "https:") return { webhookRegistered: false };
+    const [meRes, hookRes] = await Promise.all([
+      fetch(`https://api.telegram.org/bot${cfg.botToken}/getMe`, { signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`https://api.telegram.org/bot${cfg.botToken}/setWebhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          url: `${parsedOrigin.origin}/telegram/webhook/${agentId}`,
+          secret_token: cfg.webhookSecret,
+          allowed_updates: ["message"],
+        }),
+        signal: AbortSignal.timeout(6000),
+      }).catch(() => null),
+    ]);
+    let botUsername: string | undefined;
+    if (meRes?.ok) {
+      const me = (await meRes.json().catch(() => null)) as { ok?: boolean; result?: { username?: string } } | null;
+      if (me?.ok && typeof me.result?.username === "string") botUsername = me.result.username;
+    }
+    let webhookRegistered = false;
+    if (hookRes?.ok) {
+      const hook = (await hookRes.json().catch(() => null)) as { ok?: boolean } | null;
+      webhookRegistered = hook?.ok === true;
+    }
+    return { ...(botUsername ? { botUsername } : {}), webhookRegistered };
+  } catch {
+    return { webhookRegistered: false };
+  }
 }
 
 function parseWhatsappConfig(value: unknown): WhatsappChannelConfig | null {
   if (value === null) return null;
   if (!value || typeof value !== "object") throw new HttpError(400, "whatsapp_config_invalid");
-  const { phoneNumberId, accessToken, appSecret, verifyToken } = value as Record<string, unknown>;
+  const { phoneNumberId, accessToken, appSecret, verifyToken, ownerPhone } = value as Record<string, unknown>;
   if (typeof phoneNumberId !== "string" || !phoneNumberId.trim()) throw new HttpError(400, "whatsapp_phone_id_invalid");
   if (typeof accessToken !== "string" || !accessToken.trim()) throw new HttpError(400, "whatsapp_access_token_invalid");
   if (typeof appSecret !== "string" || appSecret.trim().length < 16) throw new HttpError(400, "whatsapp_app_secret_invalid");
   if (typeof verifyToken !== "string" || verifyToken.trim().length < 8) throw new HttpError(400, "whatsapp_verify_token_invalid");
+  const cleanedPhone = typeof ownerPhone === "string" ? ownerPhone.replace(/[^\d]/g, "").slice(0, 20) : "";
   return {
     phoneNumberId: phoneNumberId.trim(),
     accessToken: accessToken.trim(),
     appSecret: appSecret.trim(),
     verifyToken: verifyToken.trim(),
+    ...(cleanedPhone ? { ownerPhone: cleanedPhone } : {}),
   };
 }
 
@@ -2539,7 +2929,15 @@ function parseWebhookConfig(value: unknown): CustomWebhookConfig | null {
 
 function parseScheduleChannel(value: unknown): ScheduleChannel {
   if (value === undefined || value === null || value === "web") return "web";
-  if (value === "telegram" || value === "discord" || value === "webhook") return value;
+  if (
+    value === "push" ||
+    value === "telegram" ||
+    value === "whatsapp" ||
+    value === "discord" ||
+    value === "webhook"
+  ) {
+    return value;
+  }
   throw new HttpError(400, "schedule_channel_invalid");
 }
 
@@ -2610,10 +3008,19 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json(200, await agent.handleCustomWebhook(secretHeader, payload, dailyMessages));
   }
 
+  const isMessageRoute = request.method === "POST" && /\/sessions\/[^/]+\/(?:(?:managed|own-key)-)?messages$/.test(url.pathname);
+  const isAgentMutationRoute =
+    (request.method === "POST" && url.pathname === "/v1/agents") ||
+    (request.method === "PATCH" && /^\/v1\/agents\/[^/]+$/.test(url.pathname));
+  const maxBody = isMessageRoute
+    ? MAX_MESSAGE_BODY_BYTES
+    : isAgentMutationRoute
+      ? MAX_AVATAR_BODY_BYTES
+      : MAX_BODY_BYTES;
   const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+  if (length > maxBody) throw new HttpError(413, "body_too_large");
   const body = request.method === "GET" || request.method === "DELETE" ? "" : await request.text();
-  if (body.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+  if (body.length > maxBody) throw new HttpError(413, "body_too_large");
   const owner = await verify(request, env, body);
   let input: Record<string, unknown> = {};
   if (body) {
@@ -2661,18 +3068,20 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (parts.length === 2 && method === "POST") {
     const name = cleanText(input.name, MAX_NAME_CHARS, "name");
     const persona = cleanText(input.persona, MAX_PERSONA_CHARS, "persona", { required: false });
+    const avatarUrl = "avatarUrl" in input ? parseAvatarUrl(input.avatarUrl) : null;
+    const seedWelcome = input.seedWelcome === true;
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    const added = await account.addAgent({ id, name, createdAt }, limits.maxAgents);
+    const added = await account.addAgent({ id, name, avatarUrl, createdAt }, limits.maxAgents);
     if (!added.ok) throw new HttpError(409, "agent_limit", { limit: added.limit });
     const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(id));
     try {
-      await agent.init(owner, name, persona, createdAt, id);
+      await agent.init(owner, name, persona, createdAt, id, { avatarUrl, seedWelcome });
     } catch (error) {
       await account.removeAgent(id);
       throw error;
     }
-    return json(201, { agent: await agent.view(owner, id) });
+    return json(201, { agent: await agent.view(owner, id, url.origin) });
   }
 
   const agentId = parts[2] ?? "";
@@ -2683,10 +3092,11 @@ async function route(request: Request, env: Env): Promise<Response> {
   const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(agentId));
 
   if (parts.length === 3) {
-    if (method === "GET") return json(200, { agent: await agent.view(owner, agentId) });
+    if (method === "GET") return json(200, { agent: await agent.view(owner, agentId, url.origin) });
     if (method === "PATCH") {
       const patch: {
         name?: string;
+        avatarUrl?: string | null;
         persona?: string;
         ownKey?: OwnKey | null;
         deleteNote?: number;
@@ -2697,9 +3107,26 @@ async function route(request: Request, env: Env): Promise<Response> {
         fleet?: FleetConfig | null;
       } = {};
       if ("name" in input) patch.name = cleanText(input.name, MAX_NAME_CHARS, "name");
+      if ("avatarUrl" in input) patch.avatarUrl = parseAvatarUrl(input.avatarUrl);
       if ("persona" in input) patch.persona = cleanText(input.persona, MAX_PERSONA_CHARS, "persona", { required: false });
       if ("ownKey" in input) patch.ownKey = parseOwnKey(input.ownKey);
-      if ("telegram" in input) patch.telegram = parseTelegramConfig(input.telegram);
+      let telegramSetup: { botUsername?: string; webhookRegistered: boolean } | undefined;
+      if ("telegram" in input) {
+        const rawTg = input.telegram && typeof input.telegram === "object" ? (input.telegram as Record<string, unknown>) : null;
+        const shouldAutoRegister = Boolean(
+          rawTg && (rawTg.autoRegisterWebhook === true || !rawTg.webhookSecret),
+        );
+        patch.telegram = parseTelegramConfig(input.telegram);
+        if (patch.telegram && shouldAutoRegister) {
+          telegramSetup = await registerTelegramWebhook(patch.telegram, url.origin, agentId);
+          if (!telegramSetup.webhookRegistered) {
+            throw new HttpError(400, "telegram_webhook_failed");
+          }
+          if (telegramSetup.botUsername) {
+            patch.telegram = { ...patch.telegram, botUsername: telegramSetup.botUsername };
+          }
+        }
+      }
       if ("whatsapp" in input) patch.whatsapp = parseWhatsappConfig(input.whatsapp);
       if ("discord" in input) patch.discord = parseDiscordConfig(input.discord);
       if ("webhook" in input) patch.webhook = parseWebhookConfig(input.webhook);
@@ -2710,7 +3137,11 @@ async function route(request: Request, env: Env): Promise<Response> {
       }
       await agent.update(owner, patch);
       if (patch.name !== undefined) await account.renameAgent(agentId, patch.name);
-      return json(200, { agent: await agent.view(owner, agentId) });
+      if (patch.avatarUrl !== undefined) await account.setAgentAvatar(agentId, patch.avatarUrl);
+      return json(200, {
+        agent: await agent.view(owner, agentId, url.origin),
+        ...(telegramSetup ? { telegramSetup } : {}),
+      });
     }
     if (method === "DELETE") {
       await agent.destroy(owner);
@@ -2792,7 +3223,11 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   if (parts[3] === "sessions") {
-    if (parts.length === 4 && method === "POST") return json(201, { session: await agent.createSession(owner, limits.maxSessions) });
+    if (parts.length === 4 && method === "POST") {
+      return json(201, {
+        session: await agent.createSession(owner, limits.maxSessions, { reuseEmpty: input.reuseEmpty === true }),
+      });
+    }
     const sessionId = parts[4] ?? "";
     if (!OBJECT_ID.test(sessionId)) throw new HttpError(404, "session_not_found");
     if (parts.length === 5 && method === "GET") return json(200, { messages: await agent.messages(owner, sessionId) });
@@ -2811,8 +3246,22 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
     if (parts.length === 6 && (parts[5] === "messages" || parts[5] === "own-key-messages") && method === "POST") {
       const requireOwnKey = parts[5] === "own-key-messages";
-      const content = cleanText(input.content, requireOwnKey ? MAX_MANAGED_QA_MESSAGE_CHARS : MAX_MESSAGE_CHARS, "content");
-      return json(200, await agent.send(owner, sessionId, content, { dailyMessages: limits.dailyMessages, requireOwnKey }));
+      const attachments = requireOwnKey ? undefined : parseAttachments(input.attachments);
+      const hasAttachments = Boolean(attachments && attachments.length > 0);
+      const content = cleanText(
+        input.content,
+        requireOwnKey ? MAX_MANAGED_QA_MESSAGE_CHARS : MAX_MESSAGE_CHARS,
+        "content",
+        { required: !hasAttachments },
+      );
+      return json(
+        200,
+        await agent.send(owner, sessionId, content, {
+          dailyMessages: limits.dailyMessages,
+          requireOwnKey,
+          ...(attachments ? { attachments } : {}),
+        }),
+      );
     }
   }
 

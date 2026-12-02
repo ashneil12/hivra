@@ -11,6 +11,7 @@ import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/au
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import { readCanaryLiteManagedQaConfig, readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
 import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
+import { ensureLiteCloudSandbox } from "@/lib/lite-agents/compute-bridge";
 import { listLiteComputeTargets } from "@/lib/lite-agents/compute-targets";
 import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
 import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
@@ -23,6 +24,8 @@ import { supabaseAdmin } from "@/lib/supabase";
  * account can never name another. Access is gated before forwarding.
  */
 const MAX_BODY_BYTES = 32 * 1024;
+const MAX_AVATAR_PATCH_BYTES = 160 * 1024;
+const MAX_MESSAGE_BODY_BYTES = 2 * 1024 * 1024;
 
 type Context = { params: Promise<{ path?: string[] }> };
 
@@ -61,23 +64,57 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
   }
 
   const isMessage = managed || ownKey || legacyMessage;
+  const isEnsureSandbox = method === "POST" && workerPath === "/v1/ensure-sandbox";
 
   const limited = enforceAuthenticatedRouteRateLimit(request, {
-    routeKey: isMessage ? "lite_agent_message" : method === "GET" ? "lite_agent_read" : "lite_agent_write",
+    routeKey: isEnsureSandbox
+      ? "lite_agent_ensure_sandbox"
+      : isMessage
+        ? "lite_agent_message"
+        : method === "GET"
+          ? "lite_agent_read"
+          : "lite_agent_write",
     userId,
-    ...(isMessage ? { limit: 20, windowMs: 60_000 } : method === "GET" ? RATE_LIMIT_PRESETS.messageWrite : RATE_LIMIT_PRESETS.settingsWrite),
+    ...(isEnsureSandbox
+      ? { limit: 3, windowMs: 60_000 }
+      : isMessage
+        ? { limit: 20, windowMs: 60_000 }
+        : method === "GET"
+          ? RATE_LIMIT_PRESETS.messageWrite
+          : RATE_LIMIT_PRESETS.settingsWrite),
   });
   if (limited) return limited;
+
+  const isAgentMutation =
+    (method === "PATCH" && /^\/v1\/agents\/[^/]+$/.test(workerPath)) ||
+    (method === "POST" && workerPath === "/v1/agents");
+  const bodyLimit = isMessage
+    ? MAX_MESSAGE_BODY_BYTES
+    : isAgentMutation
+      ? MAX_AVATAR_PATCH_BYTES
+      : MAX_BODY_BYTES;
 
   let body: unknown;
   if (method === "POST" || method === "PATCH") {
     const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) return NextResponse.json({ error: "body_too_large" }, { status: 413 });
+    if (Buffer.byteLength(text, "utf8") > bodyLimit) return NextResponse.json({ error: "body_too_large" }, { status: 413 });
     try {
       body = text ? JSON.parse(text) : {};
     } catch {
       return NextResponse.json({ error: "invalid_json" }, { status: 400 });
     }
+  }
+
+  if (method === "POST" && workerPath === "/v1/ensure-sandbox") {
+    const agentName =
+      body && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string, unknown>).agentName === "string"
+        ? ((body as Record<string, unknown>).agentName as string)
+        : undefined;
+    const ensured = await ensureLiteCloudSandbox(userId, agentName);
+    return NextResponse.json(ensured, {
+      status: ensured.ok ? 200 : ensured.status,
+      headers: { "cache-control": "no-store" },
+    });
   }
 
   if (entitlement && method === "POST" && workerPath === "/v1/agents" && body && typeof body === "object" && !Array.isArray(body)) {

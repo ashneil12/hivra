@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowUp,
@@ -9,18 +8,35 @@ import {
   Check,
   Clock,
   Cpu,
+  FileText,
+  ImagePlus,
   KeyRound,
   MessageSquare,
   MoreHorizontal,
   Palette,
   PanelLeft,
+  Paperclip,
   Plus,
   Send,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
+import {
+  attachmentPayloadSize,
+  formatBytes,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_TOTAL_ATTACHMENTS_CHARS,
+  prepareChatAttachment,
+} from "./attachments";
+import {
+  AgentLimitModal,
+  ComputeSetupModal,
+  DeleteAgentModal,
+  ImageLightboxModal,
+} from "./LiteAgentModals";
 import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
 import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
@@ -43,9 +59,11 @@ import {
   type Allowance,
   type BackgroundTask,
   type DrawerTab,
+  type EnsureSandboxResponse,
   type EntitlementSummary,
   type Me,
   type Message,
+  type MessageAttachment,
   type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
@@ -70,6 +88,7 @@ function BubbleGroup({
   showSender,
   instantReplies,
   onBubbleRevealed,
+  onOpenImage,
 }: {
   message: Message;
   agentName: string;
@@ -78,6 +97,7 @@ function BubbleGroup({
   showSender: boolean;
   instantReplies: boolean;
   onBubbleRevealed?: () => void;
+  onOpenImage?: (img: { name: string; dataUrl: string }) => void;
 }) {
   const allBubbles = useMemo(
     () =>
@@ -113,6 +133,7 @@ function BubbleGroup({
   const effectiveCount = shouldStagger ? Math.min(visibleCount, allBubbles.length) : allBubbles.length;
   const shown = allBubbles.slice(0, effectiveCount);
   const stillTyping = effectiveCount < allBubbles.length;
+  const attachments = message.role === "user" ? message.attachments ?? [] : [];
 
   return (
     <div className={styles.turn} data-role={message.role} data-tight={followsSameRole ? "true" : "false"}>
@@ -121,6 +142,7 @@ function BubbleGroup({
         const isLastShown = idx === shown.length - 1;
         const showTail = isLastShown && !stillTyping && !followedBySameRole;
         const wide = message.role === "assistant" && isStructuredBubble(bubble);
+        const showAttachments = idx === 0 && attachments.length > 0;
         return (
           <article
             key={`${message.id}-${idx}`}
@@ -131,11 +153,37 @@ function BubbleGroup({
             data-enter={message.animate ? "true" : "false"}
           >
             <div className={styles.bubbleContent}>
+              {showAttachments && (
+                <div className={styles.bubbleAttachments}>
+                  {attachments.map((att, attIdx) =>
+                    att.kind === "image" ? (
+                      <button
+                        key={`${att.name}-${attIdx}`}
+                        type="button"
+                        className={styles.bubbleImgBtn}
+                        onClick={() => onOpenImage?.({ name: att.name, dataUrl: att.dataUrl })}
+                        aria-label={`View ${att.name}`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={att.dataUrl} alt={att.name} className={styles.bubbleImgThumb} />
+                      </button>
+                    ) : (
+                      <span key={`${att.name}-${attIdx}`} className={styles.bubbleFileChip}>
+                        <FileText size={13} aria-hidden="true" />
+                        <span className={styles.bubbleFileName}>{att.name}</span>
+                        {att.sizeBytes ? (
+                          <span className={styles.bubbleFileSize}>{formatBytes(att.sizeBytes)}</span>
+                        ) : null}
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
               {message.role === "assistant" ? (
                 <LiteBubbleMarkdown text={bubble} />
-              ) : (
+              ) : bubble.trim() ? (
                 <span className={styles.bubbleUserText}>{bubble}</span>
-              )}
+              ) : null}
             </div>
           </article>
         );
@@ -190,8 +238,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionFetchTick, setSessionFetchTick] = useState(0);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [creatingSession, setCreatingSession] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [sending, setSending] = useState(false);
   const [inference, setInference] = useState<"" | "byok" | "managed">("");
   const [chatError, setChatError] = useState<string | null>(null);
@@ -207,12 +261,26 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<LiteAgentVisualPrefs>({ accent: "blue", instantReplies: false });
 
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletingAgent, setDeletingAgent] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [computeModalOpen, setComputeModalOpen] = useState(false);
+  const [spinningSandbox, setSpinningSandbox] = useState(false);
+  const [sandboxStatus, setSandboxStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
+  const [limitModalOpen, setLimitModalOpen] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ name: string; dataUrl: string } | null>(null);
+
   const managedAttempt = useRef<{ id: string; sessionId: string; content: string } | null>(null);
   const localNewSessionsRef = useRef<Set<string>>(new Set());
   const selectSeqRef = useRef(0);
   const activeContextRef = useRef<{ agentId: string | null; sessionId: string | null }>({ agentId: null, sessionId: null });
+  const composerEpochRef = useRef(0);
+  const draftRef = useRef("");
+  const pendingAttachmentsRef = useRef<MessageAttachment[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const headerMenuRef = useRef<HTMLElement>(null);
   const headerMenuBtnRef = useRef<HTMLButtonElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
@@ -224,8 +292,34 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     activeContextRef.current = { agentId, sessionId };
   }, [agentId, sessionId]);
 
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    pendingAttachmentsRef.current = pendingAttachments;
+  }, [pendingAttachments]);
+
   const scrollToEnd = useCallback(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, []);
+
+  const syncAgentSummary = useCallback((updated: Agent) => {
+    if (!activeContextRef.current.agentId || updated.id === activeContextRef.current.agentId) {
+      setAgent(updated);
+    }
+    setMe((prev) =>
+      prev
+        ? {
+            ...prev,
+            agents: prev.agents.map((a) =>
+              a.id === updated.id
+                ? { ...a, name: updated.name, avatarUrl: updated.avatarUrl ?? null }
+                : a,
+            ),
+          }
+        : prev,
+    );
   }, []);
 
   const loadSchedules = useCallback(async (id: string) => {
@@ -241,16 +335,25 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const selectAgent = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current;
-      localNewSessionsRef.current.clear();
-      setMessages([]);
-      setDraft("");
-      setInference("");
       setChatError(null);
+      setSandboxStatus(null);
       try {
         const { agent: full } = await liteApi<{ agent: Agent }>("GET", `/agents/${id}`);
         if (seq !== selectSeqRef.current) return;
+        const switchedAgent = activeContextRef.current.agentId !== full.id;
+        if (switchedAgent) {
+          localNewSessionsRef.current.clear();
+          composerEpochRef.current += 1;
+          setMessages([]);
+          setDraft("");
+          setPendingAttachments([]);
+          setInference("");
+        }
+        const nextSessionId = full.sessions[0]?.id ?? null;
+        activeContextRef.current = { agentId: full.id, sessionId: nextSessionId };
         setAgent(full);
-        setSessionId(full.sessions[0]?.id ?? null);
+        setSessionId(nextSessionId);
+        setSessionFetchTick((t) => t + 1);
         setPrefs(loadAgentVisualPrefs(full.id));
         setCreating(false);
         const [taskResult] = await Promise.all([
@@ -299,19 +402,29 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   useEffect(() => {
     if (!agentId || !sessionId) {
       setMessages([]);
+      setLoadingMessages(false);
       return;
     }
     if (localNewSessionsRef.current.has(sessionId)) {
+      setLoadingMessages(false);
       return;
     }
     let cancelled = false;
+    setLoadingMessages(true);
     liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${sessionId}`)
-      .then(({ messages: list }) => !cancelled && setMessages(list))
-      .catch((e) => !cancelled && setChatError((e as Error).message));
+      .then(({ messages: list }) => {
+        if (!cancelled) setMessages(list);
+      })
+      .catch((e) => {
+        if (!cancelled) setChatError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [agentId, sessionId]);
+  }, [agentId, sessionId, sessionFetchTick]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -337,9 +450,15 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (headerMenuOpen || plusMenuOpen) {
+      if (deleteModalOpen || computeModalOpen || limitModalOpen || lightboxImage) return;
+      if (headerMenuOpen) {
         setHeaderMenuOpen(false);
+        headerMenuBtnRef.current?.focus();
+        return;
+      }
+      if (plusMenuOpen) {
         setPlusMenuOpen(false);
+        plusBtnRef.current?.focus();
         return;
       }
       if (drawerTab) {
@@ -356,13 +475,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [headerMenuOpen, plusMenuOpen, drawerTab, railCollapsed]);
+  }, [headerMenuOpen, plusMenuOpen, drawerTab, railCollapsed, deleteModalOpen, computeModalOpen, limitModalOpen, lightboxImage]);
 
   const refreshAgent = useCallback(async () => {
     if (!agentId) return;
     const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${agentId}`);
-    setAgent(next);
-  }, [agentId]);
+    syncAgentSummary(next);
+  }, [agentId, syncAgentSummary]);
 
   const handleBilling = useCallback(
     (billing: {
@@ -419,6 +538,56 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     },
     [agentId, busyTaskId],
   );
+
+  const handleSpinSandbox = useCallback(async (): Promise<EnsureSandboxResponse | null> => {
+    if (!agent || spinningSandbox) return null;
+    setSpinningSandbox(true);
+    setSandboxStatus({ tone: "info", text: "Checking and preparing your Linux cloud sandbox..." });
+    try {
+      const res = await fetch("/api/lite-agents/ensure-sandbox", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentName: agent.name }),
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => ({}))) as EnsureSandboxResponse;
+      if (!res.ok || !data.ok) {
+        const msg = data.error || "Could not start a cloud sandbox right now.";
+        setSandboxStatus({ tone: "error", text: msg });
+        return { ...data, ok: false, error: msg };
+      }
+      const msg =
+        data.message ||
+        (data.created
+          ? `Cloud sandbox "${data.target?.name || "Sandbox"}" is running and ready.`
+          : `Your cloud sandbox "${data.target?.name || "Sandbox"}" is already online.`);
+      setSandboxStatus({ tone: "ok", text: msg });
+      await refreshAgent().catch(() => {});
+      return data;
+    } catch (e) {
+      const msg = (e as Error).message || "Could not reach Hivra to start a sandbox.";
+      setSandboxStatus({ tone: "error", text: msg });
+      return { ok: false, error: msg };
+    } finally {
+      setSpinningSandbox(false);
+    }
+  }, [agent, spinningSandbox, refreshAgent]);
+
+  const confirmDeleteAgent = useCallback(async () => {
+    if (!agent || deletingAgent) return;
+    setDeletingAgent(true);
+    setDeleteError(null);
+    try {
+      await liteApi("DELETE", `/agents/${agent.id}`);
+      setDeleteModalOpen(false);
+      setDrawerTab(null);
+      await load();
+    } catch (e) {
+      setDeleteError((e as Error).message);
+    } finally {
+      setDeletingAgent(false);
+    }
+  }, [agent, deletingAgent, load]);
 
   const updatePrefs = useCallback(
     (next: LiteAgentVisualPrefs) => {
@@ -480,33 +649,134 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     };
   }, [agentId, runningTaskKey]);
 
+  const addFilesToComposer = useCallback(async (files: FileList | File[]) => {
+    if (explicitInference) return;
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    const startEpoch = composerEpochRef.current;
+    const startAgentId = activeContextRef.current.agentId;
+    setChatError(null);
+
+    const existing = pendingAttachmentsRef.current;
+    const availableSlots = Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - existing.length);
+    if (availableSlots === 0) {
+      setChatError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+      return;
+    }
+    if (arr.length > availableSlots) {
+      setChatError(`Only the first ${availableSlots} ${availableSlots === 1 ? "file was" : "files were"} added (max ${MAX_ATTACHMENTS_PER_MESSAGE} per message).`);
+    }
+
+    const batch = arr.slice(0, availableSlots);
+    const prepared: MessageAttachment[] = [];
+    for (const file of batch) {
+      try {
+        prepared.push(await prepareChatAttachment(file));
+      } catch (e) {
+        setChatError((e as Error).message);
+      }
+    }
+    if (
+      prepared.length === 0 ||
+      composerEpochRef.current !== startEpoch ||
+      activeContextRef.current.agentId !== startAgentId
+    ) {
+      return;
+    }
+
+    let overflowed = false;
+    setPendingAttachments((prev) => {
+      const next = [...prev];
+      let usedChars = next.reduce((sum, item) => sum + attachmentPayloadSize(item), 0);
+      for (const att of prepared) {
+        if (next.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+          overflowed = true;
+          break;
+        }
+        const size = attachmentPayloadSize(att);
+        if (usedChars + size > MAX_TOTAL_ATTACHMENTS_CHARS) {
+          overflowed = true;
+          continue;
+        }
+        next.push(att);
+        usedChars += size;
+      }
+      return next;
+    });
+    if (overflowed) {
+      setChatError("Total attachment size is too large for one message. Send fewer or smaller images.");
+    }
+    textareaRef.current?.focus();
+  }, [explicitInference]);
+
+  const currentHasUserMessage = messages.some((m) => m.role === "user");
+
   const newChat = async () => {
-    if (!agentId) return;
+    if (!agentId || creatingSession || loadingMessages) return;
     setChatError(null);
     setPlusMenuOpen(false);
     collapseMobileRail();
+    if (sessionId && !currentHasUserMessage) {
+      textareaRef.current?.focus();
+      return;
+    }
+    setCreatingSession(true);
     try {
-      const { session } = await liteApi<{ session: { id: string } }>("POST", `/agents/${agentId}/sessions`, {});
-      localNewSessionsRef.current.add(session.id);
+      const { session } = await liteApi<{ session: { id: string; reused?: boolean } }>(
+        "POST",
+        `/agents/${agentId}/sessions`,
+        { reuseEmpty: true },
+      );
+      if (!session.reused) {
+        localNewSessionsRef.current.add(session.id);
+        setMessages([]);
+      }
       setSessionId(session.id);
-      setMessages([]);
+      setSessionFetchTick((t) => t + 1);
       await refreshAgent();
       textareaRef.current?.focus();
     } catch (e) {
       setChatError((e as Error).message);
+    } finally {
+      setCreatingSession(false);
+    }
+  };
+
+  const deleteChatSession = async (targetSessionId: string) => {
+    if (!agentId || sending || deletingSessionId) return;
+    setDeletingSessionId(targetSessionId);
+    setChatError(null);
+    try {
+      await liteApi("DELETE", `/agents/${agentId}/sessions/${targetSessionId}`);
+      localNewSessionsRef.current.delete(targetSessionId);
+      const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${agentId}`);
+      syncAgentSummary(next);
+      if (targetSessionId === sessionId) {
+        setMessages([]);
+        setSessionId(next.sessions[0]?.id ?? null);
+        setSessionFetchTick((t) => t + 1);
+      }
+    } catch (e) {
+      setChatError((e as Error).message);
+    } finally {
+      setDeletingSessionId(null);
     }
   };
 
   const managed = explicitInference && inference === "managed";
+  const canAttach = !explicitInference;
   const canSend = Boolean(
     agent && (!explicitInference || (managed ? draft.trim().length <= 1000 : inference === "byok" && agent.usesOwnKey)),
   );
-  const composerReady = Boolean(draft.trim() && canSend && !sending);
+  const composerReady = Boolean(
+    (draft.trim() || (canAttach && pendingAttachments.length > 0)) && canSend && !sending,
+  );
 
-  const sendText = async (rawContent: string) => {
+  const sendText = async (rawContent: string, overrideAttachments?: MessageAttachment[]) => {
     if (!agent) return;
     const content = rawContent.trim();
-    if (!content || sending || !canSend) return;
+    const attachmentsToSend = canAttach ? (overrideAttachments ?? pendingAttachments) : [];
+    if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return;
     const startAgentId = agent.id;
     setChatError(null);
     setSending(true);
@@ -514,19 +784,37 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     const pendingId = `pending-${Date.now()}`;
     try {
       if (!target) {
-        const { session } = await liteApi<{ session: { id: string } }>("POST", `/agents/${startAgentId}/sessions`, {});
+        const { session } = await liteApi<{ session: { id: string } }>("POST", `/agents/${startAgentId}/sessions`, {
+          reuseEmpty: true,
+        });
         target = session.id;
         localNewSessionsRef.current.add(target);
         activeContextRef.current = { agentId: startAgentId, sessionId: target };
         setSessionId(target);
       }
       const nowIso = new Date().toISOString();
-      setMessages((list) => [...list, { id: pendingId, role: "user", content, createdAt: nowIso }]);
+      setMessages((list) => [
+        ...list,
+        {
+          id: pendingId,
+          role: "user",
+          content,
+          ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
+          createdAt: nowIso,
+        },
+      ]);
       setDraft("");
+      if (!overrideAttachments) setPendingAttachments([]);
       const path = managed ? "managed-messages" : explicitInference ? "own-key-messages" : "messages";
       if (managed && (managedAttempt.current?.sessionId !== target || managedAttempt.current?.content !== content)) {
         managedAttempt.current = { id: crypto.randomUUID(), sessionId: target, content };
       }
+      const payload = managed
+        ? { content, requestId: managedAttempt.current?.id }
+        : {
+            content,
+            ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
+          };
       const result = await liteApi<{
         reply: Message;
         allowance: Allowance | null;
@@ -534,11 +822,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
           managedVeniceAvailableMicroUsd?: number;
         };
-      }>(
-        "POST",
-        `/agents/${startAgentId}/sessions/${target}/${path}`,
-        managed ? { content, requestId: managedAttempt.current?.id } : { content },
-      );
+      }>("POST", `/agents/${startAgentId}/sessions/${target}/${path}`, payload);
       if (managed) managedAttempt.current = null;
       if (result.allowance) setAllowance(result.allowance);
       if (result.billing) handleBilling(result.billing);
@@ -575,7 +859,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         if (history && activeContextRef.current.sessionId === target) setMessages(history.messages);
       } else if (stillOnSession) {
         setMessages((list) => list.filter((m) => m.id !== pendingId));
-        setDraft(content);
+        if (!draftRef.current) setDraft(content);
+        if (!overrideAttachments && attachmentsToSend.length > 0 && pendingAttachmentsRef.current.length === 0) {
+          setPendingAttachments(attachmentsToSend);
+        }
       }
       if (err.data?.allowance) setAllowance(err.data.allowance);
       if (err.data?.starterAllowance) handleBilling({ starterAllowance: err.data.starterAllowance });
@@ -586,6 +873,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   };
 
   const runMeta = useMemo(() => computeMessageRunMeta(messages, sending), [messages, sending]);
+
+  const visibleSessions = useMemo(() => {
+    if (!agent) return [];
+    const keptBlankId =
+      agent.sessions.find((s) => s.title === "New chat" && s.id === sessionId)?.id ??
+      agent.sessions.find((s) => s.title === "New chat")?.id;
+    return agent.sessions.filter((s) => s.title !== "New chat" || s.id === keptBlankId);
+  }, [agent, sessionId]);
 
   if (loadError) {
     return (
@@ -619,18 +914,36 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         onCancel={() => setCreating(false)}
         onCreated={(created, accent) => {
           saveAgentVisualPrefs(created.id, { accent, instantReplies: false });
+          localNewSessionsRef.current.clear();
+          composerEpochRef.current += 1;
+          const firstSessionId = created.sessions[0]?.id ?? null;
+          activeContextRef.current = { agentId: created.id, sessionId: firstSessionId };
           setPrefs({ accent, instantReplies: false });
+          setMessages([]);
+          setDraft("");
+          setPendingAttachments([]);
+          setTasks([]);
+          setSchedules([]);
           setAgent(created);
-          setSessionId(created.sessions[0]?.id ?? null);
+          setSessionId(firstSessionId);
+          setSessionFetchTick((t) => t + 1);
           setCreating(false);
-          void load(created.id);
+          void liteApi<Me>("GET", "/me")
+            .then((data) => {
+              setMe(data);
+              setAllowance(data.allowance);
+            })
+            .catch(() => {});
+          void liteApi<{ agent: Agent }>("GET", `/agents/${created.id}`)
+            .then(({ agent: enriched }) => syncAgentSummary(enriched))
+            .catch(() => {});
+          void loadSchedules(created.id);
         }}
       />
     );
   }
 
   const accentSpec = resolveBubbleAccent(prefs.accent);
-  const brainActive = agent.sharedMemoryBackend === "gbrain" || agent.sharedMemoryBackend === "hivra_pg";
   const activeTasks = tasks.filter((t) => t.status === "queued" || t.status === "running" || t.status === "awaiting_approval");
   const enabledSchedulesCount = schedules.filter((s) => s.enabled).length;
   const connectedChannels = [
@@ -639,8 +952,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     agent.channels?.discordConnected && "Discord",
     agent.channels?.webhookConnected && "Webhook",
   ].filter(Boolean) as string[];
-  const onlineTargets = agent.compute?.targets?.filter((t) => t.online) ?? [];
-  const launchHref = `/dashboard/launch?fromLite=${encodeURIComponent(agent.id)}`;
+  const allTargets = agent.compute?.targets ?? [];
+  const onlineTargets = allTargets.filter((t) => t.online);
+  const hasAnyComputer = allTargets.length > 0;
+  const atAgentLimit = me.agents.length >= me.limits.maxAgents;
 
   const openDrawer = (tab: DrawerTab) => {
     setHeaderMenuOpen(false);
@@ -656,11 +971,23 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     setDrawerTab((cur) => (cur === tab ? null : tab));
   };
 
+  const openComputeModal = () => {
+    setHeaderMenuOpen(false);
+    setPlusMenuOpen(false);
+    collapseMobileRail();
+    setSandboxStatus(null);
+    setComputeModalOpen(true);
+  };
+
   const startCreating = () => {
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     setDrawerTab(null);
     collapseMobileRail();
+    if (atAgentLimit) {
+      setLimitModalOpen(true);
+      return;
+    }
     setCreating(true);
   };
 
@@ -699,7 +1026,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           onClick={() => openDrawer("agent")}
         >
           <span className={styles.agentEntryAvatar} aria-hidden="true">
-            {agentInitial}
+            {agent.avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
+            ) : (
+              agentInitial
+            )}
           </span>
           <span className={styles.agentEntryMeta}>
             <strong>{agent.name}</strong>
@@ -707,38 +1039,37 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           </span>
         </button>
 
-        {(me.agents.length > 1 || me.agents.length < me.limits.maxAgents) && (
-          <div className={styles.agentSwitcherRow}>
-            {me.agents.length > 1 && (
-              <select
-                aria-label="Switch personal agent"
-                className={styles.agentSelect}
-                value={agent.id}
-                disabled={sending}
-                onChange={(e) => void selectAgent(e.target.value)}
-              >
-                {me.agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            {me.agents.length < me.limits.maxAgents && (
-              <button
-                type="button"
-                className={styles.railRowBtn}
-                style={{ width: me.agents.length > 1 ? "auto" : "100%" }}
-                onClick={startCreating}
-              >
-                <span className={styles.railRowLeft}>
-                  <Plus size={14} aria-hidden="true" />
-                  <span>New agent</span>
-                </span>
-              </button>
-            )}
-          </div>
-        )}
+        <div className={styles.agentSwitcherRow}>
+          {me.agents.length > 1 && (
+            <select
+              aria-label="Switch personal agent"
+              className={styles.agentSelect}
+              value={agent.id}
+              disabled={sending}
+              onChange={(e) => void selectAgent(e.target.value)}
+            >
+              {me.agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            className={styles.railRowBtn}
+            style={{ width: me.agents.length > 1 ? "auto" : "100%" }}
+            onClick={startCreating}
+          >
+            <span className={styles.railRowLeft}>
+              <Plus size={14} aria-hidden="true" />
+              <span>New agent</span>
+            </span>
+            <span className={styles.railRowMeta} aria-hidden="true">
+              {me.agents.length}/{me.limits.maxAgents}
+            </span>
+          </button>
+        </div>
 
         <div className={styles.sessionList}>
           <span className={styles.railSectionLabel}>Chats</span>
@@ -748,28 +1079,41 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <span className={styles.railRowTitle}>New chat</span>
             </span>
           </button>
-          {agent.sessions.map((session) => (
-            <button
-              key={session.id}
-              type="button"
-              className={styles.railRowBtn}
-              disabled={sending}
-              data-active={session.id === sessionId ? "true" : "false"}
-              onClick={() => {
-                if (session.id !== sessionId) {
-                  if (sessionId) localNewSessionsRef.current.delete(sessionId);
-                  setMessages([]);
-                  setChatError(null);
-                  setSessionId(session.id);
-                }
-                collapseMobileRail();
-              }}
-            >
-              <span className={styles.railRowLeft}>
-                <MessageSquare size={13} aria-hidden="true" />
-                <span className={styles.railRowTitle}>{session.title}</span>
-              </span>
-            </button>
+          {visibleSessions.map((session) => (
+            <div key={session.id} className={styles.sessionItemRow}>
+              <button
+                type="button"
+                className={styles.railRowBtn}
+                disabled={sending}
+                data-active={session.id === sessionId ? "true" : "false"}
+                onClick={() => {
+                  if (session.id !== sessionId) {
+                    if (sessionId) localNewSessionsRef.current.delete(sessionId);
+                    setMessages([]);
+                    setChatError(null);
+                    setSessionId(session.id);
+                  }
+                  collapseMobileRail();
+                }}
+              >
+                <span className={styles.railRowLeft}>
+                  <MessageSquare size={13} aria-hidden="true" />
+                  <span className={styles.railRowTitle}>{session.title}</span>
+                </span>
+              </button>
+              {visibleSessions.length > 1 && (
+                <button
+                  type="button"
+                  className={styles.sessionDeleteBtn}
+                  aria-label={`Delete chat ${session.title}`}
+                  title="Delete chat"
+                  disabled={sending || deletingSessionId === session.id}
+                  onClick={() => void deleteChatSession(session.id)}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </div>
           ))}
         </div>
 
@@ -800,12 +1144,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <span className={styles.railRowTitle}>Name and bubbles</span>
             </span>
           </button>
-          <Link href={launchHref} className={styles.railRowBtn}>
-            <span className={styles.railRowLeft}>
-              <Cpu size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Give it a computer</span>
-            </span>
-          </Link>
+          {!hasAnyComputer && (
+            <button type="button" className={styles.railRowBtn} onClick={openComputeModal}>
+              <span className={styles.railRowLeft}>
+                <Cpu size={14} aria-hidden="true" />
+                <span className={styles.railRowTitle}>Give it a computer</span>
+              </span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -832,7 +1178,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               onClick={() => openDrawer("agent")}
             >
               <span className={styles.headerAvatar} aria-hidden="true">
-                {agentInitial}
+                {agent.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
+                ) : (
+                  agentInitial
+                )}
                 <span className={styles.onlineDot} />
               </span>
             </button>
@@ -845,25 +1196,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 {agent.name}
               </button>
             </h1>
-            <div className={styles.headerSubRow}>
-              <span className={styles.headerReadyText}>Always ready</span>
-              <span aria-hidden="true" className={styles.headerDot}>·</span>
-              <button
-                type="button"
-                className={styles.headerMemoryTrigger}
-                data-active={brainActive ? "true" : "false"}
-                onClick={() => toggleDrawer("agent")}
-              >
-                <Brain size={11} aria-hidden="true" />
-                <span>
-                  {agent.sharedMemoryBackend === "gbrain"
-                    ? "GBrain on"
-                    : agent.sharedMemoryBackend === "hivra_pg"
-                      ? "Shared memory on"
-                      : "Shared memory: Off"}
-                </span>
-              </button>
-            </div>
           </div>
 
           <div className={`${styles.headerSide} ${styles.headerSideEnd}`}>
@@ -931,24 +1263,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               </span>
             </button>
             <div className={styles.menuDivider} />
-            <Link href={launchHref} className={styles.menuItem} onClick={() => setHeaderMenuOpen(false)}>
+            <button type="button" className={styles.menuItem} onClick={openComputeModal}>
               <span className={styles.menuItemLeft}>
                 <Cpu size={15} />
-                <span>Give it a computer</span>
+                <span>{hasAnyComputer ? "Computers & sandboxes" : "Give it a computer"}</span>
               </span>
-            </Link>
-            {me.agents.length < me.limits.maxAgents && (
-              <button
-                type="button"
-                className={styles.menuItem}
-                onClick={startCreating}
-              >
-                <span className={styles.menuItemLeft}>
-                  <Plus size={15} />
-                  <span>New personal agent</span>
-                </span>
-              </button>
-            )}
+            </button>
+            <button type="button" className={styles.menuItem} onClick={startCreating}>
+              <span className={styles.menuItemLeft}>
+                <Plus size={15} />
+                <span>New personal agent</span>
+              </span>
+              <span className={styles.menuItemMeta}>
+                {me.agents.length}/{me.limits.maxAgents}
+              </span>
+            </button>
           </nav>
         )}
 
@@ -957,11 +1286,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             {messages.length === 0 && !sending && (
               <div className={styles.emptyThread}>
                 <div className={styles.emptyAvatar} aria-hidden="true">
-                  {agentInitial}
+                  {agent.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
+                  ) : (
+                    agentInitial
+                  )}
                 </div>
                 <h2 className={styles.emptyHeading}>Hey, I&apos;m {agent.name}</h2>
                 <p className={styles.emptyCopy}>
-                  Tell me what you&apos;re working on, or tap one below to get moving.
+                  Tell me what you do and what&apos;s eating your time right now. I&apos;ll help you knock out a quick win or set up a daily check-in.
                 </p>
                 {!explicitInference && (
                   <div className={styles.starterRow}>
@@ -970,7 +1304,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                         key={prompt}
                         type="button"
                         className={styles.starterPill}
-                        onClick={() => void sendText(prompt)}
+                        onClick={() => void sendText(prompt, [])}
                       >
                         {prompt}
                       </button>
@@ -999,6 +1333,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     showSender={meta?.showSender ?? false}
                     instantReplies={prefs.instantReplies}
                     onBubbleRevealed={scrollToEnd}
+                    onOpenImage={setLightboxImage}
                   />
                 </Fragment>
               );
@@ -1009,7 +1344,27 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           </div>
         </div>
 
-        <div className={styles.composerDock}>
+        <div
+          className={`${styles.composerDock} ${draggingFiles ? styles.composerDockDrag : ""}`}
+          onDragOver={(e) => {
+            if (canAttach && Array.from(e.dataTransfer.types).includes("Files")) {
+              e.preventDefault();
+              if (!draggingFiles) setDraggingFiles(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDraggingFiles(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDraggingFiles(false);
+            if (canAttach && e.dataTransfer.files?.length) {
+              void addFilesToComposer(e.dataTransfer.files);
+            }
+          }}
+        >
           {!explicitInference && !me.modelsConfigured && !agent.usesOwnKey && (
             <div className={styles.noticeBanner}>
               Cloud replies aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.
@@ -1060,6 +1415,29 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             </div>
           )}
 
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            className={styles.hiddenFileInput}
+            onChange={(e) => {
+              if (e.target.files) void addFilesToComposer(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".txt,.md,.markdown,.json,.csv,.tsv,.xml,.yaml,.yml,.sql,.sh,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.html,.css,.log"
+            multiple
+            className={styles.hiddenFileInput}
+            onChange={(e) => {
+              if (e.target.files) void addFilesToComposer(e.target.files);
+              e.target.value = "";
+            }}
+          />
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1068,6 +1446,33 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             style={{ display: "grid", gap: 6 }}
           >
             {chatError && <p className={styles.composerError} role="alert">{chatError}</p>}
+
+            {pendingAttachments.length > 0 && (
+              <div className={styles.pendingStrip} aria-label="Attached files">
+                {pendingAttachments.map((att, idx) => (
+                  <div key={`${att.name}-${idx}`} className={styles.pendingChip}>
+                    {att.kind === "image" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={att.dataUrl} alt={att.name} className={styles.pendingThumb} />
+                    ) : (
+                      <FileText size={14} aria-hidden="true" />
+                    )}
+                    <span className={styles.pendingName}>{att.name}</span>
+                    {att.sizeBytes ? (
+                      <span className={styles.pendingSize}>{formatBytes(att.sizeBytes)}</span>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={styles.pendingRemoveBtn}
+                      aria-label={`Remove ${att.name}`}
+                      onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {explicitInference && (
               <label className={styles.explicitModeRow}>
@@ -1093,7 +1498,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                   ref={plusBtnRef}
                   type="button"
                   className={styles.plusBtn}
-                  aria-label="Quick actions"
+                  aria-label="Attach or quick actions"
                   aria-haspopup="menu"
                   aria-expanded={plusMenuOpen}
                   onClick={() => {
@@ -1104,35 +1509,62 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                   <Plus size={18} />
                 </button>
                 {plusMenuOpen && (
-                  <div ref={plusMenuRef} className={styles.plusMenu} role="menu" aria-label="Quick actions">
-                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => void newChat()}>
-                      <span className={styles.menuItemLeft}>
-                        <MessageSquare size={15} />
-                        <span>New chat</span>
-                      </span>
-                    </button>
-                    <div className={styles.menuDivider} />
-                    <div className={styles.menuSection}>Connect &amp; automate</div>
-                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("channels")}>
-                      <span className={styles.menuItemLeft}>
-                        <Send size={15} />
-                        <span>Channels &amp; computers</span>
-                      </span>
-                    </button>
+                  <div ref={plusMenuRef} className={styles.plusMenu} role="menu" aria-label="Attach and quick actions">
+                    {canAttach && (
+                      <>
+                        <div className={styles.menuSection}>Attach</div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.menuItem}
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            imageInputRef.current?.click();
+                          }}
+                        >
+                          <span className={styles.menuItemLeft}>
+                            <ImagePlus size={15} />
+                            <span>Add photos or images</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.menuItem}
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            fileInputRef.current?.click();
+                          }}
+                        >
+                          <span className={styles.menuItemLeft}>
+                            <Paperclip size={15} />
+                            <span>Attach files</span>
+                          </span>
+                        </button>
+                        <div className={styles.menuDivider} />
+                      </>
+                    )}
+                    <div className={styles.menuSection}>Shortcuts</div>
                     <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("checkins")}>
                       <span className={styles.menuItemLeft}>
                         <Clock size={15} />
                         <span>Daily check-ins</span>
                       </span>
                     </button>
-                    <Link href={launchHref} role="menuitem" className={styles.menuItem} onClick={() => setPlusMenuOpen(false)}>
+                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("channels")}>
                       <span className={styles.menuItemLeft}>
-                        <Cpu size={15} />
-                        <span>Give it a computer</span>
+                        <Send size={15} />
+                        <span>Channels &amp; computers</span>
                       </span>
-                    </Link>
-                    <div className={styles.menuDivider} />
-                    <div className={styles.menuSection}>{agent.name}</div>
+                    </button>
+                    {!hasAnyComputer && (
+                      <button type="button" role="menuitem" className={styles.menuItem} onClick={openComputeModal}>
+                        <span className={styles.menuItemLeft}>
+                          <Cpu size={15} />
+                          <span>Give it a computer</span>
+                        </span>
+                      </button>
+                    )}
                     <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("agent")}>
                       <span className={styles.menuItemLeft}>
                         <Palette size={15} />
@@ -1152,9 +1584,24 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               <div className={styles.composerPill}>
                 <textarea
                   ref={textareaRef}
+                  aria-label={`Message ${agent.name}`}
                   className={styles.composerInput}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
+                  onPaste={(e) => {
+                    if (!canAttach) return;
+                    let files = Array.from(e.clipboardData?.files ?? []);
+                    if (files.length === 0 && e.clipboardData?.items) {
+                      files = Array.from(e.clipboardData.items)
+                        .filter((item) => item.kind === "file")
+                        .map((item) => item.getAsFile())
+                        .filter((f): f is File => f !== null);
+                    }
+                    if (files.length > 0) {
+                      e.preventDefault();
+                      void addFilesToComposer(files);
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                       e.preventDefault();
@@ -1190,7 +1637,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
               {(onlineTargets.length > 0 || connectedChannels.length > 0) && (
                 <div className={styles.footRight}>
-                  <button type="button" className={styles.footTrigger} onClick={() => openDrawer("channels")}>
+                  <button
+                    type="button"
+                    className={styles.footTrigger}
+                    onClick={() => (onlineTargets.length > 0 ? openComputeModal() : openDrawer("channels"))}
+                  >
                     <span className={styles.statusDot} aria-hidden="true" />
                     <span>
                       {onlineTargets.length > 0
@@ -1216,7 +1667,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
       {drawerTab && (
         <LiteAgentSettingsDrawer
-          key={agent.id}
+          key={`drawer-${agent.id}`}
           agent={agent}
           entitlement={me.entitlement}
           schedules={schedules}
@@ -1225,15 +1676,54 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           onTabChange={setDrawerTab}
           prefs={prefs}
           onPrefsChange={updatePrefs}
-          onChange={setAgent}
+          onChange={syncAgentSummary}
+          onRefreshAgent={refreshAgent}
           onSchedulesChanged={() => loadSchedules(agent.id)}
-          onDeleted={() => {
-            setDrawerTab(null);
-            void load();
+          onOpenComputeModal={openComputeModal}
+          onSpinSandbox={handleSpinSandbox}
+          spinningSandbox={spinningSandbox}
+          onRequestDelete={() => {
+            setDeleteError(null);
+            setDeleteModalOpen(true);
           }}
           onClose={() => setDrawerTab(null)}
         />
       )}
+
+      {deleteModalOpen && (
+        <DeleteAgentModal
+          key={`delete-${agent.id}`}
+          open={deleteModalOpen}
+          agentName={agent.name}
+          busy={deletingAgent}
+          error={deleteError}
+          onCancel={() => setDeleteModalOpen(false)}
+          onConfirm={confirmDeleteAgent}
+        />
+      )}
+
+      {computeModalOpen && (
+        <ComputeSetupModal
+          open={computeModalOpen}
+          agent={agent}
+          spinningSandbox={spinningSandbox}
+          sandboxStatus={sandboxStatus}
+          onSpinSandbox={handleSpinSandbox}
+          onClose={() => setComputeModalOpen(false)}
+        />
+      )}
+
+      {limitModalOpen && (
+        <AgentLimitModal
+          open={limitModalOpen}
+          currentCount={me.agents.length}
+          maxAgents={me.limits.maxAgents}
+          tier={me.entitlement?.tier}
+          onClose={() => setLimitModalOpen(false)}
+        />
+      )}
+
+      {lightboxImage && <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />}
     </div>
   );
 }

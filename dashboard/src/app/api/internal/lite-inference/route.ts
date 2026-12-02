@@ -9,7 +9,7 @@ import {
   LITE_INFERENCE_SIGNATURE_VERSION,
 } from "@/lib/lite-agents/signing";
 
-const MAX_BODY_BYTES = 128 * 1024;
+const MAX_BODY_BYTES = Math.floor(3.5 * 1024 * 1024);
 
 export async function POST(request: Request) {
   const verified = await verifyLiteInternalRequest(request, {

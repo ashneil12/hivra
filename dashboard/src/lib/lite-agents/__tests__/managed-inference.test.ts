@@ -1,5 +1,6 @@
 import {
   LITE_VENICE_DEFAULT_MODEL,
+  LITE_VENICE_VISION_MODEL,
   resolveLiteVeniceModelId,
   runLiteManagedInference,
   type LiteManagedInferenceDeps,
@@ -231,6 +232,48 @@ describe("runLiteManagedInference", () => {
     if (result.ok) return;
     expect(result.status).toBe(402);
     expect(result.body.error).toBe("managed_credits_required");
+  });
+
+  it("accepts bounded inline base64 image parts on user messages and routes them to the Venice vision model", async () => {
+    const fetchFn = jest.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          model: LITE_VENICE_VISION_MODEL,
+          choices: [{ message: { role: "assistant", content: "That's a clean screenshot." } }],
+          usage: { prompt_tokens: 400, completion_tokens: 20 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const result = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "What is in this screenshot?" },
+              { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X90AAAAASUVORK5CYII=" } },
+            ],
+          },
+        ],
+      },
+      makeDeps({
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance: jest.fn().mockResolvedValue({
+          ok: true,
+          reason: "consumed",
+          remainingMicroUsd: 990_000,
+          remainingDailyMicroUsd: 240_000,
+          dayUtc: "2026-12-02",
+        }),
+        fetchFn: fetchFn as unknown as typeof fetch,
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const sentPayload = JSON.parse((fetchFn.mock.calls[0][1] as RequestInit).body as string);
+    expect(sentPayload.model).toBe(LITE_VENICE_VISION_MODEL);
+    expect(Array.isArray(sentPayload.messages[0].content)).toBe(true);
   });
 
   it("returns 402 managed_credits_required when Starter is exhausted and wallet reservation fails", async () => {
