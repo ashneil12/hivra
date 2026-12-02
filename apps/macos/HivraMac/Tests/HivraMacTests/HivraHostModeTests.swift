@@ -77,3 +77,20 @@ import Testing
         let badClaim = URL(string: "hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud&claim=bad_token")!
         #expect(HivraHostDeepLinkParser.parse(badClaim) == nil)
     }
+
+    @Test func agentsConnectDeepLinkParserValidatesHubAndExchangeCode() {
+        let validCloud = URL(string: "hivra://agents/connect?hub=https%3A%2F%2Fhivra.cloud&code=hvx_0123456789abcdef0123456789")!
+        let parsed = HivraHostDeepLinkParser.parseAgentsConnect(validCloud)
+        #expect(parsed != nil)
+        #expect(parsed?.hubURL.absoluteString == "https://hivra.cloud")
+        #expect(parsed?.exchangeCode == "hvx_0123456789abcdef0123456789")
+
+        let validLocal = URL(string: "hivra://agents/connect?hub=http%3A%2F%2F127.0.0.1%3A3000&code=hvx_0123456789abcdef0123456789")!
+        #expect(HivraHostDeepLinkParser.parseAgentsConnect(validLocal) != nil)
+
+        let insecure = URL(string: "hivra://agents/connect?hub=http%3A%2F%2Fexample.com&code=hvx_0123456789abcdef0123456789")!
+        #expect(HivraHostDeepLinkParser.parseAgentsConnect(insecure) == nil)
+
+        let badCode = URL(string: "hivra://agents/connect?hub=https%3A%2F%2Fhivra.cloud&code=short")!
+        #expect(HivraHostDeepLinkParser.parseAgentsConnect(badCode) == nil)
+    }

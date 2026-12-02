@@ -124,6 +124,15 @@ export function LanHostsSection() {
     expiresAt: string;
   } | null>(null);
   const [copiedJoin, setCopiedJoin] = useState(false);
+  const [connectingAgents, setConnectingAgents] = useState(false);
+  const [agentsConnectInfo, setAgentsConnectInfo] = useState<{
+    cliCommand: string;
+    mcpJson: string;
+    deepLinkUrl: string;
+    expiresAt: string;
+  } | null>(null);
+  const [copiedAgentsCmd, setCopiedAgentsCmd] = useState(false);
+  const [copiedMcpJson, setCopiedMcpJson] = useState(false);
 
   // Active Remote Control workspace state
   const [activeHostId, setActiveHostId] = useState<string | null>(null);
@@ -290,6 +299,64 @@ export function LanHostsSection() {
       setError(err instanceof Error ? err.message : "Could not enable Host Mode.");
     } finally {
       setEnablingThisHost(false);
+    }
+  }
+
+  async function connectCodingAgents() {
+    setConnectingAgents(true);
+    setError(null);
+    setMessage(null);
+    setCopiedAgentsCmd(false);
+    setCopiedMcpJson(false);
+    try {
+      const response = await fetch("/api/cli/auth/exchange-code", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ label: "Coding Agents" }),
+      });
+      const body = await response.json().catch(() => ({}));
+      const data = body?.data ?? body;
+      if (!response.ok || typeof data?.code !== "string" || typeof data?.hubUrl !== "string") {
+        throw new Error(body?.error || "Could not create a coding-agent connect link.");
+      }
+      const deepLinkUrl =
+        typeof data.deepLinkUrl === "string"
+          ? data.deepLinkUrl
+          : `hivra://agents/connect?hub=${encodeURIComponent(data.hubUrl)}&code=${encodeURIComponent(data.code)}`;
+      const cliCommand = `npx @hivra/cli agents install --hub ${data.hubUrl} --code ${data.code}`;
+      const mcpJson = JSON.stringify(
+        {
+          mcpServers: {
+            hivra: {
+              command: "npx",
+              args: ["-y", "@hivra/cli", "mcp"],
+            },
+          },
+        },
+        null,
+        2,
+      );
+      setAgentsConnectInfo({
+        cliCommand,
+        mcpJson,
+        deepLinkUrl,
+        expiresAt: typeof data.expiresAt === "string" ? data.expiresAt : "",
+      });
+      if (typeof window !== "undefined") {
+        const anchor = document.createElement("a");
+        anchor.href = deepLinkUrl;
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      setMessage(
+        "Opening the Hivra app to connect T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity. No desktop app yet? Copy the 1-line command below.",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not connect coding agents.");
+    } finally {
+      setConnectingAgents(false);
     }
   }
 
@@ -517,6 +584,21 @@ export function LanHostsSection() {
           </button>
           <button
             type="button"
+            onClick={connectCodingAgents}
+            disabled={connectingAgents}
+            style={{
+              padding: "8px 14px",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: connectingAgents ? "wait" : "pointer",
+              border: "1px solid currentColor",
+              background: "transparent",
+            }}
+          >
+            {connectingAgents ? "Preparing…" : "Connect Coding Agents"}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowCustomize((prev) => !prev)}
             style={{
               padding: "8px 14px",
@@ -548,6 +630,109 @@ export function LanHostsSection() {
           ) : null}
         </div>
       </div>
+
+      {agentsConnectInfo ? (
+        <div
+          style={{
+            marginTop: 14,
+            padding: 14,
+            border: "1px solid var(--etched-border, rgba(0,0,0,0.16))",
+            background: "rgba(127,127,127,0.05)",
+            display: "grid",
+            gap: 10,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <strong>Connect T3 Code, Claude Code, Codex, Cursor, Windsurf &amp; Antigravity</strong>
+            <button
+              type="button"
+              onClick={() => setAgentsConnectInfo(null)}
+              style={{
+                padding: "3px 8px",
+                fontSize: 11,
+                cursor: "pointer",
+                border: "1px solid currentColor",
+                background: "transparent",
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+          <p style={{ margin: 0, opacity: 0.8 }}>
+            If you don&apos;t have the Hivra desktop app open on this machine, run this 1-time command (valid 5 minutes) to sign in and wire every detected coding agent automatically:
+          </p>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <code
+              style={{
+                flex: 1,
+                minWidth: 220,
+                padding: "8px 10px",
+                background: "rgba(0,0,0,0.08)",
+                fontSize: 11,
+                overflowX: "auto",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {agentsConnectInfo.cliCommand}
+            </code>
+            <button
+              type="button"
+              onClick={async () => {
+                await navigator.clipboard?.writeText(agentsConnectInfo.cliCommand);
+                setCopiedAgentsCmd(true);
+              }}
+              style={{
+                padding: "6px 12px",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+                border: "1px solid currentColor",
+                background: "transparent",
+              }}
+            >
+              {copiedAgentsCmd ? "Copied command" : "Copy command"}
+            </button>
+          </div>
+          <details>
+            <summary style={{ cursor: "pointer", fontSize: 11, opacity: 0.8 }}>
+              Manual MCP JSON snippet (T3 Code / Cursor / Claude Code)
+            </summary>
+            <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 10,
+                  background: "rgba(0,0,0,0.08)",
+                  fontSize: 11,
+                  overflowX: "auto",
+                }}
+              >
+                {agentsConnectInfo.mcpJson}
+              </pre>
+              <div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard?.writeText(agentsConnectInfo.mcpJson);
+                    setCopiedMcpJson(true);
+                  }}
+                  style={{
+                    padding: "5px 10px",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    border: "1px solid currentColor",
+                    background: "transparent",
+                  }}
+                >
+                  {copiedMcpJson ? "Copied MCP JSON" : "Copy MCP JSON"}
+                </button>
+              </div>
+            </div>
+          </details>
+        </div>
+      ) : null}
 
       {showCustomize ? (
         <div

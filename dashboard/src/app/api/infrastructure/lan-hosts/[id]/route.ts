@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -29,7 +29,8 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { userId } = await auth();
+    const resolved = await resolveHubUserId(request);
+    const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!readBearerToken(request.headers.get("authorization")) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
@@ -61,7 +62,8 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { userId } = await auth();
+    const resolved = await resolveHubUserId(request);
+    const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (
       !readBearerToken(request.headers.get("authorization")) &&

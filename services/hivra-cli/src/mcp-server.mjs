@@ -67,7 +67,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_list_computers",
-    description: "List agent computers currently managed by the configured Hivra Hub.",
+    description: "List both Hivra Cloud computers and paired home laptops available to this account.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -83,6 +83,25 @@ export const MCP_TOOLS = [
         timeoutSeconds: { type: "number", description: "Timeout in seconds (5-300, default 60)" },
       },
       required: ["host", "command"],
+    },
+  },
+  {
+    name: "hivra_exec_on_computer",
+    description:
+      "Run a command inside a Hivra Cloud gVisor computer by computer name or ID and return stdout, stderr, and exit status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        computer: { type: "string", description: "Cloud computer name or UUID" },
+        command: { type: "string", description: "Shell command string to run via /bin/sh -lc (alternative to argv)" },
+        argv: {
+          type: "array",
+          items: { type: "string" },
+          description: "Exact argv array to execute (alternative to command)",
+        },
+      },
+      required: ["computer"],
+      additionalProperties: false,
     },
   },
   {
@@ -185,8 +204,13 @@ export async function callHubTool(
       }
 
       case "hivra_list_computers": {
-        const computers = await client.listComputers();
-        return toolResult({ count: computers.length, computers });
+        const all = await client.listAllComputersAndHosts();
+        return toolResult({
+          count: all.computers.length,
+          computers: all.computers,
+          lanHostCount: all.lanHosts.length,
+          lanHosts: all.lanHosts,
+        });
       }
 
       case "hivra_exec_on_host": {
@@ -197,6 +221,17 @@ export async function callHubTool(
           timeoutSeconds: typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
         });
         return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_exec_on_computer": {
+        const computer = String(args?.computer || "").trim();
+        const argv = Array.isArray(args?.argv) ? args.argv.map(String) : undefined;
+        const command = typeof args?.command === "string" ? args.command.trim() : "";
+        if (!computer || ((!argv || argv.length === 0) && !command)) {
+          return toolResult({ error: "Provide computer and either command or argv." }, true);
+        }
+        const res = await client.execOnCloudComputer(computer, { argv, command });
+        return toolResult(res, res.result?.exitCode !== undefined && res.result.exitCode !== 0);
       }
 
       case "hivra_capture_host_screen": {

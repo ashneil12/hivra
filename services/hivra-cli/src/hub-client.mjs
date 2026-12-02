@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 import { loadCliConfig, saveCliConfig, stripTrailingSlashes } from "./config.mjs";
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
@@ -9,6 +11,35 @@ function extractSessionToken(response) {
       : response.headers?.get("set-cookie") || "";
   const match = setCookie.match(/hivra_operator_session=([^;\s]+)/);
   return match ? match[1] : null;
+}
+
+function tryOpenBrowserUrl(url) {
+  try {
+    if (process.platform === "darwin") {
+      const child = spawn("open", [url], { stdio: "ignore", detached: true });
+      child.unref();
+      return true;
+    }
+    if (process.platform === "win32") {
+      const child = spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", detached: true });
+      child.unref();
+      return true;
+    }
+    const child = spawn("xdg-open", [url], { stdio: "ignore", detached: true });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function generatePkcePair() {
+  const codeVerifier = crypto.randomBytes(32).toString("base64url");
+  const codeChallenge = crypto
+    .createHash("sha256")
+    .update(codeVerifier, "utf8")
+    .digest("base64url");
+  return { codeVerifier, codeChallenge };
 }
 
 export async function loginSelfHost({
@@ -61,6 +92,116 @@ export async function loginSelfHost({
   return { url: baseUrl, email, filePath: saved.filePath };
 }
 
+export async function loginWithBrowser({
+  url,
+  label = "Hivra CLI",
+  cliDir,
+  fetchImpl = globalThis.fetch,
+  openBrowser = true,
+  onUserCode = null,
+  pollIntervalMs = null,
+  timeoutMs = 5 * 60_000,
+}) {
+  const baseUrl = stripTrailingSlashes(url);
+  if (!baseUrl) throw new Error("Hub URL is required (e.g. https://hivra.cloud).");
+
+  const { codeVerifier, codeChallenge } = generatePkcePair();
+  const startRes = await fetchImpl(`${baseUrl}/api/cli/auth/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ codeChallenge, label }),
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  const startBody = await startRes.json().catch(() => ({}));
+  if (!startRes.ok) {
+    throw new Error(startBody?.error || `Could not start browser login (${startRes.status}).`);
+  }
+  const session = startBody?.data ?? startBody;
+  if (!session?.deviceCode || !session?.userCode || !session?.verificationUrl) {
+    throw new Error("Hub returned an incomplete browser login session.");
+  }
+
+  const browserOpened = openBrowser ? tryOpenBrowserUrl(session.verificationUrl) : false;
+  if (typeof onUserCode === "function") {
+    onUserCode({
+      userCode: session.userCode,
+      verificationUrl: session.verificationUrl,
+      browserOpened,
+    });
+  }
+
+  const interval = pollIntervalMs ?? Math.max(1000, Number(session.intervalSeconds || 2) * 1000);
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, interval));
+    const pollRes = await fetchImpl(`${baseUrl}/api/cli/auth/poll`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceCode: session.deviceCode, codeVerifier }),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    const pollBody = await pollRes.json().catch(() => ({}));
+    if (!pollRes.ok) {
+      throw new Error(pollBody?.error || `Browser login failed (${pollRes.status}).`);
+    }
+    const payload = pollBody?.data ?? pollBody;
+    if (payload?.status === "approved" && typeof payload.token === "string") {
+      const saved = saveCliConfig(
+        { url: baseUrl, token: payload.token, email: null },
+        cliDir,
+      );
+      return {
+        url: baseUrl,
+        label: payload.label || label,
+        scopes: payload.scopes || [],
+        filePath: saved.filePath,
+      };
+    }
+  }
+
+  throw new Error("Timed out waiting for browser approval. Run `hivra login --url <url>` again.");
+}
+
+export async function exchangeOneTimeCode({
+  url,
+  code,
+  label = "Coding Agents",
+  cliDir,
+  fetchImpl = globalThis.fetch,
+}) {
+  const baseUrl = stripTrailingSlashes(url);
+  if (!baseUrl) throw new Error("Hub URL is required.");
+  const cleanCode = String(code || "").trim();
+  if (!cleanCode) throw new Error("Connect code is required.");
+
+  const res = await fetchImpl(`${baseUrl}/api/cli/auth/exchange`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: cleanCode, label }),
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error || `Could not redeem connect code (${res.status}).`);
+  }
+  const payload = body?.data ?? body;
+  if (!payload?.token) {
+    throw new Error("Hub did not issue a CLI hub token.");
+  }
+
+  const saved = saveCliConfig(
+    { url: baseUrl, token: payload.token, email: null },
+    cliDir,
+  );
+  return {
+    url: baseUrl,
+    label: payload.label || label,
+    scopes: payload.scopes || [],
+    filePath: saved.filePath,
+  };
+}
+
 export class HubClient {
   constructor({ url, token, cliDir, fetchImpl = globalThis.fetch } = {}) {
     const saved = loadCliConfig(cliDir);
@@ -78,7 +219,8 @@ export class HubClient {
     const headers = {
       accept: "application/json",
       ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
-      ...(body !== undefined ? { "content-type": "application/json", origin: this.url } : {}),
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      ...(!this.token && body !== undefined ? { origin: this.url } : {}),
     };
     const response = await this.fetchImpl(`${this.url}${pathname}`, {
       method,
@@ -151,9 +293,6 @@ export class HubClient {
       throw new Error("Only private LAN IPv4 addresses or 127.0.0.1 can be paired over LAN.");
     }
 
-    // Issue a single-use 5-minute claim token from the hub (works for both
-    // Hivra Cloud and local self-host), then send only the claim token to the
-    // LAN host so the host fetches its permanent hvn_... token directly over HTTPS.
     const issued = await this.createClaimToken({ name });
     if (!issued?.claimToken || !issued?.hubUrl) {
       throw new Error("Hub did not return a host claim token.");
@@ -189,9 +328,60 @@ export class HubClient {
     return res?.data ?? res;
   }
 
+  async listAllComputersAndHosts() {
+    try {
+      const res = await this.request("/api/cli/computers");
+      const data = res?.data ?? res;
+      if (Array.isArray(data?.computers) || Array.isArray(data?.lanHosts)) {
+        return {
+          computers: Array.isArray(data.computers) ? data.computers : [],
+          lanHosts: Array.isArray(data.lanHosts) ? data.lanHosts : [],
+        };
+      }
+    } catch {
+      // Fallback for older hubs without /api/cli/computers.
+    }
+    const [agentsRes, hosts] = await Promise.all([
+      this.request("/api/hivra/agents").catch(() => ({ agents: [] })),
+      this.listHosts().catch(() => ({ lanHosts: [] })),
+    ]);
+    return {
+      computers: agentsRes?.agents ?? agentsRes?.data?.agents ?? [],
+      lanHosts: hosts.lanHosts ?? [],
+    };
+  }
+
   async listComputers() {
-    const res = await this.request("/api/hivra/agents");
-    return res?.agents ?? res?.data?.agents ?? [];
+    const { computers } = await this.listAllComputersAndHosts();
+    return computers;
+  }
+
+  async resolveCloudComputer(nameOrId) {
+    const computers = await this.listComputers();
+    const needle = String(nameOrId || "").trim().toLowerCase();
+    const match = (computers || []).find(
+      (c) =>
+        String(c.id).toLowerCase() === needle ||
+        String(c.name || "").toLowerCase() === needle,
+    );
+    if (!match) {
+      throw new Error(`No Hivra Cloud computer matching "${nameOrId}". Run \`hivra computers list\`. `);
+    }
+    return match;
+  }
+
+  async execOnCloudComputer(nameOrId, { argv, command, timeoutMs = 120_000 } = {}) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    const body = Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") };
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}/exec`, {
+      method: "POST",
+      body,
+      timeoutMs,
+    });
+    return {
+      computer,
+      result: res?.data?.result ?? res?.result ?? res,
+    };
   }
 
   async resolveHostId(hostNameOrId) {

@@ -126,4 +126,36 @@ describe("LanHostsSection", () => {
       expect(screen.getByText(/Windows_NT/)).toBeTruthy();
     });
   });
+
+  it("connects coding agents via /api/cli/auth/exchange-code and shows CLI fallback + MCP JSON", async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { hosts: [], localDiscoverySupported: false } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            code: "hvx_ui_agent_connect_1234567890",
+            hubUrl: "https://hivra.cloud",
+            deepLinkUrl: "hivra://agents/connect?hub=https%3A%2F%2Fhivra.cloud&code=hvx_ui_agent_connect_1234567890",
+            expiresAt: "2026-12-02T23:05:00.000Z",
+          },
+        }),
+      });
+
+    render(<LanHostsSection />);
+
+    const connectBtn = await screen.findByRole("button", { name: /connect coding agents/i });
+    fireEvent.click(connectBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("npx @hivra/cli agents install --hub https://hivra.cloud --code hvx_ui_agent_connect_1234567890"),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText(/Connect T3 Code, Claude Code, Codex, Cursor, Windsurf & Antigravity/)).toBeTruthy();
+  });
 });

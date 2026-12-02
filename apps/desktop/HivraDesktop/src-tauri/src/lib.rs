@@ -320,6 +320,17 @@ fn take_matching_pending(
 }
 
 fn handle_link(app: &AppHandle, url: &Url) {
+    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+        show(app);
+        let http = app.state::<Shell>().http.clone();
+        tauri::async_runtime::spawn(async move {
+            match host_mode::connect_coding_agents_from_deep_link(agents_req, http).await {
+                Ok(names) => eprintln!("hivra: connected coding agents: {}", names.join(", ")),
+                Err(err) => eprintln!("hivra: coding agent connect failed: {err}"),
+            }
+        });
+        return;
+    }
     if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
         show(app);
         let app = app.clone();
@@ -419,6 +430,16 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             platform()
         ))
         .on_navigation(move |url| {
+            if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+                let http = handle.state::<Shell>().http.clone();
+                tauri::async_runtime::spawn(async move {
+                    match host_mode::connect_coding_agents_from_deep_link(agents_req, http).await {
+                        Ok(names) => eprintln!("hivra: connected coding agents: {}", names.join(", ")),
+                        Err(err) => eprintln!("hivra: coding agent connect failed: {err}"),
+                    }
+                });
+                return false;
+            }
             if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
                 let nav_handle = handle.clone();
                 let http = handle.state::<Shell>().http.clone();

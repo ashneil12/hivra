@@ -78,11 +78,65 @@ final class HivraHostModeManager: ObservableObject {
 
     @discardableResult
     func handleDeepLink(_ url: URL) -> Bool {
-        guard let request = HivraHostDeepLinkParser.parse(url) else { return false }
-        Task { @MainActor in
-            await enableAndClaim(request)
+        if let request = HivraHostDeepLinkParser.parse(url) {
+            Task { @MainActor in
+                await enableAndClaim(request)
+            }
+            return true
         }
-        return true
+        if let agentsReq = HivraHostDeepLinkParser.parseAgentsConnect(url) {
+            Task { @MainActor in
+                await connectCodingAgents(agentsReq)
+            }
+            return true
+        }
+        return false
+    }
+
+    func connectCodingAgents(_ request: HivraAgentsConnectRequest) async {
+        statusMessage = "Connecting your coding agents to Hivra..."
+        let hubBase = request.hubURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let exchangeURL = URL(string: "\(hubBase)/api/cli/auth/exchange") else {
+            statusMessage = "Invalid Hivra hub URL for coding-agent setup."
+            return
+        }
+
+        let outcome: Result<[String], Error> = await Task.detached(priority: .utility) {
+            var urlReq = URLRequest(url: exchangeURL)
+            urlReq.httpMethod = "POST"
+            urlReq.timeoutInterval = 15
+            urlReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let reqBody: [String: String] = ["code": request.exchangeCode, "label": "Hivra Mac App"]
+            urlReq.httpBody = try? JSONSerialization.data(withJSONObject: reqBody)
+            do {
+                let (data, response) = try await URLSession.shared.data(for: urlReq)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    return .failure(NSError(domain: "HivraAgents", code: 1, userInfo: [NSLocalizedDescriptionKey: "Connect code expired or already used."]))
+                }
+                guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    return .failure(NSError(domain: "HivraAgents", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid hub response."]))
+                }
+                let payload = (root["data"] as? [String: Any]) ?? root
+                guard let token = payload["token"] as? String, !token.isEmpty else {
+                    return .failure(NSError(domain: "HivraAgents", code: 3, userInfo: [NSLocalizedDescriptionKey: "Hub did not issue a CLI token."]))
+                }
+                let connected = try Self.installCodingAgentsConfig(hubUrl: hubBase, token: token)
+                return .success(connected)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch outcome {
+        case .success(let connected):
+            if connected.isEmpty {
+                statusMessage = "Saved Hivra credentials (~/.hivra/cli.json). Open T3 Code, Claude Code, Codex, or Cursor and run hivra agents install."
+            } else {
+                statusMessage = "Connected Hivra MCP to: \(connected.joined(separator: ", "))."
+            }
+        case .failure(let error):
+            statusMessage = "Could not connect coding agents: \(error.localizedDescription)"
+        }
     }
 
     func enableAndClaim(_ request: HivraHostEnableRequest) async {
@@ -365,6 +419,128 @@ final class HivraHostModeManager: ObservableObject {
         } catch {
             return ["status": "failed", "exitCode": 1, "stdout": "", "stderr": error.localizedDescription]
         }
+    }
+
+    private nonisolated static func installCodingAgentsConfig(hubUrl: String, token: String) throws -> [String] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+
+        let hivraDir = home.appendingPathComponent(".hivra", isDirectory: true)
+        try fm.createDirectory(at: hivraDir, withIntermediateDirectories: true)
+        let cliFile = hivraDir.appendingPathComponent("cli.json")
+        let cliPayload: [String: Any] = ["url": hubUrl, "token": token]
+        let cliData = try JSONSerialization.data(withJSONObject: cliPayload, options: [.prettyPrinted, .sortedKeys])
+        try cliData.write(to: cliFile, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cliFile.path)
+
+        let mcpEntry: [String: Any] = [
+            "command": "npx",
+            "args": ["-y", "@hivra/cli", "mcp"],
+        ]
+
+        func upsertJsonMcp(at url: URL) throws {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var root: [String: Any] = [:]
+            if let existing = try? Data(contentsOf: url),
+               let parsed = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
+                root = parsed
+            }
+            var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
+            servers["hivra"] = mcpEntry
+            root["mcpServers"] = servers
+            let out = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+            try out.write(to: url, options: .atomic)
+        }
+
+        func upsertCodexToml(at url: URL) throws {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            var kept: [String] = []
+            var skipping = false
+            for line in existing.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+                    skipping = trimmed == "[mcp_servers.hivra]"
+                }
+                if !skipping { kept.append(line) }
+            }
+            while kept.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+                kept.removeLast()
+            }
+            let block = "[mcp_servers.hivra]\ncommand = \"npx\"\nargs = [\"-y\", \"@hivra/cli\", \"mcp\"]\n"
+            let merged = kept.isEmpty ? block : kept.joined(separator: "\n") + "\n\n" + block
+            try merged.write(to: url, atomically: true, encoding: .utf8)
+        }
+
+        var connected: [String] = []
+
+        // T3 Code
+        let t3AppSupport = home.appendingPathComponent("Library/Application Support/T3 Code", isDirectory: true)
+        let t3Dot = home.appendingPathComponent(".t3", isDirectory: true)
+        if fm.fileExists(atPath: t3AppSupport.path) {
+            try? upsertJsonMcp(at: t3AppSupport.appendingPathComponent("mcp.json"))
+            connected.append("T3 Code")
+        } else if fm.fileExists(atPath: t3Dot.path) {
+            try? upsertJsonMcp(at: t3Dot.appendingPathComponent("mcp.json"))
+            connected.append("T3 Code")
+        }
+
+        // Claude Code
+        let claudeJson = home.appendingPathComponent(".claude.json")
+        let claudeDir = home.appendingPathComponent(".claude", isDirectory: true)
+        if fm.fileExists(atPath: claudeJson.path) || fm.fileExists(atPath: claudeDir.path) {
+            try? upsertJsonMcp(at: claudeJson)
+            connected.append("Claude Code")
+        }
+
+        // Codex
+        let codexDir = home.appendingPathComponent(".codex", isDirectory: true)
+        if fm.fileExists(atPath: codexDir.path) {
+            try? upsertCodexToml(at: codexDir.appendingPathComponent("config.toml"))
+            connected.append("Codex")
+        }
+
+        // Cursor
+        let cursorDir = home.appendingPathComponent(".cursor", isDirectory: true)
+        if fm.fileExists(atPath: cursorDir.path) {
+            try? upsertJsonMcp(at: cursorDir.appendingPathComponent("mcp.json"))
+            connected.append("Cursor")
+        }
+
+        // Windsurf
+        let windsurfDir = home.appendingPathComponent(".codeium/windsurf", isDirectory: true)
+        if fm.fileExists(atPath: windsurfDir.path) {
+            try? upsertJsonMcp(at: windsurfDir.appendingPathComponent("mcp_config.json"))
+            connected.append("Windsurf")
+        }
+
+        // Antigravity
+        let agyDir = home.appendingPathComponent(".gemini/antigravity", isDirectory: true)
+        if fm.fileExists(atPath: agyDir.path) {
+            try? upsertJsonMcp(at: agyDir.appendingPathComponent("mcp_config.json"))
+            connected.append("Antigravity")
+        }
+
+        let skillText = """
+        ---
+        name: hivra-hub
+        description: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.
+        ---
+
+        # Hivra Computers & Spare-Laptop Hosts
+
+        Use the connected `hivra` MCP server to list computers (`hivra_list_computers`), run shell commands on paired home laptops (`hivra_exec_on_host`), run commands inside Hivra Cloud computers (`hivra_exec_on_computer`), and inspect screens (`hivra_capture_host_screen`).
+        """
+        let universalSkill = home.appendingPathComponent(".agents/skills/hivra-hub/SKILL.md")
+        try? fm.createDirectory(at: universalSkill.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? skillText.write(to: universalSkill, atomically: true, encoding: .utf8)
+        if fm.fileExists(atPath: claudeDir.path) {
+            let claudeSkill = claudeDir.appendingPathComponent("skills/hivra-hub/SKILL.md")
+            try? fm.createDirectory(at: claudeSkill.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? skillText.write(to: claudeSkill, atomically: true, encoding: .utf8)
+        }
+
+        return connected
     }
 
     private nonisolated static func isSunshineAvailable() -> Bool {

@@ -235,4 +235,37 @@ public enum HivraHostDeepLinkParser {
         let name = value("name").flatMap { $0.isEmpty ? nil : $0 }
         return HivraHostEnableRequest(hubURL: hubURL, claimToken: claim, settings: settings, name: name)
     }
+
+    public static func parseAgentsConnect(_ url: URL) -> HivraAgentsConnectRequest? {
+        guard url.scheme?.lowercased() == "hivra",
+              url.host?.lowercased() == "agents",
+              url.path.lowercased() == "/connect",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = components.queryItems else {
+            return nil
+        }
+        func value(_ key: String) -> String? {
+            items.first(where: { $0.name == key })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let hubRaw = value("hub"),
+              let hubURL = URL(string: hubRaw),
+              isSafeHubURL(hubURL),
+              let code = value("code"),
+              code.hasPrefix("hvx_"),
+              code.count >= 20,
+              code.count <= 160 else {
+            return nil
+        }
+        return HivraAgentsConnectRequest(hubURL: hubURL, exchangeCode: code)
+    }
+}
+
+public struct HivraAgentsConnectRequest: Equatable, Sendable {
+    public let hubURL: URL
+    public let exchangeCode: String
+
+    public init(hubURL: URL, exchangeCode: String) {
+        self.hubURL = hubURL
+        self.exchangeCode = exchangeCode
+    }
 }

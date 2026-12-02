@@ -142,6 +142,221 @@ pub fn parse_host_enable_deep_link(url: &Url) -> Option<HostEnableDeepLink> {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentsConnectDeepLink {
+    pub hub_url: String,
+    pub exchange_code: String,
+}
+
+pub fn parse_agents_connect_deep_link(url: &Url) -> Option<AgentsConnectDeepLink> {
+    if url.scheme() != "hivra" || url.host_str() != Some("agents") || url.path() != "/connect" {
+        return None;
+    }
+    let mut hub_raw: Option<String> = None;
+    let mut code_raw: Option<String> = None;
+    for (k, v) in url.query_pairs() {
+        let val = v.trim();
+        match k.as_ref() {
+            "hub" => hub_raw = Some(val.to_string()),
+            "code" => code_raw = Some(val.to_string()),
+            _ => {}
+        }
+    }
+    let hub_str = hub_raw?;
+    let parsed_hub = Url::parse(&hub_str).ok()?;
+    if !is_safe_hub_url(&parsed_hub) {
+        return None;
+    }
+    let code = code_raw?;
+    if !code.starts_with("hvx_") || code.len() < 20 || code.len() > 160 {
+        return None;
+    }
+    Some(AgentsConnectDeepLink {
+        hub_url: hub_str.trim_end_matches('/').to_string(),
+        exchange_code: code,
+    })
+}
+
+fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut root: serde_json::Value = if path.exists() {
+        let raw = std::fs::read_to_string(path).unwrap_or_default();
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
+    if !root.is_object() {
+        root = serde_json::json!({});
+    }
+    let obj = root.as_object_mut().unwrap();
+    let servers = obj
+        .entry("mcpServers".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !servers.is_object() {
+        *servers = serde_json::json!({});
+    }
+    servers.as_object_mut().unwrap().insert(
+        "hivra".to_string(),
+        serde_json::json!({
+            "command": "npx",
+            "args": ["-y", "@hivra/cli", "mcp"]
+        }),
+    );
+    let formatted = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(path, format!("{formatted}\n")).map_err(|e| e.to_string())
+}
+
+fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let mut kept: Vec<&str> = Vec::new();
+    let mut skipping = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            skipping = trimmed == "[mcp_servers.hivra]";
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+    while kept.last().is_some_and(|l| l.trim().is_empty()) {
+        kept.pop();
+    }
+    let block = "[mcp_servers.hivra]\ncommand = \"npx\"\nargs = [\"-y\", \"@hivra/cli\", \"mcp\"]\n";
+    let merged = if kept.is_empty() {
+        block.to_string()
+    } else {
+        format!("{}\n\n{block}", kept.join("\n"))
+    };
+    std::fs::write(path, merged).map_err(|e| e.to_string())
+}
+
+pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &str) -> Result<Vec<String>, String> {
+    let hivra_dir = home.join(".hivra");
+    std::fs::create_dir_all(&hivra_dir).map_err(|e| e.to_string())?;
+    let cli_path = hivra_dir.join("cli.json");
+    let cli_json = serde_json::to_string_pretty(&serde_json::json!({
+        "url": hub_url,
+        "token": token,
+    }))
+    .map_err(|e| e.to_string())?;
+    std::fs::write(&cli_path, format!("{cli_json}\n")).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&cli_path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    let mut connected = Vec::new();
+
+    // T3 Code
+    let t3_candidates = [
+        #[cfg(target_os = "windows")]
+        std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
+            .join("T3 Code"),
+        #[cfg(target_os = "macos")]
+        home.join("Library").join("Application Support").join("T3 Code"),
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        home.join(".config").join("T3 Code"),
+        home.join(".t3"),
+    ];
+    if let Some(t3_dir) = t3_candidates.iter().find(|p| p.exists()) {
+        let _ = upsert_json_mcp_server(&t3_dir.join("mcp.json"));
+        connected.push("T3 Code".to_string());
+    }
+
+    // Claude Code
+    let claude_json = home.join(".claude.json");
+    let claude_dir = home.join(".claude");
+    if claude_json.exists() || claude_dir.exists() {
+        let _ = upsert_json_mcp_server(&claude_json);
+        connected.push("Claude Code".to_string());
+    }
+
+    // Codex
+    let codex_dir = home.join(".codex");
+    if codex_dir.exists() {
+        let _ = upsert_codex_toml_server(&codex_dir.join("config.toml"));
+        connected.push("Codex".to_string());
+    }
+
+    // Cursor
+    let cursor_dir = home.join(".cursor");
+    if cursor_dir.exists() {
+        let _ = upsert_json_mcp_server(&cursor_dir.join("mcp.json"));
+        connected.push("Cursor".to_string());
+    }
+
+    // Windsurf
+    let windsurf_dir = home.join(".codeium").join("windsurf");
+    if windsurf_dir.exists() {
+        let _ = upsert_json_mcp_server(&windsurf_dir.join("mcp_config.json"));
+        connected.push("Windsurf".to_string());
+    }
+
+    // Antigravity
+    let agy_dir = home.join(".gemini").join("antigravity");
+    if agy_dir.exists() {
+        let _ = upsert_json_mcp_server(&agy_dir.join("mcp_config.json"));
+        connected.push("Antigravity".to_string());
+    }
+
+    let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server to list computers (`hivra_list_computers`), run shell commands on paired home laptops (`hivra_exec_on_host`), run commands inside Hivra Cloud computers (`hivra_exec_on_computer`), and inspect screens (`hivra_capture_host_screen`).\n";
+    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
+    if let Some(parent) = universal_skill.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&universal_skill, skill_md);
+    if claude_dir.exists() {
+        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
+        if let Some(parent) = claude_skill.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&claude_skill, skill_md);
+    }
+
+    Ok(connected)
+}
+
+pub async fn connect_coding_agents_from_deep_link(
+    link: AgentsConnectDeepLink,
+    http: reqwest::Client,
+) -> Result<Vec<String>, String> {
+    let exchange_url = format!("{}/api/cli/auth/exchange", link.hub_url);
+    let response = http
+        .post(&exchange_url)
+        .json(&serde_json::json!({
+            "code": link.exchange_code,
+            "label": "Hivra Desktop App",
+        }))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Hivra hub: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Connect code rejected ({})", response.status()));
+    }
+    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let payload = body.get("data").unwrap_or(&body);
+    let token = payload
+        .get("token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "Could not determine user home directory".to_string())?;
+    install_coding_agents_at(&home, &link.hub_url, token)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostModeStatus {
@@ -930,5 +1145,53 @@ mod tests {
 
         let bad_token = Url::parse("hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud&claim=bad").unwrap();
         assert!(parse_host_enable_deep_link(&bad_token).is_none());
+    }
+
+    #[test]
+    fn agents_connect_deep_link_and_config_installer_preserve_existing_servers() {
+        let valid = Url::parse(
+            "hivra://agents/connect?hub=https%3A%2F%2Fhivra.cloud&code=hvx_0123456789abcdef0123456789"
+        ).unwrap();
+        let parsed = parse_agents_connect_deep_link(&valid).expect("valid agents connect deep link");
+        assert_eq!(parsed.hub_url, "https://hivra.cloud");
+        assert_eq!(parsed.exchange_code, "hvx_0123456789abcdef0123456789");
+
+        let insecure = Url::parse("hivra://agents/connect?hub=http%3A%2F%2Fexample.com&code=hvx_0123456789abcdef0123456789").unwrap();
+        assert!(parse_agents_connect_deep_link(&insecure).is_none());
+
+        let tmp = std::env::temp_dir().join(format!("hivra-agents-test-{}", rand::thread_rng().gen::<u64>()));
+        let t3_dir = tmp.join(".t3");
+        let codex_dir = tmp.join(".codex");
+        let cursor_dir = tmp.join(".cursor");
+        std::fs::create_dir_all(&t3_dir).unwrap();
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        std::fs::create_dir_all(&cursor_dir).unwrap();
+        std::fs::write(
+            t3_dir.join("mcp.json"),
+            r#"{"mcpServers":{"other":{"command":"node","args":["other.js"]}}}"#,
+        ).unwrap();
+        std::fs::write(
+            codex_dir.join("config.toml"),
+            "model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"echo\"\n",
+        ).unwrap();
+
+        let installed = install_coding_agents_at(&tmp, "https://hivra.cloud", "hvu_test_secret_token").unwrap();
+        assert!(installed.contains(&"T3 Code".to_string()));
+        assert!(installed.contains(&"Codex".to_string()));
+        assert!(installed.contains(&"Cursor".to_string()));
+
+        let t3_json: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(t3_dir.join("mcp.json")).unwrap()
+        ).unwrap();
+        assert!(t3_json["mcpServers"]["other"].is_object());
+        assert_eq!(t3_json["mcpServers"]["hivra"]["command"], "npx");
+
+        let codex_toml = std::fs::read_to_string(codex_dir.join("config.toml")).unwrap();
+        assert!(codex_toml.contains("[mcp_servers.other]"));
+        assert!(codex_toml.contains("[mcp_servers.hivra]"));
+        assert!(tmp.join(".agents").join("skills").join("hivra-hub").join("SKILL.md").exists());
+        assert!(tmp.join(".hivra").join("cli.json").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

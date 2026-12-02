@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
-import { HubClient, loginSelfHost } from "../src/hub-client.mjs";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  detectCodingAgents,
+  installHivraForAgents,
+  uninstallHivraForAgents,
+} from "../src/agent-installer.mjs";
+import { runCli } from "../src/cli.mjs";
+import {
+  exchangeOneTimeCode,
+  HubClient,
+  loginSelfHost,
+  loginWithBrowser,
+} from "../src/hub-client.mjs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -358,6 +369,246 @@ test("host daemon polls queued shell command over outbound HTTPS, runs it, and p
     assert.match(postedResults[0].stdout, /HIVRA_REMOTE_EXEC_OK/);
   } finally {
     await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("agent-installer detects, installs, preserves existing servers, and uninstalls across all 6 coding agents", () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "hivra-agents-home-"));
+  const customPath = path.join(homeDir, "custom-agent", "mcp.json");
+  try {
+    mkdirSync(path.join(homeDir, ".t3"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".codex"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".cursor"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".codeium", "windsurf"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".gemini", "antigravity"), { recursive: true });
+
+    writeFileSync(
+      path.join(homeDir, ".t3", "mcp.json"),
+      JSON.stringify({ mcpServers: { existingServer: { command: "node", args: ["keep.js"] } } }, null, 2),
+    );
+    writeFileSync(
+      path.join(homeDir, ".claude.json"),
+      JSON.stringify({ theme: "dark", mcpServers: { other: { command: "echo", args: [] } } }, null, 2),
+    );
+    writeFileSync(
+      path.join(homeDir, ".codex", "config.toml"),
+      'model = "gpt-5"\n\n[mcp_servers.keepme]\ncommand = "echo"\nargs = ["ok"]\n',
+    );
+
+    const before = detectCodingAgents({ homeDir, platform: "linux", env: {} });
+    assert.equal(before.filter((a) => a.detected).length, 6);
+    assert.equal(before.filter((a) => a.configured).length, 0);
+
+    const res = installHivraForAgents({
+      homeDir,
+      platform: "linux",
+      env: {},
+      customConfigPath: customPath,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.installed.length, 7);
+
+    const t3Cfg = JSON.parse(readFileSync(path.join(homeDir, ".t3", "mcp.json"), "utf8"));
+    assert.ok(t3Cfg.mcpServers.existingServer);
+    assert.ok(t3Cfg.mcpServers.hivra);
+
+    const claudeCfg = JSON.parse(readFileSync(path.join(homeDir, ".claude.json"), "utf8"));
+    assert.equal(claudeCfg.theme, "dark");
+    assert.ok(claudeCfg.mcpServers.other);
+    assert.ok(claudeCfg.mcpServers.hivra);
+
+    const codexToml = readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8");
+    assert.match(codexToml, /\[mcp_servers\.keepme\]/);
+    assert.match(codexToml, /\[mcp_servers\.hivra\]/);
+
+    assert.ok(existsSync(path.join(homeDir, ".agents", "skills", "hivra-hub", "SKILL.md")));
+    assert.ok(existsSync(path.join(homeDir, ".claude", "skills", "hivra-hub", "SKILL.md")));
+    assert.ok(existsSync(customPath));
+
+    const after = detectCodingAgents({ homeDir, platform: "linux", env: {} });
+    assert.equal(after.filter((a) => a.configured).length, 6);
+
+    const removed = uninstallHivraForAgents({
+      homeDir,
+      platform: "linux",
+      env: {},
+      customConfigPath: customPath,
+    });
+    assert.equal(removed.removed.length, 7);
+    const t3After = JSON.parse(readFileSync(path.join(homeDir, ".t3", "mcp.json"), "utf8"));
+    assert.ok(t3After.mcpServers.existingServer);
+    assert.equal(t3After.mcpServers.hivra, undefined);
+    const codexAfter = readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8");
+    assert.match(codexAfter, /\[mcp_servers\.keepme\]/);
+    assert.doesNotMatch(codexAfter, /\[mcp_servers\.hivra\]/);
+  } finally {
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("loginWithBrowser completes PKCE device login and exchangeOneTimeCode redeems hvx_ code", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-pkce-login-"));
+  let pollCount = 0;
+  let capturedChallenge = "";
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    assert.equal(init.headers?.origin, undefined);
+    if (target.endsWith("/api/cli/auth/start")) {
+      const body = JSON.parse(init.body);
+      capturedChallenge = body.codeChallenge;
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            deviceCode: "hvd_test_device_code_0123456789abcdef",
+            userCode: "ABCD-2345",
+            verificationUrl: "https://hivra.cloud/dashboard/cli-auth?code=ABCD-2345",
+            expiresAt: "2026-12-02T23:00:00.000Z",
+            intervalSeconds: 1,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/cli/auth/poll")) {
+      pollCount += 1;
+      const body = JSON.parse(init.body);
+      assert.ok(body.codeVerifier.length >= 43);
+      if (pollCount === 1) {
+        return new Response(JSON.stringify({ success: true, data: { status: "pending" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: { status: "approved", token: "hvu_browser_issued_token_12345", label: "My CLI", scopes: ["computers:exec"] },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/cli/auth/exchange")) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.code, "hvx_one_time_exchange_code_12345");
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: { token: "hvu_exchanged_token_67890", label: "Coding Agents", scopes: ["computers:exec"] },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    let seenCode = "";
+    const browserRes = await loginWithBrowser({
+      url: "https://hivra.cloud/",
+      cliDir: dir,
+      fetchImpl,
+      openBrowser: false,
+      pollIntervalMs: 10,
+      onUserCode: ({ userCode }) => {
+        seenCode = userCode;
+      },
+    });
+    assert.ok(capturedChallenge.length >= 43);
+    assert.equal(seenCode, "ABCD-2345");
+    assert.equal(browserRes.url, "https://hivra.cloud");
+    assert.equal(loadCliConfig(dir).token, "hvu_browser_issued_token_12345");
+
+    const exchRes = await exchangeOneTimeCode({
+      url: "https://hivra.cloud",
+      code: "hvx_one_time_exchange_code_12345",
+      cliDir: dir,
+      fetchImpl,
+    });
+    assert.equal(exchRes.label, "Coding Agents");
+    assert.equal(loadCliConfig(dir).token, "hvu_exchanged_token_67890");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MCP hivra_exec_on_computer and CLI hivra exec --computer call /api/cli/computers and /exec", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-cloud-exec-"));
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_cloud_exec_test_token" }, dir);
+    const execBodies = [];
+    const fetchImpl = async (url, init = {}) => {
+      const target = String(url);
+      assert.equal(init.headers?.authorization, "Bearer hvu_cloud_exec_test_token");
+      if (target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              computers: [
+                { id: "00000000-0000-4000-8000-000000000051", name: "dev-box", status: "running", execSupported: true },
+              ],
+              lanHosts: [
+                { id: "00000000-0000-4000-8000-000000000052", name: "Spare Laptop", status: "online" },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000051/exec")) {
+        execBodies.push(JSON.parse(init.body));
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              result: { exitCode: 0, stdout: "CLOUD_EXEC_OK\n", stderr: "" },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const listTools = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
+    assert.ok(listTools.result.tools.some((t) => t.name === "hivra_exec_on_computer"));
+
+    const listCall = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_list_computers", arguments: {} } },
+      { cliDir: dir, fetchImpl },
+    );
+    const listed = JSON.parse(listCall.result.content[0].text);
+    assert.equal(listed.count, 1);
+    assert.equal(listed.lanHostCount, 1);
+
+    const execCall = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "hivra_exec_on_computer", arguments: { computer: "dev-box", command: "echo CLOUD_EXEC_OK" } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    const execParsed = JSON.parse(execCall.result.content[0].text);
+    assert.equal(execParsed.result.exitCode, 0);
+    assert.match(execParsed.result.stdout, /CLOUD_EXEC_OK/);
+    assert.deepEqual(execBodies[0], { command: "echo CLOUD_EXEC_OK" });
+
+    let cliOut = "";
+    const exitCode = await runCli(["exec", "--computer", "dev-box", "echo", "CLOUD_EXEC_OK"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(exitCode, 0);
+    assert.match(cliOut, /CLOUD_EXEC_OK/);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

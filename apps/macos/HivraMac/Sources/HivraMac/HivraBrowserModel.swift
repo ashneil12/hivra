@@ -573,7 +573,7 @@ extension HivraBrowserModel: WKNavigationDelegate {
            targetsMainFrame,
            source.isMainFrame,
            isConnectionOrigin(source),
-           HivraHostDeepLinkParser.parse(url) != nil {
+           (HivraHostDeepLinkParser.parse(url) != nil || HivraHostDeepLinkParser.parseAgentsConnect(url) != nil) {
             NotificationCenter.default.post(name: .hivraHostEnableDeepLink, object: url)
             decisionHandler(.cancel)
             return
