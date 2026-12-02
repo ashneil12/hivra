@@ -64,7 +64,7 @@ describe("web-push RFC 8291/8292 engine", () => {
     expect(isValidWebPushEndpoint("https://localhost/push")).toBe(false);
     expect(isValidWebPushEndpoint("https://127.0.0.1/push")).toBe(false);
     expect(isValidWebPushEndpoint("https://169.254.169.254/latest")).toBe(false);
-    expect(isValidWebPushEndpoint("https://10.0.0.1/push")).toBe(false);
+    expect(isValidWebPushEndpoint("https://10.240.0.1/push")).toBe(false);
     expect(isValidWebPushEndpoint("https://user:pass@fcm.googleapis.com/x")).toBe(false);
   });
 

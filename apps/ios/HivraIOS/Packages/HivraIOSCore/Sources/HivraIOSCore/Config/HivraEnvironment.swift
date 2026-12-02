@@ -22,9 +22,18 @@ public enum HivraEnvironment: String, CaseIterable, Codable, Sendable, Identifia
     }
 
     public var clerkPublishableKey: String {
+        let envKey = self == .canary ? "CLERK_PUBLISHABLE_KEY_CANARY" : "CLERK_PUBLISHABLE_KEY_PRODUCTION"
+        if let fromInfo = Bundle.main.object(forInfoDictionaryKey: envKey) as? String, !fromInfo.isEmpty {
+            return fromInfo
+        }
+        if let fromEnv = ProcessInfo.processInfo.environment[envKey], !fromEnv.isEmpty {
+            return fromEnv
+        }
         switch self {
-        case .canary: "pk_test_c3BsZW5kaWQtbG9uZ2hvcm4tOTkuY2xlcmsuYWNjb3VudHMuZGV2JA"
-        case .production: "pk_live_Y2xlcmsuaGl2cmEuY2xvdWQk"
+        case .canary:
+            return "pk_test_c3BsZW5kaWQtbG9uZ2hvcm4tOTkuY2xlcmsuYWNjb3VudHMuZGV2JA"
+        case .production:
+            return ""
         }
     }
 
