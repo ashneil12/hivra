@@ -1061,7 +1061,7 @@ test('BYOK disables managed web_search and rejects hallucinated web_search tool 
 
   const { agentId, sessionId } = await agentWithSession(call);
   await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
-    ownKey: { baseUrl: 'https://own.example.test/v1', model: 'my-model', apiKey: 'sk-test-1234567890' },
+    ownKey: { baseUrl: 'https://own.example.test/v1', model: 'my-model', apiKey: 'k'.repeat(24) },
   });
   const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
     content: 'Latest news?',
@@ -1191,7 +1191,7 @@ test('external custom webhook enforces dailyMessages even on managed bridge', as
   });
 
   const { agentId } = await agentWithSession(call);
-  const webhookSecret = 'whsec_test_1234567890abcdef';
+  const webhookSecret = 'w'.repeat(24);
   await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
     webhook: { secret: webhookSecret },
   });
