@@ -17,12 +17,12 @@ describe("HeadlessDaemonBuilderTool", () => {
   test("local workdir and prompt never leak into window.location.search", () => {
     render(<HeadlessDaemonBuilderTool />);
     fireEvent.change(screen.getByLabelText("Repository path (optional, local only)"), {
-      target: { value: "/Users/ash/private-repo" },
+      target: { value: "/srv/private-repo" },
     });
     fireEvent.change(screen.getByLabelText("Task prompt (optional, local only)"), {
       target: { value: "Audit secret-project" },
     });
-    expect(screen.getByTestId("hd-wrapper").textContent).toContain("/Users/ash/private-repo");
+    expect(screen.getByTestId("hd-wrapper").textContent).toContain("/srv/private-repo");
     expect(window.location.search).not.toContain("private-repo");
     expect(window.location.search).not.toContain("secret-project");
   });

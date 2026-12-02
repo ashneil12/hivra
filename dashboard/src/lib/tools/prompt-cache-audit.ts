@@ -38,7 +38,7 @@ export const CACHE_AUDIT_PRESET_TEXT: Record<CacheAuditPreset, { label: string; 
     label: "Timestamp at top (cache busted on every turn)",
     text: [
       "Current time: 2026-12-02T00:15:42Z",
-      "Session ID: 9f3c2b10-4a8e-4c11-9c2f-8d7e1a2b3c4d",
+      "Session ID: 00000000-0000-4000-8000-000000000001",
       "",
       "# Repository Coding Agent Rules",
       "You are working on a TypeScript Next.js monorepo.",

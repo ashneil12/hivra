@@ -16,7 +16,7 @@ describe("WebhookDebuggerTool", () => {
 
   test("switching runtime to node updates catcher script", () => {
     render(<WebhookDebuggerTool />);
-    fireEvent.change(screen.getByLabelText("Local catcher runtime"), { target: { value: "node" } });
+    fireEvent.change(screen.getByLabelText("Local catcher language"), { target: { value: "node" } });
     expect(screen.getByTestId("wd-catcher").textContent).toContain("node -e");
   });
 });

@@ -164,7 +164,7 @@ export default function WebhookDebuggerTool() {
 
         <div>
           <label className={styles.label} htmlFor="wd-runtime">
-            Local catcher runtime
+            Local catcher language
           </label>
           <select
             id="wd-runtime"
