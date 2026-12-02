@@ -2,7 +2,7 @@
 // Synthesize schema-valid CatalogAppManifest specs from discovered GitHub repos.
 // Uses the same Compose + README docker-run detector as Hivra's GitHub Link
 // deploy flow, pre-checks linux/amd64 container image availability, allocates
-// unique ports in 3200..3999 (skipping 3500 reserved for github-app), and
+// unique ports in 3200..4999 (skipping 3500 reserved for github-app), and
 // validates every manifest against CatalogAppManifestSchema.
 //
 // Usage:
@@ -18,7 +18,7 @@ import { inspectDockerImage } from "./verify-candidate.mjs";
 const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export const CATALOG_APP_PORT_MIN = 3200;
-export const CATALOG_APP_PORT_MAX = 3999;
+export const CATALOG_APP_PORT_MAX = 4999;
 export const GITHUB_APP_HOST_PORT = 3500;
 
 const ACCENT_PALETTE = [
@@ -50,7 +50,7 @@ export function allocateNextPort(usedPorts) {
       return port;
     }
   }
-  throw new Error("Exhausted catalog hostPort range 3200-3999");
+  throw new Error("Exhausted catalog hostPort range 3200-4999");
 }
 
 export function toCatalogSlug(repoName, existingSlugs) {
@@ -71,17 +71,37 @@ export function toCatalogSlug(repoName, existingSlugs) {
   return null;
 }
 
+const DANGLING_END_WORDS = new Set([
+  "a", "an", "the", "and", "or", "but", "with", "for", "of", "to", "in", "on",
+  "at", "by", "from", "into", "onto", "that", "which", "who", "as", "is", "are",
+  "be", "been", "being", "it", "its", "this", "these", "those", "your", "our",
+  "their", "via", "using", "without", "within", "about", "through", "over",
+]);
+
 export function cleanProse(text, maxLen, fallback) {
   let out = String(text ?? "")
     .replace(/[\u2013\u2014]/g, "-")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/[^\x20-\x7e]/g, " ")
+    .replace(/\bself-managed\b/gi, "self-hosted")
     .replace(/\s+/g, " ")
     .trim();
   if (out.length < 10) out = fallback;
   if (out.length > maxLen) {
-    out = out.slice(0, maxLen - 1).replace(/\s+\S*$/, "").trim();
-    if (!out.endsWith(".")) out = `${out.replace(/[,;:\s-]+$/, "")}.`;
+    const window = out.slice(0, maxLen);
+    // Prefer ending at a full sentence boundary when it keeps enough substance.
+    const sentenceEnd = Math.max(window.lastIndexOf(". "), window.lastIndexOf("! "), window.lastIndexOf("? "));
+    if (sentenceEnd >= Math.min(36, Math.floor(maxLen * 0.45))) {
+      out = window.slice(0, sentenceEnd + 1).trim();
+    } else {
+      out = out.slice(0, maxLen - 1).replace(/\s+\S*$/, "").trim();
+      const words = out.split(" ");
+      while (words.length > 4 && DANGLING_END_WORDS.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ""))) {
+        words.pop();
+      }
+      out = words.join(" ").replace(/[,;:\s-]+$/, "");
+      if (!/[.!?]$/.test(out)) out = `${out}.`;
+    }
   }
   return out;
 }

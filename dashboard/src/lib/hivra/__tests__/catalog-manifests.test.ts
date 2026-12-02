@@ -41,7 +41,7 @@ describe("universal catalog feature flag", () => {
 });
 
 describe("universal catalog manifests", () => {
-  it("matches UNIVERSAL_CATALOG_IDS and has unique slugs and ports in 3200-3999", () => {
+  it("matches UNIVERSAL_CATALOG_IDS and has unique slugs and ports in 3200-4999", () => {
     expect(UNIVERSAL_CATALOG_MANIFESTS.map((m) => m.id)).toEqual([...UNIVERSAL_CATALOG_IDS]);
     const ports = UNIVERSAL_CATALOG_MANIFESTS
       .map(catalogAppHostPort)

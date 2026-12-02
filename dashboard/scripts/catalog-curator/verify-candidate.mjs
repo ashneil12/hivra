@@ -360,7 +360,7 @@ function freePort() {
 // publish on the manifest's own hostPort — exactly what production binds.
 async function freeCatalogPort() {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const port = 3200 + Math.floor(Math.random() * 800);
+    const port = 3200 + Math.floor(Math.random() * 1800);
     const busy = await new Promise((resolve) => {
       const srv = createServer();
       srv.once("error", () => resolve(true));
@@ -368,7 +368,7 @@ async function freeCatalogPort() {
     });
     if (!busy) return port;
   }
-  throw new Error("no free catalog port in 3200-3999");
+  throw new Error("no free catalog port in 3200-4999");
 }
 
 function mergedDockerEnv(runtime) {
