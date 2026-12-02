@@ -1,0 +1,136 @@
+{
+  "slug": "freecad",
+  "checkedAt": "2026-12-02T19:32:15.626Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "FreeCAD/FreeCAD is LGPL-2.1",
+      "evidence": {
+        "archived": false,
+        "full_name": "FreeCAD/FreeCAD",
+        "spdx_id": "LGPL-2.1"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/freecad:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/freecad:latest",
+        "digest": "sha256:3a0209bdef32bd783a4ca9d06c46a06c14ea01bcb576090c5823ae45016632ce",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-freecad-jyems9",
+        "hostPort": 3744,
+        "image": "lscr.io/linuxserver/freecad:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-freecad-jyems9",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3744:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-freecad-jyems9-data:/config",
+          "lscr.io/linuxserver/freecad:latest"
+        ],
+        "pullStdout": "448e9e4be2: Verifying Checksum\n70448e9e4be2: Download complete\n1c13ad585cdb: Pull complete\n078ba5b9fa4a: Pull complete\n2ceb037672d2: Pull complete\nec3e52e82481: Pull complete\nb510e5d2d9d7: Pull complete\nfec8d67f4267: Pull complete\n2d5af5b70cfb: Pull complete\n70448e9e4be2: Pull complete\n0a8ddacad447: Pull complete\nDigest: sha256:3a0209bdef32bd783a4ca9d06c46a06c14ea01bcb576090c5823ae45016632ce\nStatus: Downloaded newer image for lscr.io/linuxserver/freecad:latest\nlscr.io/linuxserver/freecad:latest\n",
+        "runStdout": "e519d37608067a70ec850ba03e809e6bedfa580eecf1ca16aa26d5f9601d55e6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "849.6MiB / 7.747GiB",
+        "memBytes": 890870170
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-freecad-jyems9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61013,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 849.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 890870170,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,125 @@
+{
+  "slug": "kokoro-fastapi",
+  "checkedAt": "2026-12-02T19:21:59.842Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "remsky/Kokoro-FastAPI is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "remsky/Kokoro-FastAPI",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/remsky/kokoro-fastapi-cpu:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/remsky/kokoro-fastapi-cpu:latest",
+        "digest": "sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health /health -> 200 in 26.7s",
+      "evidence": {
+        "container": "hivra-verify-kokoro-fastapi-foi3f3",
+        "hostPort": 3574,
+        "image": "ghcr.io/remsky/kokoro-fastapi-cpu:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kokoro-fastapi-foi3f3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3574:8880",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kokoro-fastapi-foi3f3-data:/app/api/src/voices",
+          "ghcr.io/remsky/kokoro-fastapi-cpu:latest"
+        ],
+        "pullStdout": "f5c: Download complete\nb67ee18c3f5c: Pull complete\na7b59daa85b2: Pull complete\n97e6c98b94b6: Pull complete\n07eb89576b3e: Pull complete\n1537d12a693a: Pull complete\n7ce91cefe1ac: Pull complete\n7e5fe416351d: Pull complete\n70ba9f7a3cd5: Pull complete\n1b3d90011dd4: Pull complete\n07b5e7a2e7ed: Pull complete\nDigest: sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44\nStatus: Downloaded newer image for ghcr.io/remsky/kokoro-fastapi-cpu:latest\nghcr.io/remsky/kokoro-fastapi-cpu:latest\n",
+        "runStdout": "f155c6df0064c20e657a6d39b2091b57345bbe3b82fda82df10867fe29af87f3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 26.7,
+          "attempts": 14
+        },
+        "memUsage": "1.742GiB / 7.747GiB",
+        "memBytes": 1870458257
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kokoro-fastapi-foi3f3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "API-only surface: / -> 404, /health -> 200 through gateway",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56622,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 404,
+            "location": null
+          }
+        ],
+        "finalStatus": 404,
+        "finalPath": "/",
+        "bodyHead": "{\"detail\":\"Not Found\"}",
+        "healthPathProbe": {
+          "path": "/health",
+          "status": 200
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1783.8MiB vs floor 4GB*0.8=3.2GiB",
+      "evidence": {
+        "memBytes": 1870458257,
+        "floorRamGb": 4
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

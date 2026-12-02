@@ -1,0 +1,136 @@
+{
+  "slug": "shotcut",
+  "checkedAt": "2026-12-02T19:37:47.395Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mltframework/shotcut is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mltframework/shotcut",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/shotcut:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/shotcut:latest",
+        "digest": "sha256:614f4304895147a9f0ee319099d2ce1d0f5c2bf4d430969795bd8e85fe240bfa",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.1s",
+      "evidence": {
+        "container": "hivra-verify-shotcut-7ixcga",
+        "hostPort": 3775,
+        "image": "lscr.io/linuxserver/shotcut:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-shotcut-7ixcga",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3775:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-shotcut-7ixcga-data:/config",
+          "lscr.io/linuxserver/shotcut:latest"
+        ],
+        "pullStdout": "4224e043ac: Verifying Checksum\n1d4224e043ac: Download complete\n1d4224e043ac: Pull complete\n8994af554069: Pull complete\naa740e015828: Pull complete\n7ac24e23a671: Pull complete\n11ea2286d5ab: Pull complete\n9bc10f06b6d8: Pull complete\n08c9c2e20556: Pull complete\n3a9b56869f6e: Pull complete\n2e3175fab360: Pull complete\nDigest: sha256:614f4304895147a9f0ee319099d2ce1d0f5c2bf4d430969795bd8e85fe240bfa\nStatus: Downloaded newer image for lscr.io/linuxserver/shotcut:latest\nlscr.io/linuxserver/shotcut:latest\n",
+        "runStdout": "0ad2c517543e554f76781bffd57a99d173e5cdec0c02930d2804658fd67f3673",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.1,
+          "attempts": 5
+        },
+        "memUsage": "218.6MiB / 7.747GiB",
+        "memBytes": 229218714
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-shotcut-7ixcga",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51449,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 218.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 229218714,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

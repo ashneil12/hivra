@@ -1,0 +1,136 @@
+{
+  "slug": "ctroadmap",
+  "checkedAt": "2026-12-02T20:09:05.153Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "NoobCity99/CTRoadmap is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "NoobCity99/CTRoadmap",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/noobcity99/ctroadmap:beta linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/noobcity99/ctroadmap:beta",
+        "digest": "sha256:6be39e360d95ee0dc704bd1edca2b35d189ab6c3c7c7df8bba070a00522b17aa",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ctroadmap-ormdr5",
+        "hostPort": 3863,
+        "image": "ghcr.io/noobcity99/ctroadmap:beta",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ctroadmap-ormdr5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3863:8088",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ctroadmap-ormdr5-data:/data",
+          "ghcr.io/noobcity99/ctroadmap:beta"
+        ],
+        "pullStdout": "8f39185a: Pull complete\n25ae1cc04aaf: Pull complete\n259ca2a75dc9: Pull complete\n974ba4e9a93a: Verifying Checksum\n974ba4e9a93a: Download complete\nc2b8f3b4037e: Download complete\n974ba4e9a93a: Pull complete\ndd84508ca357: Pull complete\n8d0a1ed8a8c5: Pull complete\n56c764d09bff: Pull complete\nc2b8f3b4037e: Pull complete\nDigest: sha256:6be39e360d95ee0dc704bd1edca2b35d189ab6c3c7c7df8bba070a00522b17aa\nStatus: Downloaded newer image for ghcr.io/noobcity99/ctroadmap:beta\nghcr.io/noobcity99/ctroadmap:beta\n",
+        "runStdout": "b799831b8a35e81fad22ce534b1b3980065e2a077a02c551e0ae3d1bd5c48cd3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "90.32MiB / 7.747GiB",
+        "memBytes": 94707384
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ctroadmap-ormdr5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55576,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" sizes=\"16x16 32x32 48x48 64x64\" />\n    <title>CTRoadmap</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-DVWI10Yv.js\"></script>\n    <link rel=\"stylesheet\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DVWI10Yv.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 90.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 94707384,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

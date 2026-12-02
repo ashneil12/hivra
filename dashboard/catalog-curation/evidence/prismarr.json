@@ -1,0 +1,138 @@
+{
+  "slug": "prismarr",
+  "checkedAt": "2026-12-02T20:08:10.398Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Shoshuo/Prismarr is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Shoshuo/Prismarr",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/radarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/radarr:latest",
+        "digest": "sha256:77dff080a4596fc5d13ed3af0753aa34747d7b600b8d7b831b6f5bb9e1cbeb9b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-prismarr-3g8ykf",
+        "hostPort": 3860,
+        "image": "lscr.io/linuxserver/radarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-prismarr-3g8ykf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3860:7878",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-prismarr-3g8ykf-radarr-4k-config:/config",
+          "-v",
+          "hivra-verify-prismarr-3g8ykf-radarr-4k-movies:/movies",
+          "lscr.io/linuxserver/radarr:latest"
+        ],
+        "pullStdout": "g Checksum\n29a0025a7a16: Download complete\n9dc372220c7b: Verifying Checksum\n9dc372220c7b: Download complete\n6c9f2d28c437: Download complete\n9dc372220c7b: Pull complete\n29a0025a7a16: Pull complete\n1251b2812156: Verifying Checksum\n1251b2812156: Download complete\n1251b2812156: Pull complete\n6c9f2d28c437: Pull complete\nDigest: sha256:77dff080a4596fc5d13ed3af0753aa34747d7b600b8d7b831b6f5bb9e1cbeb9b\nStatus: Downloaded newer image for lscr.io/linuxserver/radarr:latest\nlscr.io/linuxserver/radarr:latest\n",
+        "runStdout": "fd98713a60685eaafe707e77c9fcd65b5dc910cbf90a8c069169427ec111489e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "95.59MiB / 7.747GiB",
+        "memBytes": 100233380
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-prismarr-3g8ykf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54120,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#595959\"/><meta name=\"msapplication-navbutton-color\" content=\"#464b51\"/><meta name=\"mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-status-bar-style\" content",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index-4d3bfe1c8c17fedbb7b3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 95.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 100233380,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

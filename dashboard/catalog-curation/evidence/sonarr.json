@@ -1,0 +1,140 @@
+{
+  "slug": "sonarr",
+  "checkedAt": "2026-12-02T19:10:34.491Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-sonarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-sonarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/sonarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/sonarr:latest",
+        "digest": "sha256:5c943771636f8f13b833efc0eae81b9373737435a262503a29157842c052ed0b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-sonarr-1zu28o",
+        "hostPort": 3535,
+        "image": "lscr.io/linuxserver/sonarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-sonarr-1zu28o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3535:8989",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-sonarr-1zu28o-data:/config",
+          "-v",
+          "hivra-verify-sonarr-1zu28o-tvseries:/tv",
+          "-v",
+          "hivra-verify-sonarr-1zu28o-downloadclient-downloads:/downloads",
+          "lscr.io/linuxserver/sonarr:latest"
+        ],
+        "pullStdout": "l complete\n28432009d5d8: Verifying Checksum\n28432009d5d8: Download complete\n89910489a59d: Download complete\na3aa563e124c: Download complete\n28432009d5d8: Pull complete\n89910489a59d: Pull complete\n23ba3dce6aef: Verifying Checksum\n23ba3dce6aef: Download complete\n23ba3dce6aef: Pull complete\na3aa563e124c: Pull complete\nDigest: sha256:5c943771636f8f13b833efc0eae81b9373737435a262503a29157842c052ed0b\nStatus: Downloaded newer image for lscr.io/linuxserver/sonarr:latest\nlscr.io/linuxserver/sonarr:latest\n",
+        "runStdout": "807d878eb49a98707c7a506d9db395994cbe5407c2bdafe41e4b0e9e78105cc7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "94.77MiB / 7.747GiB",
+        "memBytes": 99373548
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-sonarr-1zu28o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53246,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#3a3f51\"/><meta name=\"msapplication-navbutton-color\" content=\"#3a3f51\"/><meta name=\"mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-status-bar-style\" content",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index-cf02e6f1e5a4c0f40ef2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 94.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 99373548,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

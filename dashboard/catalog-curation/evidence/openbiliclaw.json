@@ -1,0 +1,146 @@
+{
+  "slug": "openbiliclaw",
+  "checkedAt": "2026-12-02T19:57:52.475Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "whiteguo233/OpenBiliClaw is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "whiteguo233/OpenBiliClaw",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/whiteguo233/openbiliclaw-backend:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/whiteguo233/openbiliclaw-backend:latest",
+        "digest": "sha256:dfd5b9d4c08b80a459979714bf8d2442b8dbed3a87ae817e519143dee4bda4af",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.2s",
+      "evidence": {
+        "container": "hivra-verify-openbiliclaw-2rmsdv",
+        "hostPort": 3830,
+        "image": "ghcr.io/whiteguo233/openbiliclaw-backend:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-openbiliclaw-2rmsdv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3830:8420",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-openbiliclaw-2rmsdv-openbiliclaw-config:/app/runtime",
+          "-v",
+          "hivra-verify-openbiliclaw-2rmsdv-openbiliclaw-data:/app/runtime/data",
+          "-v",
+          "hivra-verify-openbiliclaw-2rmsdv-openbiliclaw-logs:/app/runtime/logs",
+          "ghcr.io/whiteguo233/openbiliclaw-backend:latest"
+        ],
+        "pullStdout": " Download complete\n72df2e0897d1: Verifying Checksum\n72df2e0897d1: Download complete\n974e1695cf80: Verifying Checksum\n974e1695cf80: Download complete\n974e1695cf80: Pull complete\nf3db9fd8f484: Pull complete\nf021ad0b05c0: Pull complete\n864b34f8cd2d: Pull complete\n72df2e0897d1: Pull complete\nDigest: sha256:dfd5b9d4c08b80a459979714bf8d2442b8dbed3a87ae817e519143dee4bda4af\nStatus: Downloaded newer image for ghcr.io/whiteguo233/openbiliclaw-backend:latest\nghcr.io/whiteguo233/openbiliclaw-backend:latest\n",
+        "runStdout": "5e85c297b456817f6e42e4ca48b899f38d18e25d22bb38ad9c456659440517a5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.2,
+          "attempts": 4
+        },
+        "memUsage": "510MiB / 7.747GiB",
+        "memBytes": 534773760
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-openbiliclaw-2rmsdv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50870,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup/"
+          },
+          {
+            "hop": 2,
+            "path": "/setup/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>OpenBiliClaw · 首次设置</title>\n  <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/m/icon-32.png?v=4\">\n  <style>\n    :root {\n      --bg: #0f1115; --panel: #181b22; --panel-2: #20242e; --line: #2c313c;\n      --text: #eef1f6; --muted: #99a2b2; --accent",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/shared/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 503,
+          "bodyHead": "{\"status\":\"degraded\",\"reason\":\"llm_registry_unavailable\",\"issues\":[{\"field\":\"llm\",\"message\":\"LLM registry unavailable: The configured LLM default_chain has no available chat-capable instances.\",\"severity\":\"blocking\"}]}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 510.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 534773760,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

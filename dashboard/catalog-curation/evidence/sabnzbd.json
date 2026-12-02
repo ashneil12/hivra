@@ -1,0 +1,149 @@
+{
+  "slug": "sabnzbd",
+  "checkedAt": "2026-12-02T19:41:53.806Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-sabnzbd is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-sabnzbd",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/sabnzbd:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/sabnzbd:latest",
+        "digest": "sha256:cc7abeeafa20dfba0637d30c60bc70b79656e427c60681cb411fd7b211a39435",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-sabnzbd-hawtig",
+        "hostPort": 3793,
+        "image": "lscr.io/linuxserver/sabnzbd:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-sabnzbd-hawtig",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3793:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-sabnzbd-hawtig-config:/config",
+          "-v",
+          "hivra-verify-sabnzbd-hawtig-downloads:/incomplete-downloads",
+          "-v",
+          "hivra-verify-sabnzbd-hawtig-downloads-2:/downloads",
+          "lscr.io/linuxserver/sabnzbd:latest"
+        ],
+        "pullStdout": " Already exists\n28432009d5d8: Already exists\n89910489a59d: Already exists\n249f6bac6b96: Pulling fs layer\n3def59d75f7e: Pulling fs layer\n7f1832632a39: Pulling fs layer\n3def59d75f7e: Download complete\n249f6bac6b96: Download complete\n249f6bac6b96: Pull complete\n3def59d75f7e: Pull complete\n7f1832632a39: Pull complete\nDigest: sha256:cc7abeeafa20dfba0637d30c60bc70b79656e427c60681cb411fd7b211a39435\nStatus: Downloaded newer image for lscr.io/linuxserver/sabnzbd:latest\nlscr.io/linuxserver/sabnzbd:latest\n",
+        "runStdout": "40ae5e0e81133de06438e723a3ec40871ee9f29a84c2f77ba84008a1d880fd2c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "67.45MiB / 7.747GiB",
+        "memBytes": 70726451
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-sabnzbd-hawtig",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /wizard/; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60697,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/wizard/"
+          },
+          {
+            "hop": 2,
+            "path": "/wizard/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/wizard/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n        <title>SABnzbd Quick-Start Wizard</title>\n        <link rel=\"stylesheet\" type=\"text/css\" href=\"../staticcfg/bootstrap/css/bootstrap.min.css?v=5.1.3-a647f73426cb70ad60ae7964b96c2d5e939b4727\"/>\n        <link rel=\"stylesheet\" type=\"text/css\" href=\"static/style.css?v=5.1.3-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/staticcfg/js/jquery-3.5.1.min.js?v=5.1.3-a647f73426cb70ad60ae7964b96c2d5e939b4727",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/wizard/one",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n        <title>SABnzbd Quick-Start Wizard</title>\n        <link rel=\"stylesheet\" type=\"text/css\" href=\"../staticcfg/bootstrap/css/bootstrap.min.css?v=5.1.3-a647f73426cb70ad60ae7964b96c2d5e939b4727\"/>\n        <link rel=\"stylesheet\" type=\"text/css\" href=\"static/style.css?v=5.1.3-"
+        },
+        "loginProbe": {
+          "status": 301,
+          "bodyHead": "This resource has permanently moved to <a href=\"/login/\">/login/</a>."
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 67.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 70726451,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

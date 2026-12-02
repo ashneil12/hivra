@@ -1,75 +1,96 @@
 {
   "slug": "jellyfin",
-  "checkedAt": "2026-11-21T14:57:21.989Z",
-  "gitSha": "a7b47e98c6b6b8ede99c0b1596d3b3d3bb81917d",
+  "checkedAt": "2026-12-02T19:11:10.348Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
   "checks": [
     {
       "name": "license",
       "status": "pass",
-      "detail": "jellyfin/jellyfin is GPL-2.0",
+      "detail": "linuxserver/docker-jellyfin is GPL-3.0",
       "evidence": {
         "archived": false,
-        "full_name": "jellyfin/jellyfin",
-        "spdx_id": "GPL-2.0"
+        "full_name": "linuxserver/docker-jellyfin",
+        "spdx_id": "GPL-3.0"
       }
     },
     {
       "name": "image",
       "status": "pass",
-      "detail": "jellyfin/jellyfin:latest linux/amd64 + linux/arm64",
+      "detail": "lscr.io/linuxserver/jellyfin:latest linux/amd64 + linux/arm64",
       "evidence": {
-        "ref": "jellyfin/jellyfin:latest",
-        "digest": "sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771",
+        "ref": "lscr.io/linuxserver/jellyfin:latest",
+        "digest": "sha256:9f26191bf81291cc4b5daf8459813b28bbeec8f3ded052d0c17cba892b261f6d",
         "platforms": [
           "linux/amd64",
-          "linux/arm64"
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
         ]
       }
     },
     {
       "name": "boot",
       "status": "pass",
-      "detail": "health /health -> 200 in 4.4s",
+      "detail": "health / -> 200 in 8.3s",
       "evidence": {
-        "container": "hivra-verify-jellyfin-z95z5c",
-        "hostPort": 3247,
-        "image": "jellyfin/jellyfin:latest",
+        "container": "hivra-verify-jellyfin-apic99",
+        "hostPort": 3541,
+        "image": "lscr.io/linuxserver/jellyfin:latest",
         "runArgs": [
           "run",
           "-d",
           "--name",
-          "hivra-verify-jellyfin-z95z5c",
+          "hivra-verify-jellyfin-apic99",
           "--security-opt",
           "no-new-privileges",
           "-p",
-          "127.0.0.1:3247:8096",
+          "127.0.0.1:3541:8096",
           "--env-file",
           "<env-file>",
           "-v",
-          "hivra-verify-jellyfin-z95z5c-config:/config",
+          "hivra-verify-jellyfin-apic99-library:/config",
           "-v",
-          "hivra-verify-jellyfin-z95z5c-cache:/cache",
-          "jellyfin/jellyfin:latest"
+          "hivra-verify-jellyfin-apic99-tvseries:/data/tvshows",
+          "-v",
+          "hivra-verify-jellyfin-apic99-movies:/data/movies",
+          "lscr.io/linuxserver/jellyfin:latest"
         ],
-        "runStdout": "26ee18dc3b4ed3603530c20dc2242ead69e78153832e7c9a81a111c3bed71907",
+        "pullStdout": "c3e338ed: Pull complete\nc647298fd262: Pull complete\nd4481808298e: Pull complete\n2e4869791ffc: Pull complete\nf3ce4ab14896: Pull complete\na18135dcbbf0: Pull complete\n6f10ac3c75dc: Pull complete\n3eb7694a5ddf: Verifying Checksum\n3eb7694a5ddf: Download complete\n3eb7694a5ddf: Pull complete\n3b0a123f21e4: Pull complete\nDigest: sha256:9f26191bf81291cc4b5daf8459813b28bbeec8f3ded052d0c17cba892b261f6d\nStatus: Downloaded newer image for lscr.io/linuxserver/jellyfin:latest\nlscr.io/linuxserver/jellyfin:latest\n",
+        "runStdout": "19075d40cfc5640199910133b5606c50f38c9bbbc192066cfde37042f4e21d3c",
         "health": {
           "ok": true,
           "status": 200,
-          "seconds": 4.4,
-          "attempts": 3
+          "seconds": 8.3,
+          "attempts": 5
         },
-        "memUsage": "76.9MiB / 7.652GiB",
-        "memBytes": 80635494
+        "memUsage": "214MiB / 7.747GiB",
+        "memBytes": 224395264
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-jellyfin-apic99",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
       }
     },
     {
       "name": "gateway",
-      "status": "fail",
-      "detail": "final status 503 after 2 hop(s)",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /web/",
       "evidence": {
         "publicHost": "box-verify.example.test",
-        "gatewayPort": 55734,
-        "proxyMode": "loopback-origin",
+        "gatewayPort": 54446,
+        "proxyMode": "standard",
         "hops": [
           {
             "hop": 0,
@@ -80,27 +101,46 @@
           {
             "hop": 1,
             "path": "/",
-            "status": 503,
+            "status": 302,
+            "location": "web/"
+          },
+          {
+            "hop": 2,
+            "path": "/web/",
+            "status": 200,
             "location": null
           }
         ],
-        "finalStatus": 503,
-        "finalPath": "/",
-        "bodyHead": "﻿<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark\" />\n    <meta name=\"theme-color\" content=\"#202020\" />\n    <title>\n        \n        Jellyfin\n    </title>\n    <style>\n        /* Noto Sans (latin), matching the Jellyfin web client font. Embedded so the page ren"
+        "finalStatus": 200,
+        "finalPath": "/web/",
+        "bodyHead": "<!doctype html><html dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover\"><link rel=\"manifest\" href=\"manifest.json\"><meta name=\"format-detection\" content=\"telephone=no\"><meta name=\"msapplication-tap-highlight\" content=\"no\"><meta http-equiv=\"X-UA-Compatibility\" content=\"IE=Edge\"><",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/web/runtime.bundle.js?d66e3c0638b9381c83a7",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
       }
     },
     {
       "name": "floor",
       "status": "pass",
-      "detail": "idle memory 76.9MiB vs floor 2GB*0.8=1.6GiB",
+      "detail": "idle memory 214.0MiB vs floor 1GB*0.8=0.8GiB",
       "evidence": {
-        "memBytes": 80635494,
-        "floorRamGb": 2
+        "memBytes": 224395264,
+        "floorRamGb": 1
       }
     }
   ],
-  "verdict": "fail",
-  "reasons": [
-    "gateway: final status 503 after 2 hop(s)"
-  ]
+  "verdict": "pass",
+  "reasons": []
 }

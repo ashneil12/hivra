@@ -1,0 +1,136 @@
+{
+  "slug": "markdown-viewer",
+  "checkedAt": "2026-12-02T20:07:50.001Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ThisIs-Developer/Markdown-Viewer is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ThisIs-Developer/Markdown-Viewer",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/thisis-developer/markdown-viewer:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/thisis-developer/markdown-viewer:latest",
+        "digest": "sha256:72b20bdb63e527b66e6e4c968aace2453722fc989b1ae2dcfd51f19fc12edf9e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-markdown-viewer-nsnja4",
+        "hostPort": 3859,
+        "image": "ghcr.io/thisis-developer/markdown-viewer:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-markdown-viewer-nsnja4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3859:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-markdown-viewer-nsnja4-data:/data",
+          "ghcr.io/thisis-developer/markdown-viewer:latest"
+        ],
+        "pullStdout": "nload complete\n71397a935233: Pull complete\n9989485ac27c: Download complete\n9989485ac27c: Pull complete\nd2950dbd4729: Verifying Checksum\nd2950dbd4729: Download complete\nd2950dbd4729: Pull complete\ne01d1ea6e1c3: Verifying Checksum\ne01d1ea6e1c3: Download complete\ne01d1ea6e1c3: Pull complete\nDigest: sha256:72b20bdb63e527b66e6e4c968aace2453722fc989b1ae2dcfd51f19fc12edf9e\nStatus: Downloaded newer image for ghcr.io/thisis-developer/markdown-viewer:latest\nghcr.io/thisis-developer/markdown-viewer:latest\n",
+        "runStdout": "01d085fb69404d9cdd4718cb934f94abda4cc5c3c1a22d6563c1ee2fe93f83d6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "11.34MiB / 7.747GiB",
+        "memBytes": 11890852
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-markdown-viewer-nsnja4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53508,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"google-site-verification\" content=\"ddzT8Hre9alfB1FfrA_bLf2RmrPVO56uO6usAG-ddSc\" />\n    <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; script-src 'self' https://c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/seo-metadata.mjs",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.9</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11890852,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

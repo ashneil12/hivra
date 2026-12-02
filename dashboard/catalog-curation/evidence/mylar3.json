@@ -1,0 +1,142 @@
+{
+  "slug": "mylar3",
+  "checkedAt": "2026-12-02T19:28:06.344Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mylar3/mylar3 is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mylar3/mylar3",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/mylar3:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/mylar3:latest",
+        "digest": "sha256:135ca140b87ee07e3e780b7d8bc9dbba524e51c5433eabdedff3833b6a44aef1",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mylar3-5lzu7b",
+        "hostPort": 3734,
+        "image": "lscr.io/linuxserver/mylar3:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mylar3-5lzu7b",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3734:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mylar3-5lzu7b-data:/config",
+          "lscr.io/linuxserver/mylar3:latest"
+        ],
+        "pullStdout": "ifying Checksum\n07f3b7bfe316: Download complete\n4ada7f2d4bb3: Verifying Checksum\n4ada7f2d4bb3: Download complete\na8ef8f6c4b64: Download complete\na8ef8f6c4b64: Pull complete\n228af71a7fd8: Pull complete\n18bc2eb62274: Download complete\n18bc2eb62274: Pull complete\n07f3b7bfe316: Pull complete\n4ada7f2d4bb3: Pull complete\nDigest: sha256:135ca140b87ee07e3e780b7d8bc9dbba524e51c5433eabdedff3833b6a44aef1\nStatus: Downloaded newer image for lscr.io/linuxserver/mylar3:latest\nlscr.io/linuxserver/mylar3:latest\n",
+        "runStdout": "a21e397fa10297a566ba87d5f2ed240ea2214db7d821cc6e0334fc500e24fdf2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "68.08MiB / 7.747GiB",
+        "memBytes": 71387054
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mylar3-5lzu7b",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /home",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52677,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "https://box-verify.example.test/home"
+          },
+          {
+            "hop": 2,
+            "path": "/home",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/home",
+        "bodyHead": "\n<!doctype html>\n<!--[if lt IE 7 ]> <html lang=\"en\" class=\"no-js ie6\"> <![endif]-->\n<!--[if IE 7 ]>    <html lang=\"en\" class=\"no-js ie7\"> <![endif]-->\n<!--[if IE 8 ]>    <html lang=\"en\" class=\"no-js ie8\"> <![endif]-->\n<!--[if IE 9 ]>    <html lang=\"en\" class=\"no-js ie9\"> <![endif]-->\n<!--[if (gt IE 9)|!(IE)]><!--> <html lang=\"en\" class=\"no-js\"> <!--<![endif]-->\n<head>\n\t<meta charset=\"UTF-8\" />\n\t<m",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/libs/modernizr-2.8.3.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html PUBLIC\n\"-//W3C//DTD XHTML 1.0 Transitional//EN\"\n\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html>\n<head>\n    <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"></meta>\n    <title>404 Not Found</title>\n    <style type=\"text/css\">\n    #powered_by {\n      "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 68.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 71387054,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

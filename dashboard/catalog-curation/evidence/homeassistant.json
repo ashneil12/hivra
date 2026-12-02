@@ -1,0 +1,138 @@
+{
+  "slug": "homeassistant",
+  "checkedAt": "2026-12-02T19:29:37.971Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "home-assistant/core is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "home-assistant/core",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/homeassistant:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/homeassistant:latest",
+        "digest": "sha256:6d895a49608cfdd7957bd6634169b2ed0ccd8e119d60fb21ffc5c9ee2dafbc79",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 46.3s",
+      "evidence": {
+        "container": "hivra-verify-homeassistant-gxsr7h",
+        "hostPort": 3727,
+        "image": "lscr.io/linuxserver/homeassistant:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-homeassistant-gxsr7h",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3727:8123",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-homeassistant-gxsr7h-data:/config",
+          "lscr.io/linuxserver/homeassistant:latest"
+        ],
+        "pullStdout": "\nb4c4ddd38305: Verifying Checksum\nb4c4ddd38305: Download complete\n28432009d5d8: Pull complete\n89910489a59d: Pull complete\nb4c4ddd38305: Pull complete\n1700a59b6292: Download complete\n638b1f531e15: Verifying Checksum\n638b1f531e15: Download complete\n638b1f531e15: Pull complete\n1700a59b6292: Pull complete\nDigest: sha256:6d895a49608cfdd7957bd6634169b2ed0ccd8e119d60fb21ffc5c9ee2dafbc79\nStatus: Downloaded newer image for lscr.io/linuxserver/homeassistant:latest\nlscr.io/linuxserver/homeassistant:latest\n",
+        "runStdout": "1bd09bddc74ed23c508ec49b36adda740014005a67cd7efa3a361c7b4c1e7534",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 46.3,
+          "attempts": 24
+        },
+        "memUsage": "814.1MiB / 7.747GiB",
+        "memBytes": 853645722
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-homeassistant-gxsr7h",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /onboarding.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55885,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/onboarding.html"
+          },
+          {
+            "hop": 2,
+            "path": "/onboarding.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/onboarding.html",
+        "bodyHead": "<!DOCTYPE html><html><head><title>Home Assistant</title><meta charset=\"utf-8\"><link rel=\"manifest\" href=\"/manifest.json\" crossorigin=\"use-credentials\"><link rel=\"icon\" href=\"/static/icons/favicon.ico\"><link rel=\"modulepreload\" href=\"/frontend_latest/onboarding.dda79c166e3bdf95.js\" crossorigin=\"use-credentials\"><meta name=\"viewport\" content=\"width=device-width,user-scalable=no,viewport-fit=cover,in",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404: Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 814.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 853645722,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

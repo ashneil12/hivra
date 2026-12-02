@@ -1,7 +1,7 @@
 {
   "slug": "langflow",
-  "checkedAt": "2026-11-21T03:25:34.538Z",
-  "gitSha": "5ca0db1d36f88399cf10b8b1c1cacc6843ba811d",
+  "checkedAt": "2026-12-02T18:52:51.883Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
   "checks": [
     {
       "name": "license",
@@ -19,7 +19,7 @@
       "detail": "langflowai/langflow:latest linux/amd64 + linux/arm64",
       "evidence": {
         "ref": "langflowai/langflow:latest",
-        "digest": "sha256:0dea79f5a557e1602b5514973484332f479cdb6b71cceb098536ecc231b02d7d",
+        "digest": "sha256:9d27b8a0020b9220185abf1d521213616d0aef8fae6cc79dafbcd0fa93fead9e",
         "platforms": [
           "linux/amd64",
           "linux/arm64"
@@ -28,46 +28,107 @@
     },
     {
       "name": "boot",
-      "status": "fail",
-      "detail": "health /health never returned <400 (last status none)",
+      "status": "pass",
+      "detail": "health / -> 200 in 20.2s",
       "evidence": {
-        "container": "hivra-verify-langflow-2rl5tg",
-        "hostPort": 55046,
+        "container": "hivra-verify-langflow-wd47eb",
+        "hostPort": 3476,
         "image": "langflowai/langflow:latest",
         "runArgs": [
           "run",
           "-d",
           "--name",
-          "hivra-verify-langflow-2rl5tg",
+          "hivra-verify-langflow-wd47eb",
           "--security-opt",
           "no-new-privileges",
           "-p",
-          "127.0.0.1:55046:7860",
+          "127.0.0.1:3476:7860",
           "--env-file",
           "<env-file>",
           "-v",
-          "hivra-verify-langflow-2rl5tg-data:/app/data",
+          "hivra-verify-langflow-wd47eb-data:/data",
           "langflowai/langflow:latest"
         ],
-        "runStdout": "36cc4a2321023e5564d52834351519bea45015b62188832934981f14df57f527",
+        "pullStdout": "ete\n8d5ecc24a480: Pull complete\n5e26e22c3e15: Pull complete\nf0508aef492e: Pull complete\n1d3bf67c7561: Pull complete\n5078b67e05dd: Pull complete\n9e108fced82c: Pull complete\n4f4fb700ef54: Pull complete\nd783a8024963: Verifying Checksum\nd783a8024963: Download complete\nd783a8024963: Pull complete\n051160824aa6: Pull complete\nDigest: sha256:9d27b8a0020b9220185abf1d521213616d0aef8fae6cc79dafbcd0fa93fead9e\nStatus: Downloaded newer image for langflowai/langflow:latest\ndocker.io/langflowai/langflow:latest\n",
+        "runStdout": "000efc774130627d346623644aa1064e1fff7dc583af1367b8f290724a2ae931",
         "health": {
-          "ok": false,
-          "status": null,
-          "seconds": 240.9,
-          "attempts": 108,
-          "error": "fetch failed"
+          "ok": true,
+          "status": 200,
+          "seconds": 20.2,
+          "attempts": 7
         },
-        "logsTail": "^^^^^^^^^^^^^^^^^^^^^\n  File \"/app/.venv/lib64/python3.14/site-packages/langflow/main.py\", line 302, in lifespan\n    await initialize_services(fix_migration=fix_migration)\n  File \"/app/.venv/lib64/python3.14/site-packages/langflow/services/utils.py\", line 851, in initialize_services\n    await setup_superuser(settings_service, session)\n  File \"/app/.venv/lib64/python3.14/site-packages/langflow/services/utils.py\", line 240, in setup_superuser\n    raise ValueError(msg)\nValueError: Username and password must be set. Set LANGFLOW_SUPERUSER_PASSWORD before starting Langflow. If you are upgrading an existing auto-login installation, see https://docs.langflow.org/next/api-keys-and-authentication#upgrade-from-auto-login\n\u001b[0m [\u001b[0m\u001b[1m\u001b[34muvicorn.error\u001b[0m]\u001b[0m \u001b[36mservice\u001b[0m=\u001b[35mlangflow\u001b[0m\n\u001b[2m2026-11-21T03:22:10.297145Z\u001b[0m [\u001b[31m\u001b[1merror    \u001b[0m] \u001b[1mApplication startup failed. Exiting.\u001b[0m [\u001b[0m\u001b[1m\u001b[34muvicorn.error\u001b[0m]\u001b[0m \u001b[36mservice\u001b[0m=\u001b[35mlangflow\u001b[0m\n\u001b[2m2026-11-21T03:22:10.314156Z\u001b[0m [\u001b[31m\u001b[1merror    \u001b[0m] \u001b[1mWorker (pid:38) exited with code 3.\u001b[0m [\u001b[0m\u001b[1m\u001b[34mgunicorn.error\u001b[0m]\u001b[0m \u001b[36mservice\u001b[0m=\u001b[35mlangflow\u001b[0m\n\u001b[2m2026-11-21T03:22:10.315932Z\u001b[0m [\u001b[31m\u001b[1merror    \u001b[0m] \u001b[1mShutting down: Master         \u001b[0m [\u001b[0m\u001b[1m\u001b[34mgunicorn.error\u001b[0m]\u001b[0m \u001b[36mservice\u001b[0m=\u001b[35mlangflow\u001b[0m\n\u001b[2m2026-11-21T03:22:10.316090Z\u001b[0m [\u001b[31m\u001b[1merror    \u001b[0m] \u001b[1mReason: Worker failed to boot.\u001b[0m [\u001b[0m\u001b[1m\u001b[34mgunicorn.error\u001b[0m]\u001b[0m \u001b[36mservice\u001b[0m=\u001b[35mlangflow\u001b[0m\n"
+        "memUsage": "1.279GiB / 7.747GiB",
+        "memBytes": 1373315793
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-langflow-wd47eb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58334,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\" />\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"./favicon.ico\" />\n    <link rel=\"manifest\" href=\"./manifest.json\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossori",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CA9PA8GD.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\" />\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"./favicon.ico\" />\n    <link rel=\"manifest\" href=\"./manifest.json\" />\n    <link rel=\"preconnect\" href=\"h"
+        }
       }
     },
     {
       "name": "floor",
-      "status": "skipped",
-      "detail": "no floor.ram in spec or no memory reading"
+      "status": "pass",
+      "detail": "idle memory 1309.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1373315793,
+        "floorRamGb": 2
+      }
     }
   ],
-  "verdict": "fail",
-  "reasons": [
-    "boot: health /health never returned <400 (last status none)"
-  ]
+  "verdict": "pass",
+  "reasons": []
 }
