@@ -59,7 +59,7 @@ export async function loginSelfHost({
 export class HubClient {
   constructor({ url, token, cliDir, fetchImpl = globalThis.fetch } = {}) {
     const saved = loadCliConfig(cliDir);
-    this.url = (url || saved.url || "");
+    this.url = url ? stripTrailingSlashes(url) : null;
     this.token = token || saved.token || "";
     this.fetchImpl = fetchImpl;
   }

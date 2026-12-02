@@ -32,28 +32,27 @@ export default async function AccountMemoryPage() {
           </Link>
           <h1 className={styles.title}>Shared agent memory<span aria-hidden="true">.</span></h1>
           <p className={styles.intro}>
-            Anything you write here is given to every <em>new</em> agent you deploy, so they start
-            already knowing the basics about you. Each agent still keeps its own private notes as it
-            works with you — this is just the warm start they all share.
+            Turn on Live Shared Memory or GBrain so your personal agent and cloud agents remember the
+            same things automatically, or edit the warm-start notes given to every new agent.
           </p>
         </header>
 
         <div className={styles.sections}>
+          {sharedMemoryEnabled ? (
+            <section className={styles.group} aria-labelledby="live-shared-memory-heading">
+              <h2 id="live-shared-memory-heading" className={styles.groupHeading}>
+                Live Shared Memory &amp; GBrain
+              </h2>
+              <SharedMemorySettingsPanel />
+            </section>
+          ) : null}
+
           <section className={styles.group} aria-labelledby="warm-start-memory-heading">
             <h2 id="warm-start-memory-heading" className={styles.groupHeading}>
               Warm-start notes (USER.md)
             </h2>
             <AccountMemoryEditor />
           </section>
-
-          {sharedMemoryEnabled ? (
-            <section className={styles.group} aria-labelledby="live-shared-memory-heading">
-              <h2 id="live-shared-memory-heading" className={styles.groupHeading}>
-                Live Shared Memory
-              </h2>
-              <SharedMemorySettingsPanel />
-            </section>
-          ) : null}
         </div>
       </div>
     </DashboardPageShell>

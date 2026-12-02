@@ -26,8 +26,9 @@ describe("reviewed dependency security floors (2026-09-21)", () => {
     ["nanoid", "3.3.18"],
     ["fastify", "5.12.1"],
     ["nodemailer", "9.1.1"],
-    ["vitest", "4.1.11"],
-    ["@vitest/mocker", "4.1.11"],
+    ["vitest", "4.1.12"],
+    ["@vitest/mocker", "4.1.12"],
+    ["vite", "8.3.3"],
   ])("keeps every %s copy at least %s", (name, minimum) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);

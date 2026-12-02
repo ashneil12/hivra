@@ -76,7 +76,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
 
     const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
       method: "POST",
-      headers: { authorization: `Bearer ${expiredToken}` },
+      headers: { "x-hivra-callback-token": `${expiredToken}` },
       body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "vm_booting" }),
     });
     const res = await POST(req);
@@ -87,7 +87,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
     const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
       method: "POST",
-      headers: { authorization: `Bearer ${token}` },
+      headers: { "x-hivra-callback-token": `${token}` },
       body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "not_a_stage" }),
     });
     const res = await POST(req);
@@ -108,7 +108,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
 
     const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
       method: "POST",
-      headers: { authorization: `Bearer ${token}` },
+      headers: { "x-hivra-callback-token": `${token}` },
       body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "installing_app" }),
     });
     const res = await POST(req);
@@ -137,7 +137,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
 
     const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
       method: "POST",
-      headers: { authorization: `Bearer ${token}` },
+      headers: { "x-hivra-callback-token": `${token}` },
       body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "ready" }),
     });
     const res = await POST(req);
@@ -166,7 +166,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
 
     const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
       method: "POST",
-      headers: { authorization: `Bearer ${token}` },
+      headers: { "x-hivra-callback-token": `${token}` },
       body: JSON.stringify({ agentId: "agent-1", operationId: "op-old", stage: "ready" }),
     });
     const res = await POST(req);

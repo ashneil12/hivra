@@ -405,6 +405,33 @@ export function SharedMemorySettingsPanel() {
   const [zoomedNodesById, setZoomedNodesById] = useState<Record<string, EpisodeZoomView>>({});
   const [zoomLoadingId, setZoomLoadingId] = useState<string | null>(null);
 
+  // Optional BYO Small-LLM Summarizer state
+  const [summarizerProvider, setSummarizerProvider] = useState<
+    "off" | "openrouter" | "openai_compatible" | "anthropic"
+  >("off");
+  const [summarizerModel, setSummarizerModel] = useState<string>("");
+  const [summarizerBaseUrl, setSummarizerBaseUrl] = useState<string>("");
+  const [summarizerApiKey, setSummarizerApiKey] = useState<string>("");
+  const [summarizerHasSavedKey, setSummarizerHasSavedKey] = useState<boolean>(false);
+  const [summarizerClearKey, setSummarizerClearKey] = useState<boolean>(false);
+  const [summarizerPresets, setSummarizerPresets] = useState<
+    Record<string, Array<{ id: string; label: string }>>
+  >({
+    openrouter: [
+      { id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
+      { id: "openai/gpt-4o-mini", label: "GPT-4o Mini" },
+      { id: "anthropic/claude-haiku-4-5", label: "Claude Haiku 4.5" },
+      { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3" },
+    ],
+    openai_compatible: [
+      { id: "gpt-4o-mini", label: "GPT-4o Mini" },
+      { id: "gpt-4.1-nano", label: "GPT-4.1 Nano" },
+      { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant" },
+    ],
+    anthropic: [{ id: "claude-haiku-4-5", label: "Claude Haiku 4.5" }],
+  });
+  const [summarizerResult, setSummarizerResult] = useState<string | null>(null);
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
@@ -641,6 +668,106 @@ export function SharedMemorySettingsPanel() {
     }
   }, [loadEpisodeNodes]);
 
+  const loadSummarizerConfig = useCallback(async () => {
+    try {
+      const res = await fetch("/api/account/shared-memory/summarizer", { cache: "no-store" });
+      if (!res.ok) return;
+      const raw = await res.json().catch(() => null);
+      const data = unwrapPayload<{
+        summarizer?: {
+          provider?: "off" | "openrouter" | "openai_compatible" | "anthropic";
+          model?: string | null;
+          baseUrl?: string | null;
+          hasApiKey?: boolean;
+        };
+        presets?: Record<string, Array<{ id: string; label: string }>>;
+      }>(raw);
+      if (data?.summarizer) {
+        setSummarizerProvider(data.summarizer.provider ?? "off");
+        setSummarizerModel(data.summarizer.model ?? "");
+        setSummarizerBaseUrl(data.summarizer.baseUrl ?? "");
+        setSummarizerHasSavedKey(Boolean(data.summarizer.hasApiKey));
+      }
+      if (data?.presets && typeof data.presets === "object") {
+        setSummarizerPresets(data.presets);
+      }
+    } catch {
+      // Best-effort optional settings load.
+    }
+  }, []);
+
+  const handleSummarizerAction = async (action: "save" | "test" | "upgrade_tree") => {
+    setBusyAction("summarizer-" + action);
+    setError(null);
+    setNotice(null);
+    setSummarizerResult(null);
+    try {
+      const body: Record<string, unknown> = {
+        action,
+        provider: summarizerProvider,
+        model: summarizerModel.trim(),
+        baseUrl: summarizerBaseUrl.trim(),
+        clearApiKey: summarizerClearKey,
+      };
+      if (summarizerApiKey.trim()) {
+        body.apiKey = summarizerApiKey.trim();
+      }
+      const res = await fetch("/api/account/shared-memory/summarizer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const raw = await res.json().catch(() => null);
+      if (!res.ok || raw?.success === false) {
+        setError(raw?.error || "Summarizer request failed.");
+        return;
+      }
+      const data = unwrapPayload<{
+        summarizer?: {
+          provider?: "off" | "openrouter" | "openai_compatible" | "anthropic";
+          model?: string | null;
+          baseUrl?: string | null;
+          hasApiKey?: boolean;
+        };
+        preview?: string;
+        latencyMs?: number;
+        upgradedCount?: number;
+        scannedCount?: number;
+        skippedReason?: string;
+      }>(raw);
+      if (action === "save" && data?.summarizer) {
+        setSummarizerProvider(data.summarizer.provider ?? "off");
+        setSummarizerModel(data.summarizer.model ?? "");
+        setSummarizerBaseUrl(data.summarizer.baseUrl ?? "");
+        setSummarizerHasSavedKey(Boolean(data.summarizer.hasApiKey));
+        setSummarizerApiKey("");
+        setSummarizerClearKey(false);
+        setNotice(
+          data.summarizer.provider === "off"
+            ? "Episodic summarizer set to deterministic SQL mode."
+            : "Saved small-LLM summarizer (" + data.summarizer.provider + " / " + (data.summarizer.model ?? "") + ").",
+        );
+      } else if (action === "test" && data?.preview) {
+        setSummarizerResult(
+          "Test preview (" + String(data.latencyMs ?? 0) + "ms): " + data.preview,
+        );
+      } else if (action === "upgrade_tree") {
+        setSummarizerResult(
+          data?.skippedReason === "disabled"
+            ? "Enable and save a small-LLM provider first to upgrade existing tree summaries."
+            : "Upgraded " + String(data?.upgradedCount ?? 0) + " of " + String(data?.scannedCount ?? 0) + " merged zoom-tree summary node(s).",
+        );
+        if (selectedEpisodePrincipalId) {
+          void loadEpisodeNodes(selectedEpisodePrincipalId, { silent: true });
+        }
+      }
+    } catch {
+      setError("Summarizer request failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   useEffect(() => {
     void loadState();
   }, [loadState]);
@@ -651,6 +778,7 @@ export function SharedMemorySettingsPanel() {
       void loadMorningBrief({ silent: true });
       void loadReviewInbox({ silent: true });
       void loadEpisodePrincipals({ silent: true });
+      void loadSummarizerConfig();
     }
     // Load initial pages and Wave 4 auxiliary views once opted in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2252,6 +2380,14 @@ export function SharedMemorySettingsPanel() {
                 <pre className={styles.codeBlock}>{createdClient.selfPortPrompt}</pre>
               </div>
             ) : null}
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>
+                Optional: Install zero-tool auto-capture hooks (Claude Code / Codex)
+              </span>
+              <pre className={styles.codeBlock}>
+                hivra-agent-link install-hooks
+              </pre>
+            </div>
           </div>
         ) : null}
 
@@ -2881,6 +3017,177 @@ export function SharedMemorySettingsPanel() {
 
           {gbrainPlanResult ? (
             <pre className={styles.markdownBody}>{gbrainPlanResult}</pre>
+          ) : null}
+        </div>
+      </section>
+
+      {/* 6b. Optional Small-LLM Episodic Summarizer */}
+      <section className={styles.section} aria-labelledby="summarizer-settings-heading">
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitleGroup}>
+            <span className={styles.eyebrow}>OptMem Tree Compression</span>
+            <h2 id="summarizer-settings-heading" className={styles.heading}>
+              Episodic Summarizer (Optional Small LLM)
+            </h2>
+          </div>
+          <span className={styles.badge}>
+            {summarizerProvider === "off"
+              ? "Deterministic SQL ($0)"
+              : summarizerProvider + " · " + (summarizerModel || "custom")}
+          </span>
+        </div>
+
+        <p className={styles.subcopy}>
+          Your episodic zoom trees compress automatically in SQL at zero cost. Optionally connect
+          your own small model key (OpenRouter, Anthropic, or any OpenAI-compatible endpoint) to
+          rewrite merged parent summaries and polish mistake lesson drafts. Raw leaves stay
+          immutable and lossless either way.
+        </p>
+
+        <div className={styles.formStack}>
+          <div className={styles.field}>
+            <label htmlFor="summarizer-provider" className={styles.fieldLabel}>
+              Summarizer Provider
+            </label>
+            <select
+              id="summarizer-provider"
+              className={styles.select}
+              value={summarizerProvider}
+              onChange={(e) => {
+                const next = e.target.value as
+                  | "off"
+                  | "openrouter"
+                  | "openai_compatible"
+                  | "anthropic";
+                setSummarizerProvider(next);
+                if (next !== "off") {
+                  const defaultPreset = summarizerPresets[next]?.[0]?.id ?? "";
+                  if (defaultPreset) setSummarizerModel(defaultPreset);
+                }
+              }}
+              disabled={busyAction !== null}
+            >
+              <option value="off">Off — Deterministic SQL (default, $0)</option>
+              <option value="openrouter">OpenRouter (any small model)</option>
+              <option value="openai_compatible">OpenAI-Compatible / Local Endpoint</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+          </div>
+
+          {summarizerProvider !== "off" ? (
+            <>
+              <div className={styles.field}>
+                <label htmlFor="summarizer-model" className={styles.fieldLabel}>
+                  Small Model ID (pick a preset or type any model)
+                </label>
+                <input
+                  id="summarizer-model"
+                  className={styles.input}
+                  value={summarizerModel}
+                  onChange={(e) => setSummarizerModel(e.target.value)}
+                  placeholder="e.g. google/gemini-2.5-flash-lite"
+                  disabled={busyAction !== null}
+                />
+                {Array.isArray(summarizerPresets[summarizerProvider]) &&
+                summarizerPresets[summarizerProvider].length > 0 ? (
+                  <div className={styles.actionsRow}>
+                    {summarizerPresets[summarizerProvider].map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.secondaryButton + " " + styles.smallButton}
+                        disabled={busyAction !== null}
+                        onClick={() => setSummarizerModel(preset.id)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {summarizerProvider === "openai_compatible" ? (
+                <div className={styles.field}>
+                  <label htmlFor="summarizer-base-url" className={styles.fieldLabel}>
+                    Base URL (HTTPS remote or local endpoint when self-hosted)
+                  </label>
+                  <input
+                    id="summarizer-base-url"
+                    className={styles.input}
+                    value={summarizerBaseUrl}
+                    onChange={(e) => setSummarizerBaseUrl(e.target.value)}
+                    placeholder="https://api.openai.com/v1"
+                    disabled={busyAction !== null}
+                  />
+                </div>
+              ) : null}
+
+              <div className={styles.field}>
+                <label htmlFor="summarizer-api-key" className={styles.fieldLabel}>
+                  API Key {summarizerHasSavedKey ? "(saved & encrypted — leave blank to keep)" : ""}
+                </label>
+                <input
+                  id="summarizer-api-key"
+                  type="password"
+                  className={styles.input}
+                  value={summarizerApiKey}
+                  onChange={(e) => setSummarizerApiKey(e.target.value)}
+                  placeholder={summarizerHasSavedKey ? "•••••••• (saved)" : "Paste provider API key"}
+                  autoComplete="off"
+                  disabled={busyAction !== null}
+                />
+                {summarizerHasSavedKey ? (
+                  <label className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      checked={summarizerClearKey}
+                      onChange={(e) => setSummarizerClearKey(e.target.checked)}
+                      disabled={busyAction !== null}
+                    />
+                    <span>Clear saved API key on save</span>
+                  </label>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+
+          <div className={styles.actionsRow}>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={busyAction !== null}
+              onClick={() => void handleSummarizerAction("save")}
+            >
+              {busyAction === "summarizer-save" ? "Saving…" : "Save Summarizer"}
+            </button>
+            {summarizerProvider !== "off" ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={busyAction !== null}
+                  onClick={() => void handleSummarizerAction("test")}
+                >
+                  {busyAction === "summarizer-test" ? "Testing…" : "Test Model"}
+                </button>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={busyAction !== null}
+                  onClick={() => void handleSummarizerAction("upgrade_tree")}
+                >
+                  {busyAction === "summarizer-upgrade_tree"
+                    ? "Upgrading…"
+                    : "Upgrade Existing Tree Nodes"}
+                </button>
+              </>
+            ) : null}
+          </div>
+
+          {summarizerResult ? (
+            <div className={styles.bannerInfo} role="status">
+              {summarizerResult}
+            </div>
           ) : null}
         </div>
       </section>

@@ -34,6 +34,24 @@ export type ExternalClientKind = (typeof EXTERNAL_CLIENT_KINDS)[number];
 export type BrainPutMode = "replace" | "append";
 export type BrainNoncePurpose = "join" | "token";
 
+export type BrainSummarizerProvider =
+  | "off"
+  | "openrouter"
+  | "openai_compatible"
+  | "anthropic";
+
+export interface BrainSummarizerConfig {
+  provider: BrainSummarizerProvider;
+  model: string | null;
+  baseUrl: string | null;
+  hasApiKey: boolean;
+  updatedAt: string | null;
+}
+
+export interface BrainSummarizerSecretRecord extends BrainSummarizerConfig {
+  apiKeyEncrypted: string | null;
+}
+
 export interface OrgBrainConfig {
   orgId: string;
   backend: BrainBackend;
@@ -46,6 +64,7 @@ export interface OrgBrainConfig {
   gbrainInstanceId: string | null;
   gbrainPoolProfile: Record<string, unknown>;
   maxPages: number;
+  summarizer?: BrainSummarizerConfig;
   updatedAt: string;
 }
 

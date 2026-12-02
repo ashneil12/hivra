@@ -3,12 +3,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlanKey } from "@/lib/subscription/plans";
 
 import { generateTextEmbedding } from "./brain-embeddings";
+import { upgradeUnsummarizedParentEpisodes } from "./brain-summarizer";
 import {
   exportBrainToMarkdownBundle,
   importMarkdownBundleToPages,
   parseBrainPageFromMarkdown,
   slugifyMemoryTitle,
 } from "./brain-markdown";
+import { isLocalAuthMode } from "@/lib/self-host/config";
+
 import {
   appendBrainEpisode,
   claimBrainHandoff,
@@ -240,7 +243,7 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
     },
 
     async logEpisode(input) {
-      return appendBrainEpisode(db, {
+      const node = await appendBrainEpisode(db, {
         orgId: input.orgId,
         principalId: input.principalId,
         rawContent: input.rawContent,
@@ -248,6 +251,13 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         tags: input.tags ?? [],
         metadata: input.metadata ?? {},
       });
+      await upgradeUnsummarizedParentEpisodes(db, input.orgId, {
+        principalId: input.principalId,
+        maxNodes: 2,
+        allowLoopback: isLocalAuthMode(),
+        timeoutMs: 4_000,
+      }).catch(() => undefined);
+      return node;
     },
 
     async getEpisodeView(input) {
@@ -712,7 +722,7 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
     ...(config.overlayDb
       ? {
           async logEpisode(input) {
-            return appendBrainEpisode(config.overlayDb!, {
+            const node = await appendBrainEpisode(config.overlayDb!, {
               orgId: input.orgId,
               principalId: input.principalId,
               rawContent: input.rawContent,
@@ -720,6 +730,13 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
               tags: input.tags ?? [],
               metadata: input.metadata ?? {},
             });
+            await upgradeUnsummarizedParentEpisodes(config.overlayDb!, input.orgId, {
+              principalId: input.principalId,
+              maxNodes: 2,
+              allowLoopback: isLocalAuthMode(),
+              timeoutMs: 4_000,
+            }).catch(() => undefined);
+            return node;
           },
           async getEpisodeView(input) {
             return getBrainEpisodeView(config.overlayDb!, {
