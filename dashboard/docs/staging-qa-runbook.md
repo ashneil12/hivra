@@ -1,5 +1,8 @@
 # HermesOS staging and preview QA runbook
 
+> [!WARNING]
+> **Historical / Superseded.** The `staging` branch, `staging.hermesos.cloud`, and `https://hermesos.cloud` environment ladder described below are retired. Do not follow this document for current deployments or QA. Use root [`AGENTS.md`](../../AGENTS.md) and [`docs/release/MANAGED-HOSTING-RELEASES.md`](../../docs/release/MANAGED-HOSTING-RELEASES.md): active environments are **Canary** (`canary` branch → `canary.hermesos.cloud`) and **Production** (`main` branch → owner-approved Promote to `hivra.cloud`).
+
 <!-- SCRIPTURE_ANCHOR: qa-prove | 1 Thessalonians 5:21 | Verse: Test all things, and hold firmly that which is good. -->
 
 HermesOS has three test targets. Use the least risky target that can answer the question.

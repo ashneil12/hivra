@@ -373,12 +373,16 @@ Once your Hivra control plane is running, you can turn any spare Windows, macOS,
 # On the spare laptop: keep awake with lid closed on AC power + broadcast LAN beacon
 node services/hivra-cli/bin/hivra.mjs host enable --lid-closed
 
-# On your main machine: scan LAN and pair
-node services/hivra-cli/bin/hivra.mjs discover
-node services/hivra-cli/bin/hivra.mjs pair 192.168.1.42 --code ABCD-1234
+# Sign in from your main machine via browser approval (or --email for local operator login)
+node services/hivra-cli/bin/hivra.mjs login --url http://127.0.0.1:3000
 
-# Print MCP config for Claude Code / Codex / Cursor / Antigravity
-node services/hivra-cli/bin/hivra.mjs mcp-config
+# Auto-detect and wire T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity
+node services/hivra-cli/bin/hivra.mjs agents install
+
+# Scan LAN, pair a spare laptop, and run commands remotely
+node services/hivra-cli/bin/hivra.mjs discover
+node services/hivra-cli/bin/hivra.mjs hosts pair 192.168.1.42 --code ABCD-1234
+node services/hivra-cli/bin/hivra.mjs exec "Spare Laptop" "uname -a"
 ```
 
 See [`services/hivra-cli/README.md`](../../services/hivra-cli/README.md) and [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full CLI, MCP tool list, and native macOS / Windows desktop Host Mode controls.
