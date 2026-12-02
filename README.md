@@ -45,7 +45,7 @@ See the [documentation index](docs/README.md) for setup, architecture, contribut
 - [Contributing](CONTRIBUTING.md) and [reporting vulnerabilities](SECURITY.md)
 - [Public repository and hosted-service transition](docs/release/PUBLIC-TRANSITION.md)
 
-## Self-host quickstart
+## Self-host preview
 
 Run Hivra on your own laptop, home server, or VPS with one command (~300 MB RAM, Docker Compose v2 only, browser first-run setup):
 
