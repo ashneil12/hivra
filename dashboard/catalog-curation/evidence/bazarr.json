@@ -1,0 +1,140 @@
+{
+  "slug": "bazarr",
+  "checkedAt": "2026-12-02T19:40:35.483Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-bazarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-bazarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/bazarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/bazarr:latest",
+        "digest": "sha256:77e30b8d0b2c2c5e23b011bb14b37ca590f17627bf2f0b4852323a3e6acd3ec6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 12.3s",
+      "evidence": {
+        "container": "hivra-verify-bazarr-luc9ej",
+        "hostPort": 3789,
+        "image": "lscr.io/linuxserver/bazarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bazarr-luc9ej",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3789:6767",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bazarr-luc9ej-config:/config",
+          "-v",
+          "hivra-verify-bazarr-luc9ej-movies:/movies",
+          "-v",
+          "hivra-verify-bazarr-luc9ej-tv:/tv",
+          "lscr.io/linuxserver/bazarr:latest"
+        ],
+        "pullStdout": "fying Checksum\na34a9eaf8100: Download complete\ncff85a977251: Verifying Checksum\ncff85a977251: Download complete\n2525110c19fb: Pull complete\n570953025fde: Pull complete\n72811c1ce8c2: Verifying Checksum\n72811c1ce8c2: Download complete\n72811c1ce8c2: Pull complete\na34a9eaf8100: Pull complete\ncff85a977251: Pull complete\nDigest: sha256:77e30b8d0b2c2c5e23b011bb14b37ca590f17627bf2f0b4852323a3e6acd3ec6\nStatus: Downloaded newer image for lscr.io/linuxserver/bazarr:latest\nlscr.io/linuxserver/bazarr:latest\n",
+        "runStdout": "0754d266d624ba0765b559dceb34d54ff25ebcca7f4b893767dc0a80dab09891",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 12.3,
+          "attempts": 7
+        },
+        "memUsage": "190.7MiB / 7.747GiB",
+        "memBytes": 199963443
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bazarr-luc9ej",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58091,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <title>Bazarr</title>\n    <base href=\"/\" />\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"./images/favicon.ico\" />\n    <link\n      rel=\"apple-touch-icon\"\n      href=\"./images/apple-touch-icon-180x180.png\"\n      sizes=\"180x180\"\n    />\n    <link\n      rel=\"mask-icon\"\n      href=\"./images/maskable-icon-512x512.png\"\n      colo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BHmsRkPA.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 190.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 199963443,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

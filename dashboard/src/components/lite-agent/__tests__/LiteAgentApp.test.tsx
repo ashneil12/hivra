@@ -2,6 +2,24 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+jest.mock("react-markdown", () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+}));
+
+jest.mock("remark-gfm", () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
+
+jest.mock("@/components/hivra/chat/CodeBlock", () => ({
+  CodeBlock: ({ value }: { value: string }) => <pre>{value}</pre>,
+}));
+
+jest.mock("@/components/ui/ThinkingOrb", () => ({
+  ThinkingOrb: ({ label }: { label?: string }) => <span data-testid="thinking-orb" aria-label={label} />,
+}));
+
 import { LiteAgentApp } from "../LiteAgentApp";
 
 const AGENT_ID = "11111111-1111-4111-8111-111111111111";
@@ -19,6 +37,7 @@ describe("LiteAgentApp", () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    window.localStorage.clear();
     window.HTMLElement.prototype.scrollIntoView = jest.fn();
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -101,7 +120,7 @@ describe("LiteAgentApp", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
     expect(screen.getByText("Dev Sandbox")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Connect my computer/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Launch gVisor sandbox/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Launch cloud computer/i })).toBeInTheDocument();
     expect(screen.getByText("Telegram")).toBeInTheDocument();
     expect(screen.getByText("WhatsApp")).toBeInTheDocument();
     expect(screen.getByText("Discord")).toBeInTheDocument();
@@ -309,5 +328,270 @@ describe("LiteAgentApp", () => {
     fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
 
     await waitFor(() => expect(screen.getByText("Hivra credits ready ($0.27)")).toBeInTheDocument());
+  });
+
+  it("supports Personal One bubble colors, instant-reply toggle, plus menu, and docked approval cards", async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: true,
+            sharedMemoryBackend: "hivra_pg",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({
+          tasks: [
+            {
+              id: "task-1",
+              sessionId: SESSION_ID,
+              title: "Run uname -a on Mac",
+              status: "awaiting_approval",
+              approvalSummary: "Approve command on Ash Mac",
+              result: null,
+            },
+          ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("Run uname -a on Mac")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Deny/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Quick actions/i }));
+    expect(screen.getByRole("menuitem", { name: /Name and bubbles/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Name and bubbles/i }));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Purple" }));
+    expect(screen.getByRole("radio", { name: "Purple" })).toHaveAttribute("aria-checked", "true");
+    const instantSwitch = screen.getByRole("switch", { name: /Show replies instantly/i });
+    fireEvent.click(instantSwitch);
+    expect(instantSwitch).toHaveAttribute("aria-checked", "true");
+    expect(JSON.parse(window.localStorage.getItem(`hivra.liteAgent.prefs.${AGENT_ID}`) || "{}")).toEqual({
+      accent: "purple",
+      instantReplies: true,
+    });
+
+    // Clicking Approve locks and posts task approval
+    fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
+      `/api/lite-agents/agents/${AGENT_ID}/tasks/task-1/approve`,
+      expect.objectContaining({ method: "POST" }),
+    ));
+  });
+
+  it("preserves compute targets across PATCH saves and preserves secret inputs when a save fails", async () => {
+    let savedName = "Pip";
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: savedName, createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: savedName,
+            persona: "Warm.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: true,
+            sharedMemoryBackend: "gbrain",
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [{ id: "cmp-1", kind: "home_computer", name: "Ash Mac", online: true }],
+            },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (body.telegram) {
+          return jsonResponse({ error: "worker_unreachable" }, 502);
+        }
+        savedName = body.name ?? savedName;
+        // Worker PATCH response does not carry compute enrichment
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: savedName,
+            persona: body.persona ?? "Warm.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("1 computer ready")).toBeInTheDocument());
+
+    // Rename agent via PATCH -> compute target must survive refresh
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: "Nova" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/i }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Nova" })).toBeInTheDocument());
+    expect(screen.getByText("1 computer ready")).toBeInTheDocument();
+
+    // Failed Telegram save must NOT wipe entered token/secret
+    fireEvent.click(screen.getByRole("tab", { name: /Channels/i }));
+    const tokenInput = screen.getByPlaceholderText("Telegram bot token") as HTMLInputElement;
+    const secretInput = screen.getByPlaceholderText("Webhook secret (16+ chars)") as HTMLInputElement;
+    fireEvent.change(tokenInput, { target: { value: "123456:test-token" } });
+    fireEvent.change(secretInput, { target: { value: "a".repeat(20) } });
+    fireEvent.click(screen.getByRole("button", { name: /Connect Telegram/i }));
+    await waitFor(() => expect(screen.getByText(/Couldn't reach your agent/i)).toBeInTheDocument());
+    expect(tokenInput.value).toBe("123456:test-token");
+    expect(secretInput.value).toBe("a".repeat(20));
+  });
+
+  it("shows cloud computers in Connect, surfaces Approve immediately after send, and refreshes chat when approved task finishes", async () => {
+    let taskState: "none" | "awaiting_approval" | "running" | "completed" = "none";
+    let pollCount = 0;
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: false,
+            sharedMemoryBackend: null,
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: "44444444-4444-4444-8444-444444444444", kind: "cloud_computer", name: "Linux Box", label: "Linux computer", online: true, status: "running" },
+                { id: "33333333-3333-4333-8333-333333333333", kind: "home_computer", name: "Ash Mac", label: "Home computer", online: true, status: "online" },
+              ],
+            },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        taskState = "awaiting_approval";
+        return jsonResponse({
+          reply: { id: 2, role: "assistant", content: "Waiting on Approve.", bubbles: ["Waiting on Approve."], createdAt: "2026-12-02T00:01:00Z" },
+          allowance: null,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks/task-1/approve` && method === "POST") {
+        taskState = "running";
+        return jsonResponse({ task: { id: "task-1", status: "running" } });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        if (taskState === "running") {
+          pollCount += 1;
+          if (pollCount >= 2) taskState = "completed";
+        }
+        return jsonResponse({
+          tasks:
+            taskState === "none"
+              ? []
+              : [
+                  {
+                    id: "task-1",
+                    sessionId: SESSION_ID,
+                    title: "Run hostname",
+                    status: taskState,
+                    approvalSummary: "Run on your computer: hostname",
+                    result: taskState === "completed" ? "ash-mac.local" : null,
+                  },
+                ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({
+          messages:
+            taskState === "completed"
+              ? [
+                  { id: 1, role: "user", content: "Run hostname" },
+                  { id: 2, role: "assistant", content: "Waiting on Approve." },
+                  { id: 3, role: "assistant", content: "Ran Run hostname (exit 0)\n\nash-mac.local", bubbles: ["Ran Run hostname (exit 0)", "ash-mac.local"] },
+                ]
+              : [],
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Connect$/i })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+    expect(screen.getByText("Linux Box")).toBeInTheDocument();
+    expect(screen.getByText(/\(Linux computer\)/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Launch cloud computer/i })).toHaveAttribute(
+      "href",
+      "/dashboard/launch?kind=computer&start=1",
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Pip/i), { target: { value: "Run hostname" } });
+    fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
+    await waitFor(() => expect(screen.getByText("ash-mac.local")).toBeInTheDocument(), { timeout: 5000 });
   });
 });

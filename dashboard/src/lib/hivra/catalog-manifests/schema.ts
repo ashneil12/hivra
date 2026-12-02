@@ -14,7 +14,7 @@ export const CATALOG_APP_SLUG_RE = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
 /** Reserved guest loopback port range for universal catalog apps so they never
  * collide with the gateway (:8080), ttyd (:7681/:7682), or legacy runtimes. */
 export const CATALOG_APP_PORT_MIN = 3200;
-export const CATALOG_APP_PORT_MAX = 3999;
+export const CATALOG_APP_PORT_MAX = 4999;
 
 /** OSI-approved open-source licenses vetted for unmodified upstream
  * single-tenant hosting, permissive and copyleft alike. Source-available and

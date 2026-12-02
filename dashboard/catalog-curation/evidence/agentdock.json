@@ -1,0 +1,134 @@
+{
+  "slug": "agentdock",
+  "checkedAt": "2026-12-02T20:00:11.501Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "uvwt/agentdock is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "uvwt/agentdock",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/uvwt/agentdock:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/uvwt/agentdock:latest",
+        "digest": "sha256:793eacd44662d025142027618b87021f7802c661b81fdb2babb5bc65f397d939",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-agentdock-y5v04r",
+        "hostPort": 3839,
+        "image": "ghcr.io/uvwt/agentdock:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-agentdock-y5v04r",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3839:8765",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-agentdock-y5v04r-agentdock-home:/home/agentdock/.agentdock",
+          "-v",
+          "hivra-verify-agentdock-y5v04r-agentdock-workspace:/home/agentdock/AgentDock",
+          "ghcr.io/uvwt/agentdock:latest"
+        ],
+        "pullStdout": "omplete\nfaaf1d613714: Pull complete\n24b1dc621fe8: Verifying Checksum\n24b1dc621fe8: Download complete\n24b1dc621fe8: Pull complete\n907a002aa1ea: Pull complete\na6c1c1baf2c2: Pull complete\n0b8260216301: Pull complete\n4d0ba92684c0: Pull complete\nba064d4b6feb: Pull complete\nc428635d074b: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:793eacd44662d025142027618b87021f7802c661b81fdb2babb5bc65f397d939\nStatus: Downloaded newer image for ghcr.io/uvwt/agentdock:latest\nghcr.io/uvwt/agentdock:latest\n",
+        "runStdout": "a3baaae0b35d53e9973b8a460f7c8b81495d3841732e9e14ef1b4e77e045bca9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.797MiB / 7.747GiB",
+        "memBytes": 10272899
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-agentdock-y5v04r",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54932,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"color-scheme\" content=\"light\">\n  <title>AgentDock</title>\n  <style>\n    :root {\n      color-scheme: light;\n      --page: #ffffff;\n      --text: #111111;\n      --muted: #686868;\n      --muted-soft: #888888;\n      --border: #e2e2e2;\n      --border-soft",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10272899,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

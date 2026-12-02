@@ -1,5 +1,6 @@
 import "server-only";
 
+import { computerKindLabel, linkTarget, type LinkRow } from "@/lib/agent-links/eligibility";
 import { resolveHolderPerks } from "@/lib/billing/holder-perks";
 import { hostRelayStatus } from "@/lib/infrastructure/host-relay";
 import { resolveHostRelayEntitlement } from "@/lib/infrastructure/host-relay-entitlement";
@@ -9,8 +10,9 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 export interface LiteComputeTarget {
   id: string;
-  kind: "home_computer" | "gvisor_sandbox";
+  kind: "home_computer" | "gvisor_sandbox" | "cloud_computer";
   name: string;
+  label?: string;
   online: boolean;
   status?: string;
 }
@@ -49,6 +51,7 @@ export async function listLiteComputeTargets(ownerId: string): Promise<LiteCompu
           id: s.id,
           kind: "home_computer",
           name: s.name,
+          label: "Home computer",
           online: s.online,
           status: s.online ? "online" : "offline",
         });
@@ -62,21 +65,39 @@ export async function listLiteComputeTargets(ownerId: string): Promise<LiteCompu
     try {
       const { data: rows } = await supabaseAdmin
         .from("hivra_agents")
-        .select("id, name, status")
+        .select(
+          "id, name, type, status, computer_profile, computer_substrate, infrastructure_binding_token_enforced, sleep_state",
+        )
         .eq("user_id", ownerId)
-        .eq("computer_substrate", "gvisor")
         .neq("status", "deleted")
         .order("created_at", { ascending: false })
-        .limit(20);
+        .limit(30);
 
       if (Array.isArray(rows)) {
-        for (const row of rows as Array<{ id?: unknown; name?: unknown; status?: unknown }>) {
-          if (typeof row.id !== "string" || !row.id) continue;
-          const status = typeof row.status === "string" ? row.status : "unknown";
+        for (const raw of rows as Array<Record<string, unknown>>) {
+          if (typeof raw.id !== "string" || !raw.id) continue;
+          const row: LinkRow = {
+            id: raw.id,
+            name: typeof raw.name === "string" ? raw.name : null,
+            type: typeof raw.type === "string" ? raw.type : null,
+            status: typeof raw.status === "string" ? raw.status : null,
+            computer_profile: typeof raw.computer_profile === "string" ? raw.computer_profile : null,
+            computer_substrate: typeof raw.computer_substrate === "string" ? raw.computer_substrate : null,
+            infrastructure_binding_token_enforced:
+              typeof raw.infrastructure_binding_token_enforced === "boolean"
+                ? raw.infrastructure_binding_token_enforced
+                : null,
+          };
+          const side = linkTarget(row);
+          if (!side.ok) continue;
+          const status = row.status ?? "unknown";
+          const fallbackName = side.lane === "gvisor" ? "Linux sandbox" : computerKindLabel(row);
+          const name = row.name && row.name.trim() ? row.name.trim() : fallbackName;
           targets.push({
             id: row.id,
-            kind: "gvisor_sandbox",
-            name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : "Linux sandbox",
+            kind: side.lane === "gvisor" ? "gvisor_sandbox" : "cloud_computer",
+            name,
+            label: side.lane === "gvisor" ? "gVisor sandbox" : computerKindLabel(row),
             online: status === "running",
             status,
           });

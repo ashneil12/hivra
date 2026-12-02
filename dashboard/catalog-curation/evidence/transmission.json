@@ -1,0 +1,146 @@
+{
+  "slug": "transmission",
+  "checkedAt": "2026-12-02T19:11:27.393Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-transmission is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-transmission",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/transmission:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/transmission:latest",
+        "digest": "sha256:dcb8d17da64dbcdcb3662a3dbaa491d864d0f3eb6f8c0701244a25a61abf0da9",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-transmission-jyfyne",
+        "hostPort": 3546,
+        "image": "lscr.io/linuxserver/transmission:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-transmission-jyfyne",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3546:9091",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-transmission-jyfyne-data:/config",
+          "-v",
+          "hivra-verify-transmission-jyfyne-downloads:/downloads",
+          "-v",
+          "hivra-verify-transmission-jyfyne-folder:/watch",
+          "lscr.io/linuxserver/transmission:latest"
+        ],
+        "pullStdout": ": Pull complete\nd3ab64950720: Pull complete\n9e40c0eb791e: Pull complete\n3e390123f1b2: Pull complete\nf608cba1577c: Verifying Checksum\nf608cba1577c: Download complete\nc9ee437cd0ae: Pull complete\n6d74ddb997cd: Pull complete\nf608cba1577c: Pull complete\n789244630087: Pull complete\ne2306d2c74f0: Pull complete\nDigest: sha256:dcb8d17da64dbcdcb3662a3dbaa491d864d0f3eb6f8c0701244a25a61abf0da9\nStatus: Downloaded newer image for lscr.io/linuxserver/transmission:latest\nlscr.io/linuxserver/transmission:latest\n",
+        "runStdout": "396ad5b5e0bb8a974e32f61b466c21435e7e16c381fb5013ec4bc60ec7b17675",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "7.805MiB / 7.747GiB",
+        "memBytes": 8184136
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-transmission-jyfyne",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 301 / -> 200 /transmission/web/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55184,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 301,
+            "location": "/transmission/web/"
+          },
+          {
+            "hop": 2,
+            "path": "/transmission/web/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/transmission/web/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" xml:lang=\"en\">\n  <head>\n    <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=8,IE=9,IE=10\" />\n    <!-- ticket #4555 -->\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0\"\n    />\n    <meta name=\"apple-mobile-web-app-capable\" c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/transmission/web/transmission-app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 301,
+          "bodyHead": "<h1>301: Moved Permanently</h1>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8184136,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "domoticz",
+  "checkedAt": "2026-12-02T19:27:35.289Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "domoticz/domoticz is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "domoticz/domoticz",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/domoticz:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/domoticz:latest",
+        "digest": "sha256:db5939da7ee7979a2a29ac455f5bee6646d59ef32f3ea20a3be0d77667ef8428",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64/v8"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-domoticz-i0v7kc",
+        "hostPort": 3720,
+        "image": "lscr.io/linuxserver/domoticz:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-domoticz-i0v7kc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3720:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-domoticz-i0v7kc-data:/config",
+          "lscr.io/linuxserver/domoticz:latest"
+        ],
+        "pullStdout": " Pull complete\n07a0e16f7be1: Pull complete\nedf81cb6dea5: Pull complete\n83518b5dc03c: Verifying Checksum\n83518b5dc03c: Download complete\n42680d0a62b6: Verifying Checksum\n42680d0a62b6: Download complete\n42680d0a62b6: Pull complete\n5938b69e6d42: Pull complete\n83518b5dc03c: Pull complete\n763c05c02e70: Pull complete\nDigest: sha256:db5939da7ee7979a2a29ac455f5bee6646d59ef32f3ea20a3be0d77667ef8428\nStatus: Downloaded newer image for lscr.io/linuxserver/domoticz:latest\nlscr.io/linuxserver/domoticz:latest\n",
+        "runStdout": "57b2b0cdd0df2c1c6a5734ea5c69c6d1638742246af0275fdf79d8c99f906e08",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "13.57MiB / 7.747GiB",
+        "memBytes": 14229176
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-domoticz-i0v7kc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51605,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n\t\t<meta charset=\"utf-8\">\n\t\t<title>Domoticz</title>\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no\">\n\t\t<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n\t\t<meta name=\"mobile-web-app-capable\" content=\"yes\">\n\t\t<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black\">\n\n\t\t<meta",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/babel-polyfill-6.26.0.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "<html><head><title>Bad Request</title></head><body><h1>400 Bad Request</h1></body></html>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14229176,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

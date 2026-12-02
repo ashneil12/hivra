@@ -1,0 +1,142 @@
+{
+  "slug": "grav",
+  "checkedAt": "2026-12-02T19:26:26.968Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "getgrav/grav is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "getgrav/grav",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/grav:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/grav:latest",
+        "digest": "sha256:d5abe3abec104eaa9462349f01666589f56ec196c66639bad4fe5b36de16d471",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-grav-0wb8mv",
+        "hostPort": 3697,
+        "image": "lscr.io/linuxserver/grav:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-grav-0wb8mv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3697:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-grav-0wb8mv-data:/config",
+          "lscr.io/linuxserver/grav:latest"
+        ],
+        "pullStdout": "5d8: Verifying Checksum\n28432009d5d8: Download complete\n28432009d5d8: Pull complete\ne11ad4b6523a: Download complete\n89910489a59d: Pull complete\n417f2ea62438: Pull complete\ne7e397f5ce20: Pull complete\neff7cd1c43c2: Verifying Checksum\neff7cd1c43c2: Download complete\neff7cd1c43c2: Pull complete\ne11ad4b6523a: Pull complete\nDigest: sha256:d5abe3abec104eaa9462349f01666589f56ec196c66639bad4fe5b36de16d471\nStatus: Downloaded newer image for lscr.io/linuxserver/grav:latest\nlscr.io/linuxserver/grav:latest\n",
+        "runStdout": "0fec73e4fe3ec932b2a599c69039f70fc295e330084a8e340a51b0450d3a796d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "62.61MiB / 7.747GiB",
+        "memBytes": 65651343
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-grav-0wb8mv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /admin",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49273,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/admin"
+          },
+          {
+            "hop": 2,
+            "path": "/admin",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/admin",
+        "bodyHead": "<!doctype html>\n<!-- `lang` and `dir` are set on hydration from the user's i18n preference;\n     see the $effect in src/routes/+layout.svelte. -->\n<html data-theme=\"grav\">\n\t<head>\n    <meta property=\"csp-nonce\" nonce=\"my+95SrXHMO/MtQt8j4HZQ==\">\n    <script nonce=\"my+95SrXHMO/MtQt8j4HZQ==\">window.__GRAV_CONFIG__ = {\"serverUrl\":\"\",\"apiPrefix\":\"/api/v1\",\"basePath\":\"/admin\",\"admin\":{\"name\":\"Admin2\"},\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/user/plugins/admin2/app/_app/immutable/assets/0.D_eep7jh.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 62.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 65651343,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

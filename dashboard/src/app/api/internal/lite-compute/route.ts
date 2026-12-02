@@ -9,6 +9,7 @@ import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary
 import { readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
 import { liteWorkerConfig } from "@/lib/lite-agents/client";
 import {
+  execLiteCloudComputer,
   execLiteGvisorSandbox,
   execLiteHomeComputer,
   listLiteComputeTargets,
@@ -127,6 +128,11 @@ export async function POST(request: Request) {
     if (action === "exec_sandbox") {
       const sandboxId = typeof body.sandboxId === "string" ? body.sandboxId : "";
       const res = await execLiteGvisorSandbox(ownerId, sandboxId, body.argv);
+      return respond(res, res.ok ? 200 : res.status);
+    }
+    if (action === "exec_cloud_computer") {
+      const computerId = typeof body.computerId === "string" ? body.computerId : "";
+      const res = await execLiteCloudComputer(ownerId, computerId, body.argv);
       return respond(res, res.ok ? 200 : res.status);
     }
     if (action === "exec_home") {

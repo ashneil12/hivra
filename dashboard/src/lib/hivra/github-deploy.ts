@@ -23,7 +23,7 @@ import { isUniversalCatalogEnabled } from "@/lib/hivra/universal-catalog-flag";
 export const GITHUB_APP_ID = "github-app" as const;
 
 /** Dedicated guest loopback port for user-deployed GitHub apps, inside the
- * reserved 3200..3999 catalog-app range and clear of curated catalog ports. */
+ * reserved 3200..4999 catalog-app range and clear of curated catalog ports. */
 export const GITHUB_APP_HOST_PORT = 3500 as const;
 
 /** Feature gate for "Deploy from a GitHub link". Follows explicit

@@ -1,0 +1,136 @@
+{
+  "slug": "kdenlive",
+  "checkedAt": "2026-12-02T19:36:43.590Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "KDE/kdenlive is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "KDE/kdenlive",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/kdenlive:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/kdenlive:latest",
+        "digest": "sha256:d92a690de44c24bb03fdca13e23e8b949dce36ba981cc28767162ec7de724e93",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-kdenlive-m0pycy",
+        "hostPort": 3757,
+        "image": "lscr.io/linuxserver/kdenlive:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kdenlive-m0pycy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3757:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kdenlive-m0pycy-data:/config",
+          "lscr.io/linuxserver/kdenlive:latest"
+        ],
+        "pullStdout": "756c26f68: Download complete\n194040ce5a35: Download complete\n194040ce5a35: Pull complete\ncf6093603b9d: Pull complete\n160628b89455: Pull complete\n68e9f4ab3f70: Pull complete\nda2dad89206a: Pull complete\n72a60076a58f: Pull complete\n93e145d7ed29: Pull complete\nf8c756c26f68: Pull complete\n280926b33c21: Pull complete\nDigest: sha256:d92a690de44c24bb03fdca13e23e8b949dce36ba981cc28767162ec7de724e93\nStatus: Downloaded newer image for lscr.io/linuxserver/kdenlive:latest\nlscr.io/linuxserver/kdenlive:latest\n",
+        "runStdout": "43bd69887bd67a7d158da75a0dcb64336abf4281441157f484f11602370729b7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "156.6MiB / 7.747GiB",
+        "memBytes": 164207002
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kdenlive-m0pycy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49911,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.30.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 156.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 164207002,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

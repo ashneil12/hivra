@@ -108,3 +108,5 @@ Release `2026.12.01.2` seals dependency CVE overrides in `deepseek-harness/packa
 Release `2026.12.02.1` collapses sequential `qm set` calls, adds verified LVM-thin base-template linked clones, signed host-to-dashboard progress/ready push callbacks, automatic Docker `max-concurrent-downloads: 10` and host registry-mirror detection, and the `universal-base` baked-image fast path.
 
 Release `2026.12.02.2` switches signed host-to-dashboard progress/ready push callbacks to `X-Hivra-Callback-Token` so Clerk Bearer JWT middleware never intercepts callback tokens.
+
+Release `2026.12.02.3` widens the guest loopback catalog-app port range from `3200..3999` to `3200..4999` in `hivra-catalog-app.py` and `hivra-chat/server.js` so the universal catalog scales cleanly past 1,000 verified apps.

@@ -1,0 +1,142 @@
+{
+  "slug": "backrest",
+  "checkedAt": "2026-12-02T19:20:29.429Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "garethgeorge/backrest is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "garethgeorge/backrest",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/garethgeorge/backrest:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/garethgeorge/backrest:latest",
+        "digest": "sha256:b852979754281026230cc69fb11428e6d57c9a97784ab4a444ffc7934c53a215",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v6",
+          "linux/arm/v7",
+          "linux/386",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-backrest-gbhhcd",
+        "hostPort": 3607,
+        "image": "ghcr.io/garethgeorge/backrest:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-backrest-gbhhcd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3607:9898",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-backrest-gbhhcd-data:/data",
+          "ghcr.io/garethgeorge/backrest:latest"
+        ],
+        "pullStdout": "oad complete\ne27641f3604f: Pull complete\n4f4fb700ef54: Pull complete\n7daf9edc2f27: Pull complete\nff2b5ea1ea36: Pull complete\n338f49571909: Verifying Checksum\n338f49571909: Download complete\nfd198ac78764: Verifying Checksum\nfd198ac78764: Download complete\nfd198ac78764: Pull complete\n338f49571909: Pull complete\nDigest: sha256:b852979754281026230cc69fb11428e6d57c9a97784ab4a444ffc7934c53a215\nStatus: Downloaded newer image for ghcr.io/garethgeorge/backrest:latest\nghcr.io/garethgeorge/backrest:latest\n",
+        "runStdout": "42bcad91c7edaa49a3683eec919dbdf88bb61625db305b3679ddaaf714a59d99",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "17.13MiB / 7.747GiB",
+        "memBytes": 17962107
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-backrest-gbhhcd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54587,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html>\n  <head>\n    <title>Backrest</title>\n    <link rel=\"icon\" type=\"image/png\" href=\"./assets/favicon-KELWFrrG.png\" />\n    <script type=\"module\" crossorigin src=\"./assets/index-DK-T_ocC.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"./assets/rolldown-runtime-W-g5d7YK.js\">\n    <link rel=\"modulepreload\" crossorigin href=\"./assets/vendor-recharts-DRwEgz36.js\">\n    <l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DK-T_ocC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n\nmethod should be GET or HEAD\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17962107,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

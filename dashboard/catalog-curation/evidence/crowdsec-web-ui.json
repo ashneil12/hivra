@@ -1,0 +1,136 @@
+{
+  "slug": "crowdsec-web-ui",
+  "checkedAt": "2026-12-02T20:04:12.866Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TheDuffman85/crowdsec-web-ui is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TheDuffman85/crowdsec-web-ui",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/theduffman85/crowdsec-web-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/theduffman85/crowdsec-web-ui:latest",
+        "digest": "sha256:bcbbd25222c58ad11768c18c0f5b6da139ef60066916e5af243e983984d39436",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-crowdsec-web-ui-178hze",
+        "hostPort": 3843,
+        "image": "ghcr.io/theduffman85/crowdsec-web-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-crowdsec-web-ui-178hze",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3843:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-crowdsec-web-ui-178hze-data:/app/data",
+          "ghcr.io/theduffman85/crowdsec-web-ui:latest"
+        ],
+        "pullStdout": "b: Pull complete\nd1aca1557b73: Pull complete\n042e5e203734: Pull complete\nef7a6627e70d: Pull complete\n206db3ac3e19: Pull complete\na2f211ee2a6a: Pull complete\nc89480f6eb0c: Pull complete\na1ffdc3cf37e: Pull complete\n36bfe2debfaf: Pull complete\n4f4fb700ef54: Pull complete\n997ec44ef882: Pull complete\nDigest: sha256:bcbbd25222c58ad11768c18c0f5b6da139ef60066916e5af243e983984d39436\nStatus: Downloaded newer image for ghcr.io/theduffman85/crowdsec-web-ui:latest\nghcr.io/theduffman85/crowdsec-web-ui:latest\n",
+        "runStdout": "a917ad3caaa419c5c12053937f1e2bdc6f7e30ebc143e35e933c3108173947f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "111MiB / 7.747GiB",
+        "memBytes": 116391936
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-crowdsec-web-ui-178hze",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63247,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <meta name=\"color-scheme\" content=\"light dark\" />\n  \n  <!-- Favicons -->\n  <link rel=\"icon\" type=\"image/png\" sizes=\"112x112\" href=\"./logo-sidebar.png\" />\n  <link rel=\"icon\" type=\"image/png\" sizes=\"96x96\" href=\"./favicon-96x96.png\" />\n  <link rel=\"shortcut",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Bvd1qwR2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 111.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 116391936,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
