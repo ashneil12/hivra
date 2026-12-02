@@ -13,12 +13,14 @@ import { CUTOVER_BLOG_SLUGS } from "./cutover-slugs";
 const PORTED_AGENT_SLUGS = ["hermes", "claude-code", "codex", "aeon", "openclaw", "agent-zero"];
 const PORTED_TOOL_SLUGS = [
   "agent-survival-check",
+  "agents-md-generator",
   "ai-agent-hosting-cost-calculator",
   "claude-code-limit-reset-calculator",
   "claude-code-permissions-check",
   "claude-code-plan-calculator",
   "codex-pricing-calculator",
   "keep-mac-awake",
+  "mac-mini-vs-cloud-cost",
   "tmux-cheat-sheet",
 ];
 

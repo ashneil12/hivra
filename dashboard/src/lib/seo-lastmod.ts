@@ -130,6 +130,8 @@ export const TOOL_PAGE_LAST_MODIFIED: Record<string, string> = {
   "tmux-cheat-sheet": "2026-10-20",
   "codex-pricing-calculator": "2026-12-01",
   "claude-code-permissions-check": "2026-12-01",
+  "mac-mini-vs-cloud-cost": "2026-12-01",
+  "agents-md-generator": "2026-12-01",
   ...(isAgentToolsEnabled() ? AGENT_TOOL_PAGE_LAST_MODIFIED : {}),
 };
 

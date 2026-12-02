@@ -8,7 +8,7 @@ export const article: BlogArticle = {
   metaDescription:
     "What it costs to keep an AI agent running around the clock: server, API tokens and your time, with real monthly figures for self-hosted and managed setups.",
   publishedDate: "2026-04-01",
-  lastModified: "2026-10-21",
+  lastModified: "2026-12-01",
   readingTimeMin: 8,
   author: "Hivra team",
   tagline: "What the monthly bill adds up to.",
@@ -20,7 +20,7 @@ export const article: BlogArticle = {
       heading: "What does the server cost?",
       paragraphs: [
         "Somewhere between €5 and $24 a month for a rented server, because the agent needs a machine that stays on. You can rent a VPS, pay a managed host, or run it on hardware you already own.",
-        `Hetzner and DigitalOcean prices are as of October 2026, and OVH's as of September 2026 (Hetzner last changed its CX prices on 15 June 2026): Hetzner CX23 (2 vCPU, 4 GB RAM) costs €5.49/month excluding VAT and IPv4, or €5.99 with an IPv4 address. DigitalOcean's comparable Basic Droplet is $24/month. OVH's entry VPS-1 (2 vCPU, 4 GB) is about $4.54/month on annual billing. Hetzner and OVH are cheap, and every bit of setup and upkeep is yours. Need more room? The Hetzner CX33 (4 vCPU, 8 GB RAM) at €8.49/month on the same basis (€8.99 with IPv4) is the next step up, and worth it if your agent uses the browser a lot. Hetzner says the number of servers in this range is limited, and its page showed both as unavailable in October 2026, so check stock before you plan around them.\n\nManaged hosting: [Hivra](/pricing) plans start at ${ENTRY_PLAN_PRICE}/month for ${ENTRY_PLAN_SIZE}, and the ${LARGER_PLAN_PRICE}/month plan is ${LARGER_PLAN_SIZE}. Paid plans are not paused for inactivity and come with a ${MONEY_BACK_GUARANTEE}. You pay for hosting, with no markup on AI usage through your own keys or logins. In return the setup's done and there's no server to maintain. To compare a specific setup against a raw VPS, run your numbers through the [AI agent hosting cost calculator](/tools/ai-agent-hosting-cost-calculator).`,
+        `Hetzner and DigitalOcean prices are as of October 2026, and OVH's as of September 2026 (Hetzner last changed its CX prices on 15 June 2026): Hetzner CX23 (2 vCPU, 4 GB RAM) costs €5.49/month excluding VAT and IPv4, or €5.99 with an IPv4 address. DigitalOcean's comparable Basic Droplet is $24/month. OVH's entry VPS-1 (2 vCPU, 4 GB) is about $4.54/month on annual billing. Hetzner and OVH are cheap, and every bit of setup and upkeep is yours. Need more room? The Hetzner CX33 (4 vCPU, 8 GB RAM) at €8.49/month on the same basis (€8.99 with IPv4) is the next step up, and worth it if your agent uses the browser a lot. Hetzner says the number of servers in this range is limited, and its page showed both as unavailable in October 2026, so check stock before you plan around them.\n\nManaged hosting: [Hivra](/pricing) plans start at ${ENTRY_PLAN_PRICE}/month for ${ENTRY_PLAN_SIZE}, and the ${LARGER_PLAN_PRICE}/month plan is ${LARGER_PLAN_SIZE}. Paid plans are not paused for inactivity and come with a ${MONEY_BACK_GUARANTEE}. You pay for hosting, with no markup on AI usage through your own keys or logins. In return the setup's done and there's no server to maintain. To compare a specific setup against a raw VPS, run your numbers through the [AI agent hosting cost calculator](/tools/ai-agent-hosting-cost-calculator), or weigh buying a home Mac mini against cloud hosting in the [Mac mini vs cloud cost calculator](/tools/mac-mini-vs-cloud-cost).`,
       ],
     },
     {

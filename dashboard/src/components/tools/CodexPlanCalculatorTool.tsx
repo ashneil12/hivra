@@ -69,7 +69,7 @@ export default function CodexPlanCalculatorTool() {
 
   return (
     <div className={styles.tool}>
-      <div className={styles.inputs}>
+      <div className={styles.inputsTwo}>
         <div>
           <label className={styles.label} htmlFor="cx-surface">
             Where you run Codex
@@ -146,7 +146,7 @@ export default function CodexPlanCalculatorTool() {
       <div className={styles.stats}>
         <div className={styles.stat}>
           <span className={styles.statLabel}>Recommended tier</span>
-          <span className={styles.statValue} data-testid="cx-recommended">
+          <span className={[styles.statValue, styles.toneGood].join(" ")} data-testid="cx-recommended">
             {result.recommendedLabel}
           </span>
         </div>
@@ -155,21 +155,10 @@ export default function CodexPlanCalculatorTool() {
           <span className={styles.statValue}>{result.recommendedPrice}</span>
         </div>
         <div className={styles.stat}>
-          <span className={styles.statLabel}>Share or export</span>
-          <div className={styles.citeActions} style={{ marginTop: 6 }}>
-            <CopyButton
-              text={shareUrl}
-              label="Copy link"
-              copiedLabel="Link copied"
-              onCopied={() => trackToolShare(SLUG)}
-            />
-            <CopyButton
-              text={() => formatCodexSummary(input, result, shareUrl())}
-              label="Copy summary"
-              copiedLabel="Summary copied"
-              onCopied={() => trackToolCopy(SLUG, "summary")}
-            />
-          </div>
+          <span className={styles.statLabel}>Speed tier</span>
+          <span className={styles.statValue}>
+            {input.speed === "ultrafast" ? "Ultrafast" : input.speed === "fast" ? "Fast" : "Standard"}
+          </span>
         </div>
       </div>
 
@@ -177,9 +166,30 @@ export default function CodexPlanCalculatorTool() {
         {result.verdict}
       </p>
 
+      <div className={styles.actionBar}>
+        <span className={styles.actionBarLabel}>Share this Codex plan comparison</span>
+        <div className={styles.citeActions}>
+          <CopyButton
+            text={shareUrl}
+            label="Copy link"
+            copiedLabel="Link copied"
+            onCopied={() => trackToolShare(SLUG)}
+          />
+          <CopyButton
+            text={() => formatCodexSummary(input, result, shareUrl())}
+            label="Copy summary"
+            copiedLabel="Summary copied"
+            onCopied={() => trackToolCopy(SLUG, "summary")}
+          />
+        </div>
+      </div>
+
       <div className={styles.list}>
         {result.rows.map((row) => (
-          <div key={row.key} className={styles.listRow}>
+          <div
+            key={row.key}
+            className={[styles.listRow, row.fit === "recommended" ? styles.listRowFeatured : null].filter(Boolean).join(" ")}
+          >
             <div>
               <span className={styles.listName}>{row.label}</span>
               <span className={styles.listPrice}>{row.priceLabel}</span>

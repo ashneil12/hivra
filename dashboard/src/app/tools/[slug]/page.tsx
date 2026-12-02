@@ -11,6 +11,7 @@ import AgentModelFinderTool from "@/components/tools/AgentModelFinderTool";
 import AgentPickerTool from "@/components/tools/AgentPickerTool";
 import AgentRunningCostTool from "@/components/tools/AgentRunningCostTool";
 import AgentSecurityCheckTool from "@/components/tools/AgentSecurityCheckTool";
+import AgentsMdGeneratorTool from "@/components/tools/AgentsMdGeneratorTool";
 import BotConnectWizardTool from "@/components/tools/BotConnectWizardTool";
 import SoulMdBuilderTool from "@/components/tools/SoulMdBuilderTool";
 import AgentSurvivalCheckTool from "@/components/tools/AgentSurvivalCheckTool";
@@ -18,6 +19,7 @@ import FaqAnswer from "@/components/tools/FaqAnswer";
 import HostingCostCalculatorTool from "@/components/tools/HostingCostCalculatorTool";
 import KeepMacAwakeTool from "@/components/tools/KeepMacAwakeTool";
 import LimitResetCalculatorTool from "@/components/tools/LimitResetCalculatorTool";
+import MacMiniCostCalculatorTool from "@/components/tools/MacMiniCostCalculatorTool";
 import Markup from "@/components/tools/Markup";
 import PermissionsCheckTool from "@/components/tools/PermissionsCheckTool";
 import PlanCalculatorTool from "@/components/tools/PlanCalculatorTool";
@@ -50,6 +52,8 @@ const TOOL_COMPONENTS: Record<ToolComponentKey, ComponentType> = {
   "tmux-cheat-sheet": TmuxCheatSheetTool,
   "codex-pricing-calculator": CodexPlanCalculatorTool,
   "claude-code-permissions-check": PermissionsCheckTool,
+  "mac-mini-vs-cloud-cost": MacMiniCostCalculatorTool,
+  "agents-md-generator": AgentsMdGeneratorTool,
   "agent-picker": AgentPickerTool,
   "agent-running-cost": AgentRunningCostTool,
   "agent-model-finder": AgentModelFinderTool,
