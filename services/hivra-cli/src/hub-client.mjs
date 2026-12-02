@@ -2,12 +2,12 @@ import { loadCliConfig, saveCliConfig, stripTrailingSlashes } from "./config.mjs
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-function extractSessionCookie(response) {
+function extractSessionToken(response) {
   const setCookie =
     typeof response.headers?.getSetCookie === "function"
       ? response.headers.getSetCookie().join("; ")
       : response.headers?.get("set-cookie") || "";
-  const match = setCookie.match(/(hivra_operator_session=[^;]+)/);
+  const match = setCookie.match(/hivra_operator_session=([^;\s]+)/);
   return match ? match[1] : null;
 }
 
@@ -35,22 +35,27 @@ export async function loginSelfHost({
     throw new Error(loginBody?.error || `Login failed (${loginRes.status}).`);
   }
 
-  const cookie = extractSessionCookie(loginRes);
-  if (!cookie) {
+  const cookieToken = extractSessionToken(loginRes);
+  if (!cookieToken) {
     throw new Error("Hub login succeeded but did not issue an operator session cookie.");
   }
 
   const sessionRes = await fetchImpl(`${baseUrl}/api/self-host/auth/session`, {
-    headers: { cookie },
+    headers: { cookie: `hivra_operator_session=${cookieToken}` },
     signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
   });
   const sessionBody = await sessionRes.json().catch(() => ({}));
-  if (!sessionRes.ok || typeof sessionBody?.accessToken !== "string") {
-    throw new Error("Could not exchange operator session for CLI bearer token.");
+  if (!sessionRes.ok || sessionBody?.authenticated !== true) {
+    throw new Error("Could not verify operator session for CLI bearer token.");
   }
 
+  const bearerToken =
+    typeof sessionBody?.accessToken === "string" && sessionBody.accessToken.trim()
+      ? sessionBody.accessToken.trim()
+      : cookieToken;
+
   const saved = saveCliConfig(
-    { url: baseUrl, token: sessionBody.accessToken, email },
+    { url: baseUrl, token: bearerToken, email },
     cliDir,
   );
   return { url: baseUrl, email, filePath: saved.filePath };

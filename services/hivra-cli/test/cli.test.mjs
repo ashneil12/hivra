@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { HubClient, loginSelfHost } from "../src/hub-client.mjs";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -156,6 +157,56 @@ test("MCP stdio server handles initialize, tools/list, and tools/call cleanly", 
     const parsedDiscover = JSON.parse(discoverCall.result.content[0].text);
     assert.equal(parsedDiscover.count, 1);
     assert.equal(parsedDiscover.hosts[0].name, "Old-Laptop");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loginSelfHost extracts JWT from httpOnly Set-Cookie when /session omits accessToken", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-login-"));
+  const issuedJwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJoaXZyYS1sb2NhbC1vcGVyYXRvciJ9.sig";
+  let seenBearer = null;
+
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).endsWith("/api/self-host/auth/login")) {
+      return new Response(JSON.stringify({ authenticated: true }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": `hivra_operator_session=${issuedJwt}; Path=/; HttpOnly; SameSite=strict`,
+        },
+      });
+    }
+    if (String(url).endsWith("/api/self-host/auth/session")) {
+      assert.equal(init.headers?.cookie, `hivra_operator_session=${issuedJwt}`);
+      return new Response(JSON.stringify({ authenticated: true, user: { id: "hivra-local-operator" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (String(url).endsWith("/api/infrastructure/lan-hosts")) {
+      seenBearer = init.headers?.authorization || null;
+      return new Response(JSON.stringify({ success: true, data: { hosts: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    const res = await loginSelfHost({
+      url: "http://127.0.0.1:3000/",
+      email: "owner@example.com",
+      password: "example-password",
+      cliDir: dir,
+      fetchImpl,
+    });
+    assert.equal(res.url, "http://127.0.0.1:3000");
+
+    const client = new HubClient({ cliDir: dir, fetchImpl });
+    await client.listHosts();
+    assert.equal(seenBearer, `Bearer ${issuedJwt}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
