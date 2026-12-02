@@ -1,0 +1,150 @@
+{
+  "slug": "prometheus",
+  "checkedAt": "2026-12-01T03:54:31.578Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "prometheus/prometheus is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "prometheus/prometheus",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "prom/prometheus:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "prom/prometheus:latest",
+        "digest": "sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "linux/ppc64le",
+          "unknown/unknown",
+          "linux/riscv64",
+          "unknown/unknown",
+          "linux/s390x",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-prometheus-89pddf",
+        "hostPort": 3240,
+        "image": "prom/prometheus:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-prometheus-89pddf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3240:9090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-prometheus-89pddf-prometheus:/prometheus",
+          "prom/prometheus:latest"
+        ],
+        "pullStdout": "b99859: Pull complete\ncfe87db7b7e0: Pull complete\nf4d3d6669d6d: Verifying Checksum\nf4d3d6669d6d: Download complete\nf4d3d6669d6d: Pull complete\n62abb6dd9470: Verifying Checksum\n62abb6dd9470: Download complete\n62abb6dd9470: Pull complete\n7d8720171a9f: Verifying Checksum\n7d8720171a9f: Download complete\n7d8720171a9f: Pull complete\nDigest: sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06\nStatus: Downloaded newer image for prom/prometheus:latest\ndocker.io/prom/prometheus:latest\n",
+        "runStdout": "3ac5e854e897d3433d847073d334ba34c8204cc76dd1b299e444acabdb57b295",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "35.71MiB / 7.652GiB",
+        "memBytes": 37444649
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-prometheus-89pddf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /query",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59927,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/query"
+          },
+          {
+            "hop": 2,
+            "path": "/query",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/query",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\n    <!--\n      Placeholders replaced by Prometheus during serving:\n      -  is replaced and set to the consoles link if it exists.\n        It will render a \"Consoles\" link in the navbar",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D560byzU.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 35.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 37444649,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

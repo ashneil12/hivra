@@ -1,0 +1,142 @@
+{
+  "slug": "powerdns-ui",
+  "checkedAt": "2026-12-01T07:15:45.962Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "adminsyspro/powerdns-ui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "adminsyspro/powerdns-ui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/adminsyspro/powerdns-ui:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/adminsyspro/powerdns-ui:latest",
+        "digest": "sha256:ad5528df2f065f06dcba73815bacdccccf8bd2b18f13cc6729de2163c45a974a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-powerdns-ui-hdu9do",
+        "hostPort": 3685,
+        "image": "ghcr.io/adminsyspro/powerdns-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-powerdns-ui-hdu9do",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3685:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-powerdns-ui-hdu9do-data:/data",
+          "ghcr.io/adminsyspro/powerdns-ui:latest"
+        ],
+        "pullStdout": "complete\n3c055746e540: Pull complete\n5d43966a34d3: Pull complete\n1450de60caee: Verifying Checksum\n1450de60caee: Download complete\n1450de60caee: Pull complete\n0b2ec7313739: Pull complete\n3b4ba1f9bee2: Pull complete\n791e43c5d8b3: Verifying Checksum\n791e43c5d8b3: Download complete\n791e43c5d8b3: Pull complete\nDigest: sha256:ad5528df2f065f06dcba73815bacdccccf8bd2b18f13cc6729de2163c45a974a\nStatus: Downloaded newer image for ghcr.io/adminsyspro/powerdns-ui:latest\nghcr.io/adminsyspro/powerdns-ui:latest\n",
+        "runStdout": "fe360255ac3af3b497fb16dac93f3e41bd15f1edd329fe2af09573eb18ebc204",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "145.9MiB / 7.652GiB",
+        "memBytes": 152987238
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-powerdns-ui-hdu9do",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58322,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><!--wFoT6lNJzP48sEHm1D_cM--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/e4af272ccee01ff0-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/css/e247a9a5f174c4d0.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-100b9d70ed4e49c1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 145.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 152987238,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

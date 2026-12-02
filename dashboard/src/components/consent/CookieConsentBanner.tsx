@@ -16,6 +16,10 @@
 //     so grant it and show a notice whose primary action is Accept; the opt-out
 //     lives one layer deeper inside "Manage preferences" (stickier than a bare
 //     full-opt-out button, which is the standard opt-out-region pattern).
+//   - in any window of a Hivra desktop app -> never auto-shown and never
+//     granted: the web banner does not belong in the app, and consent is not
+//     assumed from geo there. Analytics stays off unless a choice is already
+//     stored; "Cookie settings" still opens the panel, as an opt-in.
 //
 // There is a single non-essential bucket — product analytics + session replay —
 // because that is exactly what PostHog's one consent gate controls. "Strictly
@@ -28,6 +32,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   grantAnalyticsConsent,
@@ -38,6 +43,8 @@ import {
   writeStoredConsent,
   type GeoConsentSignal,
 } from '@/lib/consent/cookie-consent';
+import { isDesktopApp } from '@/lib/desktop-shell';
+import { useCookieConsentDock } from './CookieConsentDock';
 
 type BannerMode = 'hidden' | 'required' | 'notice';
 
@@ -47,6 +54,7 @@ type BannerMode = 'hidden' | 'required' | 'notice';
 export const OPEN_COOKIE_PREFERENCES_EVENT = 'hivra:open-cookie-preferences';
 
 export function CookieConsentBanner() {
+  const dock = useCookieConsentDock();
   const [mode, setMode] = useState<BannerMode>('hidden');
   const [showPrefs, setShowPrefs] = useState(false);
   // The single non-essential category toggle (product analytics + session
@@ -58,6 +66,8 @@ export function CookieConsentBanner() {
     // re-prompt. The toggle is pre-filled from storage on demand by the reopen
     // handler below, so there is nothing to set here.
     if (readStoredConsent()) return;
+    // A desktop app stays opted out (the init default) without prompting.
+    if (isDesktopApp()) return;
 
     let cancelled = false;
     (async () => {
@@ -104,11 +114,14 @@ export function CookieConsentBanner() {
   useEffect(() => {
     const open = () => {
       const stored = readStoredConsent();
-      setAnalyticsOn(stored ? stored.choice === 'accepted' : true);
+      // A desktop app with nothing stored never resolved an opt-out region, so
+      // it asks as a consent-required region does: off until the person opts in.
+      const askFirst = !stored && isDesktopApp();
+      setAnalyticsOn(stored ? stored.choice === 'accepted' : !askFirst);
       setShowPrefs(true);
       // If the banner had already self-hidden, bring it back as a notice so the
       // panel is visible; required-region semantics are preserved if still set.
-      setMode((m) => (m === 'hidden' ? 'notice' : m));
+      setMode((m) => (m === 'hidden' ? (askFirst ? 'required' : 'notice') : m));
     };
     window.addEventListener(OPEN_COOKIE_PREFERENCES_EVENT, open);
     return () => window.removeEventListener(OPEN_COOKIE_PREFERENCES_EVENT, open);
@@ -139,52 +152,59 @@ export function CookieConsentBanner() {
   const secondaryButtonStyle: React.CSSProperties = {
     minHeight: 44,
     padding: '8px 14px',
-    fontSize: 12,
-    letterSpacing: '0.05em',
+    fontSize: 13,
+    letterSpacing: 0,
     cursor: 'pointer',
     background: 'transparent',
     color: 'var(--text-secondary)',
     border: '1px solid var(--etched-border)',
-    borderRadius: 0,
+    borderRadius: 'var(--hg-radius-md)',
     whiteSpace: 'nowrap',
   };
   const primaryButtonStyle: React.CSSProperties = {
     minHeight: 44,
     padding: '8px 16px',
-    fontSize: 12,
-    letterSpacing: '0.05em',
+    fontSize: 13,
+    letterSpacing: 0,
     cursor: 'pointer',
     whiteSpace: 'nowrap',
-    borderRadius: 0,
+    borderRadius: 'var(--hg-radius-md)',
   };
 
-  return (
+  const banner = (
     <div
       role="dialog"
       aria-label="Cookie consent"
       aria-live="polite"
       className="hivra-cookie-consent"
       style={{
-        position: 'fixed',
-        left: '1rem',
-        right: '1rem',
-        // --hivra-bottom-chrome is the phone bottom bar's height when it is shown.
-        bottom: 'calc(var(--hivra-bottom-chrome, 0px) + 1rem + env(safe-area-inset-bottom, 0px))',
-        zIndex: 1000,
+        ...(dock ? {
+          flexShrink: 0,
+          width: 'calc(100% - 2rem)',
+          margin: '0.5rem auto',
+          maxHeight: 'min(18rem, calc(var(--workspace-viewport-height, 100dvh) * 0.35))',
+        } : {
+          position: 'fixed',
+          left: '1rem',
+          right: '1rem',
+          bottom: 'calc(var(--hivra-bottom-chrome, 0px) + 1rem + env(safe-area-inset-bottom, 0px))',
+          zIndex: 1000,
+          margin: '0 auto',
+          maxHeight: 'calc(100dvh - var(--hivra-bottom-chrome, 0px) - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
+        }),
         maxWidth: 720,
-        maxHeight: 'calc(100dvh - var(--hivra-bottom-chrome, 0px) - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
         overflowY: 'auto',
         overscrollBehavior: 'contain',
-        margin: '0 auto',
-        background: 'var(--overlay-bg)',
-        border: '1px solid var(--etched-border)',
-        backdropFilter: 'blur(12px)',
-        borderRadius: 0,
+        background: 'var(--hg-glass-strong)',
+        border: '1px solid var(--hg-stroke)',
+        backdropFilter: 'blur(var(--hg-glass-blur)) saturate(1.3)',
+        WebkitBackdropFilter: 'blur(var(--hg-glass-blur)) saturate(1.3)',
+        borderRadius: 'var(--hg-radius-xl)',
         padding: '1rem 1.25rem',
         display: 'flex',
         flexDirection: 'column',
         gap: '0.85rem',
-        boxShadow: '0 8px 30px rgba(0,0,0,0.18)',
+        boxShadow: 'var(--hg-glass-edge), var(--hg-shadow-lg)',
       }}
     >
       <p
@@ -309,6 +329,7 @@ export function CookieConsentBanner() {
       </div>
     </div>
   );
+  return dock ? createPortal(banner, dock) : banner;
 }
 
 // A single category row in the preferences panel. `locked` renders an
@@ -357,11 +378,11 @@ function ConsentCategory({
           style={{
             flex: '0 0 auto',
             fontSize: 10,
-            letterSpacing: '0.08em',
+            letterSpacing: '0.05em',
             textTransform: 'uppercase',
             color: 'var(--text-muted)',
             border: '1px solid var(--etched-border)',
-            borderRadius: 0,
+            borderRadius: 999,
             padding: '3px 8px',
             whiteSpace: 'nowrap',
           }}
@@ -395,10 +416,10 @@ function ConsentCategory({
               position: 'relative',
               width: 40,
               height: 22,
-              borderRadius: 0,
+              borderRadius: 999,
               border: '1px solid var(--etched-border)',
               background: checked ? 'var(--ink-black)' : 'var(--bg-surface)',
-              transition: 'background 0.15s ease',
+              transition: 'background var(--hg-fast) var(--hg-ease)',
             }}
           >
             <span
@@ -408,9 +429,9 @@ function ConsentCategory({
                 left: checked ? 20 : 2,
                 width: 16,
                 height: 16,
-                borderRadius: 0,
-                background: checked ? 'var(--bg-surface)' : 'var(--text-muted)',
-                transition: 'left 0.15s ease',
+                borderRadius: '50%',
+                background: checked ? 'var(--hg-bg)' : 'var(--text-muted)',
+                transition: 'left var(--hg-fast) var(--hg-ease)',
               }}
             />
           </span>

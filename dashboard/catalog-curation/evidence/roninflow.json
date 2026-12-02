@@ -1,0 +1,132 @@
+{
+  "slug": "roninflow",
+  "checkedAt": "2026-12-01T07:23:43.869Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "coreyheyman/roninflow is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "coreyheyman/roninflow",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/coreyheyman/roninflow:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/coreyheyman/roninflow:latest",
+        "digest": "sha256:6c49beb3ba9c829a1c28b0121ce3461cac712cf96c49abebe03c449e56872d87",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-roninflow-p2aifc",
+        "hostPort": 3716,
+        "image": "ghcr.io/coreyheyman/roninflow:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-roninflow-p2aifc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3716:5173",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-roninflow-p2aifc-tj-data:/data",
+          "ghcr.io/coreyheyman/roninflow:latest"
+        ],
+        "pullStdout": "ete\nd1aa64b59039: Pull complete\n164d9140c9d6: Verifying Checksum\n164d9140c9d6: Download complete\n164d9140c9d6: Pull complete\n15cd65dbd6b5: Verifying Checksum\n15cd65dbd6b5: Download complete\n15cd65dbd6b5: Pull complete\nc67701c87163: Verifying Checksum\nc67701c87163: Download complete\nc67701c87163: Pull complete\nDigest: sha256:6c49beb3ba9c829a1c28b0121ce3461cac712cf96c49abebe03c449e56872d87\nStatus: Downloaded newer image for ghcr.io/coreyheyman/roninflow:latest\nghcr.io/coreyheyman/roninflow:latest\n",
+        "runStdout": "3324a448af90e3e67300f82023993361fb4f06fe978e8ad7f3d9273cb56df2fa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "19.99MiB / 7.652GiB",
+        "memBytes": 20961034
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-roninflow-p2aifc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54670,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>RoninFlow</title><meta name=\"theme-color\" content=\"#000000\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"icon\" href=\"/favicon.svg\"><link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin><link href=\"https://fonts.googleapis.com/css2?famil",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>RoninFlow</title><meta name=\"theme-color\" content=\"#000000\"><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"icon\" href=\"/favicon.svg\"><link rel=\"preconne"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 20.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 20961034,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

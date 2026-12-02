@@ -1,0 +1,2467 @@
+/**
+ * Lite cloud agents: a light, always-available agent that lives in Cloudflare
+ * Durable Objects instead of on a computer. It sleeps (and costs nothing) until
+ * a message arrives, wakes, asks a model, writes the reply and sleeps again.
+ *
+ * - LiteAccount (one per Hivra account, named by the account id): which agents
+ *   the account owns, and how many free messages it has used today.
+ * - LiteAgent (one per agent, named by a random id): the agent's name and
+ *   personality, its memory notes, its chat sessions and their messages, all in
+ *   the object's own SQLite database.
+ *
+ * Only Hivra's server calls this Worker. Each request carries the account id and
+ * an HMAC over the method, path, account, time and body, keyed with
+ * LITE_AGENT_SECRET, so a browser or a guessed agent id gets nowhere.
+ *
+ * Models are any OpenAI-compatible chat endpoints, tried in order (LITE_MODELS).
+ * An agent can instead use the owner's own key, which spends no free allowance.
+ */
+import { DurableObject } from "cloudflare:workers";
+
+import { BUBBLE_BREAK, splitIntoBubbles, toTelegramHtml } from "./bubbles";
+import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend } from "./brain";
+import { callMemoryApi, mintMemoryKey, resolveMemoryConfig } from "./memory";
+
+export interface Env {
+  LITE_AGENT: DurableObjectNamespace<LiteAgent>;
+  LITE_ACCOUNT: DurableObjectNamespace<LiteAccount>;
+  LITE_AGENT_SECRET?: string;
+  LITE_MODELS?: string;
+  LITE_MAX_AGENTS?: string;
+  LITE_MAX_AGENTS_CAP?: string;
+  LITE_MAX_SESSIONS?: string;
+  LITE_DAILY_MESSAGES?: string;
+  MEMORY_WORKER_URL?: string;
+  MEMORY_WORKER_SECRET?: string;
+  BRAIN_BRIDGE_URL?: string;
+  MANAGED_CHAT_BRIDGE_URL?: string;
+  MANAGED_DEFAULT_MODEL?: string;
+  [secret: string]: unknown;
+}
+
+const MIN_SECRET_LENGTH = 32;
+const CLOCK_SKEW_SECONDS = 300;
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_MESSAGE_CHARS = 8000;
+const MAX_MANAGED_QA_MESSAGE_CHARS = 1000;
+const MANAGED_QA_CALLBACK = "https://canary.hermesos.cloud/api/internal/lite-managed-qa";
+const MANAGED_QA_SIGNATURE_VERSION = "lite-managed-qa|v1";
+const MAX_NAME_CHARS = 60;
+const MAX_PERSONA_CHARS = 4000;
+const MAX_NOTES = 100;
+const MAX_NOTE_CHARS = 500;
+const HISTORY_MESSAGES = 30;
+const MAX_TOOL_ROUNDS = 3;
+const MODEL_TIMEOUT_MS = 60_000;
+const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const OBJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const encoder = new TextEncoder();
+
+// ── Small helpers ───────────────────────────────────────────────────────────
+
+export class HttpError extends Error {
+  constructor(readonly status: number, readonly code: string, readonly extra: Record<string, unknown> = {}) {
+    // Errors cross the Durable Object RPC boundary as plain Errors that keep only
+    // their message, so the status and details ride inside it.
+    super(`lite-http:${JSON.stringify({ status, code, extra })}`);
+  }
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+function hex(bytes: ArrayBuffer): string {
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
+}
+
+async function hmacHex(key: string, message: string): Promise<string> {
+  const cryptoKey = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(message)));
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function intSetting(value: string | undefined, fallback: number, min: number, max: number): number {
+  const n = Number.parseInt(value ?? "", 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function utcDay(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function cleanText(value: unknown, max: number, field: string, { required = true } = {}): string {
+  if (value === undefined || value === null) {
+    if (required) throw new HttpError(400, `${field}_required`);
+    return "";
+  }
+  if (typeof value !== "string") throw new HttpError(400, `${field}_invalid`);
+  const text = value.trim();
+  if (required && !text) throw new HttpError(400, `${field}_required`);
+  if (text.length > max) throw new HttpError(400, `${field}_too_long`, { max });
+  return text;
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+// ── Models ──────────────────────────────────────────────────────────────────
+
+export interface ModelProvider {
+  id: string;
+  kind?: "openai" | "hivra-managed";
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+const MANAGED_CHAT_SIGNATURE_VERSION = "lite-chat|v1";
+const DEFAULT_MANAGED_MODEL = "deepseek-v4-1-flash";
+
+/** The configured fallback chain, dropping entries whose key secret is missing. */
+export function configuredModels(env: Env): ModelProvider[] {
+  const out: ModelProvider[] = [];
+  let raw: unknown = [];
+  try {
+    raw = JSON.parse(env.LITE_MODELS || "[]");
+  } catch {
+    raw = [];
+  }
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (!entry || typeof entry !== "object") continue;
+      const { id, baseUrl, model, keySecret } = entry as Record<string, unknown>;
+      if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl) || typeof model !== "string" || !model) continue;
+      const apiKey = typeof keySecret === "string" ? env[keySecret] : undefined;
+      if (typeof apiKey !== "string" || !apiKey) continue;
+      out.push({ id: typeof id === "string" && id ? id : model, kind: "openai", baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey });
+    }
+  }
+  const bridgeRaw = env.MANAGED_CHAT_BRIDGE_URL?.trim();
+  const secret = env.LITE_AGENT_SECRET?.trim();
+  if (bridgeRaw && secret && secret.length >= MIN_SECRET_LENGTH) {
+    try {
+      const parsed = new URL(bridgeRaw);
+      if (parsed.protocol === "https:" || parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") {
+        out.push({
+          id: "hivra-managed-venice",
+          kind: "hivra-managed",
+          baseUrl: parsed.toString(),
+          model: env.MANAGED_DEFAULT_MODEL?.trim() || DEFAULT_MANAGED_MODEL,
+          apiKey: secret,
+        });
+      }
+    } catch {
+      // Ignore invalid managed bridge URL.
+    }
+  }
+  return out;
+}
+
+type ChatMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
+  | { role: "tool"; content: string; tool_call_id: string };
+
+interface ToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+const TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "remember",
+      description:
+        "Save a short, lasting fact about the person or their work (a preference, a name, a goal, a date) so you know it in every future chat. Do not save small talk.",
+      parameters: {
+        type: "object",
+        properties: { note: { type: "string", description: "The fact, in one sentence." } },
+        required: ["note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "forget",
+      description: "Delete a saved memory note that is wrong or no longer true, by its number.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "integer", description: "The note's number from the memory list." } },
+        required: ["id"],
+      },
+    },
+  },
+] as const;
+
+interface CompletionChoice {
+  content: string | null;
+  toolCalls: ToolCall[];
+  receipt?: QaReceipt;
+}
+
+interface QaReceipt {
+  requestedModel: string;
+  returnedModel: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+function qaModel(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value) ? value : null;
+}
+
+function qaTokens(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+const SHARED_MEMORY_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "remember",
+      description:
+        "Save a lasting fact into shared long-term memory (UniiChat + OptMem). Pass `replaces` with an older memory id when updating a prior fact.",
+      parameters: {
+        type: "object",
+        properties: {
+          note: { type: "string", description: "The fact, in one concise sentence." },
+          replaces: { type: "integer", description: "Optional id of an older memory this updates." },
+        },
+        required: ["note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "recall",
+      description: "Search shared long-term memory by keyword or topic.",
+      parameters: {
+        type: "object",
+        properties: { query: { type: "string", description: "What to search for." } },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "zoom",
+      description: "Expand a compressed memory summary node into its underlying detailed entries.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "integer", description: "Summary node id from wake." } },
+        required: ["id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "summarize",
+      description: "Write a merged summary line requested by memory upkeep.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "integer", description: "Merge target id." },
+          summary: { type: "string", description: "Concise merged summary." },
+        },
+        required: ["id", "summary"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "forget",
+      description: "Delete a saved memory that is wrong or no longer true, by its number.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "integer", description: "The memory id to delete." } },
+        required: ["id"],
+      },
+    },
+  },
+] as const;
+
+const BRAIN_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "remember",
+      description:
+        "Create or update a page in Hivra Shared Memory / GBrain shared across all of the owner's agents. Never store passwords, API keys, or tokens.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short page title (e.g. 'Work Preferences' or 'Project Hivra')." },
+          note: { type: "string", description: "Markdown content or concise fact to save." },
+          slug: { type: "string", description: "Optional slug to update an existing page." },
+          mode: { type: "string", enum: ["replace", "append"], description: "'replace' updates truth; 'append' adds a dated entry." },
+          pinned: { type: "boolean", description: "Pin this page so it always appears in wake-up briefs." },
+        },
+        required: ["note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "recall",
+      description: "Search Hivra Shared Memory / GBrain by keyword, topic, or question.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "What to search for." },
+          limit: { type: "integer", description: "Max results (1-25)." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_read",
+      description: "Read the full compiled Markdown of a shared memory page by slug.",
+      parameters: {
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "Page slug returned by wake-up brief, recall, or memory_list." },
+          source: { type: "string", description: "Optional scope (defaults to 'org')." },
+        },
+        required: ["slug"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_list",
+      description: "List recent shared memory pages across Hivra Shared Memory / GBrain.",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", description: "Optional scope ('org' or 'agent/<id>')." },
+          limit: { type: "integer", description: "Max pages to return." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "zoom",
+      description: "Zoom into an episodic memory node by id to read its underlying details.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Episodic node id." } },
+        required: ["id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "forget",
+      description: "Soft-delete an outdated shared memory page by its slug.",
+      parameters: {
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "The page slug to forget." },
+          source: { type: "string", description: "Optional scope (defaults to 'org')." },
+        },
+        required: ["slug"],
+      },
+    },
+  },
+] as const;
+
+const COORDINATOR_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "send_bubble",
+      description:
+        "Send a short, immediate conversational message bubble to the user right now while continuing to work.",
+      parameters: {
+        type: "object",
+        properties: { text: { type: "string", description: "Short, natural status bubble." } },
+        required: ["text"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "dispatch_task",
+      description:
+        "Hand off a slow or multi-step task to a background worker so you can reply to the user immediately without blocking chat. Set requiresApproval=true before sensitive actions.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short task title (max 80 chars)." },
+          instructions: { type: "string", description: "Clear instructions for the background worker." },
+          requiresApproval: { type: "boolean", description: "Pause for explicit user approval before running." },
+          approvalSummary: { type: "string", description: "What the user is approving, when requiresApproval is true." },
+        },
+        required: ["title", "instructions"],
+      },
+    },
+  },
+] as const;
+
+async function callModel(
+  provider: ModelProvider,
+  messages: ChatMessage[],
+  withTools: boolean,
+  qa = false,
+  toolDefs: readonly unknown[] = TOOLS,
+  owner?: string,
+): Promise<CompletionChoice> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
+  try {
+    const payload = JSON.stringify({
+      model: provider.model,
+      messages,
+      ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
+      max_tokens: qa ? 128 : 1500,
+      stream: false,
+    });
+    let targetUrl = `${provider.baseUrl}/chat/completions`;
+    let headers: Record<string, string> = {
+      "content-type": "application/json",
+      authorization: `Bearer ${provider.apiKey}`,
+    };
+    if (provider.kind === "hivra-managed") {
+      if (!owner) throw new Error("managed chat bridge requires owner account");
+      const parsed = new URL(provider.baseUrl);
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const digest = await sha256Hex(payload);
+      const signature = await hmacHex(
+        provider.apiKey,
+        `${MANAGED_CHAT_SIGNATURE_VERSION}|POST|${parsed.pathname}|${owner}|${timestamp}|${digest}`,
+      );
+      targetUrl = parsed.toString();
+      headers = {
+        "content-type": "application/json",
+        "x-hivra-account": owner,
+        "x-hivra-timestamp": timestamp,
+        "x-hivra-signature": signature,
+      };
+    }
+    const response = await fetch(targetUrl, {
+      method: "POST",
+      signal: controller.signal,
+      ...(qa ? { redirect: "manual" } : {}),
+      headers,
+      body: payload,
+    });
+    if (provider.kind === "hivra-managed" && response.status === 402) {
+      throw new HttpError(402, "managed_credits_required");
+    }
+    if (!response.ok) throw new Error(`model ${provider.id} answered ${response.status}`);
+    const body = (await response.json()) as {
+      model?: unknown;
+      usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+      choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+    };
+    const message = body.choices?.[0]?.message;
+    if (!message) throw new Error(`model ${provider.id} sent no message`);
+    return {
+      content: message.content ?? null,
+      toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+      ...(qa ? { receipt: {
+        requestedModel: provider.model,
+        returnedModel: qaModel(body.model),
+        inputTokens: qaTokens(body.usage?.prompt_tokens),
+        outputTokens: qaTokens(body.usage?.completion_tokens),
+      } } : {}),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── LiteAccount ─────────────────────────────────────────────────────────────
+
+export interface AgentSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface Allowance {
+  day: string;
+  used: number;
+  limit: number;
+}
+
+export class LiteAccount extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, used INTEGER NOT NULL)`);
+  }
+
+  listAgents(): AgentSummary[] {
+    return this.sql
+      .exec<{ id: string; name: string; created_at: string }>(`SELECT id, name, created_at FROM agents ORDER BY created_at`)
+      .toArray()
+      .map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at }));
+  }
+
+  owns(agentId: string): boolean {
+    return this.sql.exec(`SELECT 1 FROM agents WHERE id = ?`, agentId).toArray().length > 0;
+  }
+
+  /** Records a new agent, or refuses when the account is at its limit. */
+  addAgent(agent: AgentSummary, maxAgents: number): { ok: true } | { ok: false; limit: number } {
+    const count = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM agents`).one().n;
+    if (count >= maxAgents) return { ok: false, limit: maxAgents };
+    this.sql.exec(`INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)`, agent.id, agent.name, agent.createdAt);
+    return { ok: true };
+  }
+
+  renameAgent(agentId: string, name: string): void {
+    this.sql.exec(`UPDATE agents SET name = ? WHERE id = ?`, name, agentId);
+  }
+
+  removeAgent(agentId: string): void {
+    this.sql.exec(`DELETE FROM agents WHERE id = ?`, agentId);
+  }
+
+  allowance(day: string, limit: number): Allowance {
+    const row = this.sql.exec<{ used: number }>(`SELECT used FROM usage WHERE day = ?`, day).toArray()[0];
+    return { day, used: row?.used ?? 0, limit };
+  }
+
+  /** Takes one free message for `day`, or refuses when the day's allowance is spent. */
+  consume(day: string, limit: number): { ok: boolean } & Allowance {
+    const current = this.allowance(day, limit);
+    if (current.used >= limit) return { ok: false, ...current };
+    // Keep only today's row: older days are never read again.
+    this.sql.exec(`DELETE FROM usage WHERE day <> ?`, day);
+    this.sql.exec(`INSERT INTO usage (day, used) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET used = used + 1`, day);
+    return { ok: true, day, used: current.used + 1, limit };
+  }
+
+  /** Gives back a message taken by consume() when no reply could be made. */
+  refund(day: string): void {
+    this.sql.exec(`UPDATE usage SET used = MAX(used - 1, 0) WHERE day = ?`, day);
+  }
+}
+
+// ── LiteAgent ───────────────────────────────────────────────────────────────
+
+export interface OwnKey {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+export interface TelegramChannelConfig {
+  botToken: string;
+  webhookSecret: string;
+  allowedChatIds?: string[];
+}
+
+export interface WhatsappChannelConfig {
+  phoneNumberId: string;
+  accessToken: string;
+  appSecret: string;
+  verifyToken: string;
+}
+
+export interface DiscordChannelConfig {
+  webhookSecret: string;
+  botToken?: string;
+  channelId?: string;
+}
+
+export interface CustomWebhookConfig {
+  secret: string;
+  outboundUrl?: string;
+}
+
+export type ScheduleChannel = "web" | "telegram" | "discord" | "webhook";
+
+export interface ScheduleView {
+  id: string;
+  title: string;
+  prompt: string;
+  intervalMinutes: number;
+  channel: ScheduleChannel;
+  enabled: boolean;
+  nextRunAt: number;
+  lastRunAt: number | null;
+  createdAt: string;
+}
+
+export type TaskStatus = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
+
+export interface TaskView {
+  id: string;
+  sessionId: string;
+  title: string;
+  instructions: string;
+  status: TaskStatus;
+  approvalSummary: string | null;
+  result: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FleetConfig {
+  enabled: boolean;
+  memberDailyLimit: number;
+  allowedGroupIds: string[];
+}
+
+export interface AgentView {
+  id: string;
+  name: string;
+  persona: string;
+  createdAt: string;
+  usesOwnKey: boolean;
+  ownKeyModel: string | null;
+  sharedMemoryConnected: boolean;
+  sharedMemoryBackend: BrainBackend | "memory_worker" | null;
+  channels: {
+    telegramConnected: boolean;
+    whatsappConnected: boolean;
+    discordConnected: boolean;
+    webhookConnected: boolean;
+  };
+  fleet: FleetConfig | null;
+  notes: Array<{ id: number; text: string; createdAt: string }>;
+  sessions: Array<{ id: string; title: string; updatedAt: string }>;
+}
+
+export interface MessageView {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  bubbles: string[];
+  createdAt: string;
+}
+
+export class LiteAgent extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, bubbles_json TEXT, created_at TEXT NOT NULL)`,
+    );
+    try {
+      this.sql.exec(`ALTER TABLE messages ADD COLUMN bubbles_json TEXT`);
+    } catch {
+      // Column already present on freshly created tables.
+    }
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS messages_session ON messages (session_id, id)`);
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT NOT NULL, status TEXT NOT NULL, approval_summary TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+    );
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS tasks_created ON tasks (created_at DESC)`);
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS fleet_usage (member_id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (member_id, day))`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, interval_minutes INTEGER NOT NULL, channel TEXT NOT NULL DEFAULT 'web', enabled INTEGER NOT NULL DEFAULT 1, next_run_at INTEGER NOT NULL, last_run_at INTEGER, created_at TEXT NOT NULL)`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS cron_runs (day TEXT PRIMARY KEY, count INTEGER NOT NULL)`,
+    );
+  }
+
+  private get(key: string): string | null {
+    return this.sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = ?`, key).toArray()[0]?.value ?? null;
+  }
+
+  private set(key: string, value: string | null): void {
+    if (value === null) this.sql.exec(`DELETE FROM meta WHERE key = ?`, key);
+    else this.sql.exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value);
+  }
+
+  /** The owner check every call makes: an agent that is not yours does not exist. */
+  private assertOwner(owner: string): void {
+    if (this.get("owner") !== owner) throw new HttpError(404, "agent_not_found");
+  }
+
+  init(owner: string, name: string, persona: string, createdAt: string, agentId?: string): void {
+    if (this.get("owner")) throw new HttpError(409, "agent_exists");
+    this.set("owner", owner);
+    this.set("name", name);
+    this.set("persona", persona);
+    this.set("created_at", createdAt);
+    if (agentId) this.set("agent_id", agentId);
+  }
+
+  private cachedBrainBackend(): BrainBackend | null {
+    const raw = this.get("brain_backend");
+    return raw === "gbrain" || raw === "hivra_pg" ? raw : null;
+  }
+
+  view(owner: string, agentId: string): AgentView {
+    this.assertOwner(owner);
+    if (!this.get("agent_id")) this.set("agent_id", agentId);
+    const ownKey = this.ownKey();
+    const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
+    const sharedMemoryBackend: BrainBackend | "memory_worker" | null =
+      brainBackend ?? (resolveMemoryConfig(this.env) !== null ? "memory_worker" : null);
+    return {
+      id: agentId,
+      name: this.get("name") ?? "",
+      persona: this.get("persona") ?? "",
+      createdAt: this.get("created_at") ?? "",
+      usesOwnKey: ownKey !== null,
+      ownKeyModel: ownKey?.model ?? null,
+      sharedMemoryConnected: sharedMemoryBackend !== null,
+      sharedMemoryBackend,
+      channels: {
+        telegramConnected: this.telegramConfig() !== null,
+        whatsappConnected: this.whatsappConfig() !== null,
+        discordConnected: this.discordConfig() !== null,
+        webhookConnected: this.webhookConfig() !== null,
+      },
+      fleet: this.fleetConfig(),
+      notes: this.sql
+        .exec<{ id: number; text: string; created_at: string }>(`SELECT id, text, created_at FROM notes ORDER BY id`)
+        .toArray()
+        .map((n) => ({ id: n.id, text: n.text, createdAt: n.created_at })),
+      sessions: this.sql
+        .exec<{ id: string; title: string; updated_at: string }>(`SELECT id, title, updated_at FROM sessions ORDER BY updated_at DESC`)
+        .toArray()
+        .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updated_at })),
+    };
+  }
+
+  update(
+    owner: string,
+    patch: {
+      name?: string;
+      persona?: string;
+      ownKey?: OwnKey | null;
+      deleteNote?: number;
+      telegram?: TelegramChannelConfig | null;
+      whatsapp?: WhatsappChannelConfig | null;
+      discord?: DiscordChannelConfig | null;
+      webhook?: CustomWebhookConfig | null;
+      fleet?: FleetConfig | null;
+    },
+  ): void {
+    this.assertOwner(owner);
+    if (patch.name !== undefined) this.set("name", patch.name);
+    if (patch.persona !== undefined) this.set("persona", patch.persona);
+    if (patch.ownKey !== undefined) this.set("own_key", patch.ownKey ? JSON.stringify(patch.ownKey) : null);
+    if (patch.telegram !== undefined) this.set("telegram_config", patch.telegram ? JSON.stringify(patch.telegram) : null);
+    if (patch.whatsapp !== undefined) this.set("whatsapp_config", patch.whatsapp ? JSON.stringify(patch.whatsapp) : null);
+    if (patch.discord !== undefined) this.set("discord_config", patch.discord ? JSON.stringify(patch.discord) : null);
+    if (patch.webhook !== undefined) this.set("webhook_config", patch.webhook ? JSON.stringify(patch.webhook) : null);
+    if (patch.fleet !== undefined) this.set("fleet_config", patch.fleet ? JSON.stringify(patch.fleet) : null);
+    if (patch.deleteNote !== undefined) this.sql.exec(`DELETE FROM notes WHERE id = ?`, patch.deleteNote);
+  }
+
+  private fleetConfig(): FleetConfig | null {
+    const raw = this.get("fleet_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as FleetConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  private telegramConfig(): TelegramChannelConfig | null {
+    const raw = this.get("telegram_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as TelegramChannelConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  private whatsappConfig(): WhatsappChannelConfig | null {
+    const raw = this.get("whatsapp_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as WhatsappChannelConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  private discordConfig(): DiscordChannelConfig | null {
+    const raw = this.get("discord_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as DiscordChannelConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  private webhookConfig(): CustomWebhookConfig | null {
+    const raw = this.get("webhook_config");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as CustomWebhookConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Wipes every row this agent holds. */
+  async destroy(owner: string): Promise<void> {
+    this.assertOwner(owner);
+    await this.ctx.storage.deleteAll();
+  }
+
+  createSession(owner: string, maxSessions: number): { id: string } {
+    this.assertOwner(owner);
+    const count = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM sessions`).one().n;
+    if (count >= maxSessions) throw new HttpError(409, "session_limit", { limit: maxSessions });
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, id, "New chat", now, now);
+    return { id };
+  }
+
+  deleteSession(owner: string, sessionId: string): void {
+    this.assertOwner(owner);
+    this.sql.exec(`DELETE FROM messages WHERE session_id = ?`, sessionId);
+    this.sql.exec(`DELETE FROM sessions WHERE id = ?`, sessionId);
+  }
+
+  messages(owner: string, sessionId: string): MessageView[] {
+    this.assertOwner(owner);
+    this.assertSession(sessionId);
+    return this.sql
+      .exec<{ id: number; role: "user" | "assistant"; content: string; bubbles_json: string | null; created_at: string }>(
+        `SELECT id, role, content, bubbles_json, created_at FROM messages WHERE session_id = ? ORDER BY id`,
+        sessionId,
+      )
+      .toArray()
+      .map((m) => {
+        let bubbles: string[] = [m.content];
+        if (m.bubbles_json) {
+          try {
+            const parsed = JSON.parse(m.bubbles_json);
+            if (Array.isArray(parsed) && parsed.every((b) => typeof b === "string")) bubbles = parsed;
+          } catch {
+            // fallback to single bubble
+          }
+        }
+        return { id: m.id, role: m.role, content: m.content, bubbles, createdAt: m.created_at };
+      });
+  }
+
+  listTasks(owner: string): TaskView[] {
+    this.assertOwner(owner);
+    return this.sql
+      .exec<{
+        id: string;
+        session_id: string;
+        title: string;
+        instructions: string;
+        status: TaskStatus;
+        approval_summary: string | null;
+        result: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(`SELECT id, session_id, title, instructions, status, approval_summary, result, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 50`)
+      .toArray()
+      .map((r) => ({
+        id: r.id,
+        sessionId: r.session_id,
+        title: r.title,
+        instructions: r.instructions,
+        status: r.status,
+        approvalSummary: r.approval_summary,
+        result: r.result,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+  }
+
+  private getTaskOrThrow(taskId: string): TaskView {
+    const row = this.sql
+      .exec<{
+        id: string;
+        session_id: string;
+        title: string;
+        instructions: string;
+        status: TaskStatus;
+        approval_summary: string | null;
+        result: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(`SELECT id, session_id, title, instructions, status, approval_summary, result, created_at, updated_at FROM tasks WHERE id = ?`, taskId)
+      .toArray()[0];
+    if (!row) throw new HttpError(404, "task_not_found");
+    return {
+      id: row.id,
+      sessionId: row.session_id,
+      title: row.title,
+      instructions: row.instructions,
+      status: row.status,
+      approvalSummary: row.approval_summary,
+      result: row.result,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  private appendAssistantMessage(sessionId: string, rawReply: string): MessageView {
+    const bubbles = splitIntoBubbles(rawReply);
+    const content = bubbles.join("\n\n");
+    const createdAt = new Date().toISOString();
+    const row = this.sql
+      .exec<{ id: number }>(
+        `INSERT INTO messages (session_id, role, content, bubbles_json, created_at) VALUES (?, 'assistant', ?, ?, ?) RETURNING id`,
+        sessionId,
+        content,
+        JSON.stringify(bubbles),
+        createdAt,
+      )
+      .one();
+    this.sql.exec(`UPDATE sessions SET updated_at = ? WHERE id = ?`, createdAt, sessionId);
+    return { id: row.id, role: "assistant", content, bubbles, createdAt };
+  }
+
+  private scheduleBackgroundTask(taskId: string, provider: ModelProvider): void {
+    this.ctx.waitUntil(this.executeBackgroundTask(taskId, provider));
+  }
+
+  private async executeBackgroundTask(taskId: string, provider: ModelProvider): Promise<void> {
+    const existing = this.sql
+      .exec<{ session_id: string; title: string; instructions: string; status: TaskStatus }>(
+        `SELECT session_id, title, instructions, status FROM tasks WHERE id = ?`,
+        taskId,
+      )
+      .toArray()[0];
+    if (!existing || existing.status === "cancelled") return;
+
+    const startedAt = new Date().toISOString();
+    this.sql.exec(`UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ?`, startedAt, taskId);
+    try {
+      const choice = await callModel(
+        provider,
+        [
+          {
+            role: "system",
+            content:
+              "You are a focused background worker delegated by a Hivra Personal Agent. Complete the task concisely and return the finished result.",
+          },
+          { role: "user", content: `Task: ${existing.title}\n\n${existing.instructions}` },
+        ],
+        false,
+        false,
+        TOOLS,
+        this.get("owner") ?? undefined,
+      );
+      const currentStatus = this.sql.exec<{ status: TaskStatus }>(`SELECT status FROM tasks WHERE id = ?`, taskId).toArray()[0]?.status;
+      if (currentStatus === "cancelled") return;
+      const resultText = (choice.content ?? "").trim() || "Task completed.";
+      const doneAt = new Date().toISOString();
+      this.sql.exec(`UPDATE tasks SET status = 'completed', result = ?, updated_at = ? WHERE id = ?`, resultText, doneAt, taskId);
+      this.appendAssistantMessage(existing.session_id, `Done with **${existing.title}**${BUBBLE_BREAK}${resultText}`);
+    } catch (error) {
+      const doneAt = new Date().toISOString();
+      this.sql.exec(`UPDATE tasks SET status = 'failed', result = ?, updated_at = ? WHERE id = ?`, String(error), doneAt, taskId);
+      this.appendAssistantMessage(existing.session_id, `Background task **${existing.title}** couldn't finish. Try again in a moment.`);
+    }
+  }
+
+  async approveTask(owner: string, taskId: string, approved: boolean): Promise<TaskView> {
+    this.assertOwner(owner);
+    const task = this.getTaskOrThrow(taskId);
+    if (task.status !== "awaiting_approval") throw new HttpError(409, "task_not_awaiting_approval");
+    const now = new Date().toISOString();
+    if (!approved) {
+      this.sql.exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, now, taskId);
+      this.appendAssistantMessage(task.sessionId, `Cancelled **${task.title}**.`);
+      return this.getTaskOrThrow(taskId);
+    }
+    const ownKey = this.ownKey();
+    const provider = ownKey
+      ? { id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey }
+      : configuredModels(this.env)[0];
+    if (!provider) throw new HttpError(503, "no_model_configured");
+    this.sql.exec(`UPDATE tasks SET status = 'queued', updated_at = ? WHERE id = ?`, now, taskId);
+    this.scheduleBackgroundTask(taskId, provider);
+    return this.getTaskOrThrow(taskId);
+  }
+
+  cancelTask(owner: string, taskId: string): TaskView {
+    this.assertOwner(owner);
+    const task = this.getTaskOrThrow(taskId);
+    if (task.status === "completed" || task.status === "failed" || task.status === "cancelled") {
+      return task;
+    }
+    const now = new Date().toISOString();
+    this.sql.exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, now, taskId);
+    return this.getTaskOrThrow(taskId);
+  }
+
+  private assertSession(sessionId: string): void {
+    if (this.sql.exec(`SELECT 1 FROM sessions WHERE id = ?`, sessionId).toArray().length === 0) {
+      throw new HttpError(404, "session_not_found");
+    }
+  }
+
+  private ownKey(): OwnKey | null {
+    const raw = this.get("own_key");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as OwnKey;
+    } catch {
+      return null;
+    }
+  }
+
+  private async ensureMemoryKey(owner: string): Promise<string | null> {
+    const config = resolveMemoryConfig(this.env);
+    if (!config) return null;
+    const cached = this.get("memory_key");
+    if (cached) return cached;
+    try {
+      const minted = await mintMemoryKey(config, owner, `lite-agent:${this.get("name") || "personal"}`);
+      this.set("memory_key", minted);
+      return minted;
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "lite_memory_key_mint_failed", error: String(error) }));
+      return null;
+    }
+  }
+
+  private async systemPrompt(
+    owner: string,
+  ): Promise<{ prompt: string; memoryMode: "brain" | "memory_worker" | "local" }> {
+    const name = this.get("name") || "your agent";
+    const persona = this.get("persona");
+    const agentId = this.get("agent_id");
+    const brainConfig = agentId ? resolveBrainConfig(this.env) : null;
+    const memConfig = resolveMemoryConfig(this.env);
+
+    let brainBrief: string | null = null;
+    let brainBackend: BrainBackend | null = null;
+    if (brainConfig && agentId) {
+      try {
+        const res = await callBrainBridge(brainConfig, {
+          account: owner,
+          agentId,
+          tool: "memory_brief",
+          args: { limit: 12 },
+        });
+        if (res.optedIn) {
+          brainBackend = res.backend ?? "hivra_pg";
+          this.set("brain_backend", brainBackend);
+          brainBrief = extractBrainToolText(res.rpc);
+        } else {
+          this.set("brain_backend", "");
+        }
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "lite_brain_brief_failed", error: String(error) }));
+      }
+    }
+
+    const memoryMode: "brain" | "memory_worker" | "local" = brainBackend
+      ? "brain"
+      : memConfig
+        ? "memory_worker"
+        : "local";
+
+    const memoryInstruction =
+      memoryMode === "brain"
+        ? brainBackend === "gbrain"
+          ? "You are connected to the owner's GBrain shared memory across all their Hivra agents. Use `remember`, `recall`, `memory_read`, `memory_list`, `zoom`, and `forget`."
+          : "You are connected to Hivra Shared Memory across all of the owner's agents. Use `remember`, `recall`, `memory_read`, `memory_list`, `zoom`, and `forget`."
+        : memoryMode === "memory_worker"
+          ? "You have shared long-term memory (UniiChat + OptMem) shared across the owner's Hivra agents. Use `remember`, `recall`, `zoom`, `summarize`, and `forget`."
+          : "You have a long-term memory. When the person tells you something lasting about themselves or their work, call `remember`. When a note is wrong, call `forget`.";
+
+    const lines = [
+      `You are ${name}, a personal AI agent living in the cloud on Hivra. Today is ${utcDay()} (UTC).`,
+      "Be warm, direct and useful. Keep replies natural and concise like texting a capable friend.",
+      `When replying with multiple short conversational thoughts, separate 2 to 4 natural beats with ${BUBBLE_BREAK}. Never use ${BUBBLE_BREAK} inside code blocks, tables, or lists.`,
+      "Stay fast and non-blocking: for slow or multi-step work, call `dispatch_task` to hand it to a background worker and reply immediately so the user can keep chatting.",
+      memoryInstruction,
+      "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
+    ];
+    if (persona) lines.push("", "Your personality and instructions from your owner:", persona);
+
+    if (memoryMode === "brain") {
+      lines.push(
+        "",
+        brainBackend === "gbrain" ? "Shared GBrain memory brief:" : "Shared memory brief:",
+        brainBrief || "No shared memory pages saved yet.",
+      );
+      return { prompt: lines.join("\n"), memoryMode };
+    }
+
+    if (memConfig) {
+      const memKey = await this.ensureMemoryKey(owner);
+      if (memKey) {
+        try {
+          const wake = await callMemoryApi(memConfig, memKey, "GET", "/v1/wake");
+          lines.push("", "Shared memory view (wake):", typeof wake === "string" ? wake : JSON.stringify(wake));
+          return { prompt: lines.join("\n"), memoryMode: "memory_worker" };
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "lite_memory_wake_failed", error: String(error) }));
+        }
+      }
+    }
+
+    const notes = this.sql.exec<{ id: number; text: string }>(`SELECT id, text FROM notes ORDER BY id`).toArray();
+    lines.push("", notes.length ? "What you remember:" : "You have no memories saved yet.");
+    for (const note of notes) lines.push(`${note.id}. ${note.text}`);
+    return { prompt: lines.join("\n"), memoryMode: "local" };
+  }
+
+  private async runTool(
+    owner: string,
+    call: ToolCall,
+    ctx: {
+      sessionId: string;
+      provider: ModelProvider;
+      maxConcurrentTasks: number;
+      memoryMode: "brain" | "memory_worker" | "local";
+    },
+  ): Promise<string> {
+    let args: Record<string, unknown> = {};
+    try {
+      args = JSON.parse(call.function.arguments || "{}");
+    } catch {
+      return "error: arguments were not valid JSON";
+    }
+
+    if (call.function.name === "send_bubble") {
+      const text = typeof args.text === "string" ? args.text.trim().slice(0, 1000) : "";
+      if (!text) return "error: text is empty";
+      this.appendAssistantMessage(ctx.sessionId, text);
+      return "sent";
+    }
+
+    if (call.function.name === "dispatch_task") {
+      const title = typeof args.title === "string" ? args.title.trim().slice(0, 80) : "";
+      const instructions = typeof args.instructions === "string" ? args.instructions.trim().slice(0, 4000) : "";
+      if (!title || !instructions) return "error: title and instructions are required";
+      const activeCount = this.sql
+        .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued', 'running', 'awaiting_approval')`)
+        .one().n;
+      if (activeCount >= ctx.maxConcurrentTasks) {
+        return `error: concurrent_task_limit (${ctx.maxConcurrentTasks})`;
+      }
+      const requiresApproval = args.requiresApproval === true;
+      const approvalSummary =
+        typeof args.approvalSummary === "string" ? args.approvalSummary.trim().slice(0, 500) : null;
+      const taskId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const status: TaskStatus = requiresApproval ? "awaiting_approval" : "queued";
+      this.sql.exec(
+        `INSERT INTO tasks (id, session_id, title, instructions, status, approval_summary, result, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+        taskId,
+        ctx.sessionId,
+        title,
+        instructions,
+        status,
+        approvalSummary,
+        now,
+        now,
+      );
+      if (!requiresApproval) {
+        this.scheduleBackgroundTask(taskId, ctx.provider);
+      }
+      return JSON.stringify({ taskId, status, title });
+    }
+
+    if (ctx.memoryMode === "brain") {
+      const brainConfig = resolveBrainConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (brainConfig && agentId) {
+        try {
+          if (call.function.name === "remember") {
+            const content = typeof args.note === "string" ? args.note.trim().slice(0, 4000) : "";
+            if (!content) return "error: note is empty";
+            const rawTitle = typeof args.title === "string" ? args.title.trim().slice(0, 120) : "";
+            const title = rawTitle || content.split(/\r?\n/)[0].slice(0, 80);
+            const slug = typeof args.slug === "string" && args.slug.trim() ? args.slug.trim() : undefined;
+            const mode = args.mode === "append" ? "append" : "replace";
+            const pinned = args.pinned === true ? true : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_remember",
+              args: {
+                title,
+                content,
+                mode,
+                ...(slug ? { slug } : {}),
+                ...(pinned !== undefined ? { pinned } : {}),
+              },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "recall") {
+            const query = typeof args.query === "string" ? args.query.trim() : "";
+            if (!query) return "error: query is empty";
+            const limit = Number.isInteger(args.limit) ? Math.min(25, Math.max(1, Number(args.limit))) : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_recall",
+              args: { query, ...(limit ? { limit } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "memory_read") {
+            const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+            if (!slug) return "error: slug is required";
+            const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_read",
+              args: { slug, ...(source ? { source } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "memory_list") {
+            const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
+            const limit = Number.isInteger(args.limit) ? Math.min(50, Math.max(1, Number(args.limit))) : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_list",
+              args: { ...(source ? { source } : {}), ...(limit ? { limit } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "zoom") {
+            const nodeId = typeof args.id === "string" || typeof args.id === "number" ? String(args.id).trim() : "";
+            if (!nodeId) return "error: id is required";
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_zoom",
+              args: { node_id: nodeId },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+          if (call.function.name === "forget") {
+            const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+            if (!slug) return "error: slug is required";
+            const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
+            const res = await callBrainBridge(brainConfig, {
+              account: owner,
+              agentId,
+              tool: "memory_forget",
+              args: { slug, ...(source ? { source } : {}) },
+            });
+            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+          }
+        } catch (error) {
+          return `error: shared brain call failed (${String(error)})`;
+        }
+      }
+    }
+
+    const memConfig = resolveMemoryConfig(this.env);
+    if (memConfig) {
+      const memKey = await this.ensureMemoryKey(owner);
+      if (memKey) {
+        try {
+          if (call.function.name === "remember") {
+            const note = typeof args.note === "string" ? args.note.trim().slice(0, MAX_NOTE_CHARS) : "";
+            if (!note) return "error: note is empty";
+            const replaces = Number.isInteger(args.replaces) ? Number(args.replaces) : undefined;
+            const res = await callMemoryApi(memConfig, memKey, "POST", "/v1/remember", {
+              text: note,
+              ...(replaces !== undefined ? { replaces } : {}),
+            });
+            return JSON.stringify(res);
+          }
+          if (call.function.name === "recall") {
+            const query = typeof args.query === "string" ? args.query.trim() : "";
+            if (!query) return "error: query is empty";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/recall", { query }));
+          }
+          if (call.function.name === "zoom") {
+            const id = Number(args.id);
+            if (!Number.isInteger(id)) return "error: id must be a number";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/zoom", { id }));
+          }
+          if (call.function.name === "summarize") {
+            const id = Number(args.id);
+            const summary = typeof args.summary === "string" ? args.summary.trim() : "";
+            if (!Number.isInteger(id) || !summary) return "error: id and summary are required";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/summarize", { id, summary }));
+          }
+          if (call.function.name === "forget") {
+            const id = Number(args.id);
+            if (!Number.isInteger(id)) return "error: id must be a number";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/forget", { id }));
+          }
+        } catch (error) {
+          return `error: shared memory call failed (${String(error)})`;
+        }
+      }
+    }
+
+    if (call.function.name === "remember") {
+      const note = typeof args.note === "string" ? args.note.trim().slice(0, MAX_NOTE_CHARS) : "";
+      if (!note) return "error: note is empty";
+      const count = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM notes`).one().n;
+      if (count >= MAX_NOTES) return `error: memory is full (${MAX_NOTES} notes); forget one first`;
+      this.sql.exec(`INSERT INTO notes (text, created_at) VALUES (?, ?)`, note, new Date().toISOString());
+      return "saved";
+    }
+    if (call.function.name === "forget") {
+      const id = Number(args.id);
+      if (!Number.isInteger(id)) return "error: id must be a number";
+      this.sql.exec(`DELETE FROM notes WHERE id = ?`, id);
+      return "deleted";
+    }
+    return `error: unknown tool ${call.function.name}`;
+  }
+
+  /**
+   * Answers one message. Free allowance is taken from the account first (unless
+   * the agent uses its owner's own key) and given back if no model answers, so a
+   * failed message never costs the person a free message.
+   */
+  async send(
+    owner: string,
+    sessionId: string,
+    content: string,
+    settings: { dailyMessages: number; managedRequestId?: string; requireOwnKey?: boolean },
+  ): Promise<{ reply: MessageView; model: string; allowance: Allowance | null; receipt?: QaReceipt }> {
+    this.assertOwner(owner);
+    this.assertSession(sessionId);
+
+    const managedRequestId = settings.managedRequestId;
+    const ownKey = managedRequestId ? null : this.ownKey();
+    if (settings.requireOwnKey && !ownKey) throw new HttpError(409, "own_key_required");
+    const providers: ModelProvider[] = managedRequestId ? [] : ownKey
+      ? [{ id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey }]
+      : configuredModels(this.env);
+    if (!managedRequestId && providers.length === 0) throw new HttpError(503, "no_model_configured");
+
+    const account = this.env.LITE_ACCOUNT.get(this.env.LITE_ACCOUNT.idFromName(owner));
+    const day = utcDay();
+    let allowance: Allowance | null = null;
+    if (!ownKey && !managedRequestId) {
+      const taken = await account.consume(day, settings.dailyMessages);
+      if (!taken.ok) throw new HttpError(429, "daily_limit", { allowance: { day: taken.day, used: taken.used, limit: taken.limit } });
+      allowance = { day: taken.day, used: taken.used, limit: taken.limit };
+    }
+
+    const now = new Date().toISOString();
+    const userRow = this.sql
+      .exec<{ id: number }>(
+        `INSERT INTO messages (session_id, role, content, created_at) VALUES (?, 'user', ?, ?) RETURNING id`,
+        sessionId,
+        content,
+        now,
+      )
+      .one();
+
+    const history = this.sql
+      .exec<{ role: "user" | "assistant"; content: string }>(
+        `SELECT role, content FROM (SELECT id, role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
+        sessionId,
+        HISTORY_MESSAGES,
+      )
+      .toArray();
+
+    let lastError: unknown = null;
+    for (const provider of managedRequestId ? [null] : providers) {
+      try {
+        let reply: string;
+        let receipt: QaReceipt | undefined;
+        if (managedRequestId) {
+          ({ text: reply, receipt } = await callManagedQa(this.env, owner, managedRequestId, content));
+        } else if (settings.requireOwnKey) {
+          if (!provider) throw new HttpError(409, "own_key_required");
+          const choice = await callModel(provider, [{ role: "user", content }], false, true);
+          const text = choice.content;
+          if (typeof text !== "string" || !text.trim()) throw new HttpError(502, "own_key_failed");
+          reply = text.trim();
+          receipt = choice.receipt;
+        } else {
+          reply = await this.converse(owner, provider!, history, {
+            sessionId,
+            maxConcurrentTasks: 5,
+          });
+        }
+        const bubbles = splitIntoBubbles(reply);
+        const displayContent = bubbles.join("\n\n");
+        const createdAt = new Date().toISOString();
+        const row = this.sql
+          .exec<{ id: number }>(
+            `INSERT INTO messages (session_id, role, content, bubbles_json, created_at) VALUES (?, 'assistant', ?, ?, ?) RETURNING id`,
+            sessionId,
+            displayContent,
+            JSON.stringify(bubbles),
+            createdAt,
+          )
+          .one();
+        const title = this.sql.exec<{ title: string }>(`SELECT title FROM sessions WHERE id = ?`, sessionId).one().title;
+        const nextTitle = title === "New chat" ? content.replace(/\s+/g, " ").slice(0, 60) : title;
+        this.sql.exec(`UPDATE sessions SET updated_at = ?, title = ? WHERE id = ?`, createdAt, nextTitle, sessionId);
+        return {
+          reply: { id: row.id, role: "assistant", content: displayContent, bubbles, createdAt },
+          model: provider?.id ?? "hivra-credits-qa",
+          allowance,
+          ...(receipt ? { receipt } : {}),
+        };
+      } catch (error) {
+        lastError = error;
+        if (provider && !settings.requireOwnKey) console.warn(JSON.stringify({ event: "lite_model_failed", provider: provider.id, error: String(error) }));
+      }
+    }
+
+    // No model answered: undo the user's message and give the free message back.
+    this.sql.exec(`DELETE FROM messages WHERE id = ?`, userRow.id);
+    if (managedRequestId) {
+      throw asHttpError(lastError) ?? new HttpError(502, "managed_reply_failed");
+    }
+    if (settings.requireOwnKey) throw new HttpError(502, "own_key_failed");
+    if (!ownKey) await account.refund(day);
+    if (lastError instanceof HttpError && lastError.status === 402) throw lastError;
+    throw new HttpError(502, ownKey ? "own_key_failed" : "model_unavailable", { detail: String(lastError) });
+  }
+
+  private async converse(
+    owner: string,
+    provider: ModelProvider,
+    history: Array<{ role: "user" | "assistant"; content: string }>,
+    ctx: { sessionId: string; maxConcurrentTasks: number },
+  ): Promise<string> {
+    const { prompt, memoryMode } = await this.systemPrompt(owner);
+    const baseTools =
+      memoryMode === "brain"
+        ? BRAIN_TOOLS
+        : memoryMode === "memory_worker"
+          ? SHARED_MEMORY_TOOLS
+          : TOOLS;
+    const toolDefs = [...baseTools, ...COORDINATOR_TOOLS];
+    const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const withTools = round < MAX_TOOL_ROUNDS;
+      const choice = await callModel(provider, messages, withTools, false, toolDefs, owner);
+      if (choice.toolCalls.length === 0 || !withTools) {
+        const text = (choice.content ?? "").trim();
+        if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
+        return text;
+      }
+      messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
+      for (const call of choice.toolCalls) {
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: await this.runTool(owner, call, {
+            sessionId: ctx.sessionId,
+            provider,
+            maxConcurrentTasks: ctx.maxConcurrentTasks,
+            memoryMode,
+          }),
+        });
+      }
+    }
+    throw new Error("unreachable");
+  }
+
+  /** Handles an incoming Telegram webhook with constant-time secret verification and multi-bubble delivery. */
+  async handleTelegramWebhook(
+    secretHeader: string,
+    payload: { message?: { chat?: { id?: number | string; type?: string }; from?: { id?: number | string }; text?: string } },
+    dailyMessages: number,
+  ): Promise<{ ok: true; ignored?: boolean; bubblesSent?: number }> {
+    const cfg = this.telegramConfig();
+    if (!cfg || !secretHeader || !timingSafeEqualHex(await sha256Hex(cfg.webhookSecret), await sha256Hex(secretHeader))) {
+      throw new HttpError(401, "telegram_unauthorized");
+    }
+    const chatId = payload.message?.chat?.id !== undefined ? String(payload.message.chat.id) : "";
+    const chatType = payload.message?.chat?.type ?? "private";
+    const fromId = payload.message?.from?.id !== undefined ? String(payload.message.from.id) : "";
+    const text = typeof payload.message?.text === "string" ? payload.message.text.trim() : "";
+    if (!chatId || !text) return { ok: true, ignored: true };
+
+    const owner = this.get("owner");
+    if (!owner) throw new HttpError(404, "agent_not_found");
+
+    const fleet = this.fleetConfig();
+    const isGroup = chatType === "group" || chatType === "supergroup";
+    let sessionKey = `telegram:${chatId}`;
+
+    if (isGroup && fleet?.enabled) {
+      if (fleet.allowedGroupIds.length > 0 && !fleet.allowedGroupIds.includes(chatId)) {
+        return { ok: true, ignored: true };
+      }
+      if (!fromId || !this.ownKey()) {
+        return { ok: true, ignored: true };
+      }
+      const day = utcDay();
+      const memberKey = `${chatId}:${fromId}`;
+      const used = this.sql
+        .exec<{ used: number }>(`SELECT used FROM fleet_usage WHERE member_id = ? AND day = ?`, memberKey, day)
+        .toArray()[0]?.used ?? 0;
+      if (used >= fleet.memberDailyLimit) {
+        await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: `Daily group message limit (${fleet.memberDailyLimit}) reached. Try again tomorrow UTC.`,
+          }),
+        });
+        return { ok: true, bubblesSent: 1 };
+      }
+      this.sql.exec(
+        `INSERT INTO fleet_usage (member_id, day, used) VALUES (?, ?, 1) ON CONFLICT(member_id, day) DO UPDATE SET used = used + 1`,
+        memberKey,
+        day,
+      );
+      sessionKey = `tg-fleet:${memberKey}`;
+    } else if (cfg.allowedChatIds && cfg.allowedChatIds.length > 0 && !cfg.allowedChatIds.includes(chatId)) {
+      return { ok: true, ignored: true };
+    }
+
+    let sessionId = this.get(sessionKey);
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Telegram ${chatId}`, now, now);
+      this.set(sessionKey, sessionId);
+    }
+
+    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), { dailyMessages });
+    for (const bubble of sent.reply.bubbles) {
+      await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendChatAction`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+      });
+      await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+      });
+    }
+    return { ok: true, bubblesSent: sent.reply.bubbles.length };
+  }
+
+  /** Verifies Meta WhatsApp webhook challenge. */
+  verifyWhatsappChallenge(verifyToken: string): boolean {
+    const cfg = this.whatsappConfig();
+    return Boolean(cfg && verifyToken && cfg.verifyToken === verifyToken);
+  }
+
+  /** Handles incoming WhatsApp Cloud API webhook with HMAC-SHA256 verification. */
+  async handleWhatsappWebhook(
+    signatureHeader: string,
+    rawBody: string,
+    dailyMessages: number,
+  ): Promise<{ ok: true; ignored?: boolean; bubblesSent?: number }> {
+    const cfg = this.whatsappConfig();
+    const expected = cfg ? `sha256=${await hmacHex(cfg.appSecret, rawBody)}` : "";
+    if (!cfg || !signatureHeader || !timingSafeEqualHex(expected.toLowerCase(), signatureHeader.toLowerCase())) {
+      throw new HttpError(401, "whatsapp_unauthorized");
+    }
+    const parsed = JSON.parse(rawBody) as {
+      entry?: Array<{ changes?: Array<{ value?: { messages?: Array<{ from?: string; text?: { body?: string } }> } }> }>;
+    };
+    const msg = parsed.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
+    const from = msg?.from ?? "";
+    const text = msg?.text?.body?.trim() ?? "";
+    if (!from || !text) return { ok: true, ignored: true };
+    const owner = this.get("owner");
+    if (!owner) throw new HttpError(404, "agent_not_found");
+
+    const sessionKey = `whatsapp:${from}`;
+    let sessionId = this.get(sessionKey);
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `WhatsApp ${from}`, now, now);
+      this.set(sessionKey, sessionId);
+    }
+
+    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), { dailyMessages });
+    for (const bubble of sent.reply.bubbles) {
+      await fetch(`https://graph.facebook.com/v21.0/${cfg.phoneNumberId}/messages`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${cfg.accessToken}`,
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: from,
+          type: "text",
+          text: { body: bubble },
+        }),
+      });
+    }
+    return { ok: true, bubblesSent: sent.reply.bubbles.length };
+  }
+
+  // ── Scheduled check-ins / crons (Durable Object alarms) ────────────────────
+
+  private mapScheduleRow(row: {
+    id: string;
+    title: string;
+    prompt: string;
+    interval_minutes: number;
+    channel: string;
+    enabled: number;
+    next_run_at: number;
+    last_run_at: number | null;
+    created_at: string;
+  }): ScheduleView {
+    const channel: ScheduleChannel =
+      row.channel === "telegram" || row.channel === "discord" || row.channel === "webhook"
+        ? row.channel
+        : "web";
+    return {
+      id: row.id,
+      title: row.title,
+      prompt: row.prompt,
+      intervalMinutes: row.interval_minutes,
+      channel,
+      enabled: row.enabled === 1,
+      nextRunAt: row.next_run_at,
+      lastRunAt: row.last_run_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  private async rearmNextAlarm(): Promise<void> {
+    const next = this.sql
+      .exec<{ next_run_at: number }>(`SELECT MIN(next_run_at) AS next_run_at FROM schedules WHERE enabled = 1`)
+      .toArray()[0]?.next_run_at;
+    if (typeof next === "number" && Number.isFinite(next)) {
+      await this.ctx.storage.setAlarm(next);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  private cronRunsToday(day = utcDay()): number {
+    return this.sql.exec<{ count: number }>(`SELECT count FROM cron_runs WHERE day = ?`, day).toArray()[0]?.count ?? 0;
+  }
+
+  private recordCronRun(day = utcDay()): number {
+    this.sql.exec(
+      `INSERT INTO cron_runs (day, count) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1`,
+      day,
+    );
+    return this.cronRunsToday(day);
+  }
+
+  private storedDailyCronLimit(): number {
+    const raw = Number.parseInt(this.get("daily_cron_limit") ?? "", 10);
+    return Number.isFinite(raw) && raw >= 1 ? raw : 3;
+  }
+
+  listSchedules(owner: string, dailyCronLimit?: number): { schedules: ScheduleView[]; usedToday: number; dailyLimit: number } {
+    this.assertOwner(owner);
+    if (typeof dailyCronLimit === "number" && Number.isInteger(dailyCronLimit) && dailyCronLimit >= 1) {
+      this.set("daily_cron_limit", String(Math.min(100, dailyCronLimit)));
+    }
+    const rows = this.sql
+      .exec<{
+        id: string;
+        title: string;
+        prompt: string;
+        interval_minutes: number;
+        channel: string;
+        enabled: number;
+        next_run_at: number;
+        last_run_at: number | null;
+        created_at: string;
+      }>(`SELECT id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at FROM schedules ORDER BY created_at DESC`)
+      .toArray();
+    return {
+      schedules: rows.map((r) => this.mapScheduleRow(r)),
+      usedToday: this.cronRunsToday(),
+      dailyLimit: this.storedDailyCronLimit(),
+    };
+  }
+
+  async createSchedule(
+    owner: string,
+    input: { title: string; prompt: string; intervalMinutes: number; channel: ScheduleChannel; dailyCronLimit?: number },
+  ): Promise<ScheduleView> {
+    this.assertOwner(owner);
+    if (typeof input.dailyCronLimit === "number" && Number.isInteger(input.dailyCronLimit) && input.dailyCronLimit >= 1) {
+      this.set("daily_cron_limit", String(Math.min(100, input.dailyCronLimit)));
+    }
+    const existingCount = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM schedules`).one().n;
+    if (existingCount >= 25) throw new HttpError(409, "schedule_limit", { limit: 25 });
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const nextRunAt = now + input.intervalMinutes * 60_000;
+    const createdAt = new Date(now).toISOString();
+    this.sql.exec(
+      `INSERT INTO schedules (id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, NULL, ?)`,
+      id,
+      input.title,
+      input.prompt,
+      input.intervalMinutes,
+      input.channel,
+      nextRunAt,
+      createdAt,
+    );
+    await this.rearmNextAlarm();
+    return {
+      id,
+      title: input.title,
+      prompt: input.prompt,
+      intervalMinutes: input.intervalMinutes,
+      channel: input.channel,
+      enabled: true,
+      nextRunAt,
+      lastRunAt: null,
+      createdAt,
+    };
+  }
+
+  async updateSchedule(
+    owner: string,
+    scheduleId: string,
+    patch: { title?: string; prompt?: string; intervalMinutes?: number; channel?: ScheduleChannel; enabled?: boolean },
+  ): Promise<ScheduleView> {
+    this.assertOwner(owner);
+    const existing = this.sql
+      .exec<{
+        id: string;
+        title: string;
+        prompt: string;
+        interval_minutes: number;
+        channel: string;
+        enabled: number;
+        next_run_at: number;
+        last_run_at: number | null;
+        created_at: string;
+      }>(`SELECT id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at FROM schedules WHERE id = ?`, scheduleId)
+      .toArray()[0];
+    if (!existing) throw new HttpError(404, "schedule_not_found");
+    const title = patch.title ?? existing.title;
+    const prompt = patch.prompt ?? existing.prompt;
+    const intervalMinutes = patch.intervalMinutes ?? existing.interval_minutes;
+    const channel = patch.channel ?? existing.channel;
+    const enabled = patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled;
+    const nextRunAt =
+      patch.intervalMinutes !== undefined || (patch.enabled === true && existing.enabled === 0)
+        ? Date.now() + intervalMinutes * 60_000
+        : existing.next_run_at;
+    this.sql.exec(
+      `UPDATE schedules SET title = ?, prompt = ?, interval_minutes = ?, channel = ?, enabled = ?, next_run_at = ? WHERE id = ?`,
+      title,
+      prompt,
+      intervalMinutes,
+      channel,
+      enabled,
+      nextRunAt,
+      scheduleId,
+    );
+    await this.rearmNextAlarm();
+    return this.mapScheduleRow({
+      ...existing,
+      title,
+      prompt,
+      interval_minutes: intervalMinutes,
+      channel,
+      enabled,
+      next_run_at: nextRunAt,
+    });
+  }
+
+  async deleteSchedule(owner: string, scheduleId: string): Promise<void> {
+    this.assertOwner(owner);
+    this.sql.exec(`DELETE FROM schedules WHERE id = ?`, scheduleId);
+    await this.rearmNextAlarm();
+  }
+
+  private async deliverScheduledReply(channel: ScheduleChannel, title: string, bubbles: string[]): Promise<void> {
+    if (channel === "telegram") {
+      const tg = this.telegramConfig();
+      const chatId = tg?.allowedChatIds?.[0];
+      if (tg && chatId) {
+        for (const bubble of bubbles) {
+          await fetch(`https://api.telegram.org/bot${tg.botToken}/sendMessage`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
+    if (channel === "discord") {
+      const dc = this.discordConfig();
+      if (dc?.botToken && dc.channelId) {
+        await fetch(`https://discord.com/api/v10/channels/${dc.channelId}/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bot ${dc.botToken}` },
+          body: JSON.stringify({ content: bubbles.join("\n\n").slice(0, 1900) }),
+        }).catch(() => {});
+      }
+      return;
+    }
+    if (channel === "webhook") {
+      const wh = this.webhookConfig();
+      if (wh?.outboundUrl) {
+        await fetch(wh.outboundUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-hivra-webhook-secret": wh.secret },
+          body: JSON.stringify({ event: "schedule_run", title, bubbles, reply: bubbles.join("\n\n") }),
+        }).catch(() => {});
+      }
+    }
+  }
+
+  private async executeScheduleRow(
+    owner: string,
+    row: { id: string; title: string; prompt: string; interval_minutes: number; channel: string },
+    dailyMessages: number,
+    dailyCronLimit: number,
+  ): Promise<{ reply: MessageView; usedToday: number; dailyLimit: number }> {
+    const day = utcDay();
+    const used = this.cronRunsToday(day);
+    if (used >= dailyCronLimit) {
+      throw new HttpError(429, "cron_daily_limit", { used, limit: dailyCronLimit });
+    }
+    let sessionId = this.get("checkins_session_id");
+    if (!sessionId || this.sql.exec(`SELECT 1 FROM sessions WHERE id = ?`, sessionId).toArray().length === 0) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, "Daily check-ins", nowIso, nowIso);
+      this.set("checkins_session_id", sessionId);
+    }
+
+    const sent = await this.send(owner, sessionId, `[Check-in: ${row.title}]\n${row.prompt}`.slice(0, MAX_MESSAGE_CHARS), {
+      dailyMessages,
+    });
+    const usedToday = this.recordCronRun(day);
+    const now = Date.now();
+    this.sql.exec(
+      `UPDATE schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?`,
+      now,
+      now + row.interval_minutes * 60_000,
+      row.id,
+    );
+    const channel: ScheduleChannel =
+      row.channel === "telegram" || row.channel === "discord" || row.channel === "webhook" ? row.channel : "web";
+    await this.deliverScheduledReply(channel, row.title, sent.reply.bubbles);
+    return { reply: sent.reply, usedToday, dailyLimit: dailyCronLimit };
+  }
+
+  async runScheduleNow(
+    owner: string,
+    scheduleId: string,
+    dailyMessages: number,
+    dailyCronLimit?: number,
+  ): Promise<{ reply: MessageView; usedToday: number; dailyLimit: number }> {
+    this.assertOwner(owner);
+    if (typeof dailyCronLimit === "number" && Number.isInteger(dailyCronLimit) && dailyCronLimit >= 1) {
+      this.set("daily_cron_limit", String(Math.min(100, dailyCronLimit)));
+    }
+    const row = this.sql
+      .exec<{ id: string; title: string; prompt: string; interval_minutes: number; channel: string }>(
+        `SELECT id, title, prompt, interval_minutes, channel FROM schedules WHERE id = ?`,
+        scheduleId,
+      )
+      .toArray()[0];
+    if (!row) throw new HttpError(404, "schedule_not_found");
+    const result = await this.executeScheduleRow(owner, row, dailyMessages, this.storedDailyCronLimit());
+    await this.rearmNextAlarm();
+    return result;
+  }
+
+  override async alarm(): Promise<void> {
+    const owner = this.get("owner");
+    if (!owner) return;
+    const now = Date.now();
+    const dailyMessages = intSetting(this.env.LITE_DAILY_MESSAGES, 20, 0, 100_000);
+    const dailyCronLimit = this.storedDailyCronLimit();
+    const due = this.sql
+      .exec<{ id: string; title: string; prompt: string; interval_minutes: number; channel: string }>(
+        `SELECT id, title, prompt, interval_minutes, channel FROM schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC`,
+        now,
+      )
+      .toArray();
+    for (const row of due) {
+      try {
+        await this.executeScheduleRow(owner, row, dailyMessages, dailyCronLimit);
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "lite_schedule_alarm_skipped", scheduleId: row.id, error: String(error) }));
+        this.sql.exec(`UPDATE schedules SET next_run_at = ? WHERE id = ?`, Date.now() + row.interval_minutes * 60_000, row.id);
+      }
+    }
+    await this.rearmNextAlarm();
+  }
+
+  // ── Discord & custom webhooks ──────────────────────────────────────────────
+
+  async handleDiscordWebhook(
+    secretHeader: string,
+    payload: { type?: number; channel_id?: string; member?: { user?: { id?: string } }; user?: { id?: string }; data?: { options?: Array<{ value?: unknown }> }; content?: string },
+    dailyMessages: number,
+  ): Promise<Record<string, unknown>> {
+    const cfg = this.discordConfig();
+    if (!cfg || !secretHeader || !timingSafeEqualHex(cfg.webhookSecret, secretHeader)) {
+      throw new HttpError(401, "discord_unauthorized");
+    }
+    if (payload.type === 1) return { type: 1 };
+    const optionText = payload.data?.options?.find((o) => typeof o.value === "string")?.value;
+    const text = (typeof payload.content === "string" ? payload.content : typeof optionText === "string" ? optionText : "").trim();
+    if (!text) return { ok: true, ignored: true };
+    const owner = this.get("owner");
+    if (!owner) throw new HttpError(404, "agent_not_found");
+    const channelId = payload.channel_id || cfg.channelId || "dm";
+    const sessionKey = `discord:${channelId}`;
+    let sessionId = this.get(sessionKey);
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Discord ${channelId}`, nowIso, nowIso);
+      this.set(sessionKey, sessionId);
+    }
+    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), { dailyMessages });
+    if (cfg.botToken && payload.channel_id) {
+      await fetch(`https://discord.com/api/v10/channels/${payload.channel_id}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bot ${cfg.botToken}` },
+        body: JSON.stringify({ content: sent.reply.bubbles.join("\n\n").slice(0, 1900) }),
+      }).catch(() => {});
+    }
+    return {
+      ok: true,
+      type: 4,
+      data: { content: sent.reply.bubbles.join("\n\n").slice(0, 1900) },
+      bubbles: sent.reply.bubbles,
+      reply: sent.reply.content,
+    };
+  }
+
+  async handleCustomWebhook(
+    secretHeader: string,
+    payload: { message?: unknown; sender?: unknown },
+    dailyMessages: number,
+  ): Promise<{ ok: true; bubbles: string[]; reply: string }> {
+    const cfg = this.webhookConfig();
+    if (!cfg || !secretHeader || !timingSafeEqualHex(cfg.secret, secretHeader)) {
+      throw new HttpError(401, "webhook_unauthorized");
+    }
+    const text = cleanText(payload.message, MAX_MESSAGE_CHARS, "message");
+    const sender = typeof payload.sender === "string" && payload.sender.trim() ? payload.sender.trim().slice(0, 64) : "default";
+    const owner = this.get("owner");
+    if (!owner) throw new HttpError(404, "agent_not_found");
+    const sessionKey = `webhook:${sender}`;
+    let sessionId = this.get(sessionKey);
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Webhook ${sender}`, nowIso, nowIso);
+      this.set(sessionKey, sessionId);
+    }
+    const sent = await this.send(owner, sessionId, text, { dailyMessages });
+    return { ok: true, bubbles: sent.reply.bubbles, reply: sent.reply.content };
+  }
+}
+
+// ── HTTP surface (Hivra's server only) ──────────────────────────────────────
+
+async function verify(request: Request, env: Env, body: string): Promise<string> {
+  const secret = env.LITE_AGENT_SECRET;
+  if (typeof secret !== "string" || secret.length < MIN_SECRET_LENGTH) throw new HttpError(503, "not_configured");
+  const account = request.headers.get("x-hivra-account") ?? "";
+  const timestamp = request.headers.get("x-hivra-timestamp") ?? "";
+  const signature = (request.headers.get("x-hivra-signature") ?? "").toLowerCase();
+  if (!ACCOUNT_ID.test(account) || !/^\d{1,12}$/.test(timestamp) || !/^[0-9a-f]{64}$/.test(signature)) {
+    throw new HttpError(401, "unauthorized");
+  }
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > CLOCK_SKEW_SECONDS) throw new HttpError(401, "stale_request");
+  const url = new URL(request.url);
+  const expected = await hmacHex(secret, signedMessage(request.method, url.pathname, account, timestamp, await sha256Hex(body)));
+  if (!timingSafeEqualHex(expected, signature)) throw new HttpError(401, "unauthorized");
+  return account;
+}
+
+/** What Hivra signs. Restated on the dashboard side in lib/lite-agents/client.ts. */
+export function signedMessage(method: string, path: string, account: string, timestamp: string, bodySha256: string): string {
+  return `lite|v1|${method.toUpperCase()}|${path}|${account}|${timestamp}|${bodySha256}`;
+}
+
+async function callManagedQa(env: Env, owner: string, requestId: string, content: string): Promise<{ text: string; receipt?: QaReceipt }> {
+  const secret = env.LITE_AGENT_SECRET;
+  if (typeof secret !== "string" || secret.length < MIN_SECRET_LENGTH) throw new HttpError(503, "not_configured");
+  const body = JSON.stringify({ requestId, content });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const path = new URL(MANAGED_QA_CALLBACK).pathname;
+  const digest = await sha256Hex(body);
+  const signature = await hmacHex(secret, `${MANAGED_QA_SIGNATURE_VERSION}|POST|${path}|${owner}|${timestamp}|${digest}`);
+  const response = await fetch(MANAGED_QA_CALLBACK, {
+    method: "POST",
+    body,
+    headers: {
+      "content-type": "application/json",
+      "x-hivra-account": owner,
+      "x-hivra-timestamp": timestamp,
+      "x-hivra-signature": signature,
+    },
+    redirect: "manual",
+    signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+  });
+  if (response.status === 402) throw new HttpError(402, "managed_credits_required");
+  if (response.status === 409) throw new HttpError(409, "managed_request_already_used");
+  if (!response.ok) throw new HttpError(502, "managed_reply_failed");
+  const data = await response.json() as { text?: unknown; receipt?: Partial<QaReceipt> | null };
+  if (typeof data.text !== "string" || !data.text.trim()) throw new HttpError(502, "managed_reply_failed");
+  const requestedModel = qaModel(data.receipt?.requestedModel);
+  return {
+    text: data.text.trim(),
+    ...(requestedModel ? { receipt: {
+      requestedModel,
+      returnedModel: qaModel(data.receipt?.returnedModel),
+      inputTokens: qaTokens(data.receipt?.inputTokens),
+      outputTokens: qaTokens(data.receipt?.outputTokens),
+    } } : {}),
+  };
+}
+
+function parseOwnKey(value: unknown): OwnKey | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "own_key_invalid");
+  const { baseUrl, model, apiKey } = value as Record<string, unknown>;
+  if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl)) throw new HttpError(400, "own_key_base_url_invalid");
+  if (typeof model !== "string" || !model.trim() || model.length > 200) throw new HttpError(400, "own_key_model_invalid");
+  if (typeof apiKey !== "string" || !apiKey.trim() || apiKey.length > 500) throw new HttpError(400, "own_key_api_key_invalid");
+  return { baseUrl: baseUrl.replace(/\/+$/, ""), model: model.trim(), apiKey: apiKey.trim() };
+}
+
+function parseTelegramConfig(value: unknown): TelegramChannelConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "telegram_config_invalid");
+  const { botToken, webhookSecret, allowedChatIds } = value as Record<string, unknown>;
+  if (typeof botToken !== "string" || !botToken.trim() || botToken.length > 200) throw new HttpError(400, "telegram_bot_token_invalid");
+  if (typeof webhookSecret !== "string" || webhookSecret.trim().length < 16 || webhookSecret.length > 256) {
+    throw new HttpError(400, "telegram_webhook_secret_invalid");
+  }
+  const allowed = Array.isArray(allowedChatIds)
+    ? allowedChatIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim())
+    : undefined;
+  return { botToken: botToken.trim(), webhookSecret: webhookSecret.trim(), ...(allowed ? { allowedChatIds: allowed } : {}) };
+}
+
+function parseWhatsappConfig(value: unknown): WhatsappChannelConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "whatsapp_config_invalid");
+  const { phoneNumberId, accessToken, appSecret, verifyToken } = value as Record<string, unknown>;
+  if (typeof phoneNumberId !== "string" || !phoneNumberId.trim()) throw new HttpError(400, "whatsapp_phone_id_invalid");
+  if (typeof accessToken !== "string" || !accessToken.trim()) throw new HttpError(400, "whatsapp_access_token_invalid");
+  if (typeof appSecret !== "string" || appSecret.trim().length < 16) throw new HttpError(400, "whatsapp_app_secret_invalid");
+  if (typeof verifyToken !== "string" || verifyToken.trim().length < 8) throw new HttpError(400, "whatsapp_verify_token_invalid");
+  return {
+    phoneNumberId: phoneNumberId.trim(),
+    accessToken: accessToken.trim(),
+    appSecret: appSecret.trim(),
+    verifyToken: verifyToken.trim(),
+  };
+}
+
+function parseFleetConfig(value: unknown): FleetConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "fleet_config_invalid");
+  const { enabled, memberDailyLimit, allowedGroupIds } = value as Record<string, unknown>;
+  const limit = Number(memberDailyLimit);
+  if (typeof enabled !== "boolean" || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    throw new HttpError(400, "fleet_config_invalid");
+  }
+  const groups = Array.isArray(allowedGroupIds)
+    ? allowedGroupIds.filter((g): g is string => typeof g === "string" && g.trim().length > 0).map((g) => g.trim())
+    : [];
+  return { enabled, memberDailyLimit: limit, allowedGroupIds: groups };
+}
+
+function parseDiscordConfig(value: unknown): DiscordChannelConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "discord_config_invalid");
+  const { webhookSecret, botToken, channelId } = value as Record<string, unknown>;
+  if (typeof webhookSecret !== "string" || webhookSecret.trim().length < 16 || webhookSecret.length > 256) {
+    throw new HttpError(400, "discord_webhook_secret_invalid");
+  }
+  return {
+    webhookSecret: webhookSecret.trim(),
+    ...(typeof botToken === "string" && botToken.trim() ? { botToken: botToken.trim() } : {}),
+    ...(typeof channelId === "string" && channelId.trim() ? { channelId: channelId.trim() } : {}),
+  };
+}
+
+function parseWebhookConfig(value: unknown): CustomWebhookConfig | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") throw new HttpError(400, "webhook_config_invalid");
+  const { secret, outboundUrl } = value as Record<string, unknown>;
+  if (typeof secret !== "string" || secret.trim().length < 16 || secret.length > 256) {
+    throw new HttpError(400, "webhook_secret_invalid");
+  }
+  if (outboundUrl !== undefined && outboundUrl !== null && outboundUrl !== "") {
+    if (typeof outboundUrl !== "string" || !isHttpsUrl(outboundUrl)) {
+      throw new HttpError(400, "webhook_outbound_url_invalid");
+    }
+    return { secret: secret.trim(), outboundUrl: outboundUrl.trim() };
+  }
+  return { secret: secret.trim() };
+}
+
+function parseScheduleChannel(value: unknown): ScheduleChannel {
+  if (value === undefined || value === null || value === "web") return "web";
+  if (value === "telegram" || value === "discord" || value === "webhook") return value;
+  throw new HttpError(400, "schedule_channel_invalid");
+}
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === "/" || url.pathname === "/health") return json(200, { ok: true, service: "lite-agent" });
+
+  // External channel webhooks sit outside Hivra HMAC auth and authenticate
+  // directly via per-agent Telegram secret token or Meta HMAC-SHA256 signature.
+  const webhookParts = url.pathname.split("/").filter(Boolean);
+  if (webhookParts.length === 3 && webhookParts[1] === "webhook" && OBJECT_ID.test(webhookParts[2])) {
+    const channel = webhookParts[0];
+    const agentId = webhookParts[2];
+    const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(agentId));
+    const dailyMessages = intSetting(env.LITE_DAILY_MESSAGES, 20, 0, 100_000);
+    if (channel === "telegram" && request.method === "POST") {
+      const raw = await request.text();
+      if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      } catch {
+        throw new HttpError(400, "invalid_json");
+      }
+      const secretHeader = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
+      return json(200, await agent.handleTelegramWebhook(secretHeader, payload, dailyMessages));
+    }
+    if (channel === "whatsapp" && request.method === "GET") {
+      const mode = url.searchParams.get("hub.mode");
+      const token = url.searchParams.get("hub.verify_token") ?? "";
+      const challenge = url.searchParams.get("hub.challenge") ?? "";
+      if (mode === "subscribe" && (await agent.verifyWhatsappChallenge(token))) {
+        return new Response(challenge, { status: 200, headers: { "content-type": "text/plain" } });
+      }
+      throw new HttpError(403, "whatsapp_verify_failed");
+    }
+    if (channel === "whatsapp" && request.method === "POST") {
+      const raw = await request.text();
+      if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+      const sig = request.headers.get("x-hub-signature-256") ?? "";
+      return json(200, await agent.handleWhatsappWebhook(sig, raw, dailyMessages));
+    }
+    if (channel === "discord" && request.method === "POST") {
+      const raw = await request.text();
+      if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      } catch {
+        throw new HttpError(400, "invalid_json");
+      }
+      const secretHeader = request.headers.get("x-hivra-discord-secret") ?? "";
+      return json(200, await agent.handleDiscordWebhook(secretHeader, payload, dailyMessages));
+    }
+  }
+  if (webhookParts.length === 2 && webhookParts[0] === "webhook" && OBJECT_ID.test(webhookParts[1]) && request.method === "POST") {
+    const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(webhookParts[1]));
+    const dailyMessages = intSetting(env.LITE_DAILY_MESSAGES, 20, 0, 100_000);
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      throw new HttpError(400, "invalid_json");
+    }
+    const secretHeader = request.headers.get("x-hivra-webhook-secret") ?? "";
+    return json(200, await agent.handleCustomWebhook(secretHeader, payload, dailyMessages));
+  }
+
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+  const body = request.method === "GET" || request.method === "DELETE" ? "" : await request.text();
+  if (body.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
+  const owner = await verify(request, env, body);
+  let input: Record<string, unknown> = {};
+  if (body) {
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) input = parsed;
+      else throw new Error();
+    } catch {
+      throw new HttpError(400, "invalid_json");
+    }
+  }
+
+  const maxAgentsCap = intSetting(env.LITE_MAX_AGENTS_CAP, 10, 1, 100);
+  const requestedMaxAgents =
+    typeof input.maxAgents === "number" && Number.isInteger(input.maxAgents)
+      ? Math.min(maxAgentsCap, Math.max(1, input.maxAgents))
+      : url.searchParams.has("maxAgents")
+        ? intSetting(url.searchParams.get("maxAgents") ?? undefined, 1, 1, maxAgentsCap)
+        : null;
+
+  const limits = {
+    maxAgents: requestedMaxAgents ?? intSetting(env.LITE_MAX_AGENTS, 1, 0, maxAgentsCap),
+    maxSessions: intSetting(env.LITE_MAX_SESSIONS, 256, 1, 10_000),
+    dailyMessages: intSetting(env.LITE_DAILY_MESSAGES, 20, 0, 100_000),
+  };
+  const account = env.LITE_ACCOUNT.get(env.LITE_ACCOUNT.idFromName(owner));
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (parts[0] !== "v1") throw new HttpError(404, "not_found");
+  const method = request.method;
+
+  // /v1/me
+  if (parts.length === 2 && parts[1] === "me" && method === "GET") {
+    return json(200, {
+      agents: await account.listAgents(),
+      allowance: await account.allowance(utcDay(), limits.dailyMessages),
+      limits: { maxAgents: limits.maxAgents, maxSessions: limits.maxSessions },
+      modelsConfigured: configuredModels(env).length > 0,
+    });
+  }
+
+  if (parts[1] !== "agents") throw new HttpError(404, "not_found");
+
+  // /v1/agents
+  if (parts.length === 2 && method === "POST") {
+    const name = cleanText(input.name, MAX_NAME_CHARS, "name");
+    const persona = cleanText(input.persona, MAX_PERSONA_CHARS, "persona", { required: false });
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const added = await account.addAgent({ id, name, createdAt }, limits.maxAgents);
+    if (!added.ok) throw new HttpError(409, "agent_limit", { limit: added.limit });
+    const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(id));
+    try {
+      await agent.init(owner, name, persona, createdAt, id);
+    } catch (error) {
+      await account.removeAgent(id);
+      throw error;
+    }
+    return json(201, { agent: await agent.view(owner, id) });
+  }
+
+  const agentId = parts[2] ?? "";
+  if (!OBJECT_ID.test(agentId)) throw new HttpError(404, "agent_not_found");
+  // The account list is checked first so an id from someone else's account
+  // never even wakes that agent.
+  if (!(await account.owns(agentId))) throw new HttpError(404, "agent_not_found");
+  const agent = env.LITE_AGENT.get(env.LITE_AGENT.idFromName(agentId));
+
+  if (parts.length === 3) {
+    if (method === "GET") return json(200, { agent: await agent.view(owner, agentId) });
+    if (method === "PATCH") {
+      const patch: {
+        name?: string;
+        persona?: string;
+        ownKey?: OwnKey | null;
+        deleteNote?: number;
+        telegram?: TelegramChannelConfig | null;
+        whatsapp?: WhatsappChannelConfig | null;
+        discord?: DiscordChannelConfig | null;
+        webhook?: CustomWebhookConfig | null;
+        fleet?: FleetConfig | null;
+      } = {};
+      if ("name" in input) patch.name = cleanText(input.name, MAX_NAME_CHARS, "name");
+      if ("persona" in input) patch.persona = cleanText(input.persona, MAX_PERSONA_CHARS, "persona", { required: false });
+      if ("ownKey" in input) patch.ownKey = parseOwnKey(input.ownKey);
+      if ("telegram" in input) patch.telegram = parseTelegramConfig(input.telegram);
+      if ("whatsapp" in input) patch.whatsapp = parseWhatsappConfig(input.whatsapp);
+      if ("discord" in input) patch.discord = parseDiscordConfig(input.discord);
+      if ("webhook" in input) patch.webhook = parseWebhookConfig(input.webhook);
+      if ("fleet" in input) patch.fleet = parseFleetConfig(input.fleet);
+      if ("deleteNote" in input) {
+        if (!Number.isInteger(input.deleteNote)) throw new HttpError(400, "delete_note_invalid");
+        patch.deleteNote = input.deleteNote as number;
+      }
+      await agent.update(owner, patch);
+      if (patch.name !== undefined) await account.renameAgent(agentId, patch.name);
+      return json(200, { agent: await agent.view(owner, agentId) });
+    }
+    if (method === "DELETE") {
+      await agent.destroy(owner);
+      await account.removeAgent(agentId);
+      return json(200, { deleted: true });
+    }
+  }
+
+  if (parts[3] === "schedules") {
+    const dailyCronLimit =
+      typeof input.dailyCronLimit === "number" && Number.isInteger(input.dailyCronLimit)
+        ? Math.min(100, Math.max(1, input.dailyCronLimit))
+        : url.searchParams.has("dailyCronLimit")
+          ? intSetting(url.searchParams.get("dailyCronLimit") ?? undefined, 3, 1, 100)
+          : undefined;
+    if (parts.length === 4 && method === "GET") {
+      return json(200, await agent.listSchedules(owner, dailyCronLimit));
+    }
+    if (parts.length === 4 && method === "POST") {
+      const title = cleanText(input.title, 80, "title");
+      const prompt = cleanText(input.prompt, 1000, "prompt");
+      const interval = Number(input.intervalMinutes);
+      if (!Number.isInteger(interval) || interval < 15 || interval > 10_080) {
+        throw new HttpError(400, "schedule_interval_invalid");
+      }
+      const channel = parseScheduleChannel(input.channel);
+      return json(
+        201,
+        {
+          schedule: await agent.createSchedule(owner, {
+            title,
+            prompt,
+            intervalMinutes: interval,
+            channel,
+            dailyCronLimit,
+          }),
+        },
+      );
+    }
+    const scheduleId = parts[4] ?? "";
+    if (!OBJECT_ID.test(scheduleId)) throw new HttpError(404, "schedule_not_found");
+    if (parts.length === 5 && method === "PATCH") {
+      const patch: { title?: string; prompt?: string; intervalMinutes?: number; channel?: ScheduleChannel; enabled?: boolean } = {};
+      if ("title" in input) patch.title = cleanText(input.title, 80, "title");
+      if ("prompt" in input) patch.prompt = cleanText(input.prompt, 1000, "prompt");
+      if ("intervalMinutes" in input) {
+        const interval = Number(input.intervalMinutes);
+        if (!Number.isInteger(interval) || interval < 15 || interval > 10_080) {
+          throw new HttpError(400, "schedule_interval_invalid");
+        }
+        patch.intervalMinutes = interval;
+      }
+      if ("channel" in input) patch.channel = parseScheduleChannel(input.channel);
+      if ("enabled" in input) patch.enabled = input.enabled === true;
+      return json(200, { schedule: await agent.updateSchedule(owner, scheduleId, patch) });
+    }
+    if (parts.length === 5 && method === "DELETE") {
+      await agent.deleteSchedule(owner, scheduleId);
+      return json(200, { deleted: true });
+    }
+    if (parts.length === 6 && parts[5] === "run" && method === "POST") {
+      return json(200, await agent.runScheduleNow(owner, scheduleId, limits.dailyMessages, dailyCronLimit));
+    }
+  }
+
+  if (parts[3] === "tasks") {
+    if (parts.length === 4 && method === "GET") {
+      return json(200, { tasks: await agent.listTasks(owner) });
+    }
+    const taskId = parts[4] ?? "";
+    if (!OBJECT_ID.test(taskId)) throw new HttpError(404, "task_not_found");
+    if (parts.length === 6 && parts[5] === "approve" && method === "POST") {
+      const approved = input.approved === true;
+      return json(200, { task: await agent.approveTask(owner, taskId, approved) });
+    }
+    if (parts.length === 6 && parts[5] === "cancel" && method === "POST") {
+      return json(200, { task: await agent.cancelTask(owner, taskId) });
+    }
+  }
+
+  if (parts[3] === "sessions") {
+    if (parts.length === 4 && method === "POST") return json(201, { session: await agent.createSession(owner, limits.maxSessions) });
+    const sessionId = parts[4] ?? "";
+    if (!OBJECT_ID.test(sessionId)) throw new HttpError(404, "session_not_found");
+    if (parts.length === 5 && method === "GET") return json(200, { messages: await agent.messages(owner, sessionId) });
+    if (parts.length === 5 && method === "DELETE") {
+      await agent.deleteSession(owner, sessionId);
+      return json(200, { deleted: true });
+    }
+    if (parts.length === 6 && parts[5] === "managed-messages" && method === "POST") {
+      if (typeof input.requestId !== "string" || !OBJECT_ID.test(input.requestId)) {
+        throw new HttpError(400, "invalid_managed_request");
+      }
+      const content = cleanText(input.content, MAX_MANAGED_QA_MESSAGE_CHARS, "content");
+      return json(200, await agent.send(owner, sessionId, content, {
+        dailyMessages: limits.dailyMessages, managedRequestId: input.requestId,
+      }));
+    }
+    if (parts.length === 6 && (parts[5] === "messages" || parts[5] === "own-key-messages") && method === "POST") {
+      const requireOwnKey = parts[5] === "own-key-messages";
+      const content = cleanText(input.content, requireOwnKey ? MAX_MANAGED_QA_MESSAGE_CHARS : MAX_MESSAGE_CHARS, "content");
+      return json(200, await agent.send(owner, sessionId, content, { dailyMessages: limits.dailyMessages, requireOwnKey }));
+    }
+  }
+
+  throw new HttpError(404, "not_found");
+}
+
+/** Errors thrown inside a Durable Object arrive as plain Errors; recover the code. */
+function asHttpError(error: unknown): HttpError | null {
+  if (error instanceof HttpError) return error;
+  const message = error instanceof Error ? error.message : "";
+  const at = message.indexOf("lite-http:");
+  if (at === -1) return null;
+  try {
+    const parsed = JSON.parse(message.slice(at + "lite-http:".length)) as { status?: unknown; code?: unknown; extra?: unknown };
+    if (typeof parsed.status === "number" && typeof parsed.code === "string") {
+      return new HttpError(parsed.status, parsed.code, (parsed.extra as Record<string, unknown>) ?? {});
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await route(request, env);
+    } catch (error) {
+      const http = asHttpError(error);
+      if (http) return json(http.status, { error: http.code, ...http.extra });
+      console.error(JSON.stringify({ event: "lite_unhandled", error: String(error) }));
+      return json(500, { error: "internal_error" });
+    }
+  },
+} satisfies ExportedHandler<Env>;

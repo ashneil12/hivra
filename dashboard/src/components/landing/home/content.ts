@@ -1,14 +1,18 @@
 // Homepage copy, in one place so the visible page, the FAQPage JSON-LD and the
 // copy tests all read the same strings.
 //
-// Rules this file keeps (tested in __tests__/home-copy.test.ts):
+// SEO and conversion pass approved by Ash (2026-12-01). Rules this copy keeps
+// (tested in __tests__/home-copy.test.ts):
 // - Prices, sizes and the guarantee come from lib/blog/plan-facts.ts and
-//   app/pricing/pricing-content.ts, so they move with checkout.
-// - Keep-running claims come from lib/blog/runtime-facts.ts, verbatim.
-// - Lines quoted from the litepaper are copied from LITEPAPER.md, verbatim.
-// - No em or en dashes, no plan names, no annual prices, no trial, and
-//   no "preview" labels: Ash treats every surface named here as live
-//   (2026-09-28), including Windows and Omarchy computers and self-hosting.
+//   app/pricing/pricing-content.ts, so they move with checkout. The guarantee
+//   is always "7-day money-back guarantee on card payments".
+// - "Free" never means free compute: the free account runs on a server the
+//   person provides and pays for. Holder-funded access is separate.
+// - A promised login always carries "subject to the provider's terms".
+// - No unlimited or counted agents, no speed promises, no complete-security
+//   claim, no public open-source release until it is verified, and no starter
+//   credit until it is active.
+// - Agents keep their own interfaces; nothing promises a generic chat.
 
 import {
   ENTRY_PLAN_PRICE,
@@ -16,249 +20,287 @@ import {
   LARGER_PLAN_PRICE,
   LARGER_PLAN_SIZE,
   MONEY_BACK_GUARANTEE,
+  PLAN_DISPLAY,
 } from "@/lib/blog/plan-facts";
 import { HOSTED_SIZES, SELF_HOST_SOURCE_URL } from "@/app/pricing/pricing-content";
-import { CLI_RUN_LIFETIME, SERVER_SIDE_AGENTS_KEEP_WORKING } from "@/lib/blog/runtime-facts";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
 import { PUBLIC_START_HREF } from "@/lib/public-start";
 
 export { SELF_HOST_SOURCE_URL };
 
-/** Signed-out visitors pass through sign-in and land in Launch with this choice. */
+/** Launch destination for starting a new agent (also pinned by litepaper-launch.test.ts). */
 export const AGENT_LAUNCH_HREF = "/dashboard/launch?kind=agent&start=1";
 
 export function computerLaunchHref(profile: "ubuntu-desktop" | "windows" | "omarchy"): string {
   return `/dashboard/launch?kind=computer&start=1&profile=${profile}`;
 }
 
+/**
+ * Send signed-out visitors straight to /sign-up with their exact Launch target
+ * preserved in redirect_url (avoiding Clerk's /sign-in detour and keeping the
+ * chosen agent or computer). Signed-in visitors go straight to Launch.
+ */
+export function publicLaunchHref(launchHref: string, isSignedIn = false): string {
+  return isSignedIn ? launchHref : `/sign-up?redirect_url=${encodeURIComponent(launchHref)}`;
+}
+
 export const GUARANTEE_LINE = `${MONEY_BACK_GUARANTEE}.`;
 
+/** The approved stays-on wording (no full stop, so a sentence can carry on from it). */
+export const STAYS_ON = "A paid Hivra Cloud computer stays on and is not paused for inactivity";
+
+/** The first screen. */
 export const HERO = {
-  titleLead: "Your agent needs a",
-  titleWord: "computer.",
-  titleTail: "It doesn't need yours.",
-  subhead: `Claude Code, Codex and the other agents you already use get a private computer in the cloud. On a paid plan it stays on when you close your laptop, and you decide what it can reach.`,
+  titleLead: "Give your",
+  titleWord: "AI agent",
+  titleTail: "a computer of its own.",
+  subhead:
+    "Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop. Keep your files separate, open your agent from any browser, and run on Hivra Cloud or your own server.",
   primary: "Launch an agent",
-  secondary: "Or start with a computer",
-  proof: [
-    "Your own Claude or ChatGPT account, or your own AI key",
-    "We run it, or you run it on your own server",
-    "Open source on GitHub",
-  ],
+  secondary: "See how Hivra works",
+  secondaryHref: "#how",
+  /** Three short trust points under the buttons, in this order (one icon each in Hero.tsx). */
+  proof: ["Isolated cloud computer per agent", "Bring your own AI key or login", "Hivra Cloud or your own server"],
 } as const;
 
-/** Lines from LITEPAPER.md ("The problem is where it lives"), verbatim. */
-export const REACH = {
-  eyebrow: "The problem",
-  titleA: "Right now, your agent works where your life is.",
-  bodyA: [
-    "They type commands, read through code, install software, browse the web, use accounts you're signed into, write and run code, and send messages. They keep working while you're somewhere else.",
-    "And most of them run on your computer. The same machine that holds your photos, your messages, your passwords, your secret keys, your work and every account you're signed into.",
+/** Straight under the hero: why the agent gets a computer of its own. */
+export const SEPARATE = {
+  title: "Your agent needs a real machine.",
+  titleTail: "It doesn't need yours.",
+  paragraphs: [
+    "Capable agents run shell commands, install packages, browse logged-in sites and edit code. That's why they're useful.",
+    "Your daily laptop holds your SSH keys, browser sessions, personal files and client work. One stray command reaches all of it, and closing the lid puts the machine to sleep.",
+    "Hivra puts each agent on a separate cloud computer built for the job. Give it the repo it needs, watch its screen from any browser, and step in whenever you want.",
   ],
-  kicker: "Is that really what you want running on your personal computer?",
-  titleB: "Don't make the AI its own guard.",
-  bodyB: "Give it a computer of its own.",
-  states: [
-    { id: "shared", label: "Shared machine", caption: "The agent works beside your personal files and signed-in apps. What it can reach comes down to whatever permissions you set." },
-    { id: "separate", label: "Separate computer", caption: "The agent has its own files, apps and sessions. You decide what comes in." },
-  ],
-  shareCaption: "Share a project folder. Give it the work. Sharing one folder shouldn't open the rest of your life.",
-  note: "This is an illustration of the idea. Real protection depends on how the computer, network and accounts are actually set up.",
-  items: [
-    { id: "photos", label: "Photos" },
-    { id: "passwords", label: "Passwords" },
-    { id: "bank", label: "Bank login" },
-    { id: "clients", label: "Work files" },
-    { id: "keys", label: "Secret keys" },
-  ],
-  project: "Project folder",
+  comparison: {
+    laptop: {
+      label: "On your laptop",
+      items: [
+        "Shares disk with personal files and SSH keys",
+        "Browser holds your signed-in accounts",
+        "Goes to sleep when you shut the lid",
+      ],
+    },
+    hivra: {
+      label: "On a Hivra computer",
+      items: [
+        "Isolated cloud VM with its own disk",
+        "Only the repo and AI key you hand it",
+        "Paid Hivra Cloud stays on when your laptop closes",
+      ],
+    },
+  },
+} as const;
+
+/**
+ * The live count beside the hero: label and link only; the number and date come
+ * from the server. The count is the get_agents_deployed_stats RPC, which counts
+ * every agent and every computer that provisioned (archived ones included), so
+ * the label says both.
+ */
+export const AGENTS_STAT = {
+  label: "agents and computers launched on Hivra",
+  asOf: "As of",
+  link: "Full stats",
+  href: "/stats",
 } as const;
 
 export interface HomeAgent {
-  id: "claude-code" | "codex" | "hermes" | "openclaw" | "agent-zero" | "aeon";
+  id: "claude-code" | "codex" | "hermes" | "openclaw" | "agent-zero";
   name: string;
   role: string;
   line: string;
+  /** A second paragraph under the line, such as how the agent signs in. */
+  detail?: string;
+  /** A limit worth seeing before the click, shown in italics under the description. */
+  note?: string;
+  /** A short label on the card's top edge. Only the one agent most people should start with carries it. */
+  badge?: string;
   href: string;
+  /** Canonical SEO guide page for this agent. */
+  detailsHref: string;
+  detailsLabel: string;
   /** Illustrative activity for the card's small screen. */
   screen: string[];
 }
 
-/**
- * Where Hivra fits. The columns and rows quote the litepaper's comparison
- * table word for word (home-copy.test.ts checks them against LITEPAPER.md).
- */
-export const FIT = {
-  eyebrow: "Where it fits",
-  title: "Keep the agents you like.",
-  titleTail: "Move them off your computer.",
-  lead: "Use any of them. Just stop running them on the computer where the rest of your life lives.",
-  columns: ["Your own computer", "The maker's computer", "A hosted agent computer", "Hivra"],
-  examples: ["Your laptop", "Muse, Grok Bot", "Rented in the cloud", "Open source"],
-  rows: [
-    { label: "Keeps your personal computer out of it", cells: ["No", "Yes", "Yes", "Yes"] },
-    { label: "Stays on when your laptop closes", cells: ["No", "Yes", "Yes", "Yes"] },
-    { label: "You choose the agent", cells: ["Yes", "No", "Yes", "Yes"] },
-    { label: "You use your own AI account", cells: ["Yes", "No", "Yes", "Yes"] },
-    { label: "Pick the operating system: Linux, Windows or Omarchy", cells: ["Yours", "Theirs", "Linux", "Yes"] },
-    { label: "You can read the code", cells: ["Depends", "No", "No", "Yes"] },
-    { label: "You can run it on your own computer or server", cells: ["Yes", "No", "No", "Yes"] },
-  ],
-  verdict: "Hivra is the one you can check.",
-  more: "How Hivra compares",
-  moreHref: "/docs/litepaper/index.html#fit",
-  note: "How these services described themselves in September 2026. They change quickly, so check the current details before you rely on them.",
-} as const;
-
 export const AGENTS_SECTION = {
-  eyebrow: "Agents",
   title: "Pick your agent.",
-  titleTail: "Each one gets a computer of its own.",
-  subhead: "Sign in with your own Claude or ChatGPT account, or use your own AI key. Run a few side by side, each on a computer of its own.",
-  compare: "Compare every agent",
-  screensNote: "Card screens are illustrations of each agent at work.",
+  titleTail: "We give it a computer.",
+  intro: "Choose the agent you already trust. Each one gets its own isolated environment, persistent files and native interface.",
+  compare: "Compare all agents",
+  compareAlternatives: "Compare Hivra vs alternatives",
+  compareAlternativesHref: "/compare",
+  screensNote: "Card screens are illustrations.",
 } as const;
 
 export const HOME_AGENTS: HomeAgent[] = [
   {
+    id: "hermes",
+    name: "Hermes Agent",
+    role: "Research and automation",
+    line: "Research topics, browse the web, automate repeat tasks and keep memory across runs on its own computer.",
+    badge: "Recommended",
+    href: buildLaunchHref({ start: true, profile: "hermes" }),
+    detailsHref: "/agents/hermes",
+    detailsLabel: "Read guide",
+    screen: ["hermes › compare these pages", "reading the sources", "✓ Saved notes/pricing.md"],
+  },
+  {
     id: "claude-code",
     name: "Claude Code",
-    role: "Coding",
-    line: "Write, fix and check code. Uses your own Claude login.",
+    role: "Coding with Claude",
+    line: "Build features, fix bugs and run test suites in an isolated cloud environment, off your laptop.",
+    detail: "Sign in with your Claude account, subject to the provider's terms, or use Hivra credits where supported.",
     href: buildLaunchHref({ start: true, profile: "claude-code" }),
-    screen: ["> fix the flaky auth test", "● Reading tests/auth.test.ts", "● Editing src/auth.ts", "✓ Tests pass"],
+    detailsHref: "/agents/claude-code",
+    detailsLabel: "Read guide",
+    screen: ["> fix the flaky auth test", "● Editing src/auth.ts", "✓ Tests pass"],
   },
   {
     id: "codex",
-    name: "Codex",
-    role: "Coding",
-    line: "OpenAI's coding agent. Uses your own ChatGPT login.",
+    name: "OpenAI Codex",
+    role: "Coding with Codex",
+    line: "Write, debug and test code on a dedicated cloud computer without exposing your local machine.",
+    detail: "Sign in with your ChatGPT account, subject to the provider's terms, or use a supported API key.",
     href: buildLaunchHref({ start: true, profile: "codex" }),
-    screen: ["› add rate limiting to the API", "• Planning the change", "• Writing middleware/limit.ts", "✓ Ready for review"],
-  },
-  {
-    id: "hermes",
-    name: "Hermes",
-    role: "Research and automation",
-    line: "Researches on the web and handles repeat jobs, with its tools and memory kept on its own computer.",
-    href: buildLaunchHref({ start: true, profile: "hermes" }),
-    screen: ["hermes › compare these pricing pages", "reading the sources", "writing notes/pricing.md", "✓ Saved"],
+    detailsHref: "/agents/codex",
+    detailsLabel: "Read guide",
+    screen: ["› add rate limiting", "• Writing middleware/limit.ts", "✓ Ready for review"],
   },
   {
     id: "openclaw",
     name: "OpenClaw",
-    role: "Automation",
-    line: "An agent you message from the chat apps you already use.",
+    role: "Your agent in your messaging apps",
+    line: "Message your agent from supported chat apps while every command runs on a separate computer.",
     href: buildLaunchHref({ start: true, profile: "openclaw" }),
-    screen: ["openclaw › sort today's messages", "grouping by sender", "drafting replies", "✓ Waiting for you"],
+    detailsHref: "/agents/openclaw",
+    detailsLabel: "Read guide",
+    screen: ["openclaw › sort today's messages", "drafting replies", "✓ Waiting for you"],
   },
   {
     id: "agent-zero",
     name: "Agent Zero",
-    role: "Agent workspace",
-    line: "Give it a goal. It plans the steps, does them and reports back on its own screen.",
+    role: "For more involved tasks",
+    line: "Hand over multi-step work and let it plan, run tools and report back on its own screen.",
     href: buildLaunchHref({ start: true, profile: "agent-zero" }),
-    screen: ["a0 › write the weekly report", "planning 3 steps", "querying the logs", "✓ Report ready"],
-  },
-  {
-    id: "aeon",
-    name: "Aeon",
-    role: "Project automation",
-    line: "Runs jobs on a timer through your own GitHub Actions. Hivra hosts its screen.",
-    href: buildLaunchHref({ start: true, profile: "aeon" }),
-    screen: ["aeon › nightly triage", "workflow queued on GitHub", "labelling new issues", "✓ Run complete"],
+    detailsHref: "/agents/agent-zero",
+    detailsLabel: "Read guide",
+    screen: ["a0 › write the weekly report", "planning 3 steps", "✓ Report ready"],
   },
 ];
 
+/** One line under the agents for people who only want a computer. Anchor #computers. */
 export const COMPUTERS = {
-  title: "Just need a computer?",
-  body: "Ubuntu, Windows or Omarchy, with an agent or without one.",
-  ubuntu: { label: "Launch Ubuntu", href: computerLaunchHref("ubuntu-desktop") },
-  previews: [
-    { name: "Windows", href: computerLaunchHref("windows") },
-    { name: "Omarchy", href: computerLaunchHref("omarchy") },
-  ],
+  lead: "Just need a computer?",
+  label: "Launch Ubuntu",
+  href: computerLaunchHref("ubuntu-desktop"),
 } as const;
 
-export const HOW = {
-  eyebrow: "How it works",
-  title: "Hand it the work and",
-  titleTail: "keep the control.",
+/** How it works: four steps, with where it runs as its own step. */
+export const STEPS = {
+  title: "From sign-up to a working agent,",
+  titleTail: "without managing a server.",
+  cta: "Launch an agent",
+  secondaryCta: "See pricing",
+  secondaryHref: "#pricing",
   steps: [
     {
-      n: "01",
-      title: "It stays on when you don't.",
-      body: "Close the laptop. On a paid plan the computer stays on, with its files and logins where you left them. A run you start in tmux keeps going.",
+      n: "1",
+      title: "Choose your agent",
+      body: "Pick Hermes, Claude Code, Codex, OpenClaw or Agent Zero. Each gets its own isolated computer, persistent files and tools.",
     },
     {
-      n: "02",
-      title: "Watch it. Take over from anywhere.",
-      body: "Open its desktop or text window from any browser, even on your phone. Check the work, then do the next bit yourself.",
+      n: "2",
+      title: "Connect its AI",
+      body: "Use Hivra credits or your own API key. Supported agents also let you sign in with your Claude or ChatGPT account, subject to the provider's terms.",
     },
     {
-      n: "03",
-      title: "It only gets what you give it.",
-      body: "Your personal files and signed-in accounts aren't on its computer. Share a project, connect what the job needs, and keep the rest out.",
+      n: "3",
+      title: "Choose where it runs",
+      body: "Run it on Hivra Cloud so we handle the machine, or connect a supported Proxmox VE server you already control.",
+    },
+    {
+      n: "4",
+      title: "Launch and get to work",
+      body: "Open your agent from any browser in its native interface. On a paid Hivra Cloud plan the computer stays on when you close your laptop.",
     },
   ],
-  allowed: ["Your code", "AI key", "Coding tools"],
-  blocked: ["Photos", "Passwords", "Bank"],
-  note: "Illustrations.",
-} as const;
-
-export const OPEN_SOURCE = {
-  eyebrow: "Open source",
-  title: "Read every line.",
-  titleTail: "Run it yourself.",
-  body: [
-    "Every line of Hivra is open source, and you can run the whole platform on your own server.",
-    "This software sits between an agent and the things you care about. You should be able to check how it decides what the agent can touch, and keep going without us if we change direction.",
-  ],
-  repoOwner: "ashneil12",
-  repoName: "hivra",
-  clone: "git clone https://github.com/ashneil12/hivra",
-  github: "View on GitHub",
-  commitment: "Read the open-source commitment",
-  commitmentHref: "/docs/litepaper/index.html#platform",
 } as const;
 
 const [ENTRY_SIZE, LARGER_SIZE] = HOSTED_SIZES;
 
 export const PRICING = {
-  eyebrow: "Pricing",
-  title: "Free to self-host.",
-  titleTail: `From ${ENTRY_PLAN_PRICE} a month on Hivra Cloud.`,
-  subhead: "Pick where it runs. Your AI key or login stays yours either way, and your AI company bills you for what you use.",
+  title: "Your agent's computer.",
+  titleTail: "Your choice of where it runs.",
+  lead: ["Run it on Hivra Cloud, or use infrastructure you already control.", `Hivra Cloud starts at ${ENTRY_PLAN_PRICE}/month.`],
   cloud: {
-    name: "Hivra Cloud",
-    marker: "Start here",
+    name: PLAN_DISPLAY.entry,
+    badge: "Managed",
+    tagline: `Managed hosting | From ${ENTRY_PLAN_PRICE}/month`,
     price: ENTRY_PLAN_PRICE,
+    per: "/month",
     size: ENTRY_PLAN_SIZE,
-    body: `${ENTRY_SIZE.body} Open it from any browser, including your phone.`,
-    cta: "Launch on Hivra Cloud",
+    body: [
+      "We provision and maintain the computer so you never manage a server.",
+    ],
+    features: [
+      `${ENTRY_PLAN_SIZE} on a dedicated VM`,
+      `${ENTRY_SIZE.storageGb} GB SSD storage`,
+      "Stays on and isn't paused for inactivity",
+      "Open from any browser, terminal or remote screen",
+      "Bring your own AI key, login or Hivra credits",
+    ],
+    cta: "Get started with Hivra Cloud",
     href: ENTRY_SIZE.href,
-    guarantee: GUARANTEE_LINE,
-    more: `Need more room? ${LARGER_PLAN_PRICE} a month for ${LARGER_PLAN_SIZE}.`,
-    moreCta: "Choose this size",
-    moreHref: LARGER_SIZE.href,
+    note: `${MONEY_BACK_GUARANTEE}.`,
   },
-  server: {
+  larger: {
+    name: PLAN_DISPLAY.larger,
+    tagline: "Additional computing resources",
+    price: LARGER_PLAN_PRICE,
+    per: "/month",
+    size: LARGER_PLAN_SIZE,
+    body: [
+      "Step up when heavier codebases or builds need extra headroom.",
+    ],
+    features: [
+      `${LARGER_PLAN_SIZE}, twice the compute`,
+      `${LARGER_SIZE.storageGb} GB SSD storage`,
+      "Stays on and isn't paused for inactivity",
+      "Built for bigger repos and parallel builds",
+      "Bring your own AI key, login or Hivra credits",
+    ],
+    checkoutCta: "Get started with More room",
+    cta: "Compare plans",
+    href: "/pricing",
+    note: `${MONEY_BACK_GUARANTEE}.`,
+  },
+  free: {
     name: "Your own server",
-    body: "Connect a server you already pay for and launch Hivra computers on it. You pay your server provider directly.",
+    tagline: "No Hivra hosting charge",
+    body: [
+      "You provide and maintain the server. Hivra doesn't charge you for hosting it.",
+      "You can also self-host the open-source platform independently, once using a supported public release.",
+    ],
+    features: [
+      "Connect a supported Proxmox VE server you own",
+      "Hivra doesn't charge you for hosting it",
+      "Compatible agents run on your own hardware",
+      "Hermes currently requires Hivra Cloud through the hosted service",
+    ],
     cta: "Connect your server",
     href: PUBLIC_START_HREF,
   },
-  selfHost: {
-    name: "Self-host Hivra",
-    price: "$0",
-    body: "Run the whole platform yourself from the open source code. You supply the server and pay for it, and for your AI usage.",
-    cta: "View on GitHub",
-    href: SELF_HOST_SOURCE_URL,
-  },
-  footnote: "Larger sizes are planned.",
+  comparePlansLabel: "Compare full plan specs",
+  comparePlansHref: "/pricing",
+  calculatorLabel: "Estimate VPS vs managed cost",
+  calculatorHref: "/tools/ai-agent-hosting-cost-calculator",
+  /** Kept for the larger size's checkout link, which the pricing page uses. */
+  largerCheckoutHref: LARGER_SIZE.href,
 } as const;
 
-/** From FOUNDER_EXCERPTS and LITEPAPER.md, verbatim. */
+/** From FOUNDER_EXCERPTS and LITEPAPER.md. Not shown while SHOW_FOUNDER_SECTION is false. */
 export const FOUNDER = {
   eyebrow: "Why I'm building Hivra",
   lines: [
@@ -279,52 +321,92 @@ export const FOUNDER = {
  */
 export const SHOW_FOUNDER_SECTION = false;
 
-export const HOMEPAGE_FAQ: { q: string; a: string }[] = [
-  {
-    q: "What is Hivra?",
-    a: "A private computer in the cloud for an AI agent, or for you. Launch Claude Code, Codex, Hermes and more on it, or launch Ubuntu and use it yourself.",
-  },
-  {
-    q: "Which agents can I use?",
-    a: "Claude Code, Codex, Hermes, OpenClaw and Agent Zero, each on a computer of its own. Aeon's scheduled tasks run on your own GitHub Actions, and the computer hosts its dashboard.",
-  },
-  {
-    q: "Can I use my Claude or ChatGPT account?",
-    a: "Yes. Sign in with your own account for Claude Code and Codex, or bring an API key. Your AI company bills you for what you use.",
-  },
-  {
-    q: "What happens when I close my laptop?",
-    a: `${CLI_RUN_LIFETIME} ${SERVER_SIDE_AGENTS_KEEP_WORKING}`,
-  },
-  {
-    q: "Where can it run?",
-    a: "On Hivra Cloud, where we run the computer for you. On a server you already have. Or run the whole platform yourself from the open source code.",
-  },
-  {
-    q: "How much does it cost?",
-    a: `Self-hosting is free. Hivra Cloud is ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}, or ${LARGER_PLAN_PRICE} a month for ${LARGER_PLAN_SIZE}, with a ${MONEY_BACK_GUARANTEE}.`,
-  },
-  {
-    q: "Why not just rent a server?",
-    a: "You could. A small server can cost less each month, but you set it up and keep it running yourself. Some people enjoy that. If you're one of them, go and enjoy it.",
-  },
-  {
-    q: "Do I need the token?",
-    a: "No. Running Hivra yourself needs neither a token nor a Hivra account. The ways to pay are shown at checkout.",
-  },
-];
+export const FAQ_TITLE = "Frequently asked questions";
+
+export const FAQ_LINKS = [
+  { label: "Read security details", href: "/security", cta: "faq-security" },
+  { label: "Compare plans", href: "/pricing", cta: "faq-pricing" },
+] as const;
+
+export const TOKEN_FAQ_SENTENCE = "Where holder access is enabled, qualified token holders can launch supported computers without a subscription, subject to capacity.";
+
+/**
+ * The questions, in order. An answer's paragraphs are separated by a blank
+ * line; the page shows each as its own paragraph.
+ */
+export function homepageFaq(showTokenSentence = false): { q: string; a: string }[] {
+  return [
+    {
+      q: "Is Hivra free?",
+      a: [
+        "Creating a Hivra account is free.",
+        "You can connect supported infrastructure you own without paying Hivra for hosting. You'll still be responsible for the cost and maintenance of that infrastructure.",
+        `Paid Hivra Cloud plans start at ${ENTRY_PLAN_PRICE} per month.`,
+        ...(showTokenSentence ? [TOKEN_FAQ_SENTENCE] : []),
+        "Some agents, including Hermes, currently require Hivra Cloud through the hosted service.",
+      ].join("\n\n"),
+    },
+    {
+      q: "Do I need my own server?",
+      a: [
+        "No. Hivra Cloud provides the computer and handles the infrastructure for you.",
+        "If you already have compatible infrastructure, you can connect that instead.",
+      ].join("\n\n"),
+    },
+    {
+      q: "Do I need an API key?",
+      a: [
+        "Not necessarily.",
+        "You can use Hivra credits, connect a supported model provider's API key, or sign in with an eligible Claude or ChatGPT account where the agent supports it, subject to the provider's terms.",
+      ].join("\n\n"),
+    },
+    {
+      q: "Will my agent keep running if I close my laptop?",
+      a: [
+        "Yes, provided its computer remains running.",
+        "The agent's files and environment stay on its computer rather than your laptop. Scheduled and background work depends on the agent's capabilities and configuration.",
+      ].join("\n\n"),
+    },
+    {
+      q: "Is my agent completely isolated and secure?",
+      a: [
+        "Hivra gives agents separate computing environments so they don't need to run directly on your personal computer.",
+        "This reduces direct exposure to your local files and accounts, but no environment can guarantee complete security. What an agent can access also depends on the credentials, networking, permissions and integrations you give it.",
+      ].join("\n\n"),
+    },
+    {
+      q: "Can I use my own Claude or ChatGPT subscription?",
+      a: [
+        "Where the selected agent supports account sign-in, you can use an eligible provider account, subject to that provider's terms.",
+        "You can also use supported API keys or Hivra credits, depending on the agent.",
+      ].join("\n\n"),
+    },
+    {
+      q: "Is Hivra open source?",
+      a: [
+        "Hivra is being developed as an open-source platform, with the aim of letting people operate the functional platform on infrastructure they control.",
+        "The public repository and supported self-hosting instructions will be provided when the release is ready.",
+      ].join("\n\n"),
+    },
+  ];
+}
+
+/** What every viewer sees. */
+export const HOMEPAGE_FAQ = homepageFaq(false);
 
 export const CLOSING = {
-  title: "Start with one computer.",
-  titleTail: "Make it yours.",
-  body: `From ${ENTRY_PLAN_PRICE} a month on Hivra Cloud, with a ${MONEY_BACK_GUARANTEE}.`,
-  selfHostLead: "Or self-host it free from",
-  selfHostLink: "GitHub",
+  title: "Your agent doesn't need to run on your computer.",
+  paragraphs: [
+    "Give it a computer of its own, keep your work separate, and open it from any browser.",
+    `Launch on Hivra Cloud from ${ENTRY_PLAN_PRICE}/month, with a ${MONEY_BACK_GUARANTEE}.`,
+    "Or connect supported infrastructure you already control.",
+  ],
   primary: "Launch an agent",
-  secondary: "Or start with a computer",
+  secondary: "Use my own server",
+  secondaryHref: PUBLIC_START_HREF,
 } as const;
 
 export const STICKY = {
   cta: "Launch an agent",
-  note: `From ${ENTRY_PLAN_PRICE} a month`,
+  note: `Hivra Cloud from ${ENTRY_PLAN_PRICE}/month`,
 } as const;

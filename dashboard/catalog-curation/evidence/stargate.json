@@ -1,0 +1,153 @@
+{
+  "slug": "stargate",
+  "checkedAt": "2026-12-01T08:51:00.851Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "soulteary/stargate is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "soulteary/stargate",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "stargate",
+            "ref": "ghcr.io/soulteary/stargate:1.8.1",
+            "digest": "sha256:e8ed3c5e303a0837a00320f61dcd4c82f9a094965d828fd7eec036c478ab5f2d",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64",
+              "unknown/unknown",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "hello",
+            "ref": "ghcr.io/soulteary/hello:2.3.0",
+            "digest": "sha256:cd09fc7702537509926e38a0a2876614c5429a59678bc974609d133794bd22a7",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64",
+              "unknown/unknown",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 0s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-stargate-wbznzc",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-stargate-Z21iBq/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-stargate-Z21iBq/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-stargate-Z21iBq/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "50cd610959cc",
+            "memUsage": "5.02MiB / 7.652GiB",
+            "memBytes": 5263852
+          },
+          {
+            "id": "3dc0be431460",
+            "memUsage": "2.59MiB / 7.652GiB",
+            "memBytes": 2715812
+          }
+        ],
+        "memBytes": 7979664
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-stargate-wbznzc-stargate-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-stargate-wbznzc-hello-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63099,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "Not authenticated",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 7979664,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

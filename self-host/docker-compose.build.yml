@@ -1,0 +1,6 @@
+services:
+  hivra:
+    build:
+      context: ..
+      dockerfile: self-host/Dockerfile
+    image: hivra-self-host:local

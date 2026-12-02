@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, LayoutDashboard, Terminal, PenTool, BarChart, HardHat, Search, Eye, X, Copy, Check, Save } from "lucide-react";
+import { ArrowLeft, LayoutDashboard, Terminal, PenTool, BarChart, HardHat, Search, Eye, X, Copy, Check, Save } from "lucide-react";
 import type { AgentTemplate } from "@/data/agency-templates";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { clientLog } from "@/lib/client/logger";
@@ -37,15 +37,38 @@ export default function LibraryPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [previewTemplate, setPreviewTemplate] = useState<AgentTemplate | null>(null);
+  const fullTemplateCacheRef = useRef<Map<string, AgentTemplate>>(new Map());
   const [copied, setCopied] = useState(false);
   const [agencyTemplates, setAgencyTemplates] = useState<AgentTemplate[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [reloadKey, setReloadKey] = useState(0);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const openTemplatePreview = (template: AgentTemplate) => {
+    const cached = fullTemplateCacheRef.current.get(template.id);
+    if (cached) {
+      setPreviewTemplate(cached);
+      return;
+    }
+    setPreviewTemplate(template);
+    if (template.prompt) {
+      fullTemplateCacheRef.current.set(template.id, template);
+      return;
+    }
+    fetch(`/api/agency-templates?id=${encodeURIComponent(template.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && data.data) {
+          fullTemplateCacheRef.current.set(template.id, data.data);
+          setPreviewTemplate((curr) => (curr?.id === template.id ? data.data : curr));
+        }
+      })
+      .catch(() => undefined);
+  };
+
   useEffect(() => {
     let alive = true;
-    fetch("/api/agency-templates")
+    fetch("/api/agency-templates?summary=true")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
       .then((data) => {
         if (!alive) return;
@@ -125,11 +148,11 @@ export default function LibraryPage() {
     <DashboardPageShell maxWidth={1000}>
       <style>{LIBRARY_CSS}</style>
       <header style={{ marginBottom: "3rem" }}>
-        <button onClick={() => router.push("/dashboard")} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 2px", background: "none", border: "none", cursor: "pointer", marginBottom: "1.25rem", fontFamily: "var(--font-mono), monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.2em", opacity: 0.5 }}>
+        <button onClick={() => router.push("/dashboard")} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 2px", background: "none", border: "none", cursor: "pointer", marginBottom: "1.25rem", fontFamily: "var(--font-sans)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.2em", opacity: 0.5 }}>
           <ArrowLeft size={12} /> {libraryCopy.returnToCommandCenter}
         </button>
-        <h2 className="serif" style={{ fontSize: "3rem", fontWeight: 300, lineHeight: 1.1, marginBottom: "1rem" }}>
-          {libraryCopy.titlePrefix}{libraryCopy.titleSeparator}<em style={{ fontStyle: "italic" }}>{libraryCopy.titleEmphasis}</em>{libraryCopy.titleSuffix}
+        <h2 className="serif" style={{ fontSize: "2.2rem", fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: "1rem" }}>
+          {libraryCopy.titlePrefix}{libraryCopy.titleSeparator}<em style={{ fontStyle: "normal" }}>{libraryCopy.titleEmphasis}</em>{libraryCopy.titleSuffix}
         </h2>
         <p style={{ opacity: 0.8, fontSize: 14, maxWidth: "600px", lineHeight: 1.6 }}>{libraryCopy.intro}</p>
         <p style={{ opacity: 0.5, fontSize: 12, marginTop: "0.5rem" }}>
@@ -138,7 +161,7 @@ export default function LibraryPage() {
         <button
           onClick={() => router.push("/dashboard/templates")}
           className="library-touch-target"
-          style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: "1.25rem", padding: "8px 14px", background: "transparent", color: "var(--ink-black)", border: "1px solid var(--ink-black)", cursor: "pointer", fontFamily: "var(--font-mono), monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.15em", fontWeight: 600 }}
+          style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: "1.25rem", padding: "8px 14px", background: "transparent", color: "var(--ink-black)", border: "1px solid var(--ink-black)", cursor: "pointer", fontFamily: "var(--font-sans)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.15em", fontWeight: 600 }}
         >
           <Save size={13} /> Save &amp; share your agents as templates
         </button>
@@ -203,20 +226,23 @@ export default function LibraryPage() {
         {featuredTemplates.length > 0 && (
           <div>
             <h3 className="mono" style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 600, marginBottom: "1.5rem", color: "var(--ink-black)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-              <span style={{ color: "var(--accent-color, #ff4500)" }}>★</span> {libraryCopy.featured}
+              <span style={{ color: "var(--hg-text-2)" }}>★</span> {libraryCopy.featured}
             </h3>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "1.5rem" }}>
               {featuredTemplates.map((t: AgentTemplate) => (
                 <div key={t.id} style={{ 
-                  background: "var(--bg-surface)", 
-                  border: "2px solid var(--ink-black)", 
+                  background: "var(--hg-glass)", 
+                  backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)",
+                  WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)",
+                  border: "1px solid var(--hg-stroke-strong)", 
+                  borderRadius: "var(--hg-radius-lg)",
                   padding: "1.5rem", 
                   display: "flex", 
                   flexDirection: "column",
-                  transition: "all 0.2s ease",
-                  boxShadow: "4px 4px 0px rgba(0,0,0,0.1)"
+                  transition: "transform var(--hg-medium) var(--hg-ease), border-color var(--hg-fast) var(--hg-ease)",
+                  boxShadow: "var(--hg-glass-edge), var(--hg-shadow-md)"
                 }}
-                onMouseEnter={e => { if (canHover()) e.currentTarget.style.transform = "translate(-2px, -2px)"; }}
+                onMouseEnter={e => { if (canHover()) e.currentTarget.style.transform = "translateY(-2px)"; }}
                 onMouseLeave={e => { e.currentTarget.style.transform = "translate(0px, 0px)"; }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1rem" }}>
@@ -231,7 +257,7 @@ export default function LibraryPage() {
                   
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button 
-                      onClick={() => setPreviewTemplate(t)}
+                      onClick={() => openTemplatePreview(t)}
                       aria-label={libraryCopy.viewPrompt}
                       style={{
                         minWidth: 44,
@@ -243,37 +269,15 @@ export default function LibraryPage() {
                         display: "flex",
                         justifyContent: "center",
                         alignItems: "center",
+                        gap: "0.5rem",
                         cursor: "pointer",
                         transition: "all 0.2s",
                       }}
-                      onMouseEnter={e => { if (canHover()) e.currentTarget.style.background = "#f5f5f5"; }}
+                      onMouseEnter={e => { if (canHover()) e.currentTarget.style.background = "var(--hg-fill-hover)"; }}
                       onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
                       title={libraryCopy.viewPrompt}
                     >
-                      <Eye size={14} />
-                    </button>
-                    
-                    <button 
-                      onClick={() => router.push(`/dashboard/chat?templateId=${t.id}`)}
-                      style={{
-                        flex: 1,
-                        minHeight: 44,
-                        padding: "10px",
-                        background: "var(--btn-bg)", color: "var(--btn-text)",
-                        border: "none",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        cursor: "pointer",
-                        fontFamily: "var(--font-mono), monospace",
-                        fontSize: 10,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.15em",
-                        fontWeight: 600,
-                      }}
-                    >
-                      <span>{libraryCopy.deploy}</span>
-                      <ArrowRight size={14} />
+                      <Eye size={14} /> {libraryCopy.viewPrompt}
                     </button>
                   </div>
                 </div>
@@ -312,7 +316,7 @@ export default function LibraryPage() {
                   
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button 
-                      onClick={() => setPreviewTemplate(t)}
+                      onClick={() => openTemplatePreview(t)}
                       aria-label={libraryCopy.viewPrompt}
                       style={{
                         minWidth: 44,
@@ -324,37 +328,15 @@ export default function LibraryPage() {
                         display: "flex",
                         justifyContent: "center",
                         alignItems: "center",
+                        gap: "0.5rem",
                         cursor: "pointer",
                         transition: "all 0.2s",
                       }}
-                      onMouseEnter={e => { if (canHover()) e.currentTarget.style.background = "#f5f5f5"; }}
+                      onMouseEnter={e => { if (canHover()) e.currentTarget.style.background = "var(--hg-fill-hover)"; }}
                       onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
                       title={libraryCopy.viewPrompt}
                     >
-                      <Eye size={14} />
-                    </button>
-                    
-                    <button 
-                      onClick={() => router.push(`/dashboard/chat?templateId=${t.id}`)}
-                      style={{
-                        flex: 1,
-                        minHeight: 44,
-                        padding: "10px",
-                        background: "var(--btn-bg)", color: "var(--btn-text)",
-                        border: "none",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        cursor: "pointer",
-                        fontFamily: "var(--font-mono), monospace",
-                        fontSize: 10,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.15em",
-                        fontWeight: 600,
-                      }}
-                    >
-                      <span>{libraryCopy.deploy}</span>
-                      <ArrowRight size={14} />
+                      <Eye size={14} /> {libraryCopy.viewPrompt}
                     </button>
                   </div>
                 </div>
@@ -404,10 +386,8 @@ export default function LibraryPage() {
           copied={copied}
           closeLabel={libraryCopy.closePreview}
           copyLabel={copied ? libraryCopy.copied : libraryCopy.copyPrompt}
-          deployLabel={libraryCopy.deployTemplate}
           onClose={() => setPreviewTemplate(null)}
           onCopy={() => handleCopy(previewTemplate.prompt)}
-          onDeploy={() => router.push(`/dashboard/chat?templateId=${previewTemplate.id}`)}
         />
       )}
     </DashboardPageShell>
@@ -424,10 +404,8 @@ function LibraryPreviewDialog({
   copied,
   closeLabel,
   copyLabel,
-  deployLabel,
   onClose,
   onCopy,
-  onDeploy,
 }: {
   title: string;
   icon: ReactNode;
@@ -435,10 +413,8 @@ function LibraryPreviewDialog({
   copied: boolean;
   closeLabel: string;
   copyLabel: string;
-  deployLabel: string;
   onClose: () => void;
   onCopy: () => void;
-  onDeploy: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useInfrastructureDialog({ onClose, initialFocusRef: closeRef });
@@ -476,14 +452,18 @@ function LibraryPreviewDialog({
         aria-labelledby="library-preview-title"
         tabIndex={-1}
         style={{
-          background: "var(--bg-surface)",
-          border: "1px solid var(--ink-black)",
+          background: "var(--hg-glass-strong)",
+          backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)",
+          WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)",
+          border: "1px solid var(--hg-stroke)",
+          borderRadius: "var(--hg-radius-xl)",
+          overflow: "hidden",
           width: "100%",
           maxWidth: "800px",
           height: "min(80dvh, 100%)",
           display: "flex",
           flexDirection: "column",
-          boxShadow: "10px 10px 0px rgba(0,0,0,0.1)"
+          boxShadow: "var(--hg-shadow-lg)"
         }}
       >
         <header style={{
@@ -551,28 +531,6 @@ function LibraryPreviewDialog({
             {copyLabel}
           </button>
 
-          <button
-            onClick={onDeploy}
-            style={{
-              flex: "1 1 140px",
-              minHeight: 44,
-              justifyContent: "center",
-              padding: "10px 20px",
-              background: "var(--btn-bg)", color: "var(--btn-text)",
-              border: "none",
-              display: "flex",
-              gap: "0.5rem",
-              alignItems: "center",
-              cursor: "pointer",
-              fontFamily: "var(--font-mono), monospace",
-              fontSize: 10,
-              textTransform: "uppercase",
-              letterSpacing: "0.15em",
-              fontWeight: 600,
-            }}
-          >
-            {deployLabel} <ArrowRight size={14} />
-          </button>
         </footer>
       </div>
     </div>

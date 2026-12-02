@@ -1,0 +1,137 @@
+{
+  "slug": "notediscovery",
+  "checkedAt": "2026-12-01T02:54:22.899Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gamosoft/NoteDiscovery is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "gamosoft/NoteDiscovery",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gamosoft/notediscovery:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gamosoft/notediscovery:latest",
+        "digest": "sha256:8e0de551a4a60a17ad31872f6f5b785bcad362a8725e8239d6aca3928acdd29e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-notediscovery-r6vk3e",
+        "hostPort": 3379,
+        "image": "ghcr.io/gamosoft/notediscovery:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-notediscovery-r6vk3e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3379:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-notediscovery-r6vk3e-data:/app/data",
+          "ghcr.io/gamosoft/notediscovery:latest"
+        ],
+        "pullStdout": "te\nfb59c2a6274b: Download complete\nfb59c2a6274b: Pull complete\n333e35ac87f4: Verifying Checksum\n333e35ac87f4: Download complete\n333e35ac87f4: Pull complete\n2a93a4e865a1: Verifying Checksum\n2a93a4e865a1: Download complete\n2a93a4e865a1: Pull complete\n938e8c3def5f: Download complete\n938e8c3def5f: Pull complete\nDigest: sha256:8e0de551a4a60a17ad31872f6f5b785bcad362a8725e8239d6aca3928acdd29e\nStatus: Downloaded newer image for ghcr.io/gamosoft/notediscovery:latest\nghcr.io/gamosoft/notediscovery:latest\n",
+        "runStdout": "49bbd98f3a3a08b7178f507913bbddb3caea9d3581cbc509d03f3e665fb6e71e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "47.48MiB / 7.652GiB",
+        "memBytes": 49786388
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-notediscovery-r6vk3e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 303",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53913,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NoteDiscovery</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/favicon.svg\"><link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/static/favicon.svg\"><link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/static/favicon.svg\"><link rel=\"apple-touch-icon\" hr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/vendor/tailwindcss/tailwind.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/logout",
+          "status": 303,
+          "location": "/login",
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 422,
+          "bodyHead": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"password\"],\"msg\":\"Field required\",\"input\":null,\"url\":\"https://errors.pydantic.dev/2.12/v/missing\"}]}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 47.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 49786388,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

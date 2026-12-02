@@ -1,0 +1,142 @@
+{
+  "slug": "tagr",
+  "checkedAt": "2026-12-01T03:11:15.638Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "suitux/Tagr is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "suitux/Tagr",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/suitux/tagr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/suitux/tagr:latest",
+        "digest": "sha256:bcf952f7114036d9b8cf9731c5e46e7fda8c22780808f38f3040b79e1217902f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-tagr-de8ui4",
+        "hostPort": 3330,
+        "image": "ghcr.io/suitux/tagr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tagr-de8ui4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3330:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tagr-de8ui4-sqlite-data:/data",
+          "ghcr.io/suitux/tagr:latest"
+        ],
+        "pullStdout": "Verifying Checksum\n5751b6675de5: Download complete\n5751b6675de5: Pull complete\ndc15de67b4d4: Pull complete\n30ef0c4dc575: Pull complete\n11487c071376: Pull complete\ne318949c8f00: Pull complete\n3e26b1ca4a34: Pull complete\n2341d4d39bf0: Pull complete\ncca850de1bd0: Pull complete\nf4b63cb11c39: Pull complete\n61fbe6fd27a0: Pull complete\nDigest: sha256:bcf952f7114036d9b8cf9731c5e46e7fda8c22780808f38f3040b79e1217902f\nStatus: Downloaded newer image for ghcr.io/suitux/tagr:latest\nghcr.io/suitux/tagr:latest\n",
+        "runStdout": "3130f3015d4b393392d3f751757f2f185b38d2b253d4de5235097bd6de1077d5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "113.8MiB / 7.652GiB",
+        "memBytes": 119327949
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tagr-de8ui4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56001,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/3d-1vk5hzu5rq.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2hgvu96yd_md9.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3wjjwe38r6myq.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/3d-1vk5hzu5rq.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2hgvu96yd_md9.c"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 113.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 119327949,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

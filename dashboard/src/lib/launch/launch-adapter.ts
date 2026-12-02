@@ -12,6 +12,8 @@ import type { AgentDeploymentDestination } from "@/lib/hivra/agent-placement";
 import { launchManagedSession, ManagedSessionApiError } from "@/lib/hivra/managed-session-client";
 import { DIGITALOCEAN_HARNESS_LABELS } from "@/lib/hivra/managed-session-contracts";
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests";
+import { GitHubDeploySpecSchema } from "@/lib/hivra/github-deploy";
 import { buildInfrastructureSetupHref } from "@/lib/hivra/launch-navigation";
 import { getAgent as getCatalogAgent } from "@/lib/hivra/agent-catalog";
 import { getFingerprintRequestId } from "@/lib/abuse/client-fingerprint";
@@ -56,9 +58,8 @@ type ReceiptBearingCreateInput = CreateAgentInput & { launchRequestId: string };
 /** What a launch returns: the new computer's id, name and status. */
 export type LaunchResult = { id: string; name: string; status: string };
 
-// The launch route has a 180-second execution budget. Keep observing the
-// owner-bound receipt through that whole admission window, plus a small final
-// propagation margin, without ever resubmitting the POST.
+// Bound how long the UI observes the receipt, independently of how long
+// provisioning can run. Reaching this limit does not resubmit the POST.
 const RECEIPT_RECONCILIATION_MS = 195_000;
 const RECEIPT_POLL_MS = 750;
 /** A computer counts as this launch's only when it was created after the
@@ -70,9 +71,12 @@ const CLOCK_SKEW_MS = 120_000;
 export type LaunchObservation =
   | { kind: "checking-host"; at: number }
   | { kind: "sent"; at: number }
-  | { kind: "receipt"; phase: string; at: number };
+  | { kind: "receipt"; phase: string; at: number }
+  | { kind: "waiting-for-room"; since: number; at: number };
 
 export type LaunchSubmitOptions = {
+  /** A previous submission of this same request may already have been accepted. */
+  resumingUncertain?: boolean;
   /** A key typed into this page for this launch. Never stored. */
   apiKey?: string | null;
   /** Saved Vault keys (never the keys themselves), for Hermes' memory key. */
@@ -87,6 +91,8 @@ export type LaunchSubmitOptions = {
   digitalOceanTarget?: DigitalOceanDeploymentTargetDto | null;
   /** The connected server a self-managed launch runs on, as Launch last read it. */
   selfManagedTarget?: DeploymentTargetDto | null;
+  /** When explicitly true, excludes this agent from Shared Memory auto-join. */
+  sharedMemoryOptOut?: boolean;
 };
 
 /** A correctable rejection that also offers a next step. */
@@ -110,79 +116,129 @@ export function launchResumeModeFor(draft: Pick<LaunchDraft, "profileId" | "capa
 }
 
 export function launchResumeMode(profileId: LaunchProfileId): "resend" | "observe" {
-  return profileId === "claude-code" || profileId === "hermes" || profileId === "openclaw"
-    || profileId === "agent-zero" || profileId === "aeon"
+  return profileId === "claude-code" || profileId === "hermes" || profileId === "hermes-computer" || profileId === "openclaw"
+    || profileId === "agent-zero" || profileId === "openbot" || profileId === "nuphos" || profileId === "aeon" || profileId === "deepseek-harness"
+    || isCatalogAppId(profileId)
     ? "observe"
     : "resend";
 }
 
-type SubmissionOutcome =
-  | { state: "accepted"; agent: HivraAgent }
-  | { state: "failed"; error: unknown };
+// When every server is out of room the launch is refused before anything is
+// created, so the same request can be sent again safely. The page keeps it
+// in line and sends it again until a server has room, instead of an error.
+export const SERVERS_FULL_RETRY_MS = 30_000;
+export const SERVERS_FULL_WAIT_LIMIT_MS = 30 * 60_000;
+
+export function isServersFullLaunchError(error: unknown): boolean {
+  return error instanceof HivraLaunchCorrectableError && error.code === "servers_full";
+}
+
+export async function waitForRoom<T>(
+  send: () => Promise<T>,
+  onObserved?: LaunchSubmitOptions["onObserved"],
+  timing: { retryMs?: number; limitMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
+): Promise<T> {
+  const now = timing.now ?? Date.now;
+  const sleep = timing.sleep ?? pause;
+  const retryMs = timing.retryMs ?? SERVERS_FULL_RETRY_MS;
+  const limitMs = timing.limitMs ?? SERVERS_FULL_WAIT_LIMIT_MS;
+  let since: number | null = null;
+  for (;;) {
+    try {
+      return await send();
+    } catch (error) {
+      if (!isServersFullLaunchError(error)) throw error;
+      since ??= now();
+      if (now() - since >= limitMs) throw error;
+      onObserved?.({ kind: "waiting-for-room", since, at: now() });
+      await sleep(retryMs);
+    }
+  }
+}
+
+function submitWithReceipt(
+  input: ReceiptBearingCreateInput,
+  options: LaunchSubmitOptions,
+): Promise<HivraAgent> {
+  return waitForRoom(() => submitWithReceiptOnce(input, options), options.onObserved);
+}
+
+function submitObserved(input: CreateAgentInput, draft: LaunchDraft, options: LaunchSubmitOptions): Promise<LaunchResult> {
+  return waitForRoom(() => submitObservedOnce(input, draft, options), options.onObserved);
+}
 
 function pause(milliseconds: number): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, milliseconds));
 }
 
-/** The provisioning POST can keep doing exact host-side confirmation after its
- * durable receipt already names the new computer. Reconcile that receipt in
- * parallel so the launch screen advances as soon as acceptance is known. */
-async function submitWithReceipt(
+/** Either the POST or its durable owner-bound receipt can confirm acceptance
+ * first. The observation deadline stops receipt reads, not the provisioning
+ * POST; it never sends another create request. */
+async function submitWithReceiptOnce(
   input: ReceiptBearingCreateInput,
-  onObserved?: LaunchSubmitOptions["onObserved"],
+  { onObserved, resumingUncertain }: LaunchSubmitOptions,
 ): Promise<HivraAgent> {
-  const state: { settled: SubmissionOutcome | null } = { settled: null };
+  const observation = new AbortController();
+  const neverSettles = new Promise<never>(() => {});
+  let uncertain: { error: unknown } | null = null;
   onObserved?.({ kind: "sent", at: Date.now() });
-  const submission = createAgent(input).then<SubmissionOutcome, SubmissionOutcome>(
-    agent => ({ state: "accepted", agent }),
-    error => ({ state: "failed", error }),
-  );
-  void submission.then(outcome => { state.settled = outcome; });
-  const currentSubmission = (): SubmissionOutcome | null => state.settled;
-
-  const deadline = Date.now() + RECEIPT_RECONCILIATION_MS;
-  while (Date.now() < deadline) {
-    const current = currentSubmission();
-    if (current?.state === "accepted") return current.agent;
-    if (
-      current?.state === "failed"
-      && (current.error instanceof HivraLaunchRejectedError
-        || current.error instanceof HivraLaunchCorrectableError)
-    ) throw current.error;
-
-    try {
-      const receipt = await findHivraLaunchReceipt(input.launchRequestId);
-      if (receipt?.state === "accepted") return receipt.agent;
-      if (receipt?.state === "reconciling") onObserved?.({ kind: "receipt", phase: receipt.phase, at: Date.now() });
-    } catch (error) {
-      if (error instanceof HivraLaunchRejectedError) throw error;
-      // A temporarily unreadable/missing receipt is uncertainty, not proof
-      // that the original request failed. The original POST remains in flight.
+  const submission = createAgent(input).catch(error => {
+    // A replay can be rate-limited before the server looks up the original request.
+    if (resumingUncertain && error instanceof HivraLaunchCorrectableError && error.status === 429) {
+      uncertain = { error: new HivraLaunchInProgressError(input.launchRequestId) };
+      return neverSettles;
     }
-    const afterReceipt = currentSubmission();
-    if (afterReceipt?.state === "accepted") return afterReceipt.agent;
-    if (currentSubmission() === null) {
-      await Promise.race([submission, pause(RECEIPT_POLL_MS)]);
-    } else {
-      await pause(RECEIPT_POLL_MS);
-    }
-  }
+    if (error instanceof HivraLaunchRejectedError || error instanceof HivraLaunchCorrectableError) throw error;
+    uncertain = { error };
+    return neverSettles;
+  });
 
-  const outcome = currentSubmission();
-  if (!outcome) {
-    throw new HivraLaunchInProgressError(
-      input.launchRequestId,
-      "The launch is still being confirmed. Resume this same saved request instead of starting another computer.",
-    );
+  const observeReceipt = async (): Promise<HivraAgent> => {
+    while (!observation.signal.aborted) {
+      try {
+        const receipt = await findHivraLaunchReceipt(input.launchRequestId, observation.signal);
+        if (observation.signal.aborted) break;
+        if (receipt?.state === "accepted") return receipt.agent;
+        if (receipt?.state === "reconciling") onObserved?.({ kind: "receipt", phase: receipt.phase, at: Date.now() });
+      } catch (error) {
+        if (error instanceof HivraLaunchRejectedError) throw error;
+        // A missing or unreadable receipt doesn't prove the launch failed.
+      }
+      if (!observation.signal.aborted) await pause(RECEIPT_POLL_MS);
+    }
+    return neverSettles;
+  };
+
+  let timer: number | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      reject(uncertain ? uncertain.error : new HivraLaunchInProgressError(
+        input.launchRequestId,
+        "The launch is still being confirmed. Resume this same saved request instead of starting another computer.",
+      ));
+    }, RECEIPT_RECONCILIATION_MS);
+  });
+  try {
+    return await Promise.race([submission, observeReceipt(), deadline]);
+  } finally {
+    window.clearTimeout(timer);
+    observation.abort();
   }
-  if (outcome.state === "accepted") return outcome.agent;
-  throw outcome.error;
 }
 
 /** A Hivra agent launch started from a saved template names it; the server
  * applies the template's identity and skills under the fields sent here. */
 function withTemplate<T extends CreateAgentInput>(input: T, draft: LaunchDraft): T {
   return draft.template ? { ...input, templateId: draft.template.id } : input;
+}
+
+/** Attaches `sharedMemoryOptOut: true` only when the owner explicitly opted
+ * this agent out at launch, leaving all other payloads untouched. */
+function withSharedMemoryOptOut<T extends object>(
+  input: T,
+  options: LaunchSubmitOptions,
+): T {
+  return options.sharedMemoryOptOut === true ? { ...input, sharedMemoryOptOut: true } : input;
 }
 
 /** A draft's model choice; drafts from before it existed sign in natively. */
@@ -239,7 +295,7 @@ async function findObservedHermes(draft: LaunchDraft): Promise<LaunchResult | nu
 /** Posts a request that carries no receipt. A lost or failed response is
  * followed by one look for the computer it created; the request is never
  * sent again. */
-async function submitObserved(input: CreateAgentInput, draft: LaunchDraft, options: LaunchSubmitOptions): Promise<LaunchResult> {
+async function submitObservedOnce(input: CreateAgentInput, draft: LaunchDraft, options: LaunchSubmitOptions): Promise<LaunchResult> {
   options.onObserved?.({ kind: "sent", at: Date.now() });
   try {
     return await createAgent(input);
@@ -324,7 +380,7 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
       baseUrl: access.baseUrl,
     };
   }
-  const body = hermesInstanceRequest({
+  const body = withSharedMemoryOptOut(hermesInstanceRequest({
     name: draft.name,
     model,
     // Sent only when the owner confirmed it for this launch.
@@ -332,7 +388,7 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
     fingerprintRequestId: await getFingerprintRequestId(),
     cpu: draft.resources.cpu,
     ramGb: draft.resources.ram,
-  });
+  }), options);
   options.onObserved?.({ kind: "sent", at: Date.now() });
   let response: Response;
   let payload: Record<string, unknown> | null;
@@ -358,7 +414,7 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
   if (payload?.reason === "plan_required" || payload?.failureType === HOSTED_COMPUTE_REQUIRES_PLAN_CODE) {
     // A Hivra-run computer needs a plan. There is no card check to offer.
     throw new LaunchCorrectableError(
-      getApiErrorMessage(payload, "A Hivra-hosted computer needs a paid plan."),
+      "Hermes runs on Hivra Cloud only, and that needs a paid plan. Choose a plan to launch it.",
       response.status,
       HOSTED_COMPUTE_REQUIRES_PLAN_CODE,
       { kind: "open", label: "Choose a plan", href: "/dashboard/billing?tab=plans" },
@@ -378,6 +434,12 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
   // or a step after creation) still leaves the agent booting.
   const found = await findObservedHermes(draft).catch(() => null);
   if (found) return found;
+  // A gateway timeout (the platform cutting off this long request) or a page
+  // that is not JSON says nothing about whether the agent was created. Keep the
+  // draft in the "check again" flow so a retry cannot start a second Hermes.
+  if (payload === null || response.status === 502 || response.status === 503 || response.status === 504) {
+    throw new HivraLaunchInProgressError(draft.launchRequestId, "Hivra didn't get a clear answer in time. Your agent may still be starting.");
+  }
   throw new HivraLaunchRejectedError(message, response.status, typeof payload?.failureType === "string" ? payload.failureType : null);
 }
 
@@ -395,13 +457,13 @@ async function submitCodex(draft: LaunchDraft, deployment: AgentDeploymentDestin
     launchRequestId: draft.launchRequestId,
   };
   if (access.mode === "native") {
-    return submitWithReceipt(withTemplate({ type: "codex", ...shared }, draft), options.onObserved);
+    return submitWithReceipt(withSharedMemoryOptOut(withTemplate({ type: "codex", ...shared }, draft), options), options);
   }
   const model = effectiveModel("codex", access);
   const llm = access.mode === "credits"
     ? { mode: "managed" as const, model, walletType: creditsWallet(access, options.balance ?? { state: "unknown" }) }
     : { mode: "byok" as const, model, ...(await launchKey(draft, options)) };
-  return submitWithReceipt(withTemplate(codexModelRequest({ ...shared, llm }), draft), options.onObserved);
+  return submitWithReceipt(withSharedMemoryOptOut(withTemplate(codexModelRequest({ ...shared, llm }), draft), options), options);
 }
 
 /** The key a DigitalOcean launch sends: the saved Vault key the owner
@@ -467,10 +529,7 @@ export async function submitLaunchDraft(
     let payload: { success?: boolean; error?: string; code?: string; data?: { agent?: HivraAgent } } | null = null;
     try { payload = await response.json(); } catch { /* handled below */ }
     if (!response.ok || payload?.success !== true || !payload.data?.agent) {
-      // `prepared_profile_unavailable` is decided before any host work or row
-      // insert: this deployment has no prepared-computer slot. That is a
-      // definite rejection, never the "may already have reached Hivra" screen,
-      // which also leaves the draft stuck on that receipt.
+      // A prepared-computer refusal never starts a new reservation.
       if (payload?.code === "prepared_profile_unavailable") {
         throw new HivraLaunchRejectedError(
           "Omarchy is not available on this site. Choose another computer.",
@@ -524,27 +583,27 @@ export async function submitLaunchDraft(
     }
     return payload.data.agent;
   }
-  if (profileId === "linux-terminal") {
-    if (deployment.mode !== "self-managed") {
-      throw new HivraLaunchCorrectableError("Linux Sandbox requires a compatible gVisor host you connected.", 409, "gvisor_self_managed_only");
-    }
-    const host = options.selfManagedTarget?.id === deployment.targetId ? options.selfManagedTarget : null;
-    if (gvisorNeedsRecheck(host, Date.now())) {
-      options.onObserved?.({ kind: "checking-host", at: Date.now() });
-      try {
-        await recheckGvisorForLaunch(host);
-      } catch (error) {
-        if (!(error instanceof GvisorRecheckError)) throw error;
-        throw new LaunchCorrectableError(error.message, error.status, "gvisor_recheck_failed", {
-          kind: "open",
-          label: "Check it in Capacity",
-          href: buildInfrastructureSetupHref("linux-terminal", { unified: true }),
-        });
+  if (profileId === "linux-terminal" || profileId === "claude-code-sandbox") {
+    if (deployment.mode === "self-managed") {
+      const host = options.selfManagedTarget?.id === deployment.targetId ? options.selfManagedTarget : null;
+      if (gvisorNeedsRecheck(host, Date.now())) {
+        options.onObserved?.({ kind: "checking-host", at: Date.now() });
+        try {
+          await recheckGvisorForLaunch(host);
+        } catch (error) {
+          if (!(error instanceof GvisorRecheckError)) throw error;
+          throw new LaunchCorrectableError(error.message, error.status, "gvisor_recheck_failed", {
+            kind: "open",
+            label: "Check it in Capacity",
+            href: buildInfrastructureSetupHref("linux-terminal", { unified: true }),
+          });
+        }
       }
     }
     return submitWithReceipt({
       type: "linux-terminal",
       computerProfile: "linux-terminal",
+      ...(profileId === "claude-code-sandbox" ? { gvisorWorkload: "claude-terminal" as const } : {}),
       name: draft.name.trim(),
       cpu: draft.resources.cpu,
       ram: draft.resources.ram,
@@ -553,9 +612,11 @@ export async function submitLaunchDraft(
       browser: false,
       deployment,
       launchRequestId: draft.launchRequestId,
-    }, options.onObserved);
+    }, options);
   }
-  if (profileId === "ubuntu-desktop") {
+  if (profileId === "ubuntu-desktop" || profileId === "ubuntu-server") {
+    // Both are stored as the linux-desktop type; the profile tells the route
+    // which one to build, and the route chooses the provisioner kind.
     return submitWithReceipt({
       type: "linux-desktop",
       computerProfile: profileId,
@@ -567,7 +628,7 @@ export async function submitLaunchDraft(
       browser: false,
       deployment,
       launchRequestId: draft.launchRequestId,
-    }, options.onObserved);
+    }, options);
   }
   if (profileId === "codex") return submitCodex(draft, deployment, options);
   if (profileId === "hermes") {
@@ -576,22 +637,142 @@ export async function submitLaunchDraft(
     }
     return submitHermes(draft, options);
   }
+  if (profileId === "deepseek-harness") {
+    // The launch its acceptance ran: Hivra Cloud, no browser, no receipt ID.
+    // DeepSeek's own settings refuse a remote key, so the launch always carries
+    // a model: Hivra credits, or the owner's Venice key.
+    if (deployment.mode !== "hivra-managed") {
+      throw new HivraLaunchCorrectableError("DeepSeek Harness runs on Hivra Cloud only.", 409, "deepseek_managed_only");
+    }
+    const deepseekAccess = accessOf(draft);
+    const model = effectiveModel("deepseek-harness", deepseekAccess);
+    if (deepseekAccess.mode === "credits") {
+      const walletType = creditsWallet(deepseekAccess, options.balance ?? { state: "unknown" });
+      return submitObserved(dashboardAgentRequest({
+        type: "deepseek-harness",
+        name: draft.name.trim(),
+        cpu: draft.resources.cpu,
+        ram: draft.resources.ram,
+        browser: false,
+        credits: { walletType },
+        llm: { provider: "venice", mode: "managed", model, walletType },
+        deployment,
+      }), draft, options);
+    }
+    if (deepseekAccess.mode !== "api-key") {
+      throw new HivraLaunchCorrectableError("Choose Hivra credits or your Venice API key for DeepSeek Harness.", 400, "model_access_required");
+    }
+    return submitObserved(dashboardAgentRequest({
+      type: "deepseek-harness",
+      name: draft.name.trim(),
+      cpu: draft.resources.cpu,
+      ram: draft.resources.ram,
+      browser: false,
+      credits: null,
+      llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
+      deployment,
+    }), draft, options);
+  }
+  if (profileId === "hermes-computer") {
+    // Hermes as a Hivra computer: the official Hermes, its own web UI. It is
+    // pointed at Venice at install (Hivra credits or the owner's Venice key),
+    // or left to be set up inside Hermes. Always the generic Hivra agent
+    // launch, like OpenClaw.
+    if (deployment.mode !== "hivra-managed") {
+      throw new HivraLaunchCorrectableError("Hermes runs on Hivra Cloud only.", 409, "hermes_managed_only");
+    }
+    const hermesAccess = accessOf(draft);
+    const model = effectiveModel("hermes-computer", hermesAccess);
+    if (hermesAccess.mode === "credits") {
+      const walletType = creditsWallet(hermesAccess, options.balance ?? { state: "unknown" });
+      return submitObserved(withTemplate(dashboardAgentRequest({
+        type: "hermes",
+        name: draft.name.trim(),
+        cpu: draft.resources.cpu,
+        ram: draft.resources.ram,
+        browser: false,
+        credits: { walletType },
+        llm: { provider: "venice", mode: "managed", model, walletType },
+        deployment,
+      }), draft), draft, options);
+    }
+    if (hermesAccess.mode === "api-key") {
+      return submitObserved(withTemplate(dashboardAgentRequest({
+        type: "hermes",
+        name: draft.name.trim(),
+        cpu: draft.resources.cpu,
+        ram: draft.resources.ram,
+        browser: false,
+        credits: null,
+        llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
+        deployment,
+      }), draft), draft, options);
+    }
+    return submitObserved(withTemplate(dashboardAgentRequest({
+      type: "hermes",
+      name: draft.name.trim(),
+      cpu: draft.resources.cpu,
+      ram: draft.resources.ram,
+      browser: false,
+      credits: null,
+      deployment,
+    }), draft), draft, options);
+  }
   if (profileId === "claude-code") {
-    return submitObserved(withTemplate(nativeCliAgentRequest({
+    const claudeAccess = accessOf(draft);
+    return submitObserved(withSharedMemoryOptOut(withTemplate(nativeCliAgentRequest({
       type: "claude-code",
       name: draft.name.trim(),
       cpu: draft.resources.cpu,
       ram: draft.resources.ram,
       browser: draft.browser,
       deployment,
-    }), draft), draft, options);
+      credits: claudeAccess.mode === "credits"
+        ? {
+            walletType: creditsWallet(claudeAccess, options.balance ?? { state: "unknown" }),
+            model: effectiveModel("claude-code", claudeAccess),
+          }
+        : null,
+    }), draft), options), draft, options);
   }
-  // OpenClaw, Agent Zero and Aeon, as their setup form launched them.
+  if (profileId === "github-app") {
+    const githubDraft = draft.githubDeploy;
+    const parsedSpec = GitHubDeploySpecSchema.safeParse(
+      githubDraft
+        ? {
+            sourceUrl: githubDraft.sourceUrl,
+            repoFullName: githubDraft.repoFullName,
+            licenseSpdx: githubDraft.licenseSpdx,
+            licenseCategory: githubDraft.licenseCategory,
+            licenseAccepted: githubDraft.licenseAccepted,
+            runtime: githubDraft.runtime,
+          }
+        : null,
+    );
+    if (!parsedSpec.success) {
+      throw new HivraLaunchCorrectableError(
+        "Confirm the upstream repository settings and license before launching.",
+        400,
+        "github_deploy_incomplete",
+      );
+    }
+    return submitObserved(dashboardAgentRequest({
+      type: "github-app",
+      name: draft.name.trim(),
+      cpu: draft.resources.cpu,
+      ram: draft.resources.ram,
+      browser: false,
+      credits: null,
+      deployment,
+      githubDeploySpec: parsedSpec.data,
+    }), draft, options);
+  }
+  // OpenClaw, Agent Zero, OpenBot, Nuphos and Aeon, as their setup form launched them.
   const access = accessOf(draft);
   const credits = access.mode === "credits"
     ? { walletType: creditsWallet(access, options.balance ?? { state: "unknown" }) }
     : null;
-  return submitObserved(withTemplate(dashboardAgentRequest({
+  return submitObserved(withSharedMemoryOptOut(withTemplate(dashboardAgentRequest({
     type: profileId,
     name: draft.name.trim(),
     cpu: draft.resources.cpu,
@@ -599,7 +780,7 @@ export async function submitLaunchDraft(
     browser: profileId === "openclaw" && draft.browser,
     credits,
     deployment,
-  }), draft), draft, options);
+  }), draft), options), draft, options);
 }
 
 /** Looks, without sending anything, for the computer a launch whose answer
@@ -630,7 +811,9 @@ export function launchResultHref(draft: LaunchDraft, agentId: string): string {
       welcome: true,
     });
   }
-  if (draft.profileId === "linux-terminal") return `/dashboard/agent/${id}?tab=manage`;
+  if (draft.profileId === "linux-terminal" || draft.profileId === "claude-code-sandbox") return `/dashboard/agent/${id}?tab=manage`;
+  // A Linux computer has no desktop; it opens on its files.
+  if (draft.profileId === "ubuntu-server") return `/dashboard/agent/${id}?tab=files`;
   if (draft.profileId && PROFILE_DETAILS[draft.profileId].resourceKind === "computer") {
     // The launch operation installs the desktop. Opening its result must not
     // request a second installation (or bypass explicit preparation holds).
@@ -646,13 +829,23 @@ export function launchResultHref(draft: LaunchDraft, agentId: string): string {
   return `/dashboard/agent/${id}?welcome=1&tab=${surface === "dashboard" ? "aeon" : "terminal"}`;
 }
 
-/** Hermes shows its outcome in the journey (Start chatting); every other
- * accepted launch opens its own surface straight away. */
+/** Every agent shows its outcome in the journey (Setting up, then Ready);
+ * computers open their own surface straight away. */
 export function opensOnAcceptance(profileId: LaunchProfileId | null): boolean {
-  return profileId !== "hermes";
+  return !holdsForReadiness(profileId);
 }
 
-/** As opensOnAcceptance, for this launch: Hermes on DigitalOcean opens its
+/** Agent launches wait in the journey until the agent can answer. */
+export function holdsForReadiness(profileId: LaunchProfileId | null): boolean {
+  return profileId !== null && PROFILE_DETAILS[profileId].resourceKind === "agent";
+}
+
+/** Agents whose first screen is the Hivra chat, so the ready button says Start chatting. */
+export function opensInHivraChat(profileId: LaunchProfileId | null): boolean {
+  return profileId === "claude-code" || profileId === "codex" || profileId === "hermes" || profileId === "hermes-computer";
+}
+
+/** As opensOnAcceptance, for this launch: an agent on DigitalOcean opens its
  * DigitalOcean chat, never the Hivra Cloud workspace wait. */
 export function opensOnAcceptanceFor(draft: Pick<LaunchDraft, "profileId" | "capacity">): boolean {
   return draft.capacity.mode === "digitalocean" || opensOnAcceptance(draft.profileId);

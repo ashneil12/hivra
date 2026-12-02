@@ -1,0 +1,136 @@
+{
+  "slug": "nexsift",
+  "checkedAt": "2026-12-01T07:30:00.270Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexsift is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexsift",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexsift:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexsift:latest",
+        "digest": "sha256:b265dd3d94c8eed8cd1939b7e8ed8cf8186cca57d189447f685950cd893dfa89",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-nexsift-aq00uc",
+        "hostPort": 3755,
+        "image": "ghcr.io/derkezorm/nexsift:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexsift-aq00uc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3755:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexsift-aq00uc-data:/data",
+          "ghcr.io/derkezorm/nexsift:latest"
+        ],
+        "pullStdout": "e\ne47089a92b88: Pull complete\ne4126dfee8ff: Pull complete\n0053094c79e9: Pull complete\n9982e67a81ef: Verifying Checksum\n9982e67a81ef: Download complete\n9aef994d5a19: Pull complete\nf7862af0096e: Pull complete\ndbd8abaebb1f: Pull complete\ne9d8e17ec005: Pull complete\n817cab216ecb: Pull complete\n9982e67a81ef: Pull complete\nDigest: sha256:b265dd3d94c8eed8cd1939b7e8ed8cf8186cca57d189447f685950cd893dfa89\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexsift:latest\nghcr.io/derkezorm/nexsift:latest\n",
+        "runStdout": "d8192667132e5e7526da3ed2d47d36806f16bac1d42369451f0c611cab9876f4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "74.36MiB / 7.652GiB",
+        "memBytes": 77972111
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexsift-aq00uc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63235,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!--\n      ?v=2 since the new mark (0.13.0): browsers had kept the old icons, served without a cache header, and\n      kept showing them. A new address passes that entry by. Raise the number with a new mark, here, in the\n      manifest, in sw.js and in services/icons.py (NEXSIFT_LOGO).\n    -->\n    <link rel=\"icon\" type=\"ima",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 74.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 77972111,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

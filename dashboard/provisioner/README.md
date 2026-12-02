@@ -14,103 +14,6 @@ The scripts accept supported environment overrides for bridge, storage,
 network, image, and key paths. No provider, Hivra fleet, or model credential is
 embedded in this bundle.
 
-Release `2026.08.27.1` also lets the guest installer explicitly use
-`HIVRA_COMPUTER_SUBSTRATE=provider-vm`, which omits the Proxmox-only QEMU guest
-agent requirement. The default remains `proxmox-kvm` and still requires that
-agent. This flag does not create, enroll, expose or publish a provider computer;
-automatic Hetzner preparation and placement remain separate integration gates.
-Both paths currently require amd64 artifacts. Unknown runtime/substrate values
-fail before package installation rather than choosing another agent.
-
-The control plane accepts the exact reviewed Proxmox predecessor
-`2026.08.26.10` while it remains on the compatible-release list, retaining its
-actual observed version and requiring its existing checksums and capabilities.
-Preparing a host installs the current bundle only after explicit approval;
-deploying the dashboard does not upgrade existing hosts or guests. The new
-provider-VM flag is not advertised for the predecessor.
-
-Release `2026.08.27.2` bounds the Proxmox guest's initial SSH/cloud-init check to
-60 probes and ten minutes of Linux monotonic uptime, whichever comes first.
-Only a clean `status: done` permits runtime installation. Failed, degraded,
-disabled, malformed and late results fail closed into the existing owned-VM
-cleanup; guest diagnostic output is not copied into control-plane logs. This
-does not bound the later package installation or upgrade installed hosts. The
-exact `.26.10` and `.27.1` releases retain their existing lifecycle compatibility
-without acquiring this new check.
-
-Release `2026.08.27.3` installs the native agent terminal and general box terminal
-inside the shared guest installer, including for an explicitly selected provider
-VM. Both run as `bux`, start in `/home/bux`, and listen only on loopback at
-`/terminal/` and `/box-terminal/`. The external authenticated access layer is
-unchanged and is still configured separately. Each terminal service and HTTP
-endpoint must pass a readiness check. Missing/invalid runtime selections show
-an actionable error; they never launch a different agent. This does not itself
-activate automatic Hetzner setup, and dashboard deployment does not update
-existing guests or hosts.
-
-Release `2026.08.27.4` adds the shared `hivra-install-agent.py` entrypoint. An
-authorized lifecycle worker streams a versioned JSON document through stdin
-with the selected agent, substrate, browser choice, model settings and optional
-named-tunnel token. It synchronously runs the existing guest installer and
-configures the named tunnel; a provider VM requires a named tunnel. It does not
-allocate a computer, choose an agent, acquire lifecycle authority, or certify
-public reachability. The Proxmox caller continues to own those responsibilities.
-Package installation is not newly bounded by this extraction; the provider
-worker's durable deadline/recovery remains an integration gate.
-
-Named-tunnel setup reconciles matching root-owned configuration and restarts
-only its own service to ensure that process loaded the checked token and unit.
-An explicit installation replay can therefore reconnect the tunnel; it is not
-a seamless live update. Different credentials, custom units/drop-ins,
-unsafe files and service errors stop setup with an explicit repair requirement.
-It never kills unrelated `cloudflared` processes or tmux sessions. Model keys
-are supplied to the runtime's existing environment interface; the tunnel token
-is written only to the private service environment file, not process arguments.
-The existing direct shell-installer interface remains available for advanced
-use. This change does not enable public Hetzner agent launch or upgrade hosts.
-
-## Guest runtime background
-
-`2026.08.31.2` also includes a private typed DeepSeek guest path under the existing
-installation lock, not an enabled catalog launch. Only a fresh provider VM with
-a verified root-owned source bundle may bootstrap the base; exact owned replays
-skip that mutable base. An explicit canonical ASCII-DNS HTTPS origin is mandatory.
-Direct HTTPS must match its assigned hostname; control-plane named-origin binding
-remains a gate before public dispatch. Legacy Proxmox temporary copies and quick
-tunnels are not eligible. The original five launch choices/v1 documents are unchanged.
-
-Package/gateway/config/unit differences and changed browser intent require explicit
-repair, not overwrite. Nonempty legacy model fields are rejected for v2; native
-Models setup owns keys until typed custody is implemented. The native web profile
-owns sessions; its terminal opens a labelled computer shell, not a competing
-session owner. Real guest/public access and cancellation reconciliation remain
-pending. The following describes the existing coding-agent surface.
-
-`2026.08.31.3` stages a private worker-v2 native cleanup obligation and retains
-the stop-only code closure before dispatch. Explicit cancellation stops the
-native service only after the installer is fenced and empty; an old successful
-or failed installer outcome is never rewritten to acknowledge later cleanup.
-Cancellation disables the exact owned unit; boot-bound receipts and read-only
-state verification prevent an old cleanup cache from hiding a restarted service.
-Status does not execute native cleanup. The server-side v2 dispatch and database
-release fence remain disabled pending their separate implementation and tests.
-
-`2026.08.31.4` keeps the same staged native lifecycle and closes a gateway
-credential-boundary defect: after the outer gateway authenticates a Hivra
-management bearer or browser session, that replayable authority is removed
-before HTTP or WebSocket traffic reaches bux-owned terminal, VNC or runtime
-backends. Unrelated backend cookies and non-Hivra authorization schemes remain.
-This release change does not enable DeepSeek in the public catalog.
-
-The runtime began as the following Claude Code box and has since been extended
-to the other catalog agents.
-
-A single idempotent script that turns a **fresh Ubuntu 22.04 box** into the
-Claude-Code-in-the-cloud agent that was first validated on a disposable lab computer.
-Built on top of [`browser-use/bux`](https://github.com/browser-use/bux),
-with the cloud browser swapped for a **self-hosted Chrome on the box** and a
-**Hivra-branded** chat surface + system prompt.
-
 ## What it gives you
 
 - **Claude Code CLI** (`/usr/bin/claude`), Node 24, `ttyd`, the
@@ -131,8 +34,9 @@ with the cloud browser swapped for a **self-hosted Chrome on the box** and a
 ## Prerequisites
 
 - A **fresh Ubuntu 22.04** box (amd64) reachable over SSH, with `sudo`/root.
-- Outbound internet (the script pulls bux from GitHub, Chrome from Google's apt
-  repo, and Node/skills via the bux installer).
+- Outbound internet (the script pulls bux from GitHub, the pinned Chrome `.deb` from
+  Google's download pool (checked against its SHA-256), and Node/skills via the bux
+  installer).
 - ~4 GB RAM minimum (Chrome pushes the box well past bux's 2 GB baseline). The
   reference box is 4 vCPU / 6 GB / 40 GB.
 
@@ -153,25 +57,30 @@ and Chrome install if already present, and re-applies the overlay + prompt).
 | `AGENT_USER` | `bux` | **Pinned** — the bux installer + keeper hardcode `bux`; the script hard-fails on any other value. |
 | `BUX_DIR` | `/opt/bux` | **Pinned** — bux's unit `ExecStart` paths hardcode `/opt/bux`; the script hard-fails on any other value. |
 | `BUX_REF` | `f17c1b31d6688dd92e745ade650e00d46b4dc4da` | Reviewed bux commit. |
+| `CHROME_VERSION` / `CHROME_LINUX_AMD64_SHA256` | from `chrome-pin.json` | The pinned Google Chrome `.deb` and its SHA-256. Leave unset on managed computers so the installer and the runtime updater read the same pin; set both to override. |
 | `CDP_PORT` | `9222` | Local Chrome remote-debugging port. |
 | `PROFILE_DIR` | `/home/bux/.browser-profile` | **Must be non-default** (see gotcha #1). |
 | `HIVRA_CHAT_PORT` | `8080` | Hivra chat HTTP port. |
 | `DUMMY_BU_KEY` | `local` | Dummy `BROWSER_USE_API_KEY` (installer requires one; we self-host). |
-| `CLAUDE_CODE_VERSION` / `CODEX_CLI_VERSION` | from `agent-cli-versions.json` | Vetted CLI versions. Leave unset on managed computers so the installer, the runtime updater and the dashboard read the same pins. |
+| `CLAUDE_CODE_VERSION` / `CODEX_CLI_VERSION` | upstream's newest npm release | Resolved at install time from the npm registry's `latest` tag. Set only to install a specific version. |
+| `AEON_REF` / `OPENCLAW_VERSION` / `AGENT_ZERO_IMAGE_DIGEST` | upstream's newest | Resolved at install time: the Aeon repository's `HEAD` commit, OpenClaw's npm `latest`, the digest behind `agent0ai/agent-zero:latest`. Set only to install a specific version. |
 
 ### Agent CLI versions
 
-Hivra owns the Claude Code and Codex versions on its computers. The vetted
-versions ship as `agent-cli-versions.json` (exported to the dashboard as
-`AGENT_CLI_VERSIONS`); vendor self-updaters are off (`DISABLE_AUTOUPDATER=1`
-for every CLI the gateway starts and on both terminal units, and Codex's
-`check_for_update_on_startup = false`, set by `hivra-codex-config-pin.py` only
-when the owner has not chosen). The agent terminal runs the exact binary the
-chat gateway runs and never falls back to another vendor's CLI.
+Hivra pins no Claude Code or Codex version. A new computer installs each
+CLI's newest npm release, and after that only the owner updates it: the
+Update button (below) or the CLI's own npm command. Hivra never updates a CLI
+by itself, and the vendors' background self-updaters stay off
+(`DISABLE_AUTOUPDATER=1` for every CLI the gateway starts and on both terminal
+units, and Codex's `check_for_update_on_startup = false`, set by
+`hivra-codex-config-pin.py` only when the owner has not chosen), so a CLI never
+swaps itself under a running chat. The agent terminal runs the exact binary
+the chat gateway runs and never falls back to another vendor's CLI.
 
-`hivra-update-guest-runtime.sh` reports the installed and vetted versions
-(`HIVRA_AGENT_CLI` line) and, when they differ, starts
-`hivra-agent-cli-update.sh` as a transient unit: it downloads the package,
+When the owner updates, `hivra-update-guest-runtime.sh` reports the installed
+version (`HIVRA_AGENT_CLI` line, `target=latest`) and starts
+`hivra-agent-cli-update.sh` as a transient unit: it resolves the newest npm
+release (and ends at once when that is installed already), downloads it,
 waits until no chat run is in flight (up to 6 hours), holds new runs back for
 the few seconds of the swap, verifies the new version and restores the previous
 package on failure. The gateway reports the installed version and the swap's
@@ -195,223 +104,9 @@ is the alternative long-lived-token path.
 > `sudo`, or the `#` in the code gets reconstructed as a shell comment and the
 > code is truncated.
 
-## What it does, step by step
-
-1. **Base packages** — curl, git, tmux, gnupg, etc.
-2. **Stock bux** — clones `browser-use/bux` to `/opt/bux` and runs `install.sh`
-   with `BROWSER_USE_API_KEY=<dummy>` and `WITH_ZTK=0`. Cloning to `/opt/bux`
-   (not `curl | bash`) is required because the systemd units hardcode
-   `/opt/bux/agent/*`.
-3. **Google Chrome stable** — adds Google's apt repo, installs
-   `google-chrome-stable` (the `.deb`, **not** snap).
-4. **Browser overlay** — disables + removes the cloud keeper unit
-   (`bux-browser-keeper.service`), drops in `local-browser-keeper.py`, creates the
-   non-default profile dir, installs `bux-local-browser.service`.
-5. **Hivra chat** — deploys `hivra-chat/{server.js,index.html,app.js}` to
-   `/opt/bux/hivra-chat` and installs `bux-hivra-chat.service`.
-6. **System prompt** — overwrites `/home/bux/system-prompt.md` with the Hivra
-   prompt and re-points the `~/CLAUDE.md` / `~/AGENTS.md` symlinks the installer
-   made (the `claude` CLI reads `~/CLAUDE.md`, and hivra-chat runs `claude` with
-   `cwd=$HOME`).
-7. **Enable + start** the overlay services and run bounded post-flight checks
-   (requested browser services active, `browser.env` valid for the configured
-   CDP port, local CDP and noVNC answering with HTTP 200, and `/healthz`
-   answering with HTTP 200). After those checks, write and checksum the private
-   `/var/lib/hivra/runtime-receipt.json` installed-state inventory, derived
-   CycloneDX `/var/lib/hivra/runtime-sbom.cdx.json`, and exact
-   `/var/lib/hivra/runtime-notice-manifest.json`. The current schema recursively
-   inventories regular packages beneath the selected global runtime roots, so
-   nested npm dependencies and duplicate versions are bound by their install
-   paths rather than being silently omitted. These root-only artifacts bind
-   package/artifact identities, observed license/notice-file hashes and explicit
-   review gaps; they never contain credentials, user files, browser profiles or
-   process environments, and they never claim release approval.
-
-For an already-running Proxmox computer, `hivra-update-guest-runtime.sh VMID IP`
-updates the Hivra Chat connection-service assets in place, together with the
-root-owned `hivra-agent-shell` and `hivra-tg-apply` helpers, both terminal
-units and the agent CLI pins (all backed up and rolled back with them), and
-then verifies secure surface authentication plus unchanged agent
-identity/API-token metadata. Only `bux-hivra-chat` restarts; the VM is never
-powered off or on, so desktop apps, agent services, tmux-backed agent terminals
-and detached chat runs keep running. Surface sign-ins are saved across the
-restart (see Architecture notes); a computer moving off an older gateway that
-kept them only in memory gets a new `bootId`, and each open surface signs in
-again when it is next shown. For a Claude
-Code / Codex computer it also consumes a staged agent-run reporter credential
-(`HIVRA_ACTIVITY_TELEMETRY_FILE`, the same slot and code as the start helper)
-and reinstalls the reporter after the gateway commit, but only when that step's
-bounded worst case still fits before the dashboard's request deadline
-(`HIVRA_RUNTIME_UPDATE_DEADLINE`); otherwise it reports `not_attempted` and the
-next start installs it. Its stdout carries only host-authored lines: at most one
-`HIVRA_AGENT_CLI` line (see Agent CLI versions), at most one
-`HIVRA_ACTIVITY_COLLECTOR` line, then `HIVRA_GUEST_RUNTIME_UPDATED vmid=<VMID>`.
-The dashboard takes the FD8 lifecycle lock (`HIVRA_LIFECYCLE_LOCK_FD=8`) for
-the host-side checks; the helper releases it before any guest step, as the
-start helper does, while the operation lease keeps fencing the computer. The
-dashboard completes the operation as running only on that receipt, and refuses
-DeepSeek computers before taking the lease because their guest step cannot
-update them yet.
-
 ## Architecture notes
 
-- **Cloud-coupling swap.** bux's only cloud dependency is its browser keeper,
-  which POSTs to Browser-Use-Cloud and writes `BU_CDP_WS` into
-  `/home/bux/.claude/browser.env`. The overlay's `local-browser-keeper.py` writes
-  the **same** `browser.env` contract pointing at the local Chrome, so everything
-  downstream (agent + `browser-harness-js`) is unchanged.
-- **Chat transport.** `POST /api/chat {message, sessionId}` starts the agent CLI
-  (`claude` with the prompt on **stdin**, so arbitrary user text never hits arg
-  parsing) and streams its NDJSON events as a chunked response. Multi-turn is
-  via `--resume <session_id>` (client captures `session_id` from the
-  `system/init` and `result` events). Server uses only Node built-ins — no
-  `package.json`, no `npm install`.
-- **Detached chat runs.** Each turn runs under its own runner process
-  (`hivra-chat/chat-runs.cjs`) that owns the CLI and writes the stream to
-  `~/.hivra/chat-runs/<runId>/events.ndjson`; the HTTP response only tails that
-  log. With `{detach: true, runId, clientRef}` a closed tab or dropped network
-  no longer ends the turn: `GET /api/chat/runs` lists recent runs,
-  `GET /api/chat/runs/<id>/events[?offset=<bytes>]` replays one from the start
-  of its log, or from a byte offset into it (live until it finishes), and
-  `POST /api/chat/runs/<id>/stop` is the only way to end it early.
-  Requests without `detach` keep the historical contract (their disconnect
-  stops the turn). The computer's own chat page (`index.html` + `app.js`,
-  served at `GET /`) uses detached runs: it keeps the conversation in the
-  browser's localStorage, shows it only after an authenticated
-  `GET /api/chat/runs` succeeds, rebuilds an unfinished reply from the run's
-  log after a reload, and within one page re-attaches from the bytes it has
-  already applied. Tabs of the page share that conversation: while one tab is
-  following a reply, the others hold new messages until it finishes there, or
-  take the reply over on their next check if that tab closes. The
-  `10-hivra-detached-runs.conf` drop-in sets
-  `KillMode=process` on `bux-hivra-chat.service`, so a gateway restart (runtime
-  update, crash) leaves in-flight runs working; permission flags are unchanged.
-- **Agent terminal.** For Claude Code and Codex, `hivra-agent-shell` runs the
-  CLI inside a private tmux session (`tmux -L hivra-agent`, session named after
-  the CLI). Closing the Terminal tab detaches; reopening it re-attaches to the
-  same session.
-- **Surface authentication.** `/api/meta` advertises `surfaceAuth: "post-cookie-v1"`.
-  The dashboard checks that capability without credentials, then POSTs the
-  bearer to `/auth/bootstrap` to obtain an opaque, HttpOnly session cookie and
-  redirect to a clean local URL. Terminal, browser, and native dashboard links
-  never put the bearer in a URL. Older connection services without this
-  capability require an explicit runtime update before those surfaces open;
-  header-authenticated API access remains unchanged. Surface sign-ins
-  survive a gateway restart (runtime update, crash, reboot): each one is
-  saved, before its cookie is handed out, to `~/.hivra/surface-sessions.json`
-  as a SHA-256 of the session secret plus its expiry (never the cookie, never
-  the token). The file is owner-only `0600`, replaced atomically (temp file,
-  fsync, rename, directory fsync), never read or written through a symlink,
-  only used in a non-group/world-writable `~/.hivra` owned by the gateway
-  user, pruned of expired entries on every load and save, and bounded to 1024
-  sign-ins (the one closest to expiry is revoked first, and that revocation is
-  saved too). It is bound to an HMAC of the API token, so a token rotation
-  signs every surface out. A malformed, duplicated or over-long entry makes the
-  whole file untrusted. The file browser cannot open it. `/api/meta` carries
-  the store's random epoch as `bootId` (served `no-store`): it changes only when
-  sign-ins were lost (no store yet, a rotated token, an untrusted or corrupt
-  file, or a store that cannot be kept current, which keeps sign-ins for that
-  process only and moves it to a new epoch), so an ordinary restart keeps both
-  the cookie and the `bootId`. While a surface is on screen the dashboard
-  re-reads `/api/meta` on focus, `online`, visibility and every 30 s, and when
-  `bootId` changes, appears or disappears it posts the bootstrap into a newly
-  mounted frame (never into the loaded one, which would add a browser history
-  entry). Gateways that never advertised a `bootId` keep sign-ins in memory
-  only and are never reloaded. A
-  DeepSeek surface for the native root waits for `nativeReady: true` before
-  it bootstraps, and waits again whenever a loaded one reports it false; the
-  wait ends after 3 minutes (or 20 s of an unreachable gateway) with an
-  honest failure and Try again. `hivra-update-guest-runtime.sh` refuses
-  DeepSeek, so a DeepSeek computer only gets saved sign-ins and `bootId` from a
-  fresh DeepSeek install of a bundle that contains them.
-- **Aeon fork sync.** The Aeon dashboard saves every config edit into `~/aeon`
-  and pushes it with a plain `git push`. After GitHub connect, and on every
-  gateway start, the gateway makes that clone push-capable against the user's
-  fork: `gh auth setup-git` for HTTPS credentials, the GitHub account (and its
-  noreply address) as the clone's commit identity, and a local branch tracking
-  the fork's default branch.
-  - Only the dashboard's own saves are committed and pushed: tracked edits to
-    `aeon.yml`, `skills/`, `soul/`, `STRATEGY.md` and `.mcp.json` (the paths
-    the pinned dashboard's `commitAndPush`/`saveFile` calls write), plus
-    whatever the dashboard already staged for a save whose commit failed
-    (including the `.github/workflows` secret allowlist an MCP save writes).
-    Every other edit (terminal edits, other workflow edits, untracked files)
-    stays an uncommitted edit on the computer. Only this computer's own
-    commits are replayed (the depth-1 template checkout's shallow boundary
-    marks where they begin).
-  - Nothing on the computer is lost. Every move is a
-    `git rebase --autostash` (never a forced checkout): commits that conflict
-    with the fork are kept on a local `hivra/unpushed-edits-<time>` branch
-    first; a move that fails for any other reason (for example an untracked
-    file in the way) changes nothing and reports `error` with the files named;
-    edits git cannot put back after a move stay in the stash list. A file git
-    left with unresolved conflicts (for example an autostash the dashboard's
-    own `git pull --rebase --autostash` could not put back, or a
-    `git stash pop` in the terminal) is never committed or pushed: the sync
-    stops with `error` and names it.
-  - A branch or commit the owner checked out by hand is left exactly as it is
-    (nothing committed, HEAD not moved) and reported as `on_other_branch`.
-    A rebase, merge, cherry-pick, revert, `git am` or bisect left unfinished
-    in the clone is also left exactly as it is, with nothing written into it,
-    and reported as `operation_in_progress` with the command that finishes or
-    cancels it. The only rebase a sync ever rolls back is its own: before each
-    rebase it records what git will record for it
-    (`~/.hivra/aeon-sync-rebase.json`: orig-head, head-name and onto), so the
-    next sync can roll it back after a gateway stop interrupted it. A rebase
-    the dashboard's own save left when it was stopped part-way is not the
-    sync's, so it waits for the owner too.
-  - Hivra's `apps/dashboard/next.config.ts` (the `/aeon` basePath) is never
-    pushed. A durable copy is kept in `~/.hivra/aeon-next.config.ts`. Every
-    sync puts the file back from that copy (or from the provisioner's text)
-    whenever it lacks the basePath config, holds conflict-marker lines or is
-    unmerged in the index (the unmerged entry is cleared); a copy with
-    conflict markers is never kept.
-  - Statuses: `ok`, `auth_failed` (GitHub rejected the sign-in),
-    `unreachable` and `fetch_failed` (retried after 30 s, 1, 2 and 4 min),
-    `credentials_failed` (`gh auth setup-git` failed or git has no sign-in),
-    `push_denied` (GitHub refused the push: 403, permissions or workflow
-    scope), `push_failed` (any other push failure, after one retry following a
-    fresh fetch and replay; the detail carries what GitHub said, such as a
-    repository rule, push protection or a protected branch),
-    `on_other_branch`, `operation_in_progress` and `error`. Connect answers
-    200 only for `ok`, `syncing` (the sync outlasted the request) and the
-    retried `unreachable` and `fetch_failed`. Every other status answers 400:
-    `push_denied` with the token-permissions fix, `credentials_failed` with
-    "connect again", and the rest with the status detail.
-  - Workflows GitHub disabled by itself (`disabled_fork`,
-    `disabled_inactivity`) among `aeon.yml`, `scheduler.yml`, `messages.yml`,
-    `chain-runner.yml` and `setup-commands.yml` are enabled; a manual disable
-    is left alone. The outcome is written to `~/.hivra/aeon-connect.json` and
-    returned as `connect` by `GET /api/login/status`.
-  - Verified against local git repositories and a stubbed `gh` only; not yet
-    exercised against GitHub on a running Aeon computer.
-- **Telegram connect.** `hivra-tg-apply apply` writes `/etc/bux/tg.env` and then
-  enables and restarts `bux-tg`, so a new bot token or pairing link takes
-  effect even when the bot is already running.
-- **Claude app on Ubuntu Desktop computers (optional).** `hivra-claude-app`
-  (root, `/usr/local/bin`) adds, updates, switches and removes Anthropic's own
-  Linux desktop app inside the contained desktop, only when the owner asks. It
-  downloads the single package named in `claude-desktop-pin.json` from
-  `downloads.claude.ai`, verifies its size and SHA-256, and unpacks it as the
-  desktop's unprivileged user; the desktop container gains no mount, port or
-  privilege. `hivra-claude-app.service` (inert until the app is added) restores the
-  app's profile from a root-only snapshot, launches it, keeps it running and
-  applies the saved view: `app` is the app full screen, `desktop` is the app in a
-  window on the desktop. The gateway reaches the helper through an exact-argument
-  sudoers rule for `status`, `install`, `mode app`, `mode desktop` and `remove`
-  (`/api/claude-app/*`). The owner signs in to the unmodified app themselves; the
-  helper never handles a Claude credential. The container's home is discarded on every
-  desktop restart, so the app's own data is backed up (size-capped, root-only, one
-  copy) on the same VM and restored before the app starts; that data includes the
-  app's sign-in session, no Hivra service reads it, and `remove` deletes it. Managed
-  Proxmox computers only.
-- **Agent Zero stop grace.** `hivra-agent-zero.service` stops the container
-  with `docker stop -t 25` (docker's default is 10 s) and `TimeoutStopSec=30`,
-  so the whole guest shutdown fits inside the shortest host budget that stops
-  a Hivra computer (`qm shutdown --timeout 40` on restart, resize and idle
-  parking; the host hard-stops the VM after it). A contract test ties these
-  numbers together. The unit is written at provisioning: computers provisioned
-  earlier keep docker's 10 s default until they are provisioned again.
+[Read the detailed portable provisioner architecture](https://github.com/ashneil12/hivra/blob/canary/docs/release/PORTABLE-PROVISIONER-ARCHITECTURE.md). The notes are kept in the repository rather than copied into each guest.
 
 ## Gotchas (do NOT reintroduce these)
 

@@ -7,6 +7,7 @@
  */
 
 import { getAgent, resizeFloor, type AgentId, type PlanTier } from "@/lib/hivra/agent-catalog";
+import { getCatalogAppManifest } from "@/lib/hivra/catalog-manifests";
 import type { PlanInfo } from "@/lib/hivra/agent-api";
 import { targetSupportsCatalogRuntime } from "@/lib/hivra/agent-placement";
 import { providerComputerResourceFloor } from "@/lib/hivra/provider-computer-resource-floor";
@@ -32,7 +33,7 @@ type Size = { cpu: number; ram: number };
 export type LaunchFitSubject = {
   /** Catalog runtime whose compatibility evidence a target must carry. */
   placementRuntimeId: string;
-  /** "prepared" is a preview computer Hivra already set up; no plan applies. */
+  /** "prepared" is a computer Hivra already set up; no plan applies. */
   hivraCloud: "plan" | "unavailable" | "prepared";
   minPlan: PlanTier;
   /** Smallest size without an optional browser. */
@@ -64,12 +65,24 @@ function catalogSubject(id: AgentId, overrides: Partial<LaunchFitSubject> = {}):
   };
 }
 
-export function launchProfileFitSubject(profileId: LaunchProfileId): LaunchFitSubject {
+export function launchProfileFitSubject(
+  profileId: LaunchProfileId,
+  { managedLinuxSandboxEligible = false }: { managedLinuxSandboxEligible?: boolean } = {},
+): LaunchFitSubject {
   const profile = PROFILE_DETAILS[profileId];
   const floor = launchResourcePolicy(profileId, { browser: false }).floor;
   if (profileId === "ubuntu-desktop") return catalogSubject("linux-desktop", { floor });
-  if (profileId === "linux-terminal") {
-    return catalogSubject("linux-terminal", { hivraCloud: "unavailable", floor, targetKind: "gvisor" });
+  if (profileId === "ubuntu-server") {
+    // The same plan and pool as Ubuntu Desktop at its own size. Hosts need the
+    // linux-server release to take it.
+    return catalogSubject("linux-desktop", { floor, placementRuntimeId: "linux-server" });
+  }
+  if (profileId === "linux-terminal" || profileId === "claude-code-sandbox") {
+    return catalogSubject("linux-terminal", {
+      hivraCloud: profileId === "linux-terminal" && managedLinuxSandboxEligible ? "plan" : "unavailable",
+      floor,
+      targetKind: "gvisor",
+    });
   }
   if (profileId === "omarchy") {
     return { ...catalogSubject("linux-desktop", { floor }), hivraCloud: "prepared", ownServer: false };
@@ -86,9 +99,11 @@ export function launchProfileFitSubject(profileId: LaunchProfileId): LaunchFitSu
       targetKind: "any",
     };
   }
-  // Every agent reads its floors, plan tier and pool use from the catalog.
-  // Hermes runs on Hivra Cloud only.
-  return catalogSubject(profileId, { ownServer: profile.ownServer });
+  // Every agent reads its plan tier and pool use from the catalog. The floor
+  // is the launch policy's: the same as the catalog's for every agent but the
+  // Hermes instance lane, which keeps its own smaller one. Hermes as an
+  // instance runs on Hivra Cloud only.
+  return catalogSubject(profile.runtimeId, { ownServer: profile.ownServer, floor });
 }
 
 export type LaunchFit = {
@@ -120,7 +135,7 @@ export type PlanHold = { reason: "payment_overdue" | "no_slots"; planName: strin
 export function planHoldMessage(hold: PlanHold, subject: string | null = null): string {
   const run = subject ? `to run ${subject} on Hivra Cloud` : "to launch on Hivra Cloud";
   if (hold.reason === "payment_overdue") {
-    return `Your ${hold.planName} plan is on hold because a payment didn't go through. Update your payment in Billing ${run}.`;
+    return `Your plan is on hold because a payment didn't go through, so your Hivra Cloud computers are stopped. Update your payment in Billing ${run}.`;
   }
   return `Your ${hold.planName} plan has no agent slots right now. Check it in Billing ${run}.`;
 }
@@ -230,7 +245,7 @@ export function ownServerHolds(subject: LaunchFitSubject, targets: readonly Depl
  * so instead of reading as an answer, and the badge never promises more than
  * the launch gates allow. */
 export function launchFit(subject: LaunchFitSubject, evidence: LaunchFitEvidence): LaunchFit | null {
-  if (subject.hivraCloud === "prepared") return { label: "Preview", tone: "neutral" };
+  if (subject.hivraCloud === "prepared") return { label: "Ready to launch", tone: "neutral" };
   if (evidence.selfHosted && !subject.ownServer) return { label: "Runs on Hivra Cloud only", tone: "needs" };
   if (evidence.selfHosted) {
     if (evidence.targetsLoading) return null;
@@ -319,8 +334,37 @@ export function sizePresets(profileId: LaunchProfileId, { browser = false }: { b
     // Small is Agent Zero's minimum; Medium is the size Hivra recommends.
     return presets(pinned(1, 2), pinned(2, 4), pinned(4, 8));
   }
+  if (profileId === "openbot") {
+    // Small is OpenBot's minimum; Medium is the size Hivra recommends.
+    return presets(pinned(1, 3), pinned(2, 4), pinned(4, 8));
+  }
+  if (profileId === "nuphos") {
+    // Small is Nuphos's minimum; Medium is the size Hivra recommends.
+    return presets(pinned(1, 3), pinned(2, 4), pinned(4, 8));
+  }
+  const catalogManifest = getCatalogAppManifest(profileId);
+  if (catalogManifest) {
+    const small = pinned(catalogManifest.floor.cpu, catalogManifest.floor.ram);
+    const medium = pinned(
+      Math.max(catalogManifest.recommended.cpu, small.cpu),
+      Math.max(catalogManifest.recommended.ram, small.ram),
+    );
+    const large = pinned(
+      Math.min(8, Math.max(4, medium.cpu * 2)),
+      Math.min(16, Math.max(8, medium.ram * 2)),
+    );
+    return presets(small, medium, large);
+  }
   if (profileId === "hermes") {
     return presets(pinned(0.5, 1), pinned(2, 4), pinned(4, 8));
+  }
+  if (profileId === "hermes-computer") {
+    // Small is Hermes's minimum (its web UI is built at install); Medium is recommended.
+    return presets(pinned(1, 2), pinned(2, 4), pinned(4, 8));
+  }
+  if (profileId === "deepseek-harness") {
+    // Small is the size its acceptance ran at; every preset holds the floor.
+    return presets(pinned(2, 4), pinned(4, 8), pinned(8, 16));
   }
   if (profileId === "ubuntu-desktop") {
     return presets(
@@ -329,7 +373,14 @@ export function sizePresets(profileId: LaunchProfileId, { browser = false }: { b
       { cpu: 8, ram: 16, maximumCpu: 8, maximumRam: 16 },
     );
   }
-  if (profileId === "linux-terminal") {
+  if (profileId === "ubuntu-server") {
+    return presets(
+      { cpu: 0.5, ram: 1, maximumCpu: 1, maximumRam: 2 },
+      { cpu: 1, ram: 2, maximumCpu: 2, maximumRam: 4 },
+      { cpu: 2, ram: 4, maximumCpu: 4, maximumRam: 8 },
+    );
+  }
+  if (profileId === "linux-terminal" || profileId === "claude-code-sandbox") {
     // gVisor enforces its reservation as the hard limit.
     return presets(pinned(1, 1), pinned(2, 2), pinned(4, 4));
   }
@@ -499,7 +550,7 @@ export function upgradeRequestSize(resources: LaunchResources): { reserved: Size
 // ── Plan and review rows ────────────────────────────────────────────────────
 
 /** Where a launch lands, as the rows describe it. */
-export type LaunchSubstrate = "hivra-cloud" | "proxmox" | "provider-vm" | "gvisor" | "unknown";
+export type LaunchSubstrate = "hivra-cloud" | "managed-gvisor" | "proxmox" | "provider-vm" | "gvisor" | "unknown";
 
 export function launchSubstrate(mode: "hivra-managed" | "self-managed", target: DeploymentTargetDto | null): LaunchSubstrate {
   if (mode === "hivra-managed") return "hivra-cloud";
@@ -524,12 +575,21 @@ export function capabilitySummary(profileId: LaunchProfileId, { browser }: { bro
     return `Terminal, files and administrator access on its own computer.${browserNote}`;
   }
   if (profileId === "hermes") return "Chat, a terminal, files and skills on its own computer.";
+  if (profileId === "hermes-computer") return "Hermes's own web UI, a terminal and files on its own computer.";
   if (profileId === "openclaw") return `OpenClaw's Control UI, a terminal and files on its own computer.${browserNote}`;
   if (profileId === "agent-zero") return "Agent Zero's dashboard with its own browser, a terminal and files on its own computer.";
+  if (profileId === "openbot") return "OpenBot's own workspace, with AI coworkers that have their own browser and files, on its own computer.";
+  if (profileId === "nuphos") return "Nuphos's own console, with Claude Code you chat with from the Nuphos app, on its own computer.";
+  if (profileId === "github-app") return "Your chosen GitHub repository's container interface behind Hivra's authenticated gateway, plus terminal and files on its own computer.";
+  const catalogManifest = getCatalogAppManifest(profileId);
+  if (catalogManifest) return catalogManifest.capabilityLine;
   if (profileId === "aeon") return "Aeon's dashboard on its own computer. Its tasks run on your GitHub Actions after you connect GitHub.";
+  if (profileId === "deepseek-harness") return "DeepSeek's own interface on its own computer.";
   if (profileId === "ubuntu-desktop") return "A desktop, terminal and files on this computer.";
-  if (profileId === "linux-terminal") return "A terminal and files, without administrator access. No desktop, public ports or host folders.";
-  if (profileId === "omarchy") return "The prepared Omarchy desktop, with a setup console in your browser.";
+  if (profileId === "ubuntu-server") return "A terminal and files on this computer. No desktop.";
+  if (profileId === "linux-terminal") return "One-shot shell commands in /workspace, without administrator access. Files saved there persist through Stop and Start. No desktop, public ports or host folders.";
+  if (profileId === "claude-code-sandbox") return "The native Claude Code interface opens in your browser. Sign in directly with Claude Code. Project files and agent state persist through Stop and Start.";
+  if (profileId === "omarchy") return "A ready-made Omarchy desktop you open in your browser, with a setup console.";
   return "The Windows installer in your server's console. A desktop connection comes after setup finishes.";
 }
 
@@ -537,61 +597,43 @@ export function costSummary({
   profileId,
   substrate,
   planName,
+  cloudPlanAccess,
   modelNote = null,
   planOnHold = null,
 }: {
   profileId: LaunchProfileId;
   substrate: LaunchSubstrate;
   planName: string | null;
+  /** Whether a verified Hivra Cloud plan can cover this launch. */
+  cloudPlanAccess: "paid" | "free" | "unknown";
   /** How model usage is paid, when it isn't set up inside the agent. */
   modelNote?: string | null;
   /** A paid plan holds the account but is on hold until it is settled. */
   planOnHold?: string | null;
 }): string {
   const withModel = (text: string) => modelNote ? `${text} ${modelNote}` : text;
-  if (profileId === "omarchy") return "Nothing is bought. It uses a prepared preview computer.";
-  if (substrate === "hivra-cloud" && planOnHold) {
+  if (profileId === "omarchy") return "Nothing is bought. It uses a computer Hivra already set up.";
+  const hivraCloud = substrate === "hivra-cloud" || substrate === "managed-gvisor";
+  if (hivraCloud && planOnHold) {
     return withModel(`Uses your ${planOnHold} plan allowance once the plan is active again.`);
   }
-  if (substrate === "hivra-cloud" && profileId === "aeon") {
+  if (hivraCloud && cloudPlanAccess === "free") {
+    return withModel("Requires a paid plan to launch on Hivra Cloud.");
+  }
+  if (hivraCloud && cloudPlanAccess === "unknown") {
+    return withModel("Checking your Hivra Cloud plan before launch.");
+  }
+  if (hivraCloud && profileId === "aeon") {
     return withModel(`No extra charge. Uses one agent slot on your ${planName ?? "Hivra Cloud"} plan, not its CPU and memory.`);
   }
-  if (substrate === "hivra-cloud") return withModel(`No extra charge. Uses your ${planName ?? "Hivra Cloud"} plan allowance.`);
+  if (hivraCloud) return withModel(`This computer uses your ${planName ?? "Hivra Cloud"} plan allowance. No extra hosting charge.`);
   if (substrate === "provider-vm") return withModel("Nothing new is bought. Your cloud provider keeps billing this server as usual.");
   return withModel("No charge from Hivra. It uses your server's own capacity.");
 }
 
-/** Exactly what the launch changes. */
-export function launchChangesSummary({
-  profileId,
-  substrate,
-  targetName,
-}: {
-  profileId: LaunchProfileId;
-  substrate: LaunchSubstrate;
-  targetName: string | null;
-}): string {
-  const profile = PROFILE_DETAILS[profileId];
-  const host = targetName ?? "your server";
-  if (profileId === "omarchy") return "Claims the prepared Omarchy preview computer. Nothing is bought.";
-  if (profileId === "windows") {
-    return `Creates one Windows setup computer on ${host}, attaches the ISO you chose and starts the installer. Nothing is bought or uploaded, and Hivra Cloud isn't used.`;
-  }
-  if (profileId === "linux-terminal") {
-    return `Creates one Linux Sandbox on ${host} with fixed CPU and memory limits. It doesn't create a desktop, public ports or host folders. Nothing is bought.`;
-  }
-  if (substrate === "provider-vm") {
-    return `Installs ${profile.name} on ${host} and uses the whole server. It doesn't buy or create another server.`;
-  }
-  const where = substrate === "hivra-cloud" ? "" : ` on ${host}`;
-  if (profileId === "aeon") return `Creates one small computer${where} for Aeon's dashboard. Nothing is bought.`;
-  return profile.resourceKind === "computer"
-    ? `Creates one computer${where} with ${profile.name}. Nothing is bought.`
-    : `Creates one computer${where} and installs ${profile.name}. Nothing is bought.`;
-}
-
 export function isolationDetail(substrate: LaunchSubstrate): string {
   if (substrate === "hivra-cloud") return "Private virtual machine on Hivra Cloud (Proxmox KVM)";
+  if (substrate === "managed-gvisor") return "gVisor application-kernel sandbox on Hivra Cloud";
   if (substrate === "proxmox") return "Private virtual machine on your Proxmox host (KVM)";
   if (substrate === "gvisor") return "gVisor application-kernel sandbox on your Linux host";
   if (substrate === "provider-vm") return "The whole cloud server, used by this launch only";

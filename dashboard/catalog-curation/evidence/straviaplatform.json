@@ -1,0 +1,134 @@
+{
+  "slug": "straviaplatform",
+  "checkedAt": "2026-12-01T08:37:51.929Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Stravia-AI/StraviaPlatform is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Stravia-AI/StraviaPlatform",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stravia-ai/straviaplatform:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stravia-ai/straviaplatform:latest",
+        "digest": "sha256:098d0544f2379e63a5f50b49567ddca343156d090499841bac65f99f5153c158",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-straviaplatform-nkg3s8",
+        "hostPort": 3781,
+        "image": "ghcr.io/stravia-ai/straviaplatform:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-straviaplatform-nkg3s8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3781:23471",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-straviaplatform-nkg3s8-data:/data",
+          "ghcr.io/stravia-ai/straviaplatform:latest"
+        ],
+        "pullStdout": "9c6: Pulling fs layer\n48fb00926fe4: Verifying Checksum\n48fb00926fe4: Download complete\n48fb00926fe4: Pull complete\nd707486a4b87: Verifying Checksum\nd707486a4b87: Download complete\nd707486a4b87: Pull complete\n6e104e3239c6: Verifying Checksum\n6e104e3239c6: Download complete\n6e104e3239c6: Pull complete\nDigest: sha256:098d0544f2379e63a5f50b49567ddca343156d090499841bac65f99f5153c158\nStatus: Downloaded newer image for ghcr.io/stravia-ai/straviaplatform:latest\nghcr.io/stravia-ai/straviaplatform:latest\n",
+        "runStdout": "40231352203b1b75244e3dbc7c4b2de21a9d38e4feedd179e90d7e08500e8be2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "15.11MiB / 7.652GiB",
+        "memBytes": 15843983
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-straviaplatform-nkg3s8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62810,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en-US\" translate=\"no\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <script>\n      // 在应用模块加载前声明界面语言，避免浏览器先按英文启动自动翻译。\n      {\n        const saved = localStorage.getItem('stravia-locale')\n        let language = 'en-US'\n        if (saved === 'en-US' || saved === 'zh-CN') {\n          language = saved\n        } else {\n          const languages = navigator.languages.length > 0 ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/brand-mark.D0gPFHEV.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en-US\" translate=\"no\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <script>\n      // 在应用模块加载前声明界面语言，避免浏览器先按英文启动自动翻译。\n      {\n        const saved = localStorage.getItem('stravia-locale')\n        let language = 'en-US'\n        if (saved === 'en-US' || saved === 'zh-CN') {\n   "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15843983,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

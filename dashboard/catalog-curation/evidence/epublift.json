@@ -1,0 +1,136 @@
+{
+  "slug": "epublift",
+  "checkedAt": "2026-12-01T05:35:11.437Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ePubLift/epublift is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ePubLift/epublift",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/epublift/epublift-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/epublift/epublift-web:latest",
+        "digest": "sha256:553e150eb7eeb4690a64fdf9178168293947443ee5c4f75af4eb82c7a4343530",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-epublift-5yl0lw",
+        "hostPort": 3482,
+        "image": "ghcr.io/epublift/epublift-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-epublift-5yl0lw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3482:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-epublift-5yl0lw-data:/data",
+          "ghcr.io/epublift/epublift-web:latest"
+        ],
+        "pullStdout": "ete\nadb4a05def02: Verifying Checksum\nadb4a05def02: Download complete\nadb4a05def02: Pull complete\n01fe35c2154e: Pull complete\ne9d8ca86ccba: Verifying Checksum\ne9d8ca86ccba: Download complete\ne9d8ca86ccba: Pull complete\nee1bc55433b6: Verifying Checksum\nee1bc55433b6: Download complete\nee1bc55433b6: Pull complete\nDigest: sha256:553e150eb7eeb4690a64fdf9178168293947443ee5c4f75af4eb82c7a4343530\nStatus: Downloaded newer image for ghcr.io/epublift/epublift-web:latest\nghcr.io/epublift/epublift-web:latest\n",
+        "runStdout": "7457cfe7f25c86e8c49749a742bbb5810ce4184725d0465e3e46581a1a5f435e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "1.387MiB / 7.652GiB",
+        "memBytes": 1454375
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-epublift-5yl0lw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61640,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<title>ePubLift — Modernize, archive &amp; fix your EPUBs</title>\n<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n<link href=\"https://fonts.googleapis.com/css2?family=Fraunces:i",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 1454375,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

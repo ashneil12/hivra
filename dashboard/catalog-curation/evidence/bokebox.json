@@ -1,0 +1,134 @@
+{
+  "slug": "bokebox",
+  "checkedAt": "2026-12-01T05:19:49.628Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "vastsa/BokeBox is LGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "vastsa/BokeBox",
+        "spdx_id": "LGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vastsa/bokebox:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vastsa/bokebox:latest",
+        "digest": "sha256:4a0d07dab3049893f26797b0bd456d7b75497b992171e0558d6b19f52b616fae",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bokebox-f5sk72",
+        "hostPort": 3444,
+        "image": "ghcr.io/vastsa/bokebox:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bokebox-f5sk72",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3444:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bokebox-f5sk72-storage:/app/storage",
+          "ghcr.io/vastsa/bokebox:latest"
+        ],
+        "pullStdout": "sum\n46cb0ed29340: Download complete\n87919ed734a3: Pull complete\n74849c662da7: Pull complete\n66fa63c7a061: Pull complete\nda3188f1e753: Pull complete\nc40bcc4ce8b6: Pull complete\n2f6d6b213252: Verifying Checksum\n2f6d6b213252: Download complete\n2f6d6b213252: Pull complete\n914a086e6dbb: Pull complete\n46cb0ed29340: Pull complete\nDigest: sha256:4a0d07dab3049893f26797b0bd456d7b75497b992171e0558d6b19f52b616fae\nStatus: Downloaded newer image for ghcr.io/vastsa/bokebox:latest\nghcr.io/vastsa/bokebox:latest\n",
+        "runStdout": "5b86925073073dda6052898e94b3623484e78ca167f1ba35035b4c3f6479f903",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "48.69MiB / 7.652GiB",
+        "memBytes": 51055165
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bokebox-f5sk72",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58092,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#f6f8fc\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"apple-mobile-web-app-stat",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DGtGCh2u.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#f6f8fc\" />\n    "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 48.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 51055165,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

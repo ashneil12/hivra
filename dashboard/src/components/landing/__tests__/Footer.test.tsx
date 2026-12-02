@@ -60,6 +60,7 @@ describe("Footer", () => {
 
     expect(screen.getByRole("link", { name: "Status" })).toHaveAttribute("href", "/status");
     expect(screen.getByRole("link", { name: "Changelog" })).toHaveAttribute("href", "/changelog");
+    expect(screen.getByRole("link", { name: "This week" })).toHaveAttribute("href", "/week");
   });
 
   it("includes a roadmap link in the footer", () => {
@@ -75,12 +76,54 @@ describe("Footer", () => {
     expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
   });
 
+  it("hides the Mac link when desktop sign-in is disabled", () => {
+    render(<Footer tokenSurfaces />);
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument();
+  });
+
   it("links the official X account in a new tab", () => {
     render(<Footer tokenSurfaces />);
     const x = screen.getByRole("link", { name: "X (@HivraOS)" });
     expect(x).toHaveAttribute("href", "https://x.com/HivraOS");
     expect(x).toHaveAttribute("target", "_blank");
     expect(x).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("links directly to the Mac installer when only macOS is published", () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
+      HIVRA_AUTH_MODE: "hosted",
+      HIVRA_WINDOWS_DOWNLOAD_URL: "",
+      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "",
+      HIVRA_LINUX_DEB_DOWNLOAD_URL: "",
+    });
+    try {
+      render(<Footer />);
+      expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute(
+        "href", "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+      );
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("links internally to /download when desktop sign-in is enabled with all desktop platforms published", () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
+      HIVRA_AUTH_MODE: "hosted",
+    });
+    try {
+      render(<Footer />);
+      const link = screen.getByRole("link", { name: "Download desktop app" });
+      expect(link).toHaveAttribute("href", "/download");
+      expect(link).not.toHaveAttribute("target", "_blank");
+      expect(screen.queryByRole("link", { name: "Download for Mac" })).not.toBeInTheDocument();
+    } finally {
+      env.restore();
+    }
   });
 
   it("links the changelog next to the roadmap entry", () => {

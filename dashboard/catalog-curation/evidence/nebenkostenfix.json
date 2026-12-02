@@ -1,0 +1,151 @@
+{
+  "slug": "nebenkostenfix",
+  "checkedAt": "2026-12-01T06:06:11.731Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Nerbry72/NebenkostenFix is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Nerbry72/NebenkostenFix",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nerbry72/nebenkostenfix:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nerbry72/nebenkostenfix:latest",
+        "digest": "sha256:d59acdb52e3002eb2a639f5d166a0628ef9026b7143e1d123d1f10f62176aa3b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nebenkostenfix-7fy9w0",
+        "hostPort": 3527,
+        "image": "ghcr.io/nerbry72/nebenkostenfix:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nebenkostenfix-7fy9w0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3527:6060",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nebenkostenfix-7fy9w0-daten:/data",
+          "ghcr.io/nerbry72/nebenkostenfix:latest"
+        ],
+        "pullStdout": "9e: Verifying Checksum\nb40f0dc4569e: Download complete\n03f370686e3a: Pull complete\na16ecc1c5e5e: Pull complete\n88a708072759: Pull complete\n3d96db8f8ca8: Pull complete\ncf773bca0e42: Pull complete\nb40f0dc4569e: Pull complete\nb7c1131f8658: Pull complete\ne1d84c909ece: Pull complete\n99afb6e6e902: Pull complete\nDigest: sha256:d59acdb52e3002eb2a639f5d166a0628ef9026b7143e1d123d1f10f62176aa3b\nStatus: Downloaded newer image for ghcr.io/nerbry72/nebenkostenfix:latest\nghcr.io/nerbry72/nebenkostenfix:latest\n",
+        "runStdout": "fa2084687c7925546d27a3b2d4114db6fbccd4f442ff9e65d8acbb362ba04ac3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "94.33MiB / 7.652GiB",
+        "memBytes": 98912174
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nebenkostenfix-7fy9w0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /login?next=/ -> 200 /einrichtung; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54729,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login?next=/"
+          },
+          {
+            "hop": 2,
+            "path": "/login?next=/",
+            "status": 302,
+            "location": "/einrichtung"
+          },
+          {
+            "hop": 3,
+            "path": "/einrichtung",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/einrichtung",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script>(function () { var t = null; try { t = localStorage.getItem('nk-thema'); } catch (e) { /* ohne Speicher gilt das System */ } if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; docume",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/formular.js?v=2",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/einrichtung",
+          "status": 400,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"de\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script>(function () { var t = null; try { t = localStorage.getItem('nk-thema'); } catch (e) { /* ohne Speicher gilt das System */ } if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; docume"
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"error\":\"Benutzername oder Passwort stimmt nicht.\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 94.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 98912174,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -57,12 +57,12 @@ const schema = z.object({
     && value.client.kind === "browser" && value.requestedTransport === "selkies-websocket"
     && value.sessionId === undefined && value.nativeProfile === undefined;
   if (value.ownerHandoff === true && !browserHivraController) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["ownerHandoff"], message: "Owner handoff requires a Hivra browser Selkies controller." });
+    context.addIssue({ code: "custom", path: ["ownerHandoff"], message: "Owner handoff requires a Hivra browser Selkies controller." });
   }
   if (value.unansweredPkceChallenges !== undefined && (!browserHivraController
     || new Set(value.unansweredPkceChallenges).size !== value.unansweredPkceChallenges.length
     || value.unansweredPkceChallenges.includes(value.pkceChallenge))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["unansweredPkceChallenges"], message: "Only a Hivra browser Selkies controller may name its own earlier, distinct requests." });
+    context.addIssue({ code: "custom", path: ["unansweredPkceChallenges"], message: "Only a Hivra browser Selkies controller may name its own earlier, distinct requests." });
   }
   const preparedNativeSunshine = value.sessionId !== undefined
     && value.client.kind === "native" && value.client.moonlight
@@ -73,14 +73,14 @@ const schema = z.object({
     && !preparedNativeSunshine
   ) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["sessionId"],
       message: "Only a native Sunshine controller may bind its prepared profile session.",
     });
   }
   if (preparedNativeSunshine !== (value.nativeProfile !== undefined)) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["nativeProfile"],
       message: "A public native profile is required only for a prepared Sunshine session.",
     });

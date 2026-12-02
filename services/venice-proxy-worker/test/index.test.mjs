@@ -25,8 +25,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The Worker chooses each hold's reference (a fresh UUID) before authorizing,
 // and declares that it forwards `{ ...body, ...bodyPatch }` (acceptsBodyPatch).
 function assertAuthorizeBody(call, expectedBody) {
-  const { referenceId, ...rest } = JSON.parse(call.body);
+  const { referenceId, clientAddress, ...rest } = JSON.parse(call.body);
   assert.match(referenceId, UUID);
+  // The address Cloudflare saw, for the key-to-computer binding (null in the test runtime).
+  assert.ok(clientAddress === null || typeof clientAddress === 'string');
   assert.deepEqual(rest, { plaintextKey: 'test-client-key', body: expectedBody, acceptsBodyPatch: true });
   return referenceId;
 }
@@ -37,7 +39,7 @@ const chat = (mf, value = body) => mf.dispatchFetch('https://proxy.example.test/
 
 test('keeps the Worker toolchain on the reviewed sharp security floor', () => {
   const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(lock.packages['node_modules/sharp']?.version, '0.35.4');
+  assert.equal(lock.packages['node_modules/sharp']?.version, '0.35.5');
   assert.equal(lock.packages['node_modules/miniflare']?.version, '5.20260918.0-alpha');
   assert.equal(lock.packages['node_modules/wrangler']?.version, '4.135.0');
 });
@@ -189,6 +191,33 @@ for (const streaming of [false, true]) {
     const harness = await create(t, chatUpstream(() => json({ error: 'unavailable' }, 503), requestBody));
     const response = await chat(harness.mf, requestBody);
     assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'unavailable' });
+    const release = await harness.waitForCall((call) => call.url === settle);
+    assert.deepEqual(JSON.parse(release.body), {
+      outcome: 'release', userId: auth.userId, proxyKeyId: auth.proxyKeyId, referenceId: auth.referenceId,
+      cause: 'upstream_non_2xx', upstreamStatus: 503,
+    });
+    assert.equal(harness.calls.filter((call) => call.url === settle).length, 1);
+  });
+}
+
+// Perf (services-apps-7): the upstream error reply waited for the release
+// call and its retries before it was sent. The reply now goes out at once and
+// the release finishes under waitUntil, with the same release payload.
+for (const streaming of [false, true]) {
+  test(`upstream error answers the box before the release lands (${streaming ? 'stream' : 'JSON'})`, async (t) => {
+    const requestBody = { ...body, stream: streaming };
+    const handle = chatUpstream(() => json({ error: 'unavailable' }, 503), requestBody);
+    let releaseLanded = false;
+    const harness = await create(t, async (call) => {
+      if (call.url !== settle) return handle(call);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      releaseLanded = true;
+      return handle(call);
+    });
+    const response = await chat(harness.mf, requestBody);
+    assert.equal(response.status, 503);
+    assert.equal(releaseLanded, false, 'the reply must not wait for the release');
     assert.deepEqual(await response.json(), { error: 'unavailable' });
     const release = await harness.waitForCall((call) => call.url === settle);
     assert.deepEqual(JSON.parse(release.body), {

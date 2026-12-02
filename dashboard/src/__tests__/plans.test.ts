@@ -18,16 +18,18 @@ describe('Subscription Plans Logic', () => {
   describe('getPlanDiff', () => {
     it('should return more agent slots when upgrading', () => {
       const diff = getPlanDiff('operator', 'fleet');
-      expect(diff.agents).toBe(2); // 5 - 3
+      expect(diff.agents).toBe(8); // 16 - 8
       expect(diff.cpu).toBe(2); // 4 - 2
       expect(diff.ramGb).toBe(4); // 8 - 4
+      expect(diff.storageGb).toBe(60); // 100 - 40
     });
 
     it('should return negative differences for resources when downgrading', () => {
       const diff = getPlanDiff('command', 'operator');
-      expect(diff.agents).toBe(-5); // 3 - 8
-      expect(diff.cpu).toBe(-6); // 2 - 8
-      expect(diff.ramGb).toBe(-12); // 4 - 16
+      expect(diff.agents).toBe(-32); // 8 - 40
+      expect(diff.cpu).toBe(-14); // 2 - 16
+      expect(diff.ramGb).toBe(-28); // 4 - 32
+      expect(diff.storageGb).toBe(-280); // 40 - 320
     });
   });
 
@@ -36,14 +38,14 @@ describe('Subscription Plans Logic', () => {
       // Internal key is `fleet`; user-facing label is "Power".
       const plan = getPlan('fleet');
       expect(plan.name).toBe('Power');
-      expect(plan.maxAgents).toBe(5);
+      expect(plan.maxAgents).toBe(16);
     });
 
     it('should fallback to operator for invalid plan keys', () => {
       // Internal fallback is the `operator` key; UI label is "Pro".
       const plan = getPlan('non_existent_plan');
       expect(plan.name).toBe('Pro');
-      expect(plan.maxAgents).toBe(3);
+      expect(plan.maxAgents).toBe(8);
     });
   });
 

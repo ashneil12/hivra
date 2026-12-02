@@ -48,7 +48,7 @@ const PostBodySchema = z.object({
   instanceId: z.string().max(120).optional(),
   conversationId: z.string().max(120).optional(),
   profileName: z.string().max(120).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   sampleStack: z.string().max(8000).optional(),
 });
 
@@ -161,7 +161,7 @@ async function callerOwnsInstance(userId: string, instanceId: string, ctx: Reque
  */
 async function toStorableClientEvent(
   event: ClientOpsEvent,
-  caller: { userId: string; isOpsAdmin: boolean },
+  caller: { userId: string; isOpsAdmin: boolean; instanceIdOwned?: boolean },
   ctx: RequestContext,
 ): Promise<ClientOpsEvent> {
   const requestedSeverity = event.severity ?? 'error';
@@ -172,9 +172,15 @@ async function toStorableClientEvent(
   }
 
   let instanceId = event.instanceId;
-  if (instanceId && !caller.isOpsAdmin && !(await callerOwnsInstance(caller.userId, instanceId, ctx))) {
-    instanceId = undefined;
-    metadata.instanceIdDropped = true;
+  if (instanceId && !caller.isOpsAdmin) {
+    const owned =
+      caller.instanceIdOwned !== undefined
+        ? caller.instanceIdOwned
+        : await callerOwnsInstance(caller.userId, instanceId, ctx);
+    if (!owned) {
+      instanceId = undefined;
+      metadata.instanceIdDropped = true;
+    }
   }
 
   return {
@@ -220,13 +226,21 @@ function logAcceptedClientOpsEvent(event: ClientOpsEvent, ctx: RequestContext): 
   }
 }
 
+async function resolveIsOpsAdmin(userId: string): Promise<boolean> {
+  if (isOpsAdminUser({ userId })) return true;
+  const user = await currentUser();
+  return isOpsAdminUser({
+    userId,
+    email: verifiedPrimaryEmailOf(user),
+  });
+}
+
 export async function GET(request: NextRequest) {
   const ctx = await getRequestContext(request, { source: SOURCE, route: ROUTE, skipAuth: true });
   try {
     const { userId } = await auth();
     ctx.userId = userId ?? null;
     if (!userId) return apiError('Unauthorized', 401, undefined, undefined, { ctx });
-    const user = await currentUser();
 
     const parsed = GetQuerySchema.safeParse({
       limit: request.nextUrl.searchParams.get('limit') || 50,
@@ -238,10 +252,7 @@ export async function GET(request: NextRequest) {
     }
 
     const { limit, severity } = parsed.data;
-    const isOpsAdmin = isOpsAdminUser({
-      userId,
-      email: verifiedPrimaryEmailOf(user),
-    });
+    const isOpsAdmin = await resolveIsOpsAdmin(userId);
 
     if (!isOpsAdmin) {
       return apiError('Forbidden', 403, undefined, undefined, { ctx });
@@ -308,18 +319,32 @@ export async function POST(request: NextRequest) {
     // server-side ops surfaces). Without this gate, any logged-in user
     // could bury real alerts under spoofed entries, including
     // admin-looking ones like `admin.force_delete`.
-    const user = await currentUser();
-    const isOpsAdmin = isOpsAdminUser({
-      userId,
-      email: verifiedPrimaryEmailOf(user),
-    });
-    if (!isOpsAdmin && !USER_TELEMETRY_SOURCE_ALLOW_LIST.has(parsed.data.source)) {
+    const isAllowListed = USER_TELEMETRY_SOURCE_ALLOW_LIST.has(parsed.data.source);
+    let isOpsAdmin = isOpsAdminUser({ userId });
+    let instanceIdOwned: boolean | undefined;
+
+    if (!isOpsAdmin) {
+      if (!isAllowListed) {
+        isOpsAdmin = await resolveIsOpsAdmin(userId);
+      } else if (parsed.data.instanceId) {
+        // Regular users usually report telemetry for their own instance. Check
+        // DB ownership first so we skip Clerk's currentUser() network round-trip
+        // on the 99% path; only fall back to email-based admin lookup if they
+        // don't own the instance.
+        instanceIdOwned = await callerOwnsInstance(userId, parsed.data.instanceId, ctx);
+        if (!instanceIdOwned) {
+          isOpsAdmin = await resolveIsOpsAdmin(userId);
+        }
+      }
+    }
+
+    if (!isOpsAdmin && !isAllowListed) {
       return apiError('Source not allowed', 403, {
         failureType: 'ops_events_source_not_allowed',
       }, undefined, { ctx, failureType: 'ops_events_source_not_allowed' });
     }
 
-    const event = await toStorableClientEvent(parsed.data, { userId, isOpsAdmin }, ctx);
+    const event = await toStorableClientEvent(parsed.data, { userId, isOpsAdmin, instanceIdOwned }, ctx);
 
     await reportOpsEvent({
       ...event,
@@ -342,11 +367,7 @@ export async function PATCH(request: NextRequest) {
     if (!userId) return apiError('Unauthorized', 401, undefined, undefined, { ctx });
     if (!supabaseAdmin) return apiError('Database not configured', 500, undefined, undefined, { ctx });
 
-    const user = await currentUser();
-    const isOpsAdmin = isOpsAdminUser({
-      userId,
-      email: verifiedPrimaryEmailOf(user),
-    });
+    const isOpsAdmin = await resolveIsOpsAdmin(userId);
 
     if (!isOpsAdmin) {
       return apiError('Forbidden', 403, undefined, undefined, { ctx });
@@ -389,11 +410,7 @@ export async function DELETE(request: NextRequest) {
     if (!userId) return apiError('Unauthorized', 401, undefined, undefined, { ctx });
     if (!supabaseAdmin) return apiError('Database not configured', 500, undefined, undefined, { ctx });
 
-    const user = await currentUser();
-    const isOpsAdmin = isOpsAdminUser({
-      userId,
-      email: verifiedPrimaryEmailOf(user),
-    });
+    const isOpsAdmin = await resolveIsOpsAdmin(userId);
 
     if (!isOpsAdmin) {
       return apiError('Forbidden', 403, undefined, undefined, { ctx });

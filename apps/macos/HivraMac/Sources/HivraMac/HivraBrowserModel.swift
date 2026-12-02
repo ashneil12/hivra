@@ -35,7 +35,7 @@ enum HivraBrowserFailure: Equatable {
 
 @MainActor
 final class HivraBrowserModel: NSObject, ObservableObject {
-    private static let logger = Logger(subsystem: "cloud.hivra.mac.alpha", category: "web-content")
+    private static let logger = Logger(subsystem: "cloud.hivra.mac", category: "web-content")
     private static let downloadNoticeDuration: Duration = .seconds(10)
 
     @Published private(set) var currentURL: URL?
@@ -313,7 +313,7 @@ final class HivraBrowserModel: NSObject, ObservableObject {
         )
     }
 
-    func refreshWorkspace() {
+    func refreshWorkspace(reloadIfUnhandled: Bool = true) {
         let currentURL = webView.url
         webView.callAsyncJavaScript(
             "return !window.dispatchEvent(new Event('hivra:refresh', {cancelable: true}));",
@@ -321,7 +321,7 @@ final class HivraBrowserModel: NSObject, ObservableObject {
             completionHandler: { [weak self] result in
                 guard let self, webView.url == currentURL else { return }
                 if case .success(let value) = result, value as? Bool == true { return }
-                reload()
+                if reloadIfUnhandled { reload() }
             }
         )
     }

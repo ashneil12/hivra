@@ -9,6 +9,9 @@
 import {
   archiveInstance,
   buildRestoreCloneTeardownScript,
+  COLD_RESTORE_WRITER_EXITED,
+  isValidColdArchiveUri,
+  isValidColdTimestampCompact,
   manifestPathFromArchiveUri,
   purgeArchive,
   restoreInstance,
@@ -16,6 +19,7 @@ import {
   verifyArchiveIntegrity,
   type ColdStorageDeps,
 } from "../cold-storage-service";
+import { COLD_RETENTION_TRASH_RECEIPT } from "../cold-storage-delete-command";
 import type { HostScriptResult } from "../proxmox-instance-service";
 
 jest.mock("../proxmox-instance-service", () => {
@@ -105,6 +109,10 @@ function makeSupabase(
       matchers[`is:${column}`] = value;
       return builder;
     });
+    builder.lt = jest.fn((column: string, value: unknown) => {
+      matchers[`lt:${column}`] = value;
+      return builder;
+    });
     builder.maybeSingle = jest.fn(async () => {
       transactions.push({ table, op: stage.op, matchers, payload, result: stage.result });
       stage.capture?.(payload ?? {}, matchers);
@@ -180,15 +188,11 @@ function caddyCleanupOk(): HostScriptResult {
 function restoreInvocationParts(hostScript: string): string[] {
   const lines = hostScript
     .split("\n")
-    // The invocation is the only line that STARTS with the script path. Every
-    // line of the install block (mktemp, base64 -d >, chmod, mv -f) mentions the
-    // path but is indented or prefixed by a command, so anchoring beats
-    // blacklisting — a new install step can't silently slip past this.
-    .filter((l) => l.startsWith("/usr/local/sbin/restore-vm-cold.sh"));
+    .filter((line) => line.startsWith("timeout ") && line.includes(" /usr/local/sbin/restore-vm-cold.sh "));
   // Exactly one invocation, on one line — if a refactor ever splits the args
   // across lines the index-based assertions below would silently stop guarding.
   expect(lines).toHaveLength(1);
-  return lines[0].trim().split(/\s+/);
+  return lines[0].slice(lines[0].indexOf("/usr/local/sbin/restore-vm-cold.sh")).split(/\s+/);
 }
 
 function makeDeps(scripts: HostScriptResult[]): {
@@ -221,6 +225,66 @@ describe("manifestPathFromArchiveUri", () => {
   it("returns null for an unrecognized path shape", () => {
     expect(manifestPathFromArchiveUri("free/abc/notarchive.txt")).toBeNull();
     expect(manifestPathFromArchiveUri("foo/bar/baz")).toBeNull();
+  });
+
+  it("SEC-02: rejects shell metacharacters and traversal in id/ts segments", () => {
+    // A poisoned archive_uri must fail closed to null — the derived path is
+    // interpolated into `ssh cold "cat <path>"` on the PVE host.
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/data-x$(id).tar.zst`)
+    ).toBeNull();
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/data-${VALID_TS}$(id).tar.zst`)
+    ).toBeNull();
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/data-${VALID_TS};id.tar.zst`)
+    ).toBeNull();
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/data-\`id\`.tar.zst`)
+    ).toBeNull();
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/data-${VALID_TS}' OR '1'='1.tar.zst`)
+    ).toBeNull();
+    // Traversal: '..', extra slashes, and non-UUID id segments all rejected.
+    expect(manifestPathFromArchiveUri(`free/../data-${VALID_TS}.tar.zst`)).toBeNull();
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/data-../../etc/passwd.tar.zst`)
+    ).toBeNull();
+    expect(
+      manifestPathFromArchiveUri(`free/${VALID_INSTANCE_ID}/sub/data-${VALID_TS}.tar.zst`)
+    ).toBeNull();
+    expect(manifestPathFromArchiveUri(`free/not-a-uuid/data-${VALID_TS}.tar.zst`)).toBeNull();
+    // Tier must be free|paid; anything else is not a cold archive path.
+    expect(
+      manifestPathFromArchiveUri(`other/${VALID_INSTANCE_ID}/data-${VALID_TS}.tar.zst`)
+    ).toBeNull();
+  });
+
+  it("SEC-02: isValidColdArchiveUri accepts canonical uris and rejects tampered ones", () => {
+    expect(isValidColdArchiveUri(VALID_ARCHIVE_URI)).toBe(true);
+    expect(
+      isValidColdArchiveUri(`paid/${VALID_INSTANCE_ID}/data-${VALID_TS}.tar.zst`)
+    ).toBe(true);
+    expect(
+      isValidColdArchiveUri(`free/${VALID_INSTANCE_ID}/data-x$(id).tar.zst`)
+    ).toBe(false);
+    expect(isValidColdArchiveUri(`free/${VALID_INSTANCE_ID}/data-${VALID_TS}`)).toBe(false);
+    expect(isValidColdArchiveUri(` free/${VALID_INSTANCE_ID}/data-${VALID_TS}.tar.zst`)).toBe(false);
+    expect(
+      isValidColdArchiveUri(`free/${VALID_INSTANCE_ID}/data-${VALID_TS}.tar.zst `)
+    ).toBe(false);
+    expect(isValidColdArchiveUri("")).toBe(false);
+  });
+
+  it("SEC-02: isValidColdTimestampCompact pins the ts token charset", () => {
+    expect(isValidColdTimestampCompact(VALID_TS)).toBe(true);
+    expect(isValidColdTimestampCompact("20260501T000000Z$(id)")).toBe(false);
+    expect(isValidColdTimestampCompact("2026 05 01")).toBe(false);
+    expect(isValidColdTimestampCompact("a;b")).toBe(false);
+    expect(isValidColdTimestampCompact("..")).toBe(false);
+    expect(isValidColdTimestampCompact("short")).toBe(false);
+    expect(isValidColdTimestampCompact("a".repeat(33))).toBe(false);
+    expect(isValidColdTimestampCompact("")).toBe(false);
   });
 });
 
@@ -296,9 +360,12 @@ describe("archiveInstance", () => {
     expect(result).toMatchObject({ ok: false, reason: "instance_missing", retryable: false });
   });
 
-  it("returns instance_not_archivable when not paused", async () => {
+  it.each([
+    { lifecycle_state: "active" },
+    { lifecycle_state: "paused", paused_reason: "holder_idle" },
+  ])("refuses to archive a live session %j", async (state) => {
     const supabase = makeSupabase([
-      { table: "hermes_instances", op: "select", result: { data: { ...baseRow, lifecycle_state: "active" }, error: null } },
+      { table: "hermes_instances", op: "select", result: { data: { ...baseRow, ...state }, error: null } },
     ]);
     const { deps } = makeDeps([]);
 
@@ -315,6 +382,23 @@ describe("archiveInstance", () => {
 
     const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
     expect(result).toMatchObject({ ok: false, reason: "lock_not_acquired", retryable: true });
+  });
+
+  it("does not archive a candidate unless the current pause still predates the cron cutoff", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: baseRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+    const pausedBefore = "2026-05-14T12:00:00.000Z";
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps, { pausedBefore });
+    expect(result).toMatchObject({ ok: false, reason: "lock_not_acquired" });
+    expect(supabase.__queue[1].matchers).toMatchObject({
+      "lt:last_lifecycle_transition_at": pausedBefore,
+      "eq:lifecycle_state": "paused",
+      "is:lifecycle_substate": null,
+    });
+    expect(runHostScript).not.toHaveBeenCalled();
   });
 
   it("reverts to paused when the host script fails (no destroy)", async () => {
@@ -337,6 +421,23 @@ describe("archiveInstance", () => {
     expect(result).toMatchObject({ ok: false, reason: "host_script_failed", retryable: true });
     expect(revertedPayload).toMatchObject({ lifecycle_state: "paused" });
     // Only the archive script was called; no manifest fetch, no destroy
+    expect(runHostScript).toHaveBeenCalledTimes(1);
+  });
+
+  it("flags revertFailed when the paused revert write errors, instead of returning the plain failure", async () => {
+    // Regression: the revert result was never read, so a failed revert left the
+    // row locked in `archiving` with no signal to the caller.
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: baseRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: { message: "connection reset" } } }, // revert fails
+    ]);
+    const { deps, runHostScript } = makeDeps([
+      { ok: false, stdout: "", stderr: "oh no", error: "script blew up" },
+    ]);
+
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
+    expect(result).toMatchObject({ ok: false, reason: "host_script_failed", retryable: true, revertFailed: true });
     expect(runHostScript).toHaveBeenCalledTimes(1);
   });
 
@@ -549,6 +650,90 @@ describe("archiveInstance", () => {
     expect(runHostScript).toHaveBeenCalledTimes(3);
   });
 
+  it("SEC-02: rejects a poisoned MANIFEST ts token without ever invoking ssh cold", async () => {
+    // Host stdout is not trusted input: a compromised or MITM'd archive run
+    // could emit `ts=...$(id)`, which would land in archive_uri on the row and
+    // in the `ssh cold` manifest path — injecting into every later remote
+    // command. The service must fail closed after the archive script, before
+    // the manifest fetch.
+    let revertedPayload: Record<string, unknown> | undefined;
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: baseRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } }, // CAS
+      {
+        table: "hermes_instances",
+        op: "update",
+        result: { data: null, error: null },
+        capture: (payload) => { revertedPayload = payload; },
+      }, // revert to paused
+    ]);
+    const { deps, runHostScript } = makeDeps([
+      archiveScriptOk({ ts: "20260501T000000Z$(id)" }),
+    ]);
+
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
+
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "manifest_verify_failed",
+      retryable: false,
+    });
+    expect(revertedPayload).toMatchObject({ lifecycle_state: "paused" });
+    // Only the archive script itself ran — the poisoned token never reached a
+    // second remote call (`ssh cold "cat meta/..."`).
+    expect(runHostScript).toHaveBeenCalledTimes(1);
+    expect(runHostScript.mock.calls[0][0]).toContain("archive-vm-cold.sh");
+  });
+
+  it("SEC-02: rejects a malformed MANIFEST sha256 token without invoking ssh cold", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: baseRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: null } }, // revert
+    ]);
+    const { deps, runHostScript } = makeDeps([
+      archiveScriptOk({ sha: "nothex$(id)" }),
+    ]);
+
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
+    expect(result).toMatchObject({ ok: false, reason: "manifest_verify_failed", retryable: false });
+    expect(runHostScript).toHaveBeenCalledTimes(1);
+  });
+
+  it("SEC-02: quotes the storage-box manifest path in the ssh cold fetch", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: baseRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([archiveScriptOk(), manifestJson(), destroyOk(), caddyCleanupOk()]);
+
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
+    expect(result.ok).toBe(true);
+    const manifestFetchCmd = runHostScript.mock.calls[1][0] as string;
+    expect(manifestFetchCmd).toContain(
+      `ssh cold "cat 'meta/${VALID_INSTANCE_ID}/${VALID_TS}.json'"`
+    );
+  });
+
+  it("SEC-02: refuses to archive a non-UUID instance id (no DB write, no remote call)", async () => {
+    const supabase = makeSupabase([]);
+    const { deps, runHostScript } = makeDeps([]);
+
+    const result = await archiveInstance(
+      supabase as never,
+      `${VALID_INSTANCE_ID}'; rm -rf /`,
+      deps
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "instance_not_archivable",
+      retryable: false,
+    });
+    expect(runHostScript).not.toHaveBeenCalled();
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
+
   it("forwards a null subdomain to the helper (helper short-circuits)", async () => {
     // sslip-only instances have no subdomain. The helper's contract is to
     // no-op on null/undefined; cold-storage trusts that contract rather
@@ -632,12 +817,13 @@ describe("restoreInstance", () => {
     // the command string so a regression of "forgot to thread cpuLimit"
     // is caught here, not 4h later by aeon fleet-sweep.
     const restoreCmd = runHostScript.mock.calls[0][0] as string;
-    expect(restoreCmd).toContain("/usr/local/sbin/restore-vm-cold.sh");
-    // 9 positional args after the script path: instance, archive, sha, vmid,
-    // ip, gw, template, disk, cpu_limit
+    expect(restoreCmd).toContain("timeout --kill-after=5s 650s /usr/local/sbin/restore-vm-cold.sh");
+    // 10 positional args after the script path: instance, archive, sha, vmid,
+    // ip, gw, template, disk, cpu_limit, ram_limit_mb
     const parts = restoreInvocationParts(restoreCmd);
-    expect(parts).toHaveLength(10); // script + 9 args
+    expect(parts).toHaveLength(11); // script + CPU and memory targets
     expect(parts[9]).toBe("0.5");
+    expect(parts[10]).toBe("4096");
 
     const activeUpdate = supabase.__queue.find(
       (tx) => (tx.payload as { lifecycle_state?: string })?.lifecycle_state === "active"
@@ -660,6 +846,22 @@ describe("restoreInstance", () => {
       archive_size_bytes: null,
       archived_at: null,
     });
+  });
+
+  it("does not dispatch restore if the archive changed between selection and claim", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, deps);
+    expect(result).toMatchObject({ ok: false, reason: "lock_not_acquired" });
+    expect(supabase.__queue[1].matchers).toMatchObject({
+      "eq:archive_uri": VALID_ARCHIVE_URI,
+      "eq:archive_sha256": VALID_SHA,
+      "is:lifecycle_substate": null,
+    });
+    expect(runHostScript).not.toHaveBeenCalled();
   });
 
   it("uses 0.5 cpu_limit default when caller omits cpuLimit option", async () => {
@@ -714,6 +916,50 @@ describe("restoreInstance", () => {
     expect(result).toMatchObject({ ok: false, reason: "missing_archive_metadata" });
   });
 
+  it("SEC-02: refuses a poisoned archive_uri before the CAS lock (no remote command built)", async () => {
+    // archive_uri is DB-stored host output; a tampered value must never be
+    // interpolated into the restore-vm-cold.sh argv. Fails pre-lock, so the
+    // row is untouched and no host call is made.
+    const poisonedRow = {
+      ...coldRow,
+      archive_uri: `free/${VALID_INSTANCE_ID}/data-x$(id).tar.zst`,
+    };
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: poisonedRow, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, deps);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "missing_archive_metadata",
+      retryable: false,
+    });
+    expect(runHostScript).not.toHaveBeenCalled();
+    // Exactly one DB read — the row was never CAS'd to restoring.
+    expect(supabase.__queue).toHaveLength(1);
+  });
+
+  it("SEC-02: refuses a non-UUID instance id before the CAS lock", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+
+    const result = await restoreInstance(
+      supabase as never,
+      `${VALID_INSTANCE_ID}$(reboot)`,
+      restoreOptions,
+      deps
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "missing_archive_metadata",
+      retryable: false,
+    });
+    expect(runHostScript).not.toHaveBeenCalled();
+  });
+
   it("reverts to previous state when restore-vm-cold.sh fails AND tears down the clone it may have created", async () => {
     let revertedPayload: Record<string, unknown> | undefined;
     const supabase = makeSupabase([
@@ -727,7 +973,7 @@ describe("restoreInstance", () => {
       },
     ]);
     const { deps, runHostScript } = makeDeps([
-      { ok: false, stdout: "[restore] SHA MISMATCH", stderr: "", error: "exit 2" },
+      { ok: false, stdout: `[restore] SHA MISMATCH\n${COLD_RESTORE_WRITER_EXITED} 2`, stderr: "", error: "exit 2" },
       { ok: true, stdout: "TEARDOWN_SKIP_ABSENT 599", stderr: "" }, // guarded teardown
     ]);
 
@@ -749,6 +995,74 @@ describe("restoreInstance", () => {
     expect(guardIdx).toBeGreaterThan(-1);
     expect(destroyIdx).toBeGreaterThan(guardIdx);
   });
+
+  it("flags revertFailed when the cold revert write errors after a failed restore", async () => {
+    // Regression: same unread-revert shape as archive. A failed revert must be
+    // reported, not swallowed while the row stays locked in `restoring`.
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: { message: "connection reset" } } },
+    ]);
+    const { deps } = makeDeps([
+      { ok: false, stdout: `[restore] SHA MISMATCH\n${COLD_RESTORE_WRITER_EXITED} 2`, stderr: "", error: "exit 2" },
+      { ok: true, stdout: "TEARDOWN_SKIP_ABSENT 599", stderr: "" },
+    ]);
+
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, deps);
+    expect(result).toMatchObject({ ok: false, reason: "host_script_failed", revertFailed: true });
+  });
+
+  it.each([null, 124, 137, 2])("retains the restore claim without verified clone removal (writer exit: %s)", async (writerExitCode) => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([
+      {
+        ok: false,
+        stdout: writerExitCode === null ? "" : `${COLD_RESTORE_WRITER_EXITED} ${writerExitCode}`,
+        stderr: "",
+        error: "transport failed",
+      },
+      ...(writerExitCode === 2 ? [{ ok: false, stdout: "TEARDOWN_FAIL 599", stderr: "" }] : []),
+    ]);
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, deps);
+    expect(result).toMatchObject({ ok: false, retryable: false, revertFailed: true });
+    expect(supabase.__queue).toHaveLength(2);
+    expect(runHostScript).toHaveBeenCalledTimes(writerExitCode === 2 ? 2 : 1);
+  });
+
+  it.each(["connect", "ready"] as const)(
+    "reverts the restore claim without teardown when SSH never dispatched the writer (stage=%s)",
+    async (stage) => {
+      // The missing writer receipt at a pre-dispatch stage is explained: the
+      // channel never opened, so nothing ran — no clone exists, no teardown
+      // is owed, and the row must not sit non-retryable in restoring_starting
+      // over a transient SSH failure.
+      let revertedPayload: Record<string, unknown> | undefined;
+      const supabase = makeSupabase([
+        { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+        { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+        {
+          table: "hermes_instances",
+          op: "update",
+          result: { data: { id: VALID_INSTANCE_ID }, error: null },
+          capture: (payload) => { revertedPayload = payload; },
+        },
+      ]);
+      const { deps, runHostScript } = makeDeps([
+        { ok: false, stdout: "", stderr: "", error: "ssh transport failed", stage },
+      ]);
+
+      const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, deps);
+      expect(result).toMatchObject({ ok: false, reason: "host_script_failed", retryable: true });
+      if (result.ok) throw new Error("expected a failed restore result");
+      expect(result.revertFailed).toBeFalsy();
+      expect(revertedPayload).toMatchObject({ lifecycle_state: "cold_archived" });
+      expect(runHostScript).toHaveBeenCalledTimes(1); // no teardown call
+    },
+  );
 
   it("parks the row health_pending (not reverted) when the script exits 5 with status=health_pending", async () => {
     // restore-vm-cold.sh restored the data + booted the VM but the gateway
@@ -774,6 +1088,7 @@ describe("restoreInstance", () => {
         stdout: [
           "[restore] gateway never reported healthy after 60s",
           `RESULT status=health_pending instance=${VALID_INSTANCE_ID} vmid=599 host=fixturenode5 ip=10.250.22.199 archive=${VALID_ARCHIVE_URI} sha256=${VALID_SHA} size=${VALID_SIZE}`,
+          `${COLD_RESTORE_WRITER_EXITED} 5`,
         ].join("\n"),
         stderr: "",
       },
@@ -830,7 +1145,6 @@ describe("restoreInstance", () => {
     const supabase = makeSupabase([
       { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
       { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
-      { table: "hermes_instances", op: "update", result: { data: null, error: null } },
     ]);
     const { deps, runHostScript } = makeDeps([
       {
@@ -843,6 +1157,7 @@ describe("restoreInstance", () => {
 
     const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, deps);
     expect(result).toMatchObject({ ok: false, reason: "result_parse_failed", retryable: false });
+    expect(supabase.__queue).toHaveLength(2);
     // The teardown script's expected name is OUR instance id — a clone that
     // reports some other instance's name is skipped by the run-time guard.
     const teardownScript = runHostScript.mock.calls[1][0] as string;
@@ -861,7 +1176,7 @@ describe("restoreInstance", () => {
     const { deps, runHostScript } = makeDeps([
       {
         ok: false,
-        stdout: "",
+        stdout: `${COLD_RESTORE_WRITER_EXITED} 1`,
         stderr: "[restore] VMID 599 already exists on fixturenode5",
         error: "exit 1",
       },
@@ -948,16 +1263,17 @@ describe("restoreInstance", () => {
       // templateVmid is intentionally preserved from the original config so
       // subsequent redeploys keep their template lineage.
       templateVmid: 9004,
+      gatewayHost: "old-instance.agents.hermesos.cloud",
     });
   });
 
   it("backfills gatewayHost + hostEnvPrefix into infrastructure on restore (reclaim strips it → 'No host attached')", async () => {
     // Reclaim runs stripProxmoxInfrastructure, deleting the whole infra block.
-    // The restore must reconstruct gatewayHost from the destination gateway —
+    // The restore must reconstruct gatewayHost from the persisted public URL —
     // otherwise getProxmoxInfrastructure() returns null and the next live-update
     // fails with "No host attached" (regression for ADAIR/COACH).
     let activeUpdatePayload: Record<string, unknown> | undefined;
-    const rowWithStrippedInfra = { ...coldRow, config: {} };
+    const rowWithStrippedInfra = { ...coldRow, gateway_url: "https://restored-sub.hermesos.cloud", config: {} };
     const supabase = makeSupabase([
       { table: "hermes_instances", op: "select", result: { data: rowWithStrippedInfra, error: null } },
       { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
@@ -968,14 +1284,16 @@ describe("restoreInstance", () => {
         capture: (payload) => { activeUpdatePayload = payload; },
       },
     ]);
-    const { deps } = makeDeps([restoreScriptOk({ vmid: 727, host: "fixturenode7", ip: "10.250.20.77" })]);
+    const { deps, runHostScript } = makeDeps([restoreScriptOk({ vmid: 727, host: "fixturenode7", ip: "10.250.20.77" })]);
     const result = await restoreInstance(
       supabase as never,
       VALID_INSTANCE_ID,
-      { ...restoreOptions, destinationGateway: "https://restored-sub.hermesos.cloud" },
+      { ...restoreOptions, destinationGateway: "10.250.22.1", cpuLimit: 4, ramLimitMb: 8192 },
       deps
     );
     expect(result).toMatchObject({ ok: true });
+    const args = restoreInvocationParts(runHostScript.mock.calls[0][0] as string);
+    expect(args.slice(9)).toEqual(["4", "8192"]);
     const cfg = activeUpdatePayload?.config as { infrastructure?: Record<string, unknown> } | undefined;
     expect(cfg?.infrastructure).toMatchObject({
       node: "fixturenode7",
@@ -1122,6 +1440,29 @@ describe("verifyArchiveIntegrity", () => {
     const result = await verifyArchiveIntegrity(supabase as never, VALID_INSTANCE_ID, {}, deps);
     expect(result).toMatchObject({ ok: false, reason: "missing_archive_metadata" });
   });
+
+  it("SEC-02: fails closed on a poisoned archive_uri without invoking runHostScript", async () => {
+    // A tampered archive_uri would be interpolated into the `ssh cold`
+    // manifest fetch, the slice probe and the full-mode rsync. Both modes
+    // must refuse before the first remote call.
+    const poisonedRow = {
+      ...coldRow,
+      archive_uri: `free/${VALID_INSTANCE_ID}/data-x$(id).tar.zst`,
+    };
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: poisonedRow, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+
+    const result = await verifyArchiveIntegrity(
+      supabase as never,
+      VALID_INSTANCE_ID,
+      { mode: "full" },
+      deps
+    );
+    expect(result).toMatchObject({ ok: false, reason: "missing_archive_metadata" });
+    expect(runHostScript).not.toHaveBeenCalled();
+  });
 });
 
 describe("purgeArchive", () => {
@@ -1145,6 +1486,7 @@ describe("purgeArchive", () => {
     let updatePayload: Record<string, unknown> | undefined;
     const supabase = makeSupabase([
       { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
       {
         table: "hermes_instances",
         op: "update",
@@ -1156,7 +1498,7 @@ describe("purgeArchive", () => {
     const deps: ColdStorageDeps = {
       runHostScript: async (script) => {
         invokedCmd = script;
-        return { ok: true, stdout: "", stderr: "" };
+        return { ok: true, stdout: COLD_RETENTION_TRASH_RECEIPT, stderr: "" };
       },
       now: () => new Date("2026-05-16T12:00:00.000Z"),
       env: {},
@@ -1170,11 +1512,16 @@ describe("purgeArchive", () => {
       lifecycle_state: "deleted",
       archive_uri: null,
     });
+    expect(supabase.__queue[1]).toMatchObject({
+      payload: { lifecycle_substate: "retention_archive_purge" },
+      matchers: { "eq:lifecycle_state": "pending_deletion", "is:lifecycle_substate": null },
+    });
   });
 
   it("skipTrash performs a direct rm", async () => {
     const supabase = makeSupabase([
       { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
       { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
     ]);
     let invokedCmd: string | undefined;
@@ -1190,5 +1537,306 @@ describe("purgeArchive", () => {
     expect(result).toMatchObject({ ok: true, trashUri: "" });
     expect(invokedCmd).toContain("rm -rf");
     expect(invokedCmd).not.toContain("trash/");
+  });
+
+  it("makes no storage changes after losing the claim to restoration or explicit deletion", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+    const result = await purgeArchive(supabase as never, VALID_INSTANCE_ID, {}, deps);
+    expect(result).toMatchObject({ ok: false, reason: "db_update_failed" });
+    expect(runHostScript).not.toHaveBeenCalled();
+  });
+
+  it("uses the original claim timestamp to resume a trash move", async () => {
+    const supabase = makeSupabase([
+      {
+        table: "hermes_instances",
+        op: "select",
+        result: {
+          data: {
+            ...coldRow,
+            lifecycle_substate: "retention_archive_purge",
+            last_lifecycle_transition_at: "2026-05-16T12:00:00+00:00",
+          },
+          error: null,
+        },
+      },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([{ ok: true, stdout: COLD_RETENTION_TRASH_RECEIPT, stderr: "" }]);
+    const result = await purgeArchive(supabase as never, VALID_INSTANCE_ID, {}, deps);
+    expect(result).toMatchObject({ ok: true, trashUri: `trash/${VALID_INSTANCE_ID}-20260516T120000Z` });
+    expect(runHostScript).toHaveBeenCalledWith(
+      expect.stringContaining(`trash/${VALID_INSTANCE_ID}-20260516T120000Z`),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("does not mark a row deleted when the host omits the trash completion receipt", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const { deps } = makeDeps([{ ok: true, stdout: "", stderr: "" }]);
+    const result = await purgeArchive(supabase as never, VALID_INSTANCE_ID, {}, deps);
+    expect(result).toMatchObject({ ok: false, reason: "host_script_failed" });
+    expect(supabase.__queue).toHaveLength(2);
+    expect(supabase.__queue[1].payload).toMatchObject({ lifecycle_substate: "retention_archive_purge" });
+  });
+
+  it.each(["retention_archive_purge", "cold_archive_reencrypt"])("restore will not claim an archive during %s", async (substate) => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: { ...coldRow, lifecycle_substate: substate }, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, {
+      destinationHostSlug: "fixturenode5",
+      destinationVmid: 216,
+      destinationIp: "192.0.2.10",
+      destinationGateway: "192.0.2.1",
+      templateVmid: 9000,
+    }, deps);
+    expect(result).toMatchObject({ ok: false, reason: "instance_not_restorable" });
+    expect(runHostScript).not.toHaveBeenCalled();
+  });
+
+  it("SEC-02: fails closed on a poisoned archive_uri without invoking runHostScript", async () => {
+    // The purge command runs `rm -rf`/`mv` against the archive path on the
+    // Storage Box — the worst place for a shell-metacharacter archive_uri to
+    // land. A tampered value must be refused before the remote call.
+    const poisonedRow = {
+      ...coldRow,
+      archive_uri: `free/${VALID_INSTANCE_ID}/data-x$(id).tar.zst`,
+    };
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: poisonedRow, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+
+    const result = await purgeArchive(supabase as never, VALID_INSTANCE_ID, {}, deps);
+    expect(result).toMatchObject({ ok: false, reason: "missing_archive_metadata" });
+    expect(runHostScript).not.toHaveBeenCalled();
+    // And the row must not be flagged deleted — no update was attempted.
+    expect(supabase.__queue).toHaveLength(1);
+  });
+});
+
+describe("age-encrypted cold archives (HERMES_BACKUP_ENCRYPTION)", () => {
+  // Obviously fake, shape-valid placeholders.
+  const FAKE_RECIPIENT = `age1${"q".repeat(58)}`;
+  const FAKE_IDENTITY = ["AGE-SECRET-KEY-1", "Q".repeat(58)].join("");
+  const PLAIN_SHA = "e".repeat(64);
+  const AGE_URI = `${VALID_ARCHIVE_URI}.age`;
+
+  const pausedRow = {
+    id: VALID_INSTANCE_ID,
+    proxmox_node: "fixturenode2",
+    proxmox_vmid: 216,
+    ipv4_address: "10.250.21.66",
+    resource_tier: "credit_base",
+    lifecycle_state: "paused",
+    status: "stopped",
+    subdomain: "agent-archive-test",
+    archive_uri: null,
+    archived_at: null,
+    archive_size_bytes: null,
+    archive_sha256: null,
+    archive_count: 0,
+    paused_reason: "inactivity",
+  };
+  const coldRow = {
+    ...pausedRow,
+    proxmox_node: null,
+    proxmox_vmid: null,
+    ipv4_address: null,
+    lifecycle_state: "cold_archived",
+    archive_uri: AGE_URI,
+    archived_at: "2026-05-16T10:29:40Z",
+    archive_size_bytes: VALID_SIZE,
+    archive_sha256: VALID_SHA,
+    archive_count: 1,
+    paused_reason: "cold_archived",
+  };
+  const restoreOptions = {
+    destinationHostSlug: "fixturenode5",
+    destinationVmid: 599,
+    destinationIp: "10.250.22.199",
+    destinationGateway: "10.250.22.1",
+    templateVmid: 9006,
+  };
+  const encEnv = { HERMES_BACKUP_ENCRYPTION: "on", HERMES_BACKUP_AGE_RECIPIENT: FAKE_RECIPIENT };
+
+  function encryptedArchiveScript(): HostScriptResult {
+    const ok = archiveScriptOk();
+    return { ...ok, stdout: `${ok.stdout} enc=age` };
+  }
+  function encryptedManifest(): HostScriptResult {
+    return {
+      ok: true,
+      stderr: "",
+      stdout: JSON.stringify({
+        ...JSON.parse(manifestJson().stdout),
+        archive_path: AGE_URI,
+        encryption: "age",
+        plain_sha256: PLAIN_SHA,
+      }),
+    };
+  }
+
+  it("encryption off: archive command and recorded uri are exactly the plain ones", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: pausedRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([archiveScriptOk(), manifestJson(), destroyOk(), caddyCleanupOk()]);
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
+    expect(result).toMatchObject({ ok: true, archiveUri: VALID_ARCHIVE_URI });
+    const cmd = runHostScript.mock.calls[0][0] as string;
+    expect(cmd).not.toContain("HERMES_BACKUP");
+    expect(cmd.split("\n").pop()).toBe(`timeout --kill-after=5s 890s /usr/local/sbin/archive-vm-cold.sh 216 '${VALID_INSTANCE_ID}'`);
+  });
+
+  it("encryption on: passes only the public recipient and records the .age uri", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: pausedRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([encryptedArchiveScript(), encryptedManifest(), destroyOk(), caddyCleanupOk()]);
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, {
+      ...deps,
+      env: { ...encEnv, HERMES_BACKUP_AGE_IDENTITY: FAKE_IDENTITY },
+    });
+    expect(result).toMatchObject({ ok: true, archiveUri: AGE_URI, archiveSha256: VALID_SHA });
+    const cmd = runHostScript.mock.calls[0][0] as string;
+    expect(cmd).toContain(
+      `HERMES_BACKUP_ENCRYPTION=on HERMES_BACKUP_AGE_RECIPIENT=${FAKE_RECIPIENT} timeout --kill-after=5s 890s /usr/local/sbin/archive-vm-cold.sh 216`
+    );
+    expect(cmd).not.toContain(FAKE_IDENTITY);
+    const coldUpdate = supabase.__queue.find(
+      (tx) => (tx.payload as { lifecycle_state?: string })?.lifecycle_state === "cold_archived"
+    );
+    expect(coldUpdate?.payload).toMatchObject({ archive_uri: AGE_URI, archive_sha256: VALID_SHA });
+  });
+
+  it.each([
+    ["missing", {}],
+    ["invalid", { HERMES_BACKUP_AGE_RECIPIENT: "age1short" }],
+  ])("encryption on with a %s recipient: refuses before the lock, never runs a host script", async (_n, extra) => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: pausedRow, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, {
+      ...deps,
+      env: { HERMES_BACKUP_ENCRYPTION: "on", ...extra },
+    });
+    expect(result).toMatchObject({ ok: false, reason: "host_script_failed", retryable: false });
+    expect((result as { message: string }).message).toContain("HERMES_BACKUP_AGE_RECIPIENT");
+    expect(runHostScript).not.toHaveBeenCalled();
+    expect(supabase.__queue).toHaveLength(1); // no lock, no update
+  });
+
+  it("encryption on but the script produced a plaintext archive: refuses to record it", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: pausedRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: null, error: null } }, // revert
+    ]);
+    const { deps, runHostScript } = makeDeps([archiveScriptOk(), manifestJson()]);
+    const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, { ...deps, env: encEnv });
+    expect(result).toMatchObject({ ok: false, reason: "manifest_verify_failed", retryable: false });
+    expect(runHostScript).toHaveBeenCalledTimes(2); // no destroy
+  });
+
+  it("restore of an encrypted archive delivers the identity only inside the stdin script", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const ok: HostScriptResult = {
+      ok: true,
+      stderr: "",
+      stdout: `RESULT status=ok instance=${VALID_INSTANCE_ID} vmid=599 host=fixturenode5 ip=10.250.22.199 archive=${AGE_URI} sha256=${VALID_SHA} size=${VALID_SIZE}`,
+    };
+    const { deps, runHostScript } = makeDeps([ok]);
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, {
+      ...deps,
+      env: { HERMES_BACKUP_AGE_IDENTITY: FAKE_IDENTITY },
+    });
+    expect(result).toMatchObject({ ok: true });
+    const script = runHostScript.mock.calls[0][0] as string;
+    expect(script).toContain(`<<'HERMES_BACKUP_AGE_IDENTITY_EOF'\n${FAKE_IDENTITY}\nHERMES_BACKUP_AGE_IDENTITY_EOF`);
+    expect(script.split(FAKE_IDENTITY)).toHaveLength(2);
+    expect(script).toContain("trap 'rm -f -- \"$__age_id_file\"' EXIT");
+    // identity file is set up before the script runs, never part of its argv
+    const invocation = restoreInvocationParts(script);
+    expect(invocation.join(" ")).not.toContain("AGE-SECRET-KEY");
+    expect(script.indexOf("HERMES_BACKUP_AGE_IDENTITY_FILE")).toBeLessThan(
+      script.indexOf("\ntimeout --kill-after=5s 650s /usr/local/sbin/restore-vm-cold.sh")
+    );
+    expect(invocation[2]).toBe(`'${AGE_URI}'`);
+  });
+
+  it("restore of an encrypted archive without an identity fails clearly and touches nothing", async () => {
+    let revertedPayload: Record<string, unknown> | undefined;
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      {
+        table: "hermes_instances",
+        op: "update",
+        result: { data: { id: VALID_INSTANCE_ID }, error: null },
+        capture: (payload) => { revertedPayload = payload; },
+      },
+    ]);
+    const { deps, runHostScript } = makeDeps([]);
+    const result = await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, { ...deps, env: {} });
+    expect(result).toMatchObject({ ok: false, reason: "host_script_failed", retryable: false });
+    expect((result as { message: string }).message).toContain("HERMES_BACKUP_AGE_IDENTITY is not configured");
+    expect(runHostScript).not.toHaveBeenCalled();
+    expect(revertedPayload).toMatchObject({ lifecycle_state: "cold_archived" });
+  });
+
+  it("restore of a plain archive never mentions the identity, even when one is configured", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: { ...coldRow, archive_uri: VALID_ARCHIVE_URI }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+      { table: "hermes_instances", op: "update", result: { data: { id: VALID_INSTANCE_ID }, error: null } },
+    ]);
+    const ok: HostScriptResult = {
+      ok: true,
+      stderr: "",
+      stdout: `RESULT status=ok instance=${VALID_INSTANCE_ID} vmid=599 host=fixturenode5 ip=10.250.22.199 archive=${VALID_ARCHIVE_URI} sha256=${VALID_SHA} size=${VALID_SIZE}`,
+    };
+    const { deps, runHostScript } = makeDeps([ok]);
+    await restoreInstance(supabase as never, VALID_INSTANCE_ID, restoreOptions, {
+      ...deps,
+      env: { HERMES_BACKUP_AGE_IDENTITY: FAKE_IDENTITY },
+    });
+    const script = runHostScript.mock.calls[0][0] as string;
+    expect(script).not.toContain("AGE");
+    expect(script.startsWith("(\n__tmp=$(mktemp")).toBe(true);
+  });
+
+  it("slice verify of an encrypted archive probes the age header, not zstd", async () => {
+    const supabase = makeSupabase([
+      { table: "hermes_instances", op: "select", result: { data: coldRow, error: null } },
+    ]);
+    const { deps, runHostScript } = makeDeps([
+      { ok: true, stderr: "", stdout: encryptedManifest().stdout },
+      { ok: true, stderr: "", stdout: "OK" },
+    ]);
+    const result = await verifyArchiveIntegrity(supabase as never, VALID_INSTANCE_ID, { hostSlug: "fixturenode5" }, deps);
+    expect(result).toMatchObject({ ok: true, mode: "slice" });
+    const probe = runHostScript.mock.calls[1][0] as string;
+    expect(probe).toContain("age-encryption.org/v1");
+    expect(probe).not.toContain("zstd");
   });
 });

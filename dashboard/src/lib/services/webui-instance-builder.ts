@@ -29,6 +29,11 @@ import {
   buildSslipPlaceholderResolutionScript,
 } from "@/lib/services/hetzner-instance-builders";
 import { SIDECAR_SERVER_CODE, WEBUI_HANDOFF_APPENDAGE } from "@/lib/services/sidecar-script";
+import {
+  BROWSER_SIDECAR_SECCOMP_FILE,
+  browserSidecarSeccompProfileJson,
+  browserSidecarSecurityOpts,
+} from "@/lib/browser-sidecar/container-security";
 import { buildPlatformRegistryCredentialScrubScript } from "@/lib/services/registry-credential-scrub";
 import {
   buildWebUISignalDaemonScript,
@@ -50,12 +55,14 @@ import {
   WEBUI_HERMES_AGENT_DIR,
   WEBUI_HERMES_WRITE_SAFE_ROOTS,
   WEBUI_BANKR_RUNTIME_ENV_KEYS,
+  BUSYBOX_ENV_FILE_SURGICAL_SH,
   WEBUI_CLEARABLE_RUNTIME_ENV_KEYS,
   WEBUI_MANAGED_RUNTIME_ENV_KEYS,
   WEBUI_PERSISTENT_INSTALL_ENV_KEYS,
   WEBUI_PERSISTENT_INSTALL_ENV_LINES,
 } from "@/lib/services/webui-runtime-env";
 import { PROVIDER_ID_MAP, resolveProviderBaseUrl } from "@/lib/services/provider-config";
+import { serializeEnvAssignmentLine } from "@/lib/services/env-file-lines";
 import { ONBOARDING_RITUAL } from "@/lib/onboarding-ritual";
 import {
   isOperatorosAgentImage,
@@ -175,15 +182,30 @@ const WEBUI_APPROVAL_GATEWAY_TIMEOUT_SECONDS = 3600;
 // free-tier VMs do not incur the ~1GB RAM footprint.
 const BROWSER_SIDECAR_INTERNAL_PORT = 8789;
 const BROWSER_SIDECAR_NOVNC_PORT = 6080;
-// Prod and canary publish separate browser-sidecar packages. Override via
-// HERMES_BROWSER_SIDECAR_IMAGE when a deployment needs an emergency pin.
-const BROWSER_SIDECAR_PROD_IMAGE = "ghcr.io/ashneil12/hermes-browser-sidecar:stable";
-const BROWSER_SIDECAR_CANARY_IMAGE =
-  "ghcr.io/ashneil12/hermes-browser-sidecar-canary:stable";
+// The sidecar image is pinned by digest, never a floating tag: a box changes
+// sidecar only when this line changes (reviewed, and on prod only via Promote),
+// and an update rollback that restores the old compose restores the old image.
+// CI (.github/workflows/browser-sidecar.yml) publishes every canary/main build
+// as an immutable sha- tag of this one package and prints the digest to pin.
+// This build: commit 9a35d3a0, Debian Chromium 156.0.8078.79 with its sandbox
+// on (CVE-2026-118306 floor 156.0.8078.73), non-root; it needs the compose
+// security settings in buildBrowserSidecarServiceBlock. Override via
+// HERMES_BROWSER_SIDECAR_IMAGE only for an emergency pin.
+const BROWSER_SIDECAR_IMAGE =
+  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61";
+const BROWSER_SIDECAR_PROD_IMAGE = BROWSER_SIDECAR_IMAGE;
+const BROWSER_SIDECAR_CANARY_IMAGE = BROWSER_SIDECAR_IMAGE;
 
 function env(key: string, fallback: string): string {
   const v = process.env[key];
   return v && v.trim() ? v : fallback;
+}
+
+// YAML double-quoted scalar. Byte-identical to `"${val}"` for ordinary values,
+// but quote/newline-safe when val contains `"` or a line break, so a hostile
+// value cannot break out of the scalar and inject extra config.yaml keys.
+function yamlDoubleQuotedScalar(val: unknown): string {
+  return JSON.stringify(String(val).replace(/[\r\n\0]/g, ""));
 }
 
 function resolveBrowserSidecarDefaultImage(): string {
@@ -450,14 +472,26 @@ function resolveWebUIAgentImage(
 export function resolveInstanceAgentImageRepo(
   config: Record<string, unknown> | null | undefined
 ): string | null {
+  const image = resolveInstanceAgentUpdateImage(config);
+  return image ? imageRepoOf(image) : null;
+}
+
+/**
+ * The full image reference (with its tag or digest) an UPDATE of this stored
+ * instance config pulls when the release registry does not govern the box:
+ * the same reference the update script's `docker pull` uses. Null when the
+ * row has no resolvable image.
+ */
+export function resolveInstanceAgentUpdateImage(
+  config: Record<string, unknown> | null | undefined
+): string | null {
   let stored: string | undefined;
   try {
     stored = resolveAgentImageForStoredConfig(config);
   } catch {
     return null;
   }
-  const image = resolveWebUIAgentImage({ agentImage: stored } as WebUIDeployParams, "update");
-  return imageRepoOf(image);
+  return resolveWebUIAgentImage({ agentImage: stored } as WebUIDeployParams, "update");
 }
 
 function shellSingleQuote(value: string): string {
@@ -510,7 +544,7 @@ export function buildHermesTaggedImageCleanupFunctions(): string {
 }
 
 prune_old_unused_hermes_agent_images() {
-  for repo in 'ghcr.io/ashneil12/vanilla-hermes-agent' 'ghcr.io/ashneil12/vanilla-hermes-agent-canary' 'ghcr.io/ashneil12/hermes-webui' 'ghcr.io/ashneil12/operatoros-box' 'ghcr.io/ashneil12/browser-sidecar'; do
+  for repo in 'ghcr.io/ashneil12/vanilla-hermes-agent' 'ghcr.io/ashneil12/vanilla-hermes-agent-canary' 'ghcr.io/ashneil12/hermes-webui' 'ghcr.io/ashneil12/operatoros-box' 'ghcr.io/ashneil12/browser-sidecar' 'ghcr.io/ashneil12/hermes-browser-sidecar' 'ghcr.io/ashneil12/hermes-browser-sidecar-canary'; do
     prune_old_unused_hermes_repo_images "$repo"
   done
 }
@@ -841,6 +875,10 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
       - AGENT_CDP_PROXY_PORT=${AGENT_CDP_PROXY_PORT}` : ""}
     volumes:
       - browser-state:/var/lib/hermes-browser
+    # Chromium's own sandbox stays ON (the image never passes --no-sandbox):
+    # the profile file is written next to this compose by the deploy script.
+    security_opt:
+${browserSidecarSecurityOpts(`/opt/hermes/instances/${p.instanceId}`).map((opt) => `      - ${opt}`).join("\n")}
     expose:
       - "${BROWSER_SIDECAR_INTERNAL_PORT}"
       - "${BROWSER_SIDECAR_NOVNC_PORT}"${agentBrowserCdpEnabled() ? `
@@ -1052,7 +1090,14 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
                   key = key.strip()
                   if not key_pattern.match(key):
                       continue
-                  env[key] = decode_quoted_env_value(value.strip())
+                  value = decode_quoted_env_value(value.strip())
+                  # Legacy files may predate the writer-side single-line contract.
+                  # Quoted escapes can decode to every delimiter Python splitlines()
+                  # recognizes, not just CR/LF; strip those bytes here too before the
+                  # value enters os.environ. Ordinary values are unaffected.
+                  for delimiter in (0, 10, 11, 12, 13, 28, 29, 30, 133, 8232, 8233):
+                      value = value.replace(chr(delimiter), "")
+                  env[key] = value
 
           base_home = Path(os.environ["HERMES_HOME"])
           runtime_profile_name = os.environ.get("HERMES_PROFILE_NAME", "default").strip() or "default"
@@ -2560,7 +2605,9 @@ export function buildWebUIComposeEnv(p: WebUIDeployParams): string {
   if (p.tavilyApiKey) lines.push(`TAVILY_API_KEY=${p.tavilyApiKey}`);
   if (p.firecrawlApiKey) lines.push(`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`);
   if (p.daytonaApiKey) lines.push(`DAYTONA_API_KEY=${p.daytonaApiKey}`);
-  return lines.join("\n") + "\n";
+  // SEC-04: sanitize every emitted line — interpolated values (provider, model,
+  // bot name, keys, base URL) must not be able to inject extra env lines.
+  return lines.map(serializeEnvAssignmentLine).join("\n") + "\n";
 }
 
 // ── hermes-agent .env (lives inside the volume, scoped to the agent run) ─
@@ -2652,7 +2699,7 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
       ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
       ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
-    ].join("\n") + "\n";
+    ].map(serializeEnvAssignmentLine).join("\n") + "\n";
   }
 
   if (p.inferenceProvider === "openai-codex" || p.inferenceProvider === "xai-oauth") {
@@ -2672,7 +2719,7 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
       ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
       ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
-    ].join("\n") + "\n";
+    ].map(serializeEnvAssignmentLine).join("\n") + "\n";
   }
 
   // Determine the right env-var name for the API key based on provider.
@@ -2699,7 +2746,10 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
     ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
     ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
   ];
-  return lines.join("\n") + "\n";
+  // SEC-04: sanitize every emitted line — interpolated values (provider, key,
+  // base URL, bankr fields, gateway token) must not be able to inject extra
+  // env lines into /state/.env.
+  return lines.map(serializeEnvAssignmentLine).join("\n") + "\n";
 }
 
 function buildBankrEnvLines(bankr?: InstanceBankrAgentConfig | null): string[] {
@@ -2773,7 +2823,11 @@ export function buildWebUIConfigYaml(
   // into this image via the operatoros-flavor helpers, and the image is the
   // payload source, so flavor and payload can never disagree.
   const isOperatorOsDeploy = isOperatorosAgentImage(resolveWebUIAgentImage(p, mode));
-  const baseUrlLine = p.baseUrl ? `\n  base_url: "${p.baseUrl}"` : "";
+  // SEC-04: every dashboard-provided scalar below goes through
+  // yamlDoubleQuotedScalar (JSON.stringify output == `"..."` for ordinary
+  // strings) so a `"`/newline in baseUrl, model, provider, or the aux
+  // compression fields can't break out of the YAML scalar and inject keys.
+  const baseUrlLine = p.baseUrl ? `\n  base_url: ${yamlDoubleQuotedScalar(p.baseUrl)}` : "";
   // The agent's OpenAI client for a `custom` provider (managed-Venice runs as
   // `custom` + base_url) does NOT fall back to the OPENAI_API_KEY env when
   // model.api_key is absent — it puts an EMPTY credential on the wire and the
@@ -2810,8 +2864,8 @@ export function buildWebUIConfigYaml(
   const modelBlock = p.unconfigured
     ? ""
     : `model:
-  default: "${p.defaultModel}"
-  provider: "${p.inferenceProvider}"${baseUrlLine}${apiKeyLine}
+  default: ${yamlDoubleQuotedScalar(p.defaultModel)}
+  provider: ${yamlDoubleQuotedScalar(p.inferenceProvider)}${baseUrlLine}${apiKeyLine}
 `;
   // Auxiliary compression model — the CHEAP model the agent uses to summarize /
   // compact context (this is what keeps the sliding context engine affordable).
@@ -2830,8 +2884,8 @@ export function buildWebUIConfigYaml(
     const compressionProvider = PROVIDER_ID_MAP[compressionProviderRaw] ?? compressionProviderRaw;
     auxiliaryBlock = `auxiliary:
   compression:
-    provider: "${compressionProvider}"
-    model: "${compressionModel}"
+    provider: ${yamlDoubleQuotedScalar(compressionProvider)}
+    model: ${yamlDoubleQuotedScalar(compressionModel)}
 `;
   }
   // Context engine — "compressor" (default) or "sliding". Orthogonal to provider
@@ -2858,7 +2912,7 @@ export function buildWebUIConfigYaml(
   const contextBlock =
     p.contextEngine === "compressor" || p.contextEngine === "sliding"
       ? `context:
-  engine: "${p.contextEngine}"
+  engine: ${yamlDoubleQuotedScalar(p.contextEngine)}
 ${p.contextEngine === "sliding" ? slidingTuning : ""}`
       : isOperatorOsDeploy
         ? `context:
@@ -3009,7 +3063,7 @@ ${slidingTuning}`
   // agent's install directory. Existing boxes get it from the update-mode repair
   // (buildWebUITerminalCwdRepairCommand). See webui-terminal-cwd.ts.
   const terminalBackend = resolveWebUITerminalBackend(p);
-  const terminalBlock = `terminal:\n  backend: "${terminalBackend}"\n${buildWebUITerminalCwdConfigYaml(terminalBackend)}`;
+  const terminalBlock = `terminal:\n  backend: ${yamlDoubleQuotedScalar(terminalBackend)}\n${buildWebUITerminalCwdConfigYaml(terminalBackend)}`;
   // Keep a web-chat turn running after its tab closes instead of letting the
   // agent's 20 s WS-orphan reap interrupt it, and cap how many parked sessions
   // stay in memory for this computer's RAM tier. Orthogonal to provider config,
@@ -3953,32 +4007,16 @@ else
   cp /seed/hermes.env "$webui_env_tmp"
 fi
 managed_env_keys='${managedEnvKeys}'
+${BUSYBOX_ENV_FILE_SURGICAL_SH}
 sanitize_runtime_env_file() {
-  env_file="$1"
-  env_label="$2"
-  [ -f "$env_file" ] || return 0
-  sanitized_env_tmp="\${env_file}.sanitized.$$"
-  if ! awk -v label="$env_label" '
-    /^[[:space:]]*($|#)/ { print; next }
-    /^[A-Za-z_][A-Za-z0-9_]*=/ { print; next }
-    {
-      printf "[webui-update] invalid env key at line %d dropped from %s\\n", NR, label > "/dev/stderr"
-    }
-  ' "$env_file" > "$sanitized_env_tmp"; then
-    rm -f "$sanitized_env_tmp"
-    return 1
-  fi
-  mv -f "$sanitized_env_tmp" "$env_file"
+  [ -f "$1" ] || return 0
+  env_file_surgical_sanitize "$1" "$2"
 }
 echo "[webui-update] Repair dashboard-managed toolchain env keys in persisted WebUI state"
 for managed_env_key in $managed_env_keys; do
   managed_env_line="$(grep -m1 "^\${managed_env_key}=" /tmp/hermes-generated.env || true)"
   [ -n "$managed_env_line" ] || continue
-  if grep -q "^\${managed_env_key}=" "$webui_env_tmp"; then
-    sed -i "s|^\${managed_env_key}=.*|\${managed_env_line}|" "$webui_env_tmp"
-  else
-    printf "\\n%s\\n" "$managed_env_line" >> "$webui_env_tmp"
-  fi
+  env_file_surgical_upsert "$webui_env_tmp" "$managed_env_key" "$managed_env_line"
 done
 
 # The CLEAR half of the same contract. The upsert loop above skips keys absent
@@ -3996,7 +4034,7 @@ for clearable_env_key in $clearable_env_keys; do
   fi
   if grep -q "^\${clearable_env_key}=" "$webui_env_tmp"; then
     echo "[webui-update]   drop \${clearable_env_key} (cleared in dashboard)"
-    sed -i "/^\${clearable_env_key}=/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$clearable_env_key" ""
   fi
 done
 
@@ -4008,7 +4046,7 @@ retired_env_keys='${retiredEnvKeys}'
 echo "[webui-update] Remove retired WebUI password-auth env keys from persisted state"
 for retired_env_key in $retired_env_keys; do
   if grep -q "^\${retired_env_key}=" "$webui_env_tmp"; then
-    sed -i "/^\${retired_env_key}=/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$retired_env_key" ""
   fi
 done
 
@@ -4020,7 +4058,7 @@ canary_probe_env_keys='${canaryProbeEnvKeys}'
 echo "[webui-update] Remove leaked canary messaging probe credentials from persisted state"
 for canary_probe_env_key in $canary_probe_env_keys; do
   if grep -q "^\${canary_probe_env_key}=.*CANARY_SHAPE_PROBE" "$webui_env_tmp"; then
-    sed -i "/^\${canary_probe_env_key}=.*CANARY_SHAPE_PROBE/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$canary_probe_env_key" "CANARY_SHAPE_PROBE"
   fi
 done
 
@@ -4037,7 +4075,7 @@ stale_model_pin_env_keys='${staleModelPinEnvKeys}'
 echo "[webui-update] Remove stale model-pin env keys from persisted state (config.yaml owns the model)"
 for stale_model_pin_env_key in $stale_model_pin_env_keys; do
   if grep -q "^\${stale_model_pin_env_key}=" "$webui_env_tmp"; then
-    sed -i "/^\${stale_model_pin_env_key}=/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$stale_model_pin_env_key" ""
   fi
 done
 sanitize_runtime_env_file "$webui_env_tmp" "persisted WebUI state"
@@ -4063,15 +4101,14 @@ cp /state/.env /seed/hermes.env
 #     registers nothing, so the sidecar's password-login bridge can't mint the
 #     gated cookie and the whole /desktop cookie lane dies (chat, which rides the
 #     SPA token, keeps working -- which is why this hid for so long).
-#   - HERMES_WEBUI_DEFAULT_MODEL / _BOT_NAME / _FRAME_POLICY and the generated
-#     header.
+#   - HERMES_WEBUI_DEFAULT_MODEL / _BOT_NAME / _FRAME_POLICY.
 # This previously re-seeded only HERMES_DASHBOARD_URL + API_SERVER_KEY (needed by
 # the \`ru\` status callback in buildInstanceUpdateReporterShell, which reads them
 # from this file to report the update outcome; without them it silently no-ops
 # fleet-wide). Both are in the generated compose env with identical values, so
 # overlaying the whole file subsumes that special case rather than replacing it.
 #
-# Precedence: delete-then-append makes the GENERATED compose env authoritative
+# Precedence: surgical upserts make the GENERATED compose env authoritative
 # for every key it emits, while runtime-only keys preserved from /state/.env
 # (the WEBUI_PERSISTENT_INSTALL_ENV_LINES toolchain block, BANKR_*, ...) stay put
 # -- the gateway supervisor re-pins PINNED_INFRA_ENV_KEYS from this container env,
@@ -4082,16 +4119,15 @@ cp /state/.env /seed/hermes.env
 if [ -f /tmp/hermes-compose-generated.env ]; then
   echo "[webui-update] Re-seed dashboard-managed compose env keys into .env"
   sanitize_runtime_env_file /tmp/hermes-compose-generated.env "generated compose env"
-  while IFS= read -r compose_env_line; do
+  while IFS= read -r compose_env_line || [ -n "$compose_env_line" ]; do
     case "$compose_env_line" in
       ''|\\#*) continue ;;
       *=*) ;;
       *) continue ;;
     esac
     compose_env_key="\${compose_env_line%%=*}"
-    sed -i "/^\${compose_env_key}=/d" /seed/.env
+    env_file_surgical_upsert /seed/.env "$compose_env_key" "$compose_env_line"
   done < /tmp/hermes-compose-generated.env
-  cat /tmp/hermes-compose-generated.env >> /seed/.env
 fi
 chmod 600 /state/.env /seed/.env /seed/hermes.env
 rm -f /tmp/hermes-generated.env /tmp/hermes-compose-generated.env /state/models_dev_cache.json /state/webui/models_cache.json
@@ -4188,6 +4224,7 @@ ${updateSafetyPrelude}
 ${heredoc("docker-compose.yml", composeYaml)}
 ${heredoc("Caddyfile", artifacts.caddyfile)}
 ${heredoc("sidecar_server.js", artifacts.sidecarServerFile)}
+${p.browserSidecarEnabled ? heredoc(BROWSER_SIDECAR_SECCOMP_FILE, browserSidecarSeccompProfileJson()) : `rm -f ${BROWSER_SIDECAR_SECCOMP_FILE}\n`}
 ${heredoc("signal-daemon.sh", artifacts.signalDaemonFile)}
 ${heredoc(".env", artifacts.envFile)}
 ${heredoc("config.yaml", artifacts.configYaml)}

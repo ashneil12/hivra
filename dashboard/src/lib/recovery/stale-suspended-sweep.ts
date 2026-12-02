@@ -21,7 +21,7 @@
  *      looser one). The per-row check below re-applies the correct threshold
  *      based on resolved plan, so paid-canceled users older than 30 days get
  *      warned but those between 3 and 30 days get skipped.
- *   2. Looks up active subscriptions in batch to classify free vs paid-canceled.
+ *   2. Looks up subscriptions in batch to classify free vs paid-canceled.
  *   3. Fetches each owner's email from Clerk.
  *   4. Sends a deletion-warning email via Resend.
  *   5. Sets `scheduled_deletion_at = NOW() + <plan>GraceDays` and
@@ -49,13 +49,13 @@ import { sendAgentDeletionFinalReminderEmail } from "@/lib/email/agent-deletion-
 import { sendAgentDeletionWarningEmail } from "@/lib/email/agent-deletion-warning";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
+import { fetchClerkUser } from "@/lib/recovery/lifecycle-email-sweep";
 
 const DEFAULT_FREE_WARN_DAYS = 3;
 const DEFAULT_FREE_GRACE_DAYS = 5;
 const DEFAULT_PAID_CANCELED_WARN_DAYS = 30;
 const DEFAULT_PAID_CANCELED_GRACE_DAYS = 14;
 const DEFAULT_MAX_PER_RUN = 50;
-const CLERK_API_BASE_URL = "https://api.clerk.com/v1";
 const FREE_PLAN_KEY = "free";
 
 type StaleCandidateRow = {
@@ -79,7 +79,7 @@ type ResolvedPlanTier = "free" | "paid_canceled";
 interface ClerkEmailAddress {
   id: string;
   email_address: string;
-  verification?: { status?: string } | null;
+  verification?: { status?: string | null } | null;
 }
 
 interface ClerkUser {
@@ -162,17 +162,6 @@ function chooseEmail(user: ClerkUser): string | null {
   );
 }
 
-async function fetchClerkUser(secretKey: string, userId: string): Promise<ClerkUser | null> {
-  const response = await fetch(`${CLERK_API_BASE_URL}/users/${userId}`, {
-    headers: { Authorization: `Bearer ${secretKey}` },
-  });
-  if (response.status === 404) return null;
-  if (!response.ok) {
-    throw new Error(`Clerk user fetch failed for ${userId}: ${response.status}`);
-  }
-  return (await response.json()) as ClerkUser;
-}
-
 function formatDeletionDate(deletionAt: Date): string {
   // YYYY-MM-DD UTC — unambiguous for users in any timezone.
   return deletionAt.toISOString().slice(0, 10);
@@ -219,9 +208,9 @@ export async function runStaleSuspendedSweep(
   const capHit = rows.length > config.maxPerRun;
   const candidates = capHit ? rows.slice(0, config.maxPerRun) : rows;
 
-  // Batch-load active subscriptions for the candidate users so we can classify
-  // free vs paid-canceled without an N+1 query. Anyone without a row is
-  // treated as free (resolvePlanTier).
+  // Batch-load the candidates' subscription rows (any status that means they
+  // once paid) so we can classify free vs paid-canceled without an N+1 query.
+  // Anyone without such a row is treated as free (resolvePlanTier).
   const subsByUser = new Map<string, SubscriptionRow>();
   if (candidates.length > 0) {
     const userIds = Array.from(new Set(candidates.map((c) => c.user_id)));
@@ -229,7 +218,11 @@ export async function runStaleSuspendedSweep(
       .from("hermes_subscriptions")
       .select("user_id, plan, status")
       .in("user_id", userIds)
-      .eq("status", "active");
+      // Any status that means "this person paid at some point". A cancelled or
+      // unpaid customer keeps their paid plan with status canceled or inactive, so
+      // matching only "active" classed every former customer as free (8 days to
+      // deletion instead of the 44 promised above). A pending checkout never paid.
+      .in("status", ["active", "past_due", "canceled", "unpaid", "inactive"]);
 
     if (subErr) {
       throw new Error(subErr.message || "Failed to load subscriptions for candidates");
@@ -412,7 +405,7 @@ export async function runFinalReminderSweep(): Promise<FinalReminderSweepSummary
   // status='scheduled_for_deletion' AND scheduled_deletion_at in (now, now+24h]
   const { data, error } = await db
     .from("hermes_instances")
-    .select("id, user_id, scheduled_deletion_at")
+    .select("id, user_id, scheduled_deletion_at, config")
     .eq("status", "scheduled_for_deletion")
     .gt("scheduled_deletion_at", nowIso)
     .lte("scheduled_deletion_at", windowEnd)
@@ -422,7 +415,8 @@ export async function runFinalReminderSweep(): Promise<FinalReminderSweepSummary
     throw new Error(error.message || "Failed to query rows for final reminder");
   }
 
-  const rows = (data ?? []) as FinalReminderRow[];
+  // A computer kept only as the undo for a Hermes move is deleted on purpose, with no lapse to warn about.
+  const rows = ((data ?? []) as Array<FinalReminderRow & { config?: { movedTo?: unknown } | null }>).filter((row) => !row.config?.movedTo);
   let reminded = 0;
   let skippedNoEmail = 0;
   let emailFailed = 0;

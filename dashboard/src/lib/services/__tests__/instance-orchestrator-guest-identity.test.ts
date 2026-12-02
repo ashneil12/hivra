@@ -1,5 +1,6 @@
 /** @jest-environment node */
 
+
 import fs from "node:fs";
 
 import { SupabaseClient } from "@supabase/supabase-js";
@@ -23,6 +24,11 @@ import {
 } from "@/test-utils/stub-proxmox-guest-host";
 
 import { applyLiveUpdate, type InstanceRowForOrchestration } from "../instance-orchestrator";
+
+jest.mock("../instance-live-mutation", () => ({
+  ...jest.requireActual("../instance-live-mutation"),
+  readInstanceLiveMutationBlock: jest.fn(async () => null),
+}));
 
 jest.mock("@/lib/hetzner/ssh", () => ({ sshExec: jest.fn() }));
 jest.mock("@/lib/crypto", () => ({ decryptApiKey: jest.fn() }));
@@ -92,9 +98,35 @@ const INSTANCE: InstanceRowForOrchestration = {
 };
 
 function supabaseStub(): SupabaseClient {
+  const writeResult = { data: { id: INSTANCE.id }, error: null };
+  const writeChain: Record<string, jest.Mock> = {
+    select: jest.fn().mockReturnValue({ maybeSingle: jest.fn().mockResolvedValue(writeResult) }),
+  };
+  for (const method of ["eq", "or", "is", "not", "in", "lte", "gte"]) {
+    writeChain[method] = jest.fn().mockReturnValue(writeChain);
+  }
+  const readChain: Record<string, jest.Mock> = {
+    eq: jest.fn(),
+    is: jest.fn(),
+    or: jest.fn(),
+    maybeSingle: jest.fn().mockResolvedValue({
+      data: {
+        status: "running",
+        lifecycle_state: "active",
+        last_lifecycle_transition_at: "2026-11-23T00:00:00.000Z",
+        paused_reason: null,
+        gateway_url: "https://gateway.example.com",
+      },
+      error: null,
+    }),
+  };
+  readChain.eq.mockReturnValue(readChain);
+  readChain.is.mockReturnValue(readChain);
+  readChain.or.mockReturnValue(readChain);
   return {
     from: jest.fn().mockReturnValue({
-      update: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }),
+      update: jest.fn().mockReturnValue(writeChain),
+      select: jest.fn().mockReturnValue(readChain),
     }),
   } as unknown as SupabaseClient;
 }

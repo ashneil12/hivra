@@ -1,0 +1,136 @@
+{
+  "slug": "lucid",
+  "checkedAt": "2026-12-01T07:34:17.129Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tbckr/lucid is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "tbckr/lucid",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tbckr/lucid:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tbckr/lucid:latest",
+        "digest": "sha256:842d0dd92fac16a38e46f4c18a0bb33da2d8a404374bad35f9638e3da2e220c5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-lucid-af8rc8",
+        "hostPort": 3770,
+        "image": "ghcr.io/tbckr/lucid:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lucid-af8rc8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3770:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lucid-af8rc8-data:/data",
+          "ghcr.io/tbckr/lucid:latest"
+        ],
+        "pullStdout": "Pull complete\n2780920e5dbf: Pull complete\n7c12895b777b: Verifying Checksum\n7c12895b777b: Download complete\n7c12895b777b: Pull complete\n3214acf345c0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Pull complete\ndf7bd0a4430f: Pull complete\nDigest: sha256:842d0dd92fac16a38e46f4c18a0bb33da2d8a404374bad35f9638e3da2e220c5\nStatus: Downloaded newer image for ghcr.io/tbckr/lucid:latest\nghcr.io/tbckr/lucid:latest\n",
+        "runStdout": "975e39d7cddc15d8b2bf7eb5cc2861ac0dd7a7647747a3caa293ecf14d84ff10",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "4.586MiB / 7.652GiB",
+        "memBytes": 4808770
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lucid-af8rc8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52096,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <meta name=\"theme-color\" media=\"(prefers-color-scheme: light)\" content=\"#f4f6f9\" />\n    <meta name=\"theme-color\" media=\"(prefers-color-scheme: dark)\" content=\"#12161f\" />\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CBhIQWfH.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4808770,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

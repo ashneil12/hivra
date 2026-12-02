@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hivra Host Mode</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <div class="mark"><img src="hivra-icon.png" width="24" height="24" alt="">Hivra Host Mode</div>
+    <h1>Turn this computer into a Hivra Host.</h1>
+    <p class="lede">Keep it plugged in, close the lid, and pair it from your main Hivra app on the same Wi-Fi.</p>
+
+    <div class="actions" style="margin-top: 16px;">
+      <button class="primary" id="enable-host">Enable Host Mode (lid-closed awake)</button>
+      <button id="disable-host" hidden>Disable Host Mode &amp; restore power</button>
+    </div>
+
+    <div id="host-status" class="note" style="margin-top: 16px;">Checking Host Mode status…</div>
+    <div id="pairing-box" hidden style="margin-top: 12px; padding: 12px; border: 1px solid rgba(127,127,127,0.3);">
+      <div><strong>Pairing code:</strong> <code id="pairing-code"></code></div>
+      <div class="note" style="margin-top: 6px;">Open Infrastructure in your main Hivra app → <strong>Scan local network</strong> → enter this code.</div>
+    </div>
+
+    <div style="margin-top: 20px;">
+      <button id="scan-lan">Scan Wi-Fi for nearby Hivra Hosts</button>
+      <ul id="lan-list" class="highlights" style="margin-top: 10px;"></ul>
+    </div>
+
+    <p class="note" style="margin-top: 16px;"><a href="welcome.html">Back to Welcome</a></p>
+  </main>
+  <script type="module" src="host-mode.js"></script>
+</body>
+</html>

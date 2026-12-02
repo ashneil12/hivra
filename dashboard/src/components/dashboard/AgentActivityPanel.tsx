@@ -6,9 +6,6 @@ import { Activity, Cpu, DollarSign, CalendarDays, Sparkles, Wrench } from "lucid
 import { Sparkline } from "@/components/stats/Sparkline";
 import { getAgent } from "@/lib/hivra/agent-catalog";
 import { captureClient } from "@/lib/telemetry/posthog-client";
-import { fetchPlanStrict, isFreePlanInfo, type PlanInfo } from "@/lib/hivra/agent-api";
-import { isUsageUpgradeCtaEnabled } from "@/lib/flags/upgrade-prompts";
-import { UsageUpgradeFooter } from "@/components/billing/UsageUpgradeFooter";
 
 /**
  * "Your agent at work" — the per-user activity surface. Self-fetches
@@ -150,6 +147,10 @@ const EVENT_LABEL: Record<string, string> = {
   bankr_wallet_provisioned: "Wallet provisioned",
   snapshot_created: "Snapshot created",
   snapshot_restored: "Snapshot restored",
+  runtime_updated: "Connection service updated",
+  agent_cli_updated: "Agent software updated",
+  agent_cli_update_failed: "Agent software update didn't finish",
+  agent_cli_auto_update_changed: "Automatic updates changed",
   // An agent added to a computer; the timeline shows the row's own words.
   agent_attached: "Agent added",
   agent_attach_failed: "Agent not added",
@@ -190,7 +191,7 @@ const LABEL: React.CSSProperties = {
 
 const PANEL: React.CSSProperties = {
   border: "1px solid var(--etched-border)",
-  background: "rgba(255,255,255,0.025)",
+  background: "var(--hg-fill-1)",
   padding: "1.1rem 1.25rem",
   display: "grid",
   gap: 14,
@@ -222,28 +223,6 @@ function HeadlineCard({
 export function AgentActivityPanel() {
   const [activity, setActivity] = useState<AgentActivity | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
-  // The signed-in user's real plan — drives the free-only upgrade footer. Starts
-  // null (unknown) so the footer never flashes before the plan resolves; a paid
-  // user therefore never sees the pitch. Strict fetch: on error the plan stays
-  // null (unknown ≠ free), so a payer with one failed billing round-trip is
-  // never pitched. Skipped entirely while the flag is off — a dark feature must
-  // not add an API call.
-  const [plan, setPlan] = useState<PlanInfo | null>(null);
-
-  useEffect(() => {
-    if (!isUsageUpgradeCtaEnabled()) return;
-    let alive = true;
-    void fetchPlanStrict()
-      .then((p) => {
-        if (alive) setPlan(p);
-      })
-      .catch(() => {
-        // Unknown plan stays null → footer stays hidden.
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // Fire once on mount — best-effort, never user-visible if telemetry is down.
   useEffect(() => {
@@ -771,14 +750,6 @@ export function AgentActivityPanel() {
       {/* A user with both metered usage and Hivra boxes sees the recorded
           activity below the usage view. */}
       {activitySection}
-
-      {/*
-        Free→paid Moment #2: show-value-then-ask. We're already in the
-        ready-with-usage branch (hasUsage === true), so this only reaches free
-        users who got real value. Flag default-OFF; isFreePlanInfo gates out
-        paying customers (and null/loading plans).
-      */}
-      {isUsageUpgradeCtaEnabled() && isFreePlanInfo(plan) ? <UsageUpgradeFooter /> : null}
     </div>
   );
 }

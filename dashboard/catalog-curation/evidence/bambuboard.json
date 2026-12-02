@@ -1,0 +1,142 @@
+{
+  "slug": "bambuboard",
+  "checkedAt": "2026-12-01T05:22:33.245Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "t0nyz0/BambuBoard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "t0nyz0/BambuBoard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/t0nyz0/bambuboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/t0nyz0/bambuboard:latest",
+        "digest": "sha256:304d2053deb71396f680e55a804288ea5a477da021a98d9658dba8c45b8b39b4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bambuboard-aktgcs",
+        "hostPort": 3441,
+        "image": "ghcr.io/t0nyz0/bambuboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bambuboard-aktgcs",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3441:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bambuboard-aktgcs-data:/data",
+          "ghcr.io/t0nyz0/bambuboard:latest"
+        ],
+        "pullStdout": "e\n5990dbc8d622: Pull complete\n3722e830560e: Pull complete\n99412228dfd5: Pull complete\nd168886a5d6e: Verifying Checksum\nd168886a5d6e: Download complete\nd168886a5d6e: Pull complete\n77188b41b281: Pull complete\n1de855676538: Pull complete\n061b1edfdf36: Pull complete\ne30d4092365e: Pull complete\n157195ef4069: Pull complete\nDigest: sha256:304d2053deb71396f680e55a804288ea5a477da021a98d9658dba8c45b8b39b4\nStatus: Downloaded newer image for ghcr.io/t0nyz0/bambuboard:latest\nghcr.io/t0nyz0/bambuboard:latest\n",
+        "runStdout": "5fb973dbaa07e31512439a214db68f4b6d3519eb261dae9467834a9d5fad10fc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "79.78MiB / 7.652GiB",
+        "memBytes": 83655393
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bambuboard-aktgcs",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup?firstRun=1",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62117,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup?firstRun=1"
+          },
+          {
+            "hop": 2,
+            "path": "/setup?firstRun=1",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup?firstRun=1",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>BambuBoard — Setup</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/bambuboard-prism.svg\">\n  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n  <link rel=\"stylesheet\" href=\"/css/theme.css\">\n  <link rel=\"stylesheet\" href=\"/css/components.css\">\n  <link rel=\"stylesheet\" href=\"/css/setup.css\">\n</h",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/nav.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "{\"ok\":true,\"lan\":true}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 79.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 83655393,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

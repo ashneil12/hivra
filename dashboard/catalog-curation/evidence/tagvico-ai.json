@@ -1,0 +1,136 @@
+{
+  "slug": "tagvico-ai",
+  "checkedAt": "2026-12-01T05:59:25.276Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "arturict/tagvico-ai is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "arturict/tagvico-ai",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/arturict/tagvico-ai:3.5.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/arturict/tagvico-ai:3.5.0",
+        "digest": "sha256:a2a90c1759757f008b435570021b49c8ee45c253ecc9d6849177e2fed4bec2af",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-tagvico-ai-h96r91",
+        "hostPort": 3516,
+        "image": "ghcr.io/arturict/tagvico-ai:3.5.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tagvico-ai-h96r91",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3516:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tagvico-ai-h96r91-tagvico-ai-data:/app/data",
+          "ghcr.io/arturict/tagvico-ai:3.5.0"
+        ],
+        "pullStdout": "complete\n3ccc0feb7f23: Pull complete\n9c9f09fc0707: Pull complete\n33a5860ecdae: Pull complete\n5500f399ec94: Pull complete\n41471cfc5fc9: Pull complete\n229a64e4907f: Pull complete\n5ec3c5a6e913: Pull complete\nd4a4fa580c4e: Pull complete\n862b3011d71b: Pull complete\nbd076a33a62d: Pull complete\nb435ef16b94b: Pull complete\nDigest: sha256:a2a90c1759757f008b435570021b49c8ee45c253ecc9d6849177e2fed4bec2af\nStatus: Downloaded newer image for ghcr.io/arturict/tagvico-ai:3.5.0\nghcr.io/arturict/tagvico-ai:3.5.0\n",
+        "runStdout": "da18c53c6e37c56121ac160276c0e11247bd4fc992dc1249502d56b970160643",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "283.2MiB / 7.652GiB",
+        "memBytes": 296956723
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tagvico-ai-h96r91",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62417,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"font-sans\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0qd7592lyl_c7.css\" nonce=\"OTY2Njg0OTgtZWNhMy00ODRkLTkzNzktMDQ5YjQyNWE5ZDFl\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2caeekqmk-7mq.css\" nonce=\"OTY2Njg0OTgtZWNhMy00ODRkLTk",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/26g4tn5b226u5.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"font-sans\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0qd7592lyl_c7.css\" nonce=\"OGQ2NjBkMDktMjU3NS00NmMxLWJhNzctYmJlOGE5YjUxYjM2\" data-precedence=\"next\"/><li"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 283.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 296956723,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

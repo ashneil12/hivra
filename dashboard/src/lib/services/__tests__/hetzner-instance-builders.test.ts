@@ -351,6 +351,20 @@ describe("hetzner-instance-builders", () => {
     expect(configContent).toContain("toolsets:\n  - hermes-cli\n  - video_gen");
   });
 
+  it("writes the exact custom provider model ID into the guest config", () => {
+    const params = realisticGatewayDeployParams();
+    const model = "claude-sonnet-4-20250514";
+    const script = buildAgentDeployScript({
+      ...params,
+      provider: "custom_llm",
+      model,
+      agentSettings: { ...params.agentSettings!, customLlmBaseUrl: "https://models.example.com/v1" },
+    });
+    const config = extractEmbeddedFile(script, "config.yaml");
+    expect(config).toContain(`default: "${model}"`);
+    expect(config).toContain('base_url: "https://models.example.com/v1"');
+  });
+
   it("emits terminal.backend=docker only when terminalBackend=docker AND root mode is on", () => {
     const build = (
       agentSettings: Record<string, unknown>
@@ -549,7 +563,7 @@ describe("hetzner-instance-builders", () => {
     expect(userdata).toContain("hwclock --systohc --utc");
 
     const timeSyncIdx = userdata.indexOf("hermes_ensure_time_sync");
-    const dockerInstallIdx = userdata.indexOf("curl -fsSL https://get.docker.com | sh");
+    const dockerInstallIdx = userdata.indexOf("curl -fsSLo /tmp/gd.sh https://get.docker.com");
     expect(timeSyncIdx).toBeGreaterThan(-1);
     expect(dockerInstallIdx).toBeGreaterThan(-1);
     expect(timeSyncIdx).toBeLessThan(dockerInstallIdx);
@@ -896,7 +910,7 @@ describe("hetzner-instance-builders", () => {
     expect(updaterContent).toContain("Repair dashboard-managed toolchain env keys");
     expect(updaterContent).toContain("managed_env_keys='PATH GH_CONFIG_DIR XDG_CONFIG_HOME");
     expect(updaterContent).toContain("cp /state/.env /seed/hermes.env");
-    expect(updaterContent).toContain('printf "\\n%s\\n" "$managed_env_line" >> "$managed_env_tmp"');
+    expect(updaterContent).toContain('env_file_surgical_upsert "$managed_env_tmp" "$managed_env_key" "$managed_env_line"');
     // Atomic publish: the gateway reloads /state/.env every turn, so the repair
     // builds a temp on the same volume and renames it over — never edits in place —
     // and skips the write entirely when nothing changed.

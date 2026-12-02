@@ -1,0 +1,142 @@
+{
+  "slug": "musicautotagger",
+  "checkedAt": "2026-12-01T05:31:00.462Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lux032/MusicAutoTagger is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lux032/MusicAutoTagger",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lux032/musicautotagger:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lux032/musicautotagger:latest",
+        "digest": "sha256:05910bf2f44f57aaf315a27ee2dac08788cb685b38479a6c14933557e6821270",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-musicautotagger-mu66yy",
+        "hostPort": 3473,
+        "image": "ghcr.io/lux032/musicautotagger:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-musicautotagger-mu66yy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3473:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-musicautotagger-mu66yy-data:/data",
+          "ghcr.io/lux032/musicautotagger:latest"
+        ],
+        "pullStdout": "893d: Verifying Checksum\n5ebc663a893d: Download complete\n5ebc663a893d: Pull complete\n413b5f52b574: Pull complete\n7eb474451d04: Pull complete\nbcddafea87d9: Pull complete\n643ada995e5d: Pull complete\nd57185428d51: Pull complete\nfebf813312ad: Pull complete\nb66f2b44fb22: Pull complete\na10b2382023a: Pull complete\nDigest: sha256:05910bf2f44f57aaf315a27ee2dac08788cb685b38479a6c14933557e6821270\nStatus: Downloaded newer image for ghcr.io/lux032/musicautotagger:latest\nghcr.io/lux032/musicautotagger:latest\n",
+        "runStdout": "77e18a4d7cb770c296ecca78d9f690e540711ed118c35237c1047d6825381ab9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "121.3MiB / 7.652GiB",
+        "memBytes": 127192269
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-musicautotagger-mu66yy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /index.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56710,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "https://box-verify.example.test/index.html"
+          },
+          {
+            "hop": 2,
+            "path": "/index.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/index.html",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>音乐自动标签器 - 仪表板</title>\n    <link rel=\"icon\" href=\"logo.png\" type=\"image/png\">\n    <link rel=\"stylesheet\" href=\"app.css?v=11\">\n    <script src=\"ui.js?v=1\"></script>\n    <script src=\"errors.js?v=1\"></script>\n    <script src=\"api.js?v=1\"></script>\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/ui.js?v=1",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html;charset=ISO-8859-1\"/>\n<title>Error 405 HTTP method POST is not supported by this URL</title>\n</head>\n<body><h2>HTTP ERROR 405 HTTP method POST is not supported by this URL</h2>\n<table>\n<tr><th>URI:</th><td>/login</td></tr>\n<tr><th>STAT"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 121.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 127192269,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -270,6 +270,20 @@ describe("HivraManage lifecycle guidance", () => {
     expect(alert).toHaveTextContent("This computer isn’t ready");
     expect(alert).toHaveTextContent("Choose Restart in Manage to try again.");
   });
+  it("offers Try again, which starts the computer, when an errored computer kept its machine", async () => {
+    const onChanged = jest.fn();
+    render(<HivraManage agent={{ ...agent, type: "linux-desktop", computer_profile: "ubuntu-desktop", computer_substrate: "proxmox-kvm", vmid: 1113, status: "error", provisioned_at: "2026-09-12T08:30:00Z", error: "Desktop never answered" } as HivraAgent}
+      plan={plan} onChanged={onChanged} onDestroyed={jest.fn()} browserOn={false} />);
+    expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(mockStartAgent).toHaveBeenCalledWith("test-agent"));
+  });
+  it("disables Try again and says to launch again when the computer was never set up", () => {
+    render(<HivraManage agent={{ ...agent, type: "linux-desktop", computer_profile: "ubuntu-desktop", computer_substrate: "proxmox-kvm", vmid: 1113, status: "error", provisioned_at: null, error: "Setup failed" } as HivraAgent}
+      plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+    expect(screen.getAllByText(/launch it again/).length).toBeGreaterThan(0);
+  });
   it("shows no error callout once the computer is running again", () => {
     render(<HivraManage agent={{ ...agent, status: "running", error: "stale" }} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
     expect(screen.queryByText("This computer isn’t ready")).not.toBeInTheDocument();
@@ -278,7 +292,7 @@ describe("HivraManage lifecycle guidance", () => {
     render(<HivraManage agent={{ ...agent, status: "provisioning", deployment_mode: "self-managed", computer_substrate: "provider-vm" }} plan={null} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
     expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled();
-    expect(screen.getByText("Wait for the current operation to finish.")).toBeInTheDocument();
+    expect(screen.getAllByText("Wait for the current operation to finish.").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "4" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
     openSection("Advanced");
@@ -354,16 +368,24 @@ describe("HivraManage lifecycle guidance", () => {
     expect(onConnectionServiceRestarted).toHaveBeenCalledTimes(calls);
   });
 
-  it("does not offer an in-place update to a DeepSeek computer, which the server refuses", () => {
+  it("offers a My cloud agent its update and says how it is going", () => {
+    const myCloud = { ...agent, type: "codex" as const, deployment_mode: "self-managed" as const, computer_substrate: "provider-vm" as const };
+    const { rerender } = render(<HivraManage agent={myCloud} def={getAgent("codex")} plan={null} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    openSection("Updates");
+    expect(screen.getByRole("button", { name: "Update connection service" })).toBeEnabled();
+    rerender(<HivraManage agent={{ ...myCloud, status: "provisioning", operation_kind: "runtime_update", runtime_update_stage: "updating" } as never} def={getAgent("codex")} plan={null} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Updating the connection service on this computer.");
+    rerender(<HivraManage agent={{ ...myCloud, runtime_update_stage: "failed", error: "The connection service update didn't finish, so the previous version was put back. Try again." } as never} def={getAgent("codex")} plan={null} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    expect(screen.getAllByRole("alert").some(node => /previous version was put back/.test(node.textContent ?? ""))).toBe(true);
+  });
+
+  it("offers a DeepSeek computer its own update and says it restarts DeepSeek", () => {
     render(<HivraManage agent={{ ...agent, type: "deepseek-harness", computer_substrate: "proxmox-kvm" }} def={getAgent("deepseek-harness")} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
 
-    expect(screen.queryByRole("button", { name: "Update connection service" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/brings Hivra’s connection service up to date/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
-    // Nothing disappears silently: Advanced says why.
-    expect(screen.queryByRole("tab", { name: "Updates" })).not.toBeInTheDocument();
-    openSection("Advanced");
-    expect(screen.getByText("DeepSeek computers can't update their connection service here yet.")).toBeVisible();
+    openSection("Updates");
+    expect(screen.getByRole("button", { name: "Update connection service" })).toBeEnabled();
+    expect(screen.getByText(/It restarts DeepSeek, which ends a task DeepSeek is working on/)).toBeVisible();
+    expect(screen.queryByText("DeepSeek computers can't update their connection service here yet.")).not.toBeInTheDocument();
   });
 
   describe("replies in progress before an action that powers the computer off", () => {
@@ -555,6 +577,24 @@ describe("HivraManage lifecycle guidance", () => {
     expect(screen.getByText(/Permanently deletes this computer and everything on it/)).toBeInTheDocument();
     expect(screen.queryByText(/Permanently deletes the agent and everything on it/)).not.toBeInTheDocument();
   });
+  it("lets a Linux computer shrink to its light floor and never mentions a desktop", () => {
+    const server = { ...agent, type: "linux-desktop", computer_profile: "ubuntu-server", computer_substrate: "proxmox-kvm", cpu: 1, ram: 2 } as HivraAgent;
+    const { unmount } = render(<HivraManage agent={server} def={getAgent("linux-desktop")} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    openSection("Resources");
+    // 0.5 CPU / 1 GB is the floor, so it is offered.
+    expect(within(screen.getByLabelText("Reserved CPU")).getByRole("button", { name: "0.5 CPU" })).toBeEnabled();
+    expect(within(screen.getByLabelText("Reserved memory")).getByRole("button", { name: "1 GB" })).toBeEnabled();
+    openSection("Updates");
+    const updates = screen.getByText(/without restarting the computer/);
+    expect(updates).toHaveTextContent("files and local logins stay as they are");
+    expect(updates).not.toHaveTextContent(/desktop/i);
+    expect(screen.queryByRole("link", { name: "Open Desktop" })).not.toBeInTheDocument();
+    unmount();
+    // A desktop is still held to 2 CPU / 4 GB, so 0.5 CPU is not selectable.
+    render(<HivraManage agent={{ ...server, computer_profile: "ubuntu-desktop", cpu: 2, ram: 4 } as HivraAgent} def={getAgent("linux-desktop")} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    openSection("Resources");
+    expect(within(screen.getByLabelText("Reserved CPU")).getByRole("button", { name: "0.5 CPU" })).toBeDisabled();
+  });
   it.each([
     { profile: "windows" as const, name: "Windows" },
     { profile: "omarchy" as const, name: "Omarchy" },
@@ -571,15 +611,19 @@ describe("HivraManage lifecycle guidance", () => {
     expect(screen.getByText(`${name} · Hivra Cloud`)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Agents", "Resources", "Advanced"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Agents", "Resources", "Updates", "Advanced"]);
     openSection("Resources");
-    expect(screen.getByTestId("manage-fixed-size")).toHaveTextContent(`This ${name} preview has a fixed size of 2 CPU / 4 GB. Hivra can't resize prepared computers yet.`);
+    expect(screen.getByTestId("manage-fixed-size")).toHaveTextContent("This computer has a fixed size (2 CPU, 4 GB). For a different size, launch a new one.");
     expect(screen.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update connection service" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create restore point" })).not.toBeInTheDocument();
+    openSection("Updates");
+    const updates = screen.getByTestId("manage-self-update");
+    expect(updates).toHaveTextContent(profile === "omarchy" ? "choose Update, then Omarchy" : "Windows Update");
+    expect(screen.getByRole("link", { name: "Open Desktop" })).toHaveAttribute("href", `/dashboard/agent/${agent.id}?tab=desktop`);
     openSection("Advanced");
     expect(screen.getByText("Prepared Windows and Omarchy computers don't have restore points yet.")).toBeVisible();
-    expect(screen.getByText("Hivra can't update prepared Windows and Omarchy computers yet.")).toBeVisible();
+    expect(screen.queryByText(/can't update prepared Windows and Omarchy/)).not.toBeInTheDocument();
     expect(screen.queryByText(/isolated Linux VM/i)).not.toBeInTheDocument();
   });
   it("creates and refreshes an honestly labelled same-host restore point", async () => {
@@ -730,6 +774,22 @@ describe("HivraManage lifecycle guidance", () => {
     expect(screen.queryByText(/no compute charges/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
+  });
+
+  it("drops an MCP list that answers after the box URL changed", async () => {
+    const chatAgent = { ...agent, chat_url: "https://box.example.com", api_token: "test-token" };
+    let answerOld: (value: unknown) => void = () => undefined;
+    mockListBoxMcp
+      .mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }))
+      .mockResolvedValueOnce({ servers: [{ name: "new-box-server", command: "npx", args: [] }], error: null });
+    const props = { def: getAgent("codex"), plan, browserOn: false, onChanged: jest.fn(), onDestroyed: jest.fn() };
+    const { rerender } = render(<HivraManage {...props} agent={chatAgent} />);
+    rerender(<HivraManage {...props} agent={{ ...chatAgent, chat_url: "https://new-box.example.com" }} />);
+    openSection("Model & tools");
+    expect(await screen.findByRole("button", { name: "Remove new-box-server" })).toBeInTheDocument();
+    await act(async () => answerOld({ servers: [{ name: "old-box-server", command: "npx", args: [] }], error: null }));
+    expect(screen.queryByRole("button", { name: "Remove old-box-server" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove new-box-server" })).toBeInTheDocument();
   });
 
   describe("touch safety", () => {
@@ -890,6 +950,35 @@ describe("HivraManage lifecycle guidance", () => {
       fireEvent.keyDown(name, { key: "Enter" });
       expect(screen.getByRole("textbox", { name: "MCP server command" })).toHaveFocus();
       expect(mockAddBoxMcp).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("connection address link safety (SEC-07)", () => {
+    const renderAdvanced = (chat_url: string) => {
+      render(<HivraManage agent={{ ...agent, chat_url }} def={getAgent("codex")} plan={plan} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+      openSection("Advanced");
+    };
+
+    it.each([
+      "javascript:alert(1)",
+      "data:text/html,<h1>pwned</h1>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "box.example.com",
+      " https://box.example.com ",
+      "https://box.example.com/?x=1",
+      "https://user:pass@box.example.com",
+    ])("does not render the external link for %s", (chat_url) => {
+      renderAdvanced(chat_url);
+      // The raw value still displays as text — only the href is withheld.
+      expect(screen.getByText("Connection address")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Open endpoint" })).not.toBeInTheDocument();
+    });
+
+    it("renders the external link for a plain https box address", () => {
+      renderAdvanced("https://box.example.com");
+      expect(screen.getByRole("link", { name: "Open endpoint" }))
+        .toHaveAttribute("href", "https://box.example.com");
     });
   });
 });

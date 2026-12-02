@@ -1,0 +1,145 @@
+{
+  "slug": "indexwatch",
+  "checkedAt": "2026-12-01T08:05:19.317Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "electrobento/indexwatch is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "electrobento/indexwatch",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/electrobento/indexwatch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/electrobento/indexwatch:latest",
+        "digest": "sha256:3d0858411874e86730edd8064a83ff8d70ab80e5a271b77a64e918b4bd052be3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-indexwatch-wgceva",
+        "hostPort": 3610,
+        "image": "ghcr.io/electrobento/indexwatch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-indexwatch-wgceva",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3610:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-indexwatch-wgceva-indexwatch-data:/data",
+          "ghcr.io/electrobento/indexwatch:latest"
+        ],
+        "pullStdout": "72debf31dd9f: Verifying Checksum\n72debf31dd9f: Download complete\n72debf31dd9f: Pull complete\n579b55c6b807: Pull complete\n62be64f64c41: Verifying Checksum\n62be64f64c41: Download complete\n12c303713109: Verifying Checksum\n12c303713109: Download complete\n62be64f64c41: Pull complete\n12c303713109: Pull complete\nDigest: sha256:3d0858411874e86730edd8064a83ff8d70ab80e5a271b77a64e918b4bd052be3\nStatus: Downloaded newer image for ghcr.io/electrobento/indexwatch:latest\nghcr.io/electrobento/indexwatch:latest\n",
+        "runStdout": "0ac4cd4081b642c8570a2cb392262af250574ba580e87413a7e53943942e0d2a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "48.3MiB / 7.652GiB",
+        "memBytes": 50646221
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-indexwatch-wgceva",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /setup; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55066,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<title>IndexWatch</title>\n<script>\n/* pick light or dark before the page paints: the saved choice, otherwise the browser/OS setting */\n(function(){var t=null;try{t=localStorage.getItem('iw-theme');}catch(",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js?v=b8f7c9f60c",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 400,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<title>IndexWatch</title>\n<script>\n/* pick light or dark before the page paints: the saved choice, otherwise the browser/OS setting */\n(function(){var t=null;try{t=localStorage.getItem('iw-theme');}catch("
+        },
+        "loginProbe": {
+          "status": 303,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 48.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 50646221,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

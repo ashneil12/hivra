@@ -15,6 +15,8 @@
 //
 // Scope guard: authenticated pages, APIs, streams, gateway traffic, agent data,
 // signed URLs, cross-origin traffic, and mutations never reach CacheStorage.
+// Bump this whenever the /offline page or SW push/caching logic changes: an installed PWA keeps
+// the shell it cached under the old marker until the marker changes.
 self.HERMES_SW_BUILD = "2026-12-02T00:00Z-pwa-push-app";
 
 // Cache name is keyed off the build marker so a deploy that bumps

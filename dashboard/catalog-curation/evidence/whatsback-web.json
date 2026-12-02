@@ -1,0 +1,136 @@
+{
+  "slug": "whatsback-web",
+  "checkedAt": "2026-12-01T07:05:39.019Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "darkterminal/whatsback-web is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "darkterminal/whatsback-web",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/darkterminal/whatsback-web:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/darkterminal/whatsback-web:latest",
+        "digest": "sha256:a314666d4603599c56275c28fb973371a6fca02cc8a6835102ead5f73fff1d4d",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-whatsback-web-dlmvaq",
+        "hostPort": 3643,
+        "image": "ghcr.io/darkterminal/whatsback-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-whatsback-web-dlmvaq",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3643:5001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-whatsback-web-dlmvaq-whatsback-db:/data",
+          "ghcr.io/darkterminal/whatsback-web:latest"
+        ],
+        "pullStdout": "hecksum\n32a9823cea46: Download complete\n720c3b76b817: Verifying Checksum\n720c3b76b817: Download complete\n720c3b76b817: Pull complete\n12df69c1358e: Pull complete\n4f4fb700ef54: Pull complete\nb9f7174a81fc: Pull complete\n45bffe06394c: Pull complete\n03a39ee376ed: Pull complete\n32a9823cea46: Pull complete\nDigest: sha256:a314666d4603599c56275c28fb973371a6fca02cc8a6835102ead5f73fff1d4d\nStatus: Downloaded newer image for ghcr.io/darkterminal/whatsback-web:latest\nghcr.io/darkterminal/whatsback-web:latest\n",
+        "runStdout": "bd7f6116bc4c48b543659b6fccc0a36c4b535667bace370624a26053ab1227ef",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "259.1MiB / 7.652GiB",
+        "memBytes": 271686042
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-whatsback-web-dlmvaq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61997,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>Whatsback Web</title>\n  <link rel=\"shortcut icon\" href=\"/favicon.ico\" type=\"image/x-icon\">\n  <link rel=\"icon\" href=\"/favicon-16x16.png\" type=\"image/png\">\n  <link rel=\"icon\" href=\"/favicon-32x32.png\" type=\"image/png\">\n  <link rel=\"apple",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>404 Not Found | Whatsback Web</title>\n  <link rel=\"shortcut icon\" href=\"/favicon.ico\" type=\"image/x-icon\">\n  <link rel=\"icon\" href=\"/fa"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 259.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 271686042,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

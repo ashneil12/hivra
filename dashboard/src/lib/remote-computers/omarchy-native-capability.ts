@@ -12,21 +12,83 @@ export const OMARCHY_NATIVE_PREPARED_MARKER = "HIVRA_OMARCHY_NATIVE_PREPARED_V1 
 
 // (marker constant above)
 //
-// The Omarchy builds this platform has validated, as exact package pairs. The
-// desktop's own image mirrors Omarchy upstream and the desktop user may update
-// from inside it, so this is a SET rather than one build: an update must not be
-// able to make a desktop unverifiable, and previously validated builds must
-// keep working. Anything outside the set is still refused, and the pairing is
-// enforced, so a half-updated guest does not pass either.
-export const ACCEPTED_OMARCHY_BUILDS = [
+// The browser desktop follows Omarchy upstream. Its own user updates it from
+// inside (passwordless omarchy-update), whenever they like, from Omarchy's
+// stable repository, which moves every few weeks (4.0.5 shipped 2026-10-18).
+// An exact list of validated builds made every upstream release lock owners
+// out of their own desktop until Hivra added it, so the desktop accepts any
+// Omarchy release of the validated major from the first validated build on.
+// A new major release can change Hyprland and the session this desktop
+// attaches to, so it is refused with its own code until Hivra has checked it.
+// Sunshine's version is reported but not judged here: the browser desktop
+// never runs it (the inspection refuses a running Sunshine or its listeners).
+export const OMARCHY_DESKTOP_VALIDATED_MAJOR = 4;
+export const OMARCHY_DESKTOP_MINIMUM_VERSION = "4.0.2-1";
+
+// The native Sunshine/Moonlight lane does run Sunshine, with a configuration
+// written for one Sunshine release, so a native grant still needs one of these
+// exact validated pairs. A half-updated guest does not pass either.
+export const ACCEPTED_OMARCHY_NATIVE_BUILDS = [
   { omarchy: "4.0.2-1", sunshine: "2026.516.143833-4" },
   { omarchy: "4.0.4-1", sunshine: "2026.516.143833-4.1" },
 ] as const;
-export const EXPECTED_OMARCHY_PACKAGE_VERSIONS = ["4.0.2-1", "4.0.4-1"] as const;
-export const EXPECTED_SUNSHINE_VERSIONS = ["2026.516.143833-4", "2026.516.143833-4.1"] as const;
-/** The same set, as a literal the guest programs can compare against. */
+/** The native set, as a literal the guest programs can compare against. */
 const ACCEPTED_BUILDS_LITERAL = JSON.stringify(
-  ACCEPTED_OMARCHY_BUILDS.map(build => [build.omarchy, build.sunshine]));
+  ACCEPTED_OMARCHY_NATIVE_BUILDS.map(build => [build.omarchy, build.sunshine]));
+
+/** pacman's version shape for Omarchy packages: major.minor.patch-pkgrel[.subrel]. */
+const OMARCHY_PACKAGE_VERSION = /^([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})-([0-9]{1,4})(?:\.([0-9]{1,4}))?$/;
+/** Any well-formed pacman version (no shell or path characters). */
+const PACMAN_PACKAGE_VERSION = /^[0-9A-Za-z][0-9A-Za-z._+~:-]{0,63}$/;
+
+function omarchyRelease(version: string): number[] | null {
+  const match = OMARCHY_PACKAGE_VERSION.exec(version);
+  return match ? match.slice(1).map(part => Number(part ?? 0)) : null;
+}
+
+function compareReleases(left: number[], right: number[]): number {
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+export type OmarchyDesktopVersionRefusal =
+  | "omarchy_version_invalid" | "omarchy_major_unvalidated" | "omarchy_version_unsupported" | "sunshine_version_invalid";
+
+/**
+ * Why the browser desktop refuses this Omarchy/Sunshine pair, or null when it
+ * accepts it. The guest inspection program applies the same rule
+ * (OMARCHY_DESKTOP_VERSION_POLICY below) and fails with the same code.
+ */
+export function omarchyDesktopVersionRefusal(omarchyVersion: string, sunshineVersion: string): OmarchyDesktopVersionRefusal | null {
+  const release = omarchyRelease(omarchyVersion);
+  if (!release) return "omarchy_version_invalid";
+  if (release[0] !== OMARCHY_DESKTOP_VALIDATED_MAJOR) return "omarchy_major_unvalidated";
+  if (compareReleases(release, omarchyRelease(OMARCHY_DESKTOP_MINIMUM_VERSION)!) < 0) return "omarchy_version_unsupported";
+  if (!PACMAN_PACKAGE_VERSION.test(sunshineVersion)) return "sunshine_version_invalid";
+  return null;
+}
+
+/** The native Sunshine/Moonlight lane admits only its exact validated pairs. */
+export function isAcceptedOmarchyNativeBuild(omarchyVersion: string, sunshineVersion: string): boolean {
+  return ACCEPTED_OMARCHY_NATIVE_BUILDS.some(build => build.omarchy === omarchyVersion && build.sunshine === sunshineVersion);
+}
+
+/**
+ * The guest half of omarchyDesktopVersionRefusal, as Python the inspection
+ * program embeds. It expects `re` and `fail` from the program around it.
+ */
+export const OMARCHY_DESKTOP_VERSION_POLICY = String.raw`def omarchy_release(version):
+ match=re.fullmatch(r'([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})-([0-9]{1,4})(?:\.([0-9]{1,4}))?',version)
+ if not match: fail('omarchy_version_invalid')
+ return tuple(int(part or 0) for part in match.groups())
+def accept_desktop_build(omarchy_version,sunshine_version):
+ release=omarchy_release(omarchy_version)
+ if release[0]!=${OMARCHY_DESKTOP_VALIDATED_MAJOR}: fail('omarchy_major_unvalidated')
+ if release<omarchy_release('${OMARCHY_DESKTOP_MINIMUM_VERSION}'): fail('omarchy_version_unsupported')
+ if not re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z._+~:-]{0,63}',sunshine_version): fail('sunshine_version_invalid')`;
 const EXPECTED_SUNSHINE_UNIT = "app-dev.lizardbyte.app.Sunshine.service";
 const EXPECTED_TCP_PORTS = [47984, 47989, 48010] as const;
 const EXPECTED_UDP_PORTS = [5353, 47998, 47999, 48000, 48002, 48010] as const;
@@ -37,7 +99,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 export const OMARCHY_NATIVE_GUARDIAN_SHA256 = "48c453debfb0fc703e180aaddbae5e4b1ac89a1a23db1a35bb3a9b3a03f614ca";
 export const OMARCHY_NATIVE_PREVIOUS_GUARDIAN_SHA256 = "24a89a6d4368971048d9f8d180b2fdb05531f1ae5ba9b574fd8eeaea0925791f";
 export const OMARCHY_NATIVE_OWNERSHIP_SHA256 = "6dfa4c90dea85a482ef4ad70410a721aab7db548bc6989c8ede8f769a8b1474a";
-export const OMARCHY_WEB_INSTALLER_SHA256 = "f8e97131a1f0cb38a6d2607b7ee5f9439c1c0056043d6bbd8bfa6ed0ed371e73";
+export const OMARCHY_WEB_INSTALLER_SHA256 = "87612256149cf8d10888ffd164ee7bf30a5f57a87f652b492f3c456ead3e89ff";
 export const OMARCHY_WEB_BROKER_SHA256 = "3bdd0ec4626392ef977eff7cab7765c1f6e6bfe412729e75ffc3bd411f3e997d";
 export const OMARCHY_WEB_ADAPTER_SHA256 = "71e471c96e7e8567b702dcc81db7ba4898fde3bb00ea7903892e42b16c1b015a";
 export const OMARCHY_WEB_SERVER_SHA256 = "4b7db0d78a176757374b8567b0680e559e93254fb1adaee9848f0f80c9dff034";
@@ -336,6 +398,7 @@ def package(name,stage):
  parts=run(['/usr/bin/pacman','-Q',name],stage,timeout=5).decode('utf-8').strip().split()
  if len(parts)!=2 or parts[0]!=name: fail(stage+'_shape')
  return parts[1]
+${OMARCHY_DESKTOP_VERSION_POLICY}
 def private_source(value):
  try: network=ipaddress.ip_network(value if '/' in value else value+'/32',strict=True)
  except ValueError: fail('firewall_source_invalid')
@@ -346,6 +409,8 @@ def private_source(value):
 try: expected=json.loads(__import__('base64').b64decode(sys.argv[1],validate=True),object_pairs_hook=unique)
 except Exception: fail('inspection_input_invalid')
 if not isinstance(expected,dict) or set(expected)!={'computerId','vmid','guestPrivateIpv4','publicIpv4','inspectionRevision'}: fail('inspection_input_shape')
+if len(sys.argv)!=3 or sys.argv[2] not in ('0','1'): fail('native_route_proof_invalid')
+native_route_proven=sys.argv[2]=='1'
 uuid=r'[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 if not re.fullmatch(uuid,str(expected['computerId']),re.I): fail('computer_identity_invalid')
 if not isinstance(expected['vmid'],int) or expected['vmid']<100: fail('vm_identity_invalid')
@@ -412,7 +477,7 @@ for protocol,ports in (('tcp',protected_tcp),('udp',protected_udp)):
 active=pathlib.Path('/var/lib/hivra/omarchy-native-v3-leases')/expected['computerId']/'active.json'
 if os.path.lexists(active): fail('guardian_active_lease_conflict')
 omarchy_version=package('omarchy','omarchy_package'); sunshine_version=package('sunshine','sunshine_package')
-if [omarchy_version,sunshine_version] not in ${ACCEPTED_BUILDS_LITERAL}: fail('package_pin_mismatch')
+accept_desktop_build(omarchy_version,sunshine_version)
 sunshine_raw=read_regular(pathlib.Path('/usr/bin/sunshine'),0,'sunshine_binary',268435456,True)
 sunshine_sha=hashlib.sha256(sunshine_raw).hexdigest()
 firewall_verbose=run(['/usr/bin/ufw','status','verbose'],'firewall_status',timeout=5).decode()
@@ -468,7 +533,7 @@ boot_id=pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 if not re.fullmatch(uuid,boot_id,re.I): fail('guest_boot_invalid')
 boottime_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME)
 now=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')
-descriptor={'protocol':'hivra-omarchy-native-prepared-v2','computerId':expected['computerId'],'vmid':expected['vmid'],'profile':'omarchy','guestPrivateIpv4':str(expected_ip),'inspectionRevision':expected['inspectionRevision'],'preparationOperationId':binding['operationId'],'serviceOwnerUid':binding['ownerUid'],'waylandDisplay':binding['waylandDisplay'],'omarchyPackageVersion':omarchy_version,'sunshineVersion':sunshine_version,'guardianSha256':guardian_sha,'ownershipSha256':ownership_sha,'sunshineSha256':sunshine_sha,'preparedSha256':prepared_sha,'guestBootId':boot_id,'observedBoottimeNs':str(boottime_ns),'compositor':'wayland-hyprland','webBrokerOrigin':'${OMARCHY_WEB_BROKER_ORIGIN}','webSelkiesImage':selkies_image,'webNodeImage':node_image,'route':{'status':'configured-proven','publicIpv4':str(public_ip),'tcpPorts':expected_tcp,'udpPorts':expected_udp,'sourceCidrs':sorted(source_sets[0])},'privateNetworkReachable':True,'supportsInputTakeover':True,'observedAt':now}
+descriptor={'protocol':'hivra-omarchy-native-prepared-v2','computerId':expected['computerId'],'vmid':expected['vmid'],'profile':'omarchy','guestPrivateIpv4':str(expected_ip),'inspectionRevision':expected['inspectionRevision'],'preparationOperationId':binding['operationId'],'serviceOwnerUid':binding['ownerUid'],'waylandDisplay':binding['waylandDisplay'],'omarchyPackageVersion':omarchy_version,'sunshineVersion':sunshine_version,'guardianSha256':guardian_sha,'ownershipSha256':ownership_sha,'sunshineSha256':sunshine_sha,'preparedSha256':prepared_sha,'guestBootId':boot_id,'observedBoottimeNs':str(boottime_ns),'compositor':'wayland-hyprland','webBrokerOrigin':'${OMARCHY_WEB_BROKER_ORIGIN}','webSelkiesImage':selkies_image,'webNodeImage':node_image,'route':({'status':'configured-proven','publicIpv4':str(public_ip),'tcpPorts':expected_tcp,'udpPorts':expected_udp,'sourceCidrs':sorted(source_sets[0])} if native_route_proven else {'status':'browser-only','publicIpv4':str(public_ip)}),'privateNetworkReachable':True,'supportsInputTakeover':True,'observedAt':now}
 print('${OMARCHY_NATIVE_PREPARED_MARKER}'+json.dumps(descriptor,sort_keys=True,separators=(',',':'))) `;
 
 export const OMARCHY_NATIVE_INSPECTION_REVISION = createHash("sha256")
@@ -495,7 +560,7 @@ export const OMARCHY_DESKTOP_SESSION_REVISION = createHash("sha256")
   ].join("\n"))
   .digest("hex");
 
-const Route = z.object({
+const NativeRoute = z.object({
   status: z.literal("configured-proven"),
   publicIpv4: z.string().regex(IPV4).refine(publicIpv4),
   tcpPorts: z.tuple([z.literal(47984), z.literal(47989), z.literal(48010)]),
@@ -518,8 +583,8 @@ const Descriptor = z.object({
   preparationOperationId: z.string().uuid(),
   serviceOwnerUid: z.number().int().min(1000),
   waylandDisplay: z.string().regex(/^wayland-[0-9]{1,3}$/),
-  omarchyPackageVersion: z.enum(EXPECTED_OMARCHY_PACKAGE_VERSIONS),
-  sunshineVersion: z.enum(EXPECTED_SUNSHINE_VERSIONS),
+  omarchyPackageVersion: z.string().regex(OMARCHY_PACKAGE_VERSION),
+  sunshineVersion: z.string().regex(PACMAN_PACKAGE_VERSION),
   guardianSha256: z.literal(OMARCHY_NATIVE_GUARDIAN_SHA256),
   ownershipSha256: z.literal(OMARCHY_NATIVE_OWNERSHIP_SHA256),
   sunshineSha256: z.string().regex(SHA256),
@@ -530,11 +595,14 @@ const Descriptor = z.object({
   webBrokerOrigin: z.literal(OMARCHY_WEB_BROKER_ORIGIN),
   webSelkiesImage: z.literal("ghcr.io/selkies-project/selkies/desktop@sha256:0bfcce1fa30024a8eb34e2504a74e1fb18f4c1424d92c1b6ad6282fb3b1ae87b"),
   webNodeImage: z.literal("node@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32"),
-  route: Route,
+  route: z.discriminatedUnion("status", [NativeRoute, z.object({
+    status: z.literal("browser-only"),
+    publicIpv4: z.string().regex(IPV4).refine(publicIpv4),
+  }).strict()]),
   privateNetworkReachable: z.literal(true),
   supportsInputTakeover: z.literal(true),
   observedAt: z.string().datetime({ offset: true }),
-}).strict();
+}).strict().refine(descriptor => omarchyDesktopVersionRefusal(descriptor.omarchyPackageVersion, descriptor.sunshineVersion) === null);
 
 export type PreparedOmarchyNativeDescriptor = z.infer<typeof Descriptor>;
 
@@ -603,6 +671,8 @@ export function buildPreparedOmarchyNativeCapabilityInspectionScript(input: {
   guestIp: string;
   publicIpv4: string;
   infrastructureBindingTag: string;
+  /** Browser access observes native routes when present but does not require them. */
+  inspectionMode?: "browser" | "native";
 }): string {
   if (!UUID.test(input.computerId) || !Number.isSafeInteger(input.vmid) || input.vmid < 100
     || !privateIpv4(input.guestIp) || !publicIpv4(input.publicIpv4)
@@ -632,13 +702,20 @@ TAGS="$(printf '%s\n' "$VM_CONFIG" | sed -n 's/^tags:[[:space:]]*//p')"
 printf '%s\n' "$TAGS" | tr ';' '\n' | grep -Fxq "$EXPECTED_BINDING_TAG"
 printf '%s\n' "$VM_CONFIG" | sed -n 's/^ipconfig0:[[:space:]]*//p' | tr ',' '\n' | grep -Fxq "ip=$GUEST_IP/24"
 NFT_RULESET="$(nft list ruleset)"
-printf '%s\n' "$NFT_RULESET" | grep -Fq "ip daddr $PUBLIC_IP tcp dport { 47984, 47989, 48010 } dnat to $GUEST_IP"
-printf '%s\n' "$NFT_RULESET" | grep -Fq "ip daddr $PUBLIC_IP udp dport { 47998, 47999, 48000, 48002, 48010 } dnat to $GUEST_IP"
-printf '%s\n' "$NFT_RULESET" | grep -Fq "ip daddr $GUEST_IP tcp dport { 47984, 47989, 48010 } accept"
-printf '%s\n' "$NFT_RULESET" | grep -Fq "ip daddr $GUEST_IP udp dport { 47998, 47999, 48000, 48002, 48010 } accept"
-! printf '%s\n' "$NFT_RULESET" | grep -Eq 'dport([^0-9]|.*[^0-9])47990([^0-9]|$).*accept|dport([^0-9]|.*[^0-9])47990([^0-9]|$).*dnat'
+NATIVE_ROUTE_PROVEN=0
+if grep -Fq "ip daddr $PUBLIC_IP tcp dport { 47984, 47989, 48010 } dnat to $GUEST_IP" <<< "$NFT_RULESET" \
+  && grep -Fq "ip daddr $PUBLIC_IP udp dport { 47998, 47999, 48000, 48002, 48010 } dnat to $GUEST_IP" <<< "$NFT_RULESET" \
+  && grep -Fq "ip daddr $GUEST_IP tcp dport { 47984, 47989, 48010 } accept" <<< "$NFT_RULESET" \
+  && grep -Fq "ip daddr $GUEST_IP udp dport { 47998, 47999, 48000, 48002, 48010 } accept" <<< "$NFT_RULESET"; then
+  NATIVE_ROUTE_PROVEN=1
+fi
+if grep -Eq 'dport([^0-9]|.*[^0-9])47990([^0-9]|$).*accept|dport([^0-9]|.*[^0-9])47990([^0-9]|$).*dnat' <<< "$NFT_RULESET"; then
+  printf 'HIVRA_CAPABILITY_FAILURE sunshine_admin_exposed\n' >&2
+  exit 1
+fi
+${input.inspectionMode === "browser" ? "" : '[ "$NATIVE_ROUTE_PROVEN" = 1 ]'}
 ${buildVmidBoundGuestExecPrelude()}
-run_vmid_bound_guest_exec /bin/bash -c 'printf "%s" "$1" | /usr/bin/base64 --decode | /usr/bin/python3 -I -B - "$2"' hivra ${shellQuote(program)} ${shellQuote(expected)}
+run_vmid_bound_guest_exec /bin/bash -c 'printf "%s" "$1" | /usr/bin/base64 --decode | /usr/bin/python3 -I -B - "$2" "$3"' hivra ${shellQuote(program)} ${shellQuote(expected)} "$NATIVE_ROUTE_PROVEN"
 `;
 }
 
@@ -669,7 +746,11 @@ export function parsePreparedOmarchyNativeCapability(
       bootIdentitySha256: createHash("sha256").update(descriptor.guestBootId.toLowerCase()).digest("hex"),
       observedRevision: OMARCHY_DESKTOP_SESSION_REVISION,
       compositor: "wayland",
-      installedTransports: ["sunshine-moonlight", "selkies-websocket"],
+      // Native Sunshine requires both a validated package pair and observed
+      // exclusive host routes. Browser readiness alone never advertises it.
+      installedTransports: descriptor.route.status === "configured-proven"
+        && isAcceptedOmarchyNativeBuild(descriptor.omarchyPackageVersion, descriptor.sunshineVersion)
+        ? ["sunshine-moonlight", "selkies-websocket"] : ["selkies-websocket"],
       privateNetworkReachable: true,
       supportsInputTakeover: true,
       brokerOrigin: OMARCHY_WEB_BROKER_ORIGIN,

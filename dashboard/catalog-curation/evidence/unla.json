@@ -1,0 +1,136 @@
+{
+  "slug": "unla",
+  "checkedAt": "2026-12-01T02:56:07.235Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AmoyLab/Unla is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "AmoyLab/Unla",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/amoylab/unla/allinone:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/amoylab/unla/allinone:latest",
+        "digest": "sha256:0e35166a24a21f8f1d91a473445b6de3d651ceb72a676b6f322497e635093d5c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-unla-59tq2e",
+        "hostPort": 3386,
+        "image": "ghcr.io/amoylab/unla/allinone:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-unla-59tq2e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3386:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-unla-59tq2e-data:/data",
+          "ghcr.io/amoylab/unla/allinone:latest"
+        ],
+        "pullStdout": "f429c0: Pull complete\n67bdc3b74c94: Pull complete\nda68eece7626: Pull complete\n3649996a0a51: Pull complete\n352b80964edc: Verifying Checksum\n352b80964edc: Download complete\n08daa12e64ab: Pull complete\nc0de6fcbe81b: Pull complete\n352b80964edc: Pull complete\n85fa5952884e: Pull complete\ne771b4ff297f: Pull complete\nDigest: sha256:0e35166a24a21f8f1d91a473445b6de3d651ceb72a676b6f322497e635093d5c\nStatus: Downloaded newer image for ghcr.io/amoylab/unla/allinone:latest\nghcr.io/amoylab/unla/allinone:latest\n",
+        "runStdout": "0627e4b5428faa17b5cede9a38990cc68e169aa6a07446ed8a42f2f1650c7772",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "29.1MiB / 7.652GiB",
+        "memBytes": 30513562
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-unla-59tq2e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57369,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"./logo.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Unla | MCP Gateway</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CWfPhj8b.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-CZPY1Rk5.css\">\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CWfPhj8b.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.18.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30513562,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

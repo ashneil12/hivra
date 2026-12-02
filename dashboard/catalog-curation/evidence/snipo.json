@@ -1,0 +1,142 @@
+{
+  "slug": "snipo",
+  "checkedAt": "2026-12-01T04:42:16.828Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MohamedElashri/snipo is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "MohamedElashri/snipo",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mohamedelashri/snipo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mohamedelashri/snipo:latest",
+        "digest": "sha256:ca0ea589e0466d0e85ac0cad5dbfc7b1e07284f032c9212cafb82657f1290d16",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-snipo-skea3l",
+        "hostPort": 3422,
+        "image": "ghcr.io/mohamedelashri/snipo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-snipo-skea3l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3422:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-snipo-skea3l-snipo-data:/data",
+          "-v",
+          "hivra-verify-snipo-skea3l-tmp:/tmp",
+          "ghcr.io/mohamedelashri/snipo:latest"
+        ],
+        "pullStdout": "ecksum\n830f989e6c10: Download complete\n40947dea60b4: Download complete\n40947dea60b4: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n3d9b2ae1b44b: Verifying Checksum\n3d9b2ae1b44b: Download complete\n3d9b2ae1b44b: Pull complete\n830f989e6c10: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:ca0ea589e0466d0e85ac0cad5dbfc7b1e07284f032c9212cafb82657f1290d16\nStatus: Downloaded newer image for ghcr.io/mohamedelashri/snipo:latest\nghcr.io/mohamedelashri/snipo:latest\n",
+        "runStdout": "2a974bcdc6c78fd4078aaad70255253e9d23e10c007c59de9e012a1aa7520a51",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "85.09MiB / 7.652GiB",
+        "memBytes": 89223332
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-snipo-skea3l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57741,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Login - Snipo</title>\n    \n    \n    <style>[x-cloak] { display: none !important; }</style>\n\n    \n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/static/v/9b894adbdc4b035e5921b30a2294b845ff3dffeb3e83651377825845f5a8642e/favicon.ico\">\n    <link rel=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/v/9b894adbdc4b035e5921b30a2294b845ff3dffeb3e83651377825845f5a8642e/vendor/js/htmx.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 85.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 89223332,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

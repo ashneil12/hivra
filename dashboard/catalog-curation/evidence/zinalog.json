@@ -1,0 +1,142 @@
+{
+  "slug": "zinalog",
+  "checkedAt": "2026-12-01T07:13:51.143Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zinalog/zinalog is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "zinalog/zinalog",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zinalog/zinalog:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zinalog/zinalog:latest",
+        "digest": "sha256:f3f2029947062d0e86c9a70d57c082600579bd621ba327340536fc2ebbc4395c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-zinalog-y0pmvl",
+        "hostPort": 3683,
+        "image": "ghcr.io/zinalog/zinalog:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-zinalog-y0pmvl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3683:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-zinalog-y0pmvl-data:/data",
+          "ghcr.io/zinalog/zinalog:latest"
+        ],
+        "pullStdout": " Pull complete\n9fe1c356e323: Pull complete\ncd9f64f75b69: Pull complete\nb25e2fbcb268: Pull complete\n3600b155c840: Pull complete\n34e7c859f465: Pull complete\n4e676043b8b5: Pull complete\n96187286ab00: Pull complete\nf59b8268788e: Pull complete\nbc4309a61650: Pull complete\n32e20e64869c: Pull complete\n818a5deb7398: Pull complete\nDigest: sha256:f3f2029947062d0e86c9a70d57c082600579bd621ba327340536fc2ebbc4395c\nStatus: Downloaded newer image for ghcr.io/zinalog/zinalog:latest\nghcr.io/zinalog/zinalog:latest\n",
+        "runStdout": "fca32d4dc413306a4a4cf5579e52728dba396d6366b85d646eb139f09e8c2e46",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "69.35MiB / 7.652GiB",
+        "memBytes": 72718746
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-zinalog-y0pmvl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56200,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"image\" imageSrcSet=\"/_next/image?url=%2Fdashboard.png&amp;w=384&amp;q=95 384w, /_next/image?url=%2Fdashboard.png&amp;w=640&amp;q=95 640w, /_next/image?url=%2Fdashboard.png&amp;w=750&amp;q=95 750w, /_next/image?url=%2Fdashboard.png&amp",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/0nao838nz38-1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "<!DOCTYPE html><html id=\"__next_error__\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" nonce=\"KZBxYM5cZFI1fC9mtSdGcg==\" href=\"/_next/static/chunks/3be5ypa669k_3.js\"/><script src=\"/_next/static/chu"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 69.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 72718746,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

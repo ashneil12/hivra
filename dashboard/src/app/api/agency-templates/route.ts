@@ -1,17 +1,16 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { apiSuccess, handleApiError } from "@/lib/api-response";
+import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { buildAgencyTemplates, type AgentTemplate, type RawAgencyTemplate } from "@/data/agency-templates";
+
+const TEMPLATES_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
 
 // The templates JSON ships with the bundle and never changes at runtime
 // (it's a static asset), so we read+parse+normalize it ONCE on first
-// request and cache the resulting array in module scope. Without this,
-// every GET parsed a 2 MB JSON blob from disk — measurable on warm
-// containers and a wasted 5–15 ms per request under load.
-//
-// Cache invalidation: none needed. The file changes only when a new
-// build is shipped, which spawns fresh module instances.
+// request and cache both full and summary projections in module scope.
 let cachedTemplates: AgentTemplate[] | null = null;
+let cachedSummaries: AgentTemplate[] | null = null;
+let cachedById: Map<string, AgentTemplate> | null = null;
 let cachedTemplatesPromise: Promise<AgentTemplate[]> | null = null;
 
 async function loadTemplates(): Promise<AgentTemplate[]> {
@@ -24,22 +23,39 @@ async function loadTemplates(): Promise<AgentTemplate[]> {
     const parsed = JSON.parse(raw) as RawAgencyTemplate[];
     const built = buildAgencyTemplates(parsed);
     cachedTemplates = built;
+    cachedSummaries = built.map((t) => ({ ...t, prompt: "" }));
+    cachedById = new Map(built.map((t) => [t.id, t]));
     return built;
   })();
 
   try {
     return await cachedTemplatesPromise;
   } finally {
-    // Keep the promise around only on success — on failure we want the
-    // next GET to retry the file read instead of replaying the rejection.
     if (!cachedTemplates) cachedTemplatesPromise = null;
   }
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   try {
     const templates = await loadTemplates();
-    return apiSuccess(templates);
+    const url = request?.url ? new URL(request.url) : null;
+    const requestedId = url?.searchParams.get("id");
+    const summaryMode = url?.searchParams.get("summary") === "true";
+
+    if (requestedId) {
+      const found = cachedById?.get(requestedId) ?? templates.find((t) => t.id === requestedId);
+      if (!found) {
+        return apiError("Template not found", 404);
+      }
+      const res = apiSuccess(found);
+      res.headers.set("Cache-Control", TEMPLATES_CACHE_CONTROL);
+      return res;
+    }
+
+    const payload = summaryMode && cachedSummaries ? cachedSummaries : templates;
+    const res = apiSuccess(payload);
+    res.headers.set("Cache-Control", TEMPLATES_CACHE_CONTROL);
+    return res;
   } catch (err) {
     return handleApiError(err);
   }

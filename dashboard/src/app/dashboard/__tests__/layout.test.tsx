@@ -23,15 +23,21 @@ jest.mock("@/components/layout/ClientLayoutWrapper", () => ({
     children,
     showOpsLink,
     userEmail,
+    macDownloadHref,
+    desktopDownload,
   }: {
     children: React.ReactNode;
     showOpsLink?: boolean;
     userEmail?: string;
+    macDownloadHref?: string | null;
+    desktopDownload?: { href: string; label: string; shortLabel: string; external: boolean } | null;
   }) => (
     <div
       data-testid="layout-wrapper"
       data-show-ops-link={String(showOpsLink)}
       data-user-email={userEmail ?? ""}
+      data-mac-download-href={macDownloadHref ?? ""}
+      data-desktop-download={desktopDownload ? JSON.stringify(desktopDownload) : ""}
     >
       {children}
     </div>
@@ -52,7 +58,7 @@ jest.mock("@/components/i18n/LocaleProvider", () => ({
   ),
 }));
 
-jest.mock("@/app/providers/PostHogProvider", () => ({
+jest.mock("@/app/providers/PostHogIdentify", () => ({
   PostHogIdentify: () => null,
 }));
 
@@ -182,5 +188,55 @@ describe("DashboardLayout", () => {
       "data-initial-locale",
       "zh-CN"
     );
+  });
+
+  it("tailors the sidebar desktop download link to the visitor's OS when published", async () => {
+    const winUrl = "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe";
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
+      HIVRA_AUTH_MODE: "hosted",
+      HIVRA_WINDOWS_DOWNLOAD_URL: winUrl,
+      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+    });
+    try {
+      mockedHeaders.mockResolvedValue({
+        get: jest.fn((name: string) => (name === "sec-ch-ua-platform" ? '"Windows"' : null)),
+      });
+      const winView = render(await DashboardLayout({ children: <div>Child</div> }));
+      expect(screen.getByTestId("layout-wrapper")).toHaveAttribute("data-mac-download-href", "");
+      expect(JSON.parse(screen.getByTestId("layout-wrapper").getAttribute("data-desktop-download") || "null")).toEqual({
+        href: winUrl,
+        label: "Download for Windows",
+        shortLabel: "Windows",
+        external: true,
+      });
+      winView.unmount();
+
+      mockedHeaders.mockResolvedValue({
+        get: jest.fn((name: string) => (name === "user-agent" ? "Mozilla/5.0 (X11; Ubuntu; Linux x86_64)" : null)),
+      });
+      const linuxView = render(await DashboardLayout({ children: <div>Child</div> }));
+      expect(JSON.parse(screen.getByTestId("layout-wrapper").getAttribute("data-desktop-download") || "null")).toEqual({
+        href: "/download",
+        label: "Download for Linux",
+        shortLabel: "Linux",
+        external: false,
+      });
+      linuxView.unmount();
+
+      mockedHeaders.mockResolvedValue({
+        get: jest.fn((name: string) => (name === "sec-ch-ua-platform" ? '"macOS"' : null)),
+      });
+      render(await DashboardLayout({ children: <div>Child</div> }));
+      expect(screen.getByTestId("layout-wrapper")).toHaveAttribute(
+        "data-mac-download-href",
+        "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+      );
+      expect(screen.getByTestId("layout-wrapper")).toHaveAttribute("data-desktop-download", "");
+    } finally {
+      env.restore();
+    }
   });
 });

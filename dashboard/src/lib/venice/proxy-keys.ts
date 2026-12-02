@@ -1,5 +1,9 @@
-import { createHash, randomBytes as nodeRandomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes as nodeRandomBytes } from "node:crypto";
 
+import { getSecretPrimaryKey } from "@/lib/crypto";
+import type { LiteCanaryManagedPermit } from "@/lib/lite-agents/canary-qa";
+import { tryGrantLaunchCredit, type PromoDb } from "@/lib/venice/promo/service";
+import { tryGrantStarterCredit, type StarterCreditDb } from "@/lib/billing/starter-credit";
 import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
 import {
@@ -7,6 +11,8 @@ import {
   getManagedVeniceWalletSummary,
   type ManagedVeniceWalletType,
 } from "@/lib/billing/managed-venice-wallets";
+import { requireDb } from "@/lib/billing/db-utils";
+import { readAgentPrivateOnly } from "@/lib/venice/agent-private-only";
 
 export type ManagedVeniceProxyKeyStatus = "active" | "revoked" | "paused";
 
@@ -29,8 +35,10 @@ type DbInsertChain = {
 
 type DbUpdateFilter = {
   eq: (...args: unknown[]) => DbUpdateFilter;
+  neq: (...args: unknown[]) => DbUpdateFilter;
   select: (...args: unknown[]) => {
     single: () => Promise<{ data: unknown; error: QueryError }>;
+    maybeSingle: () => Promise<{ data: unknown; error: QueryError }>;
   };
   then: Promise<{ error: QueryError }>["then"];
 };
@@ -64,11 +72,6 @@ interface ProxyKeyRow {
 const SELECT_COLUMNS =
   "id, account_id, user_id, name, key_hash, key_prefix, status, paused_reason, " +
   "last_used_at, revoked_at, created_at, updated_at, metadata";
-
-function requireDb(db: SupabaseLike | null | undefined): SupabaseLike {
-  if (!db) throw new Error("Database not configured");
-  return db;
-}
 
 function table(db: SupabaseLike, name: string): DbTable {
   return db.from(name) as DbTable;
@@ -115,6 +118,10 @@ function asVerifiedKey(row: ProxyKeyRow) {
   return {
     ...asPublicKey(row),
     keyHash: row.key_hash,
+    // The owner's "private models only" setting for this key. It is enforced
+    // only while MANAGED_VENICE_AGENT_PRIVATE_ONLY_ENABLED is on
+    // (agent-private-only.ts).
+    privateModelsOnly: readAgentPrivateOnly(row.metadata).enabled,
   };
 }
 
@@ -246,6 +253,14 @@ export async function createManagedVeniceProxyKey(
   // endpoint (chat, embeddings, images, audio, video, augment, anthropic). It
   // is read back out of `metadata.defaultWalletType` on every request, so it
   // must be right at mint time — there is no cross-wallet fallback downstream.
+  // Launching an agent in credits mode is when the Venice launch credit lands
+  // (flag-gated, best-effort, never throws): grant it before the wallet is
+  // resolved so a card wallet it funds is seen as funded.
+  if (requestedWalletType === "card" || params.autoSelectFundedWallet) {
+    await tryGrantLaunchCredit({ userId: params.userId }, client as unknown as PromoDb);
+    // One-time starter credit for a paid plan (best-effort, never throws).
+    await tryGrantStarterCredit({ userId: params.userId }, client as unknown as StarterCreditDb);
+  }
   const defaultWalletType = params.autoSelectFundedWallet
     ? await resolveFundedWalletType(
         { userId: params.userId, requested: requestedWalletType },
@@ -298,11 +313,63 @@ export async function listManagedVeniceProxyKeys(
   return Array.isArray(data) ? (data as ProxyKeyRow[]).map(asPublicKey) : [];
 }
 
+const LITE_CANARY_QA_KEY_PURPOSE = "lite-canary-managed-qa";
+
+export type VerifiedManagedVeniceProxyKey = ReturnType<typeof asVerifiedKey>;
+
+export async function materializeLiteCanaryManagedQaKey(
+  permit: LiteCanaryManagedPermit,
+  walletAccountId: string,
+  db: SupabaseLike | null | undefined = supabaseAdmin,
+): Promise<VerifiedManagedVeniceProxyKey | null> {
+  if (permit.expiresAt <= Date.now()) return null;
+  const client = requireDb(db);
+  const keys = table(client, "managed_venice_proxy_keys");
+  const secret = createHmac("sha256", getSecretPrimaryKey().key).update(JSON.stringify([
+    LITE_CANARY_QA_KEY_PURPOSE, 1, permit.ownerId, permit.proxyKeyId, permit.gitSha,
+    permit.expiresAt, permit.model, permit.workerOrigin, permit.signerSha256,
+  ])).digest("base64url");
+  const keyHash = hashManagedVeniceProxyKey(`hven_lite_qa_${secret}`);
+  const load = async () => {
+    const { data, error } = await keys.select(SELECT_COLUMNS).eq("id", permit.proxyKeyId).maybeSingle();
+    if (error) throw new Error("Lite QA key lookup failed");
+    return data as ProxyKeyRow | null;
+  };
+  let row = await load();
+  if (!row) {
+    if (permit.expiresAt <= Date.now()) return null;
+    const { data, error } = await keys.insert({
+      id: permit.proxyKeyId,
+      account_id: walletAccountId,
+      user_id: permit.ownerId,
+      name: "Lite Canary QA",
+      key_hash: keyHash,
+      key_prefix: "hven_lite_qa_",
+      status: "active",
+      metadata: { purpose: LITE_CANARY_QA_KEY_PURPOSE, defaultWalletType: "card" },
+    }).select(SELECT_COLUMNS).single();
+    if (error?.code === "23505") row = await load();
+    else if (error) throw new Error("Lite QA key insert failed");
+    else row = data as ProxyKeyRow | null;
+  }
+  if (permit.expiresAt <= Date.now() || !row || row.id !== permit.proxyKeyId || row.user_id !== permit.ownerId || row.account_id !== walletAccountId
+    || row.key_hash !== keyHash || row.status !== "active" || row.revoked_at != null
+    || row.key_prefix !== "hven_lite_qa_" || row.metadata?.purpose !== LITE_CANARY_QA_KEY_PURPOSE
+    || row.metadata.defaultWalletType !== "card") return null;
+  return asVerifiedKey(row);
+}
+
 export async function verifyManagedVeniceProxyKey(
   params: {
     plaintextKey: string;
     now?: Date;
     env?: Record<string, string | undefined>;
+    /**
+     * Who is calling, for the key-to-computer binding (key-binding.ts). Omitted,
+     * the current route's own caller is read. The inference Worker passes the
+     * address it saw.
+     */
+    caller?: import("./key-binding").KeyBindingCaller;
   },
   db: SupabaseLike | null | undefined = supabaseAdmin
 ) {
@@ -321,7 +388,19 @@ export async function verifyManagedVeniceProxyKey(
   }
   if (!data) return null;
   const row = data as ProxyKeyRow;
-  if (row.status !== "active") return null;
+  if (row.status !== "active" || row.metadata?.purpose === LITE_CANARY_QA_KEY_PURPOSE) return null;
+
+  // Off by default; loaded only when the switch is set.
+  const bindingMode = (params.env ?? process.env).HIVRA_MANAGED_KEY_BINDING?.trim().toLowerCase();
+  if (bindingMode === "observe" || bindingMode === "enforce") {
+    const binding = await import("./key-binding");
+    const caller = params.caller ?? await binding.currentDirectCaller(params.env);
+    const decision = await binding.checkKeyBinding(
+      { keyId: row.id, userId: row.user_id ?? null, metadata: row.metadata ?? null, caller },
+      { env: params.env },
+    );
+    if (!decision.allowed) return null;
+  }
 
   const now = params.now ?? new Date();
   const { data: updated, error: updateError } = await table(
@@ -346,6 +425,12 @@ export class AgentModelKeyInUseError extends Error {
   }
 }
 
+export class ManagedVeniceProxyKeyNotFoundError extends Error {
+  constructor() {
+    super("Managed Venice proxy key not found");
+  }
+}
+
 export async function revokeManagedVeniceProxyKey(
   params: { userId: string; keyId: string },
   db: SupabaseLike | null | undefined = supabaseAdmin
@@ -364,12 +449,29 @@ export async function revokeManagedVeniceProxyKey(
     })
     .eq("id", params.keyId)
     .eq("user_id", params.userId)
+    // A repeat revoke matches no row, so the first revoked_at is kept.
+    .neq("status", "revoked" satisfies ManagedVeniceProxyKeyStatus)
     .select(SELECT_COLUMNS)
-    .single();
+    .maybeSingle();
 
-  if (error || !data) {
-    if (error?.code === "55000") throw new AgentModelKeyInUseError();
-    throw new Error(error?.message || "Failed to revoke managed Venice proxy key");
+  if (error) {
+    if (error.code === "55000") throw new AgentModelKeyInUseError();
+    throw new Error(error.message || "Failed to revoke managed Venice proxy key");
+  }
+
+  if (!data) {
+    // Nothing was updated: the key is already revoked (a no-op, as before),
+    // or it is missing or not this user's key (not found).
+    const { data: existing, error: lookupError } = await table(client, "managed_venice_proxy_keys")
+      .select(SELECT_COLUMNS)
+      .eq("id", params.keyId)
+      .eq("user_id", params.userId)
+      .maybeSingle();
+    if (lookupError) {
+      throw new Error(lookupError.message || "Failed to revoke managed Venice proxy key");
+    }
+    if (!existing) throw new ManagedVeniceProxyKeyNotFoundError();
+    return { revoked: true, key: asPublicKey(existing as ProxyKeyRow) };
   }
 
   return { revoked: true, key: asPublicKey(data as ProxyKeyRow) };

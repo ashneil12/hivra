@@ -1,0 +1,136 @@
+{
+  "slug": "bitwatch",
+  "checkedAt": "2026-12-01T04:22:23.030Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zapomatic/bitwatch is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "zapomatic/bitwatch",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zapomatic/bitwatch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zapomatic/bitwatch:latest",
+        "digest": "sha256:e5f868dcb1a750fad48090b56301d36bc0b87f397d176b57d150e2d4edebd350",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bitwatch-kxexzo",
+        "hostPort": 3393,
+        "image": "ghcr.io/zapomatic/bitwatch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bitwatch-kxexzo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3393:3117",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bitwatch-kxexzo-bitwatch:/app/server/data",
+          "ghcr.io/zapomatic/bitwatch:latest"
+        ],
+        "pullStdout": "b0bbcd0d28f0: Verifying Checksum\nb0bbcd0d28f0: Download complete\nb0bbcd0d28f0: Pull complete\n8349681b9a22: Pull complete\n25b182954eb5: Pull complete\n6e0242529123: Pull complete\nba1656166a16: Pull complete\n3af41c7610db: Pull complete\n86e5e32b96c0: Pull complete\n3e93633e706e: Pull complete\n6e86b7fe6afd: Pull complete\nDigest: sha256:e5f868dcb1a750fad48090b56301d36bc0b87f397d176b57d150e2d4edebd350\nStatus: Downloaded newer image for ghcr.io/zapomatic/bitwatch:latest\nghcr.io/zapomatic/bitwatch:latest\n",
+        "runStdout": "e49a486653c69bb502110bf53e547c59a39b15743a955b2ff4dd546e3c3aba47",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "51.53MiB / 7.652GiB",
+        "memBytes": 54033121
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bitwatch-kxexzo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64671,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"/favicon.ico\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"Web site created using create-react-app\"/><link rel=\"apple-touch-icon\" sizes=\"57x57\" href=\"/apple-icon-57x57.png\"/><link rel=\"apple-touch-icon\" sizes=\"60x60",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.6e981e9c.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"/favicon.ico\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"Web site created using create-react-app\"/><link rel=\"app"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 51.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 54033121,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

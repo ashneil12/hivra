@@ -1,0 +1,144 @@
+{
+  "slug": "mikrodash",
+  "checkedAt": "2026-12-01T03:07:35.274Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SecOps-7/MikroDash is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "SecOps-7/MikroDash",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/secops-7/mikrodash:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/secops-7/mikrodash:latest",
+        "digest": "sha256:8ee1dd9c9dcdd6ea951b42813d29bc0f27d75a8f8689c53a1d2b32bee37c4c88",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mikrodash-k9er4u",
+        "hostPort": 3290,
+        "image": "ghcr.io/secops-7/mikrodash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mikrodash-k9er4u",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3290:3081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mikrodash-k9er4u-data:/data",
+          "ghcr.io/secops-7/mikrodash:latest"
+        ],
+        "pullStdout": " complete\n064b75440456: Pull complete\n346ea5b58552: Verifying Checksum\n346ea5b58552: Download complete\n9a0d6b48f32d: Verifying Checksum\n9a0d6b48f32d: Download complete\n45bebbd36492: Verifying Checksum\n45bebbd36492: Download complete\n9a0d6b48f32d: Pull complete\n45bebbd36492: Pull complete\n346ea5b58552: Pull complete\nDigest: sha256:8ee1dd9c9dcdd6ea951b42813d29bc0f27d75a8f8689c53a1d2b32bee37c4c88\nStatus: Downloaded newer image for ghcr.io/secops-7/mikrodash:latest\nghcr.io/secops-7/mikrodash:latest\n",
+        "runStdout": "7fb745f7d7cfddaf9701abd0cca3890f3352815d8e29bcd1cf298f9bb73fb0f4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "27.22MiB / 7.652GiB",
+        "memBytes": 28542239
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mikrodash-k9er4u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65108,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>MikroDash - Sign In</title>\n  <link rel=\"icon\" href=\"/logo.png\" type=\"image/png\">\n  <link rel=\"stylesheet\" href=\"/vendor/tabler.min.css\">\n  <link rel=\"stylesheet\" href=\"/vendor/fonts/fonts.css\">\n  <link rel=\"stylesheet\" href=\"/css/app-fonts.css\">\n  <sty",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/login.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>MikroDash - Sign In</title>\n  <link rel=\"icon\" href=\"/logo.png\" type=\"image/png\">\n  <link rel=\"stylesheet\" href=\"/vendor/tabler.min.css\">\n  <link rel=\"st"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 27.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 28542239,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

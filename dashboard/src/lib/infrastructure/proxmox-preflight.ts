@@ -1,5 +1,7 @@
 import "server-only";
 
+import { shellQuote } from "@/lib/hivra/proxmox-target";
+
 /**
  * Portable Proxmox preflight protocol.
  *
@@ -13,7 +15,6 @@ import "server-only";
 export const PROXMOX_PREFLIGHT_PROTOCOL = "HIVRA_PROXMOX_PREFLIGHT_V1";
 export const MAX_PROXMOX_PREFLIGHT_OUTPUT_BYTES = 1280 * 1024;
 const SUPPORTED_PROXMOX_MAJOR_VERSIONS = [8, 9] as const;
-const PROXMOX_HOST_MEMORY_RESERVE_BYTES = 2 * 1024 ** 3;
 
 const MAX_VMID_SPAN = 10_000;
 const MAX_REQUIRED_ASSETS = 16;
@@ -432,10 +433,6 @@ function validatePortableProxmoxPreflightInput(
   };
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 function assetTest(asset: ProxmoxPreparedAssetRequirement, bridge: string | null): string {
   const quotedPath = shellQuote(asset.path);
   let baseTest: string;
@@ -520,9 +517,10 @@ if [ "$HAS_QM" = "1" ]; then
     config="$(qm config "$candidate" 2>/dev/null)" || { CAPACITY_EVIDENCE=0; continue; }
     [ "$(printf '%s\\n' "$config" | awk '$1=="template:" {print $2; exit}')" = "1" ] && continue
     status_output="$(qm status "$candidate" 2>/dev/null)" || { CAPACITY_EVIDENCE=0; continue; }
-    status="$(printf '%s\\n' "$status_output" | awk 'NF==2 && $1=="status:" && ($2=="running" || $2=="stopped") {print $2}')"
+    # Only a stopped guest frees its resources; a paused (napping) or transient one still holds them.
+    status="$(printf '%s\\n' "$status_output" | awk 'NF==2 && $1=="status:" && $2 ~ /^[a-z-]+$/ {print $2; exit}')"
     [ -n "$status" ] || { CAPACITY_EVIDENCE=0; continue; }
-    [ "$status" = "running" ] || continue
+    [ "$status" != "stopped" ] || continue
     floor="$(printf '%s\\n' "$config" | awk '$1=="balloon:" {print $2; exit}')"
     case "$floor" in ''|*[!0-9]*|0) floor="$(printf '%s\\n' "$config" | awk '$1=="memory:" {print $2; exit}')" ;; esac
     maximum="$(printf '%s\\n' "$config" | awk '$1=="memory:" {print $2; exit}')"

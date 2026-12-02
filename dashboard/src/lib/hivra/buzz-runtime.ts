@@ -1,3 +1,4 @@
+import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
 import "server-only";
 
 import { z } from "zod";
@@ -42,7 +43,7 @@ export const BuzzRuntimeInstallInputSchema = z.object({
   bindingId: Uuid,
   agentId: Uuid,
   agentType: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/),
-  agentIp: z.string().ip({ version: "v4" }),
+  agentIp: z.ipv4(),
   publicKey: Hex64,
   privateKey: Hex64,
   relayUrl: PublicRelay,
@@ -59,7 +60,7 @@ export type BuzzRuntimeInstallInput = z.infer<typeof BuzzRuntimeInstallInputSche
 export const BuzzRuntimeIdentitySchema = z.object({
   bindingId: Uuid,
   agentId: Uuid,
-  agentIp: z.string().ip({ version: "v4" }),
+  agentIp: z.ipv4(),
   publicKey: Hex64,
 }).strict();
 export type BuzzRuntimeIdentity = z.infer<typeof BuzzRuntimeIdentitySchema>;
@@ -353,7 +354,7 @@ export function buildBuzzRuntimeHostScript(input: {
   vmSshKeyPath: string;
   infrastructureBindingTag: string;
 }, guestScript: string): string {
-  const ip = z.string().ip({ version: "v4" }).parse(input.agentIp);
+  const ip = z.ipv4().parse(input.agentIp);
   const vmid = z.number().int().min(100).parse(input.vmid);
   const keyPath = z.string().min(1).max(512).parse(input.vmSshKeyPath);
   const bindingTag = z.string().regex(/^hivra-bind-[a-f0-9]{32}$/).parse(input.infrastructureBindingTag);
@@ -368,6 +369,7 @@ EXPECTED_BINDING_TAG=${shellQuote(bindingTag)}
 install -d -m 0755 /run/lock
 exec 8>/run/lock/hivra-allocation.lock
 flock -w 60 8 || { echo 'timed out waiting for Hivra lifecycle lock' >&2; exit 62; }
+${allocationLockAcquired("buzz-runtime")}
 [ "$(qm status "$VMID" 2>/dev/null | awk '{print $2}')" = running ] \
   || { echo 'bound VM is not running' >&2; exit 63; }
 VM_CONFIG="$(qm config "$VMID")"

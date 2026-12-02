@@ -1,0 +1,143 @@
+{
+  "slug": "rewindarr",
+  "checkedAt": "2026-12-01T04:48:00.340Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "RaunoT/rewindarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "RaunoT/rewindarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/raunot/rewindarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/raunot/rewindarr:latest",
+        "digest": "sha256:3be648091253100e7bb46ef76385f51e3b849b40723788e4e318fad63ed4e236",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-rewindarr-73jl6r",
+        "hostPort": 3436,
+        "image": "ghcr.io/raunot/rewindarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rewindarr-73jl6r",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3436:8383",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rewindarr-73jl6r-data:/data",
+          "ghcr.io/raunot/rewindarr:latest"
+        ],
+        "pullStdout": "fying Checksum\n019be01fd0bf: Download complete\n9865adf84f5f: Verifying Checksum\n9865adf84f5f: Download complete\nd110d6a76890: Download complete\n3c1a233fc698: Verifying Checksum\n3c1a233fc698: Download complete\n9865adf84f5f: Pull complete\n019be01fd0bf: Pull complete\nd110d6a76890: Pull complete\n3c1a233fc698: Pull complete\nDigest: sha256:3be648091253100e7bb46ef76385f51e3b849b40723788e4e318fad63ed4e236\nStatus: Downloaded newer image for ghcr.io/raunot/rewindarr:latest\nghcr.io/raunot/rewindarr:latest\n",
+        "runStdout": "e1c24868e0631f2a51741609d0a5bbe30641024cd03295e322722ac3eec67abd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "161.9MiB / 7.652GiB",
+        "memBytes": 169764454
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rewindarr-73jl6r",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /settings/connection; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65392,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/settings/connection"
+          },
+          {
+            "hop": 2,
+            "path": "/settings/connection",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/settings/connection",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"image\" imageSrcSet=\"/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Fstars.0snhpginc14q5.png&amp;w=640&amp;q=75 640w, /_next/image?url=%2F_next%2Fstatic%2Fmedia%2Fstars.0snhpginc14q5.png&amp;w=750&amp;q=75 750w, /_next/image?url=%2F_next%2Fstatic%2",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/26ucdpr8fijqw.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/settings/connection",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"image\" imageSrcSet=\"/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Fstars.0snhpginc14q5.png&amp;w=640&amp;q=75 640w, /_next/image?url=%2F_next%2Fstatic%2Fmedia%2Fstars.0snhpginc14q5.png&amp;w=750&amp;q=75 750w, /_next/image?url=%2F_next%2Fstatic%2"
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "/settings/connection"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 161.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 169764454,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

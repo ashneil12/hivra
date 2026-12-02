@@ -1,0 +1,152 @@
+import readline from "node:readline";
+import { callMcp, DEFAULT_TIMEOUT_MS } from "./gateway-client.mjs";
+
+const PROTOCOL_VERSION = "2024-11-05";
+const SERVER_INFO = {
+  name: "hivra-agent-link",
+  version: "0.1.0",
+};
+
+export async function handleJsonRpcMessage(
+  msg,
+  { stateDir, fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
+) {
+  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return {
+      jsonrpc: "2.0",
+      id: msg && Object.prototype.hasOwnProperty.call(msg, "id") ? msg.id : null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+    };
+  }
+
+  const isNotification = !Object.prototype.hasOwnProperty.call(msg, "id") || msg.id === undefined;
+
+  if (msg.method === "notifications/initialized" || msg.method === "notifications/cancelled") {
+    return null;
+  }
+
+  if (msg.method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id: msg.id ?? null,
+      result: {
+        protocolVersion:
+          typeof msg.params?.protocolVersion === "string"
+            ? msg.params.protocolVersion
+            : PROTOCOL_VERSION,
+        capabilities: {
+          tools: {},
+        },
+        serverInfo: SERVER_INFO,
+      },
+    };
+  }
+
+  if (msg.method === "ping") {
+    return isNotification
+      ? null
+      : {
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {},
+        };
+  }
+
+  if (msg.method === "tools/list" || msg.method === "tools/call") {
+    const response = await callMcp({
+      stateDir,
+      rpcRequest: msg,
+      fetchImpl,
+      timeoutMs,
+    });
+    if (isNotification) return null;
+    if (response && typeof response === "object") {
+      return {
+        jsonrpc: "2.0",
+        id: msg.id,
+        ...(response.error !== undefined
+          ? { error: response.error }
+          : { result: response.result }),
+      };
+    }
+    return response;
+  }
+
+  if (isNotification) {
+    return null;
+  }
+
+  return {
+    jsonrpc: "2.0",
+    id: msg.id,
+    error: {
+      code: -32601,
+      message: `Method not found: ${msg.method}`,
+    },
+  };
+}
+
+export function startMcpStdio({
+  stateDir,
+  input = process.stdin,
+  output = process.stdout,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+} = {}) {
+  const rl = readline.createInterface({
+    input,
+    crlfDelay: Infinity,
+    terminal: false,
+  });
+
+  let queue = Promise.resolve();
+
+  const processLine = async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      const errResp = {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Parse error" },
+      };
+      output.write(JSON.stringify(errResp) + "\n");
+      return;
+    }
+
+    try {
+      const response = await handleJsonRpcMessage(parsed, {
+        stateDir,
+        fetchImpl,
+        timeoutMs,
+      });
+      if (response !== null && response !== undefined) {
+        output.write(JSON.stringify(response) + "\n");
+      }
+    } catch (err) {
+      const errResp = {
+        jsonrpc: "2.0",
+        id: parsed && Object.prototype.hasOwnProperty.call(parsed, "id") ? parsed.id : null,
+        error: {
+          code: -32603,
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+      output.write(JSON.stringify(errResp) + "\n");
+    }
+  };
+
+  rl.on("line", (line) => {
+    queue = queue.then(() => processLine(line));
+  });
+
+  return new Promise((resolve) => {
+    rl.on("close", () => {
+      queue.finally(() => resolve());
+    });
+  });
+}

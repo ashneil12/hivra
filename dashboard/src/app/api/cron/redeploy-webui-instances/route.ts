@@ -9,6 +9,8 @@ import {
   FLEET_SYNC_SKIP_LIFECYCLE_IN_LIST,
   isAwaitingTeardown,
   isPausedLifecycleState,
+  LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE,
+  LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE,
 } from "@/lib/instance-lifecycle";
 import { extractGlobalHermesSettings } from "@/lib/instance-settings";
 import { log } from "@/lib/logger";
@@ -20,6 +22,7 @@ import {
 } from "@/lib/services/inflight-update-gate";
 import {
   applyLiveUpdate,
+  LIVE_UPDATE_ATTEMPT_TAKEOVER_MS,
   resolveInstanceIpv4,
   type InstanceRowForOrchestration,
 } from "@/lib/services/instance-orchestrator";
@@ -31,6 +34,26 @@ import {
 } from "@/lib/services/live-update-initiator";
 import { loadBoxRelease } from "@/lib/hermes-releases/box";
 import { isRegistryMissingError } from "@/lib/hermes-releases/live-update";
+import { evaluateNoForkOffer, parseNoForkStatus } from "@/lib/hermes-releases/no-fork";
+import type { HermesRelease } from "@/lib/hermes-releases/policy";
+import { loadReleases } from "@/lib/hermes-releases/store";
+import { sshExec, type ProxmoxSshHostConfig } from "@/lib/hetzner/ssh";
+import {
+  buildNoForkMigrationLauncher,
+  buildNoForkMigrationScript,
+  NOFORK_OVERLAY_REPO,
+  NOFORK_STATUS_DIR,
+  NOFORK_UPSTREAM_ALIAS,
+} from "@/lib/services/no-fork-migration-builder";
+import {
+  getHermesGuestSshTarget,
+  getProxmoxHostRoutingConfigFromInfrastructure,
+  getProxmoxInfrastructure,
+} from "@/lib/services/proxmox-infrastructure";
+import {
+  resolveProxmoxHostEnv,
+  runProxmoxHostScript,
+} from "@/lib/services/proxmox-instance-service";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isWebfreeBackend, WEBFREE_BACKENDS } from "@/lib/types/instance";
 
@@ -58,6 +81,7 @@ const INSTANCE_SELECT = [
   "ram_limit",
   "infrastructure_provider",
   "proxmox_vmid",
+  "release_channel",
 ].join(", ");
 
 type RedeployInstanceRow = InstanceRowForOrchestration & {
@@ -66,6 +90,7 @@ type RedeployInstanceRow = InstanceRowForOrchestration & {
   lifecycle_state?: string | null;
   infrastructure_provider?: string | null;
   proxmox_vmid?: number | null;
+  release_channel?: string | null;
 };
 
 type RedeployResult = {
@@ -84,6 +109,7 @@ type RedeployResult = {
   /** Deferrals in the box's current streak (the gate proceeds at its cap). */
   deferrals?: number;
   error?: InFlightDeferralReason | string;
+  detail?: string;
 };
 
 export const dynamic = "force-dynamic";
@@ -135,7 +161,41 @@ function applyFleetSyncEligibility<T>(query: T): T {
   // result types (rows vs {count}) intact at both call sites.
   const filtered = (query as unknown as FleetSyncFilterable)
       .in("backend", WEBFREE_BACKENDS)
-      .or("lifecycle_state.in.(active,failed),status.eq.running")
+      // lifecycle_state='failed' is NOT eligible on its own: a
+      // failed-lifecycle row whose status is also failed/error has no VM the
+      // redeploy can reach (prod 2026-11: daily "launch failed" events for
+      // powered-off VMs, archived rows the mutation guard refuses, and boxes
+      // with no IP — every tick, forever). But the status='running' rescue
+      // arm is not enough either: applyLiveUpdate's failure write stamps BOTH
+      // status and lifecycle_state 'failed', so an update that died ON the
+      // box (image pull, update script, health wait) orphaned the row —
+      // recover-stuck can restart the VM but never re-applies the release.
+      // The third arm re-admits exactly that case: the failure write records
+      // in lifecycle_substate whether the launch got a command onto the
+      // guest (live_update_failed_vm_reached) or only may have — a
+      // post-connect timeout cannot prove either way
+      // (live_update_failed_vm_maybe_reached), and dropping it would orphan
+      // a box whose update is already running. Both stay in the retry queue
+      // while a launch refused before the guest (unreachable marker, or no
+      // marker at all — powered off, wrong VMID, dead agent channel) stays
+      // out and keeps belonging to recovery.
+      //
+      // The fourth arm is the same retry evidence one write earlier: when
+      // the box's own failed report lands but the failed-state write
+      // errors, the update-report route leaves the row 'redeploying' with
+      // ONLY the reached marker stamped (instance-orchestrator clears the
+      // marker on every claim, so an in-flight attempt never matches this
+      // arm — a 'redeploying' row carrying it is exactly a reported box-side
+      // failure whose lifecycle stamp never landed). The stamp-age bound
+      // keeps a freshly-marked row from burning a batch slot while its
+      // attempt could still settle; applyLiveUpdate refuses the takeover
+      // until the attempt is abandoned anyway, but not selecting it yet is
+      // what keeps the fairness cursor honest for the rest of the fleet.
+      .or(
+        `lifecycle_state.eq.active,status.eq.running,` +
+        `and(lifecycle_state.eq.failed,lifecycle_substate.in.("${LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE}","${LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE}")),` +
+        `and(status.eq.redeploying,lifecycle_substate.in.("${LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE}","${LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE}"),last_lifecycle_transition_at.lt."${new Date(Date.now() - LIVE_UPDATE_ATTEMPT_TAKEOVER_MS).toISOString()}")`
+      )
       .not("lifecycle_state", "in", FLEET_SYNC_SKIP_LIFECYCLE_IN_LIST)
       // Never sweep a row armed for teardown. The orphan sweep (Mon 09:00)
       // powers the VM off and sets this status with a 72h grace; this sweep ran
@@ -254,7 +314,18 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
     if (!state || !state.governed) return null;
     const { decision } = state;
     if (!decision.target) return "No release is offered to this box";
-    if (decision.direction === "none") return "Already on its target release";
+    if (decision.direction === "none") {
+      // A box on its target digest is only "current" while its update stack
+      // is healthy. A paused, failed or rolled-back update can leave the
+      // target image running (digest matches, direction 'none') with the
+      // roll itself still needing Try again — and this sweep is that retry:
+      // applyLiveUpdate reruns the same update, and a healthy dashboard
+      // update is what clears the box-side pause/failure marker. Skipping
+      // here would also stamp last_synced_at, reading a broken update as
+      // freshly synced.
+      if (state.updateHealth && state.updateHealth !== "ok") return null;
+      return "Already on its target release";
+    }
     if (!decision.autoMove) return "Release registry does not move this box automatically";
     return null;
   } catch (err) {
@@ -270,10 +341,349 @@ async function releaseSweepVerdict(instanceId: string): Promise<string | null> {
   }
 }
 
+const NOFORK_REFUSAL_COOLDOWN_MS = 30 * 60 * 1000;
+type NoForkSweepMode = "launch" | "status" | "retry" | "cleanup" | "grow_disk" | "diagnose";
+
+function parseNoForkSweepMode(body: unknown): NoForkSweepMode | null {
+  if (!body || typeof body !== "object" || !("mode" in body) || body.mode === undefined) {
+    return "launch";
+  }
+  const mode = (body as { mode?: unknown }).mode;
+  if (
+    mode === "launch" ||
+    mode === "status" ||
+    mode === "retry" ||
+    mode === "cleanup" ||
+    mode === "grow_disk" ||
+    mode === "diagnose"
+  ) {
+    return mode;
+  }
+  return null;
+}
+
+function parseTargetDiskGb(body: unknown): number | null {
+  if (!body || typeof body !== "object" || !("targetDiskGb" in body) || body.targetDiskGb === undefined) {
+    return 50;
+  }
+  const raw = (body as { targetDiskGb?: unknown }).targetDiskGb;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 30 || raw > 100) {
+    return null;
+  }
+  return raw;
+}
+
+async function runProxmoxOnlineDiskGrow(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+  targetDiskGb: number,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const vmid = instance.proxmox_vmid ?? proxmoxInfrastructure?.vmid ?? null;
+  if (!vmid || !Number.isInteger(vmid) || vmid <= 0) {
+    return { id: instance.id, name, success: false, error: "Instance has no Proxmox VMID" };
+  }
+
+  const routing = getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+    host_id: instance.host_id ?? null,
+  });
+  const hostEnv = resolveProxmoxHostEnv(routing, process.env);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ?? routing;
+  const id8 = instance.id.slice(0, 8).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!id8) {
+    return { id: instance.id, name, success: false, error: "Invalid instance id for VM identity guard" };
+  }
+
+  const hostScript = [
+    "set -euo pipefail",
+    `VMID=${vmid}`,
+    `TARGET_GB=${targetDiskGb}`,
+    `ID8="${id8}"`,
+    'VM_NAME="$(qm config "$VMID" 2>/dev/null | sed -n \'s/^name:[[:space:]]*//p\' | head -n1)"',
+    'case "$VM_NAME" in *"$ID8"*) ;; *) echo "vm_identity_mismatch:$VMID:$VM_NAME" >&2; exit 64 ;; esac',
+    'SCSI0_LINE="$(qm config "$VMID" 2>/dev/null | grep -E \'^scsi0:\' | head -n1 || true)"',
+    '[ -n "$SCSI0_LINE" ] || { echo "scsi0_missing:$VMID" >&2; exit 1; }',
+    'CUR_GB="$(printf \'%s\\n\' "$SCSI0_LINE" | sed -n \'s/^scsi0: .*size=\\([0-9][0-9]*\\)G.*/\\1/p\')"',
+    'CUR_M="$(printf \'%s\\n\' "$SCSI0_LINE" | sed -n \'s/^scsi0: .*size=\\([0-9][0-9]*\\)M.*/\\1/p\')"',
+    'if [ -z "$CUR_GB" ] && [ -n "$CUR_M" ]; then CUR_GB=$(( (CUR_M + 1023) / 1024 )); fi',
+    'SCSI0_VOL="$(printf \'%s\\n\' "$SCSI0_LINE" | sed -n \'s/^scsi0:[[:space:]]*\\([^,]*\\).*/\\1/p\')"',
+    'if [ -n "$CUR_GB" ] && [ "$CUR_GB" -lt "$TARGET_GB" ]; then qm resize "$VMID" scsi0 "${TARGET_GB}G" >/dev/null; fi',
+    'case "$SCSI0_LINE" in *discard=on*) ;; *) if [ -n "$SCSI0_VOL" ]; then qm set "$VMID" --scsi0 "${SCSI0_VOL},discard=on,aio=threads" >/dev/null 2>&1 || true; fi ;; esac',
+    'NEW_GB="$(qm config "$VMID" 2>/dev/null | sed -n \'s/^scsi0: .*size=\\([0-9][0-9]*\\)G.*/\\1/p\' | head -n1)"',
+    'echo "host_disk_gb=${CUR_GB:-0}->${NEW_GB:-0}"',
+  ].join("\n");
+
+  const hostRes = await runProxmoxHostScript(hostScript, hostEnv, 60_000);
+  if (!hostRes.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(hostRes.stderr?.trim() || hostRes.error || "Host disk resize failed"),
+    };
+  }
+  const hostSummary = hostRes.stdout.trim().split("\n").pop() || "host_disk_ok";
+
+  const guestCmd = [
+    'BEFORE_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$4}")',
+    'ROOT_DEV=$(findmnt -no SOURCE / 2>/dev/null | tr -d "[:space:]" || true)',
+    'DISK_NAME=$(lsblk -rn -o PKNAME "$ROOT_DEV" 2>/dev/null | head -n1 | tr -d "[:space:]" || true)',
+    'PART_NUM=$(lsblk -rn -o PARTN "$ROOT_DEV" 2>/dev/null | head -n1 | tr -d "[:space:]" || true)',
+    'if [ -z "$PART_NUM" ] && [ -n "$ROOT_DEV" ]; then PART_NUM=$(printf "%s" "$ROOT_DEV" | sed -n "s/.*[^0-9]\\([0-9][0-9]*\\)$/\\1/p" | tr -d "[:space:]"); fi',
+    'BLK_GB=0; GROW_RC=skip; RESIZE_RC=skip',
+    'if [ -n "$DISK_NAME" ] && [ -n "$PART_NUM" ]; then echo 1 > "/sys/block/$DISK_NAME/device/rescan" 2>/dev/null || true; sleep 1; BLK_BYTES=$(blockdev --getsize64 "/dev/$DISK_NAME" 2>/dev/null || echo 0); BLK_GB=$(( ${BLK_BYTES:-0} / 1073741824 )); if command -v growpart >/dev/null 2>&1; then LC_ALL=C growpart "/dev/$DISK_NAME" "$PART_NUM" >/dev/null 2>&1; GROW_RC=$?; elif command -v parted >/dev/null 2>&1; then parted -s -f "/dev/$DISK_NAME" resizepart "$PART_NUM" 100% >/dev/null 2>&1; GROW_RC=$?; partprobe "/dev/$DISK_NAME" >/dev/null 2>&1 || true; fi; resize2fs "$ROOT_DEV" >/dev/null 2>&1; RESIZE_RC=$?; fi',
+    'fstrim -a >/dev/null 2>&1 || true',
+    'SIZE_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$2}")',
+    'AFTER_MB=$(df -Pm / 2>/dev/null | awk "NR==2{print \\$4}")',
+    'echo "dev=${ROOT_DEV:-none} blk_gb=${BLK_GB} grow_rc=${GROW_RC} resize_rc=${RESIZE_RC} guest_size_mb=${SIZE_MB:-0} free_mb=${BEFORE_MB:-0}->${AFTER_MB:-0}"',
+  ].join("; ");
+
+  const guestRes = await sshExec(ipv4, guestCmd, { timeoutMs: 60_000, proxmoxHostConfig });
+  if (!guestRes.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(guestRes.stderr?.trim() || "Guest online disk expand failed"),
+      detail: hostSummary,
+    };
+  }
+  const guestSummary = guestRes.stdout.trim().split("\n").pop() || "guest_disk_ok";
+  return { id: instance.id, name, success: true, detail: `${hostSummary} ${guestSummary}` };
+}
+
+async function runGuestMigrationDiagnose(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const safeId = instance.id.replace(/[^A-Za-z0-9_-]/g, "");
+  const cmd = [
+    `DIR="/opt/hermes/instances/${safeId}"`,
+    'echo "===DIR==="',
+    'ls -la "$DIR" 2>/dev/null || true',
+    'echo "===DF==="',
+    'df -Pm / /var/lib/docker 2>/dev/null || true',
+    'echo "===PS==="',
+    'docker ps --format "{{.Names}} {{.Image}} {{.Status}}" 2>/dev/null || true',
+    'echo "===COMPOSE_CONFIG==="',
+    '(cd "$DIR" && docker compose config --quiet 2>&1) || true',
+    'echo "===COMPOSE_EFFECTIVE==="',
+    '(cd "$DIR" && docker compose config 2>/dev/null | grep -E "^  [a-zA-Z0-9_-]+:|^[[:space:]]+(image|container_name):") || true',
+    'echo "===COMPOSE_STRUCT==="',
+    'grep -nE "^[[:space:]]*(image|container_name|services):|^  [a-zA-Z0-9_-]+:" "$DIR/docker-compose.yml" 2>/dev/null || true',
+    'echo "===STATUS==="',
+    `cat "/var/lib/hermes-nofork-migrate-${safeId}/status.json" 2>/dev/null || true`,
+    'echo ""',
+    'echo "===LOG_EVENTS==="',
+    'grep -nE "ROLLBACK|REFUSED|data differences|not running the new image" /var/log/hermes-nofork-migrate.log 2>/dev/null | tail -n 20 || true',
+    'echo "===LOG_TAIL==="',
+    'tail -n 20 /var/log/hermes-nofork-migrate.log 2>/dev/null || true',
+  ].join("; ");
+
+  const res = await sshExec(ipv4, cmd, { timeoutMs: 30_000, proxmoxHostConfig });
+  if (!res.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(res.stderr?.trim() || "Guest migration diagnose failed"),
+    };
+  }
+  return {
+    id: instance.id,
+    name,
+    success: true,
+    detail: redactSensitiveCommandOutput(res.stdout.trim(), 4000) || "empty diagnose output",
+  };
+}
+
+async function runGuestDiskCleanup(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+): Promise<RedeployResult> {
+  const name = instance.name ?? null;
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const safeId = instance.id.replace(/[^A-Za-z0-9_-]/g, "");
+  const cmd = [
+    'BEFORE_MB=$(df -Pm /var/lib/docker 2>/dev/null | awk "NR==2{print \\$4}")',
+    'docker container prune -f >/dev/null 2>&1 || true',
+    'docker builder prune -af >/dev/null 2>&1 || true',
+    'docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true',
+    'journalctl --vacuum-size=100M >/dev/null 2>&1 || true',
+    'apt-get clean >/dev/null 2>&1 || true',
+    'rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true',
+    `ls -1dt "/var/backups/hermes-nofork-${safeId}"/*/ 2>/dev/null | tail -n +2 | xargs -r rm -rf 2>/dev/null || true`,
+    'fstrim -a >/dev/null 2>&1 || true',
+    'AFTER_MB=$(df -Pm /var/lib/docker 2>/dev/null | awk "NR==2{print \\$4}")',
+    'echo "before_mb=${BEFORE_MB:-0} after_mb=${AFTER_MB:-0} freed_mb=$(( ${AFTER_MB:-0} - ${BEFORE_MB:-0} ))"',
+  ].join("; ");
+
+  const res = await sshExec(ipv4, cmd, { timeoutMs: 90_000, proxmoxHostConfig });
+  if (!res.ok) {
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: redactSensitiveCommandOutput(res.stderr?.trim() || "Guest disk cleanup failed"),
+    };
+  }
+  const summary = res.stdout.trim().split("\n").pop() || "cleanup completed";
+  return { id: instance.id, name, success: true, detail: summary };
+}
+
+async function loadOverlayReleases(): Promise<HermesRelease[]> {
+  try {
+    return await loadReleases(supabaseAdmin!, NOFORK_OVERLAY_REPO);
+  } catch (err) {
+    if (!isRegistryMissingError(err)) {
+      log.warn("overlay release lookup failed; continuing without auto no-fork migration", {
+        source: SOURCE,
+        route: ROUTE,
+        failureType: "fleet_sync_overlay_release_lookup_failed",
+      });
+    }
+    return [];
+  }
+}
+
+async function tryAutoNoForkMigration(
+  instance: RedeployInstanceRow,
+  ipv4: string,
+  overlayReleases: readonly HermesRelease[],
+  mode: NoForkSweepMode = "launch",
+): Promise<RedeployResult | null> {
+  if (overlayReleases.length === 0) return null;
+
+  const config =
+    instance.config && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : null;
+  const offer = evaluateNoForkOffer(
+    {
+      id: instance.id,
+      status: instance.status ?? null,
+      backend: instance.backend ?? null,
+      release_channel: instance.release_channel ?? null,
+      config,
+    },
+    overlayReleases,
+  );
+  if (!offer.available || !offer.target) return null;
+
+  const name = instance.name ?? null;
+  const proxmoxInfrastructure = getProxmoxInfrastructure(config);
+  const proxmoxHostConfig: ProxmoxSshHostConfig | null =
+    getHermesGuestSshTarget(instance as Parameters<typeof getHermesGuestSshTarget>[0]) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, {
+      host_id: instance.host_id ?? null,
+    });
+
+  const read = await sshExec(
+    ipv4,
+    `cat ${NOFORK_STATUS_DIR(instance.id)}/status.json 2>/dev/null || true`,
+    { timeoutMs: 15_000, proxmoxHostConfig },
+  ).catch(() => null);
+  const progress = parseNoForkStatus(read?.ok ? read.stdout : null);
+
+  if (progress?.state === "done") {
+    const nextConfig = {
+      ...(config ?? {}),
+      webuiAgentImage: NOFORK_UPSTREAM_ALIAS,
+      agentSource: "upstream-overlay",
+    };
+    await supabaseAdmin!
+      .from("hermes_instances")
+      .update({ config: nextConfig, last_synced_at: new Date().toISOString() })
+      .eq("id", instance.id);
+    return skippedResult(instance.id, name, "Recorded completed upstream Hermes migration");
+  }
+
+  if (progress?.state === "running") {
+    return skippedResult(instance.id, name, "Upstream Hermes migration already in progress");
+  }
+
+  if (mode === "status") {
+    const detail = progress
+      ? `${progress.state}: ${redactSensitiveCommandOutput(progress.message || progress.phase)}`
+      : "not started";
+    return skippedResult(instance.id, name, `Upstream Hermes migration ${detail}`);
+  }
+
+  if ((progress?.state === "failed" || progress?.state === "rolled_back") && mode !== "retry") {
+    const detail = redactSensitiveCommandOutput(progress.message || "operator attention required");
+    return {
+      id: instance.id,
+      name,
+      success: false,
+      error: `Upstream Hermes migration ${progress.state}: ${detail}`,
+    };
+  }
+
+  if (progress?.state === "refused" && mode !== "retry") {
+    const updatedAtMs = Date.parse(progress.updatedAt);
+    if (Number.isFinite(updatedAtMs) && Date.now() - updatedAtMs < NOFORK_REFUSAL_COOLDOWN_MS) {
+      const detail = redactSensitiveCommandOutput(progress.message || "preflight refused");
+      return skippedResult(instance.id, name, `Upstream Hermes migration refused: ${detail}`);
+    }
+  }
+
+  // Idle-gated launch only (never pass skipIdleGate): the guest script checks
+  // 45-minute idle, free disk, and container health before touching anything,
+  // and rolls back atomically on any verification failure.
+  const script = buildNoForkMigrationScript({
+    instanceId: instance.id,
+    overlayImage: offer.target.overlayImage,
+  });
+  const launch = await sshExec(
+    ipv4,
+    buildNoForkMigrationLauncher(script, instance.id),
+    { timeoutMs: 60_000, proxmoxHostConfig },
+  );
+  if (!launch.ok) {
+    const detail = redactSensitiveCommandOutput(
+      launch.stderr?.trim() || "Failed to launch upstream Hermes migration",
+    );
+    return { id: instance.id, name, success: false, error: detail };
+  }
+
+  return { id: instance.id, name, success: true, status: "redeploying" };
+}
+
 async function redeployOne(
   instance: RedeployInstanceRow,
   getGlobalSettings: (userId: string) => Promise<Record<string, unknown>>,
   initiator: LiveUpdateInitiator,
+  overlayReleases: readonly HermesRelease[] = [],
+  noForkMode: NoForkSweepMode = "launch",
+  targetDiskGb = 50,
 ): Promise<RedeployResult> {
   const name = instance.name ?? null;
 
@@ -361,6 +771,19 @@ async function redeployOne(
     return { id: instance.id, name, success: false, error: "Instance has no reachable IP" };
   }
 
+  if (noForkMode === "cleanup") {
+    return runGuestDiskCleanup(instance, ipv4);
+  }
+  if (noForkMode === "grow_disk") {
+    return runProxmoxOnlineDiskGrow(instance, ipv4, targetDiskGb);
+  }
+  if (noForkMode === "diagnose") {
+    return runGuestMigrationDiagnose(instance, ipv4);
+  }
+
+  const migrated = await tryAutoNoForkMigration(instance, ipv4, overlayReleases, noForkMode);
+  if (migrated) return migrated;
+
   const globalSettings = await getGlobalSettings(instance.user_id);
   const update = await applyLiveUpdate(instance, ipv4, globalSettings, supabaseAdmin!, {
     initiator,
@@ -446,6 +869,14 @@ export async function POST(req: NextRequest) {
   if (instanceIds.length > MAX_INSTANCE_IDS) {
     return apiError(`At most ${MAX_INSTANCE_IDS} instances can be redeployed at once`, 400);
   }
+  const noForkMode = parseNoForkSweepMode(body);
+  if (!noForkMode) {
+    return apiError("mode must be launch, status, retry, cleanup, grow_disk, or diagnose", 400);
+  }
+  const targetDiskGb = parseTargetDiskGb(body);
+  if (targetDiskGb === null) {
+    return apiError("targetDiskGb must be an integer between 30 and 100", 400);
+  }
 
   const { data, error } = await supabaseAdmin
     .from("hermes_instances")
@@ -465,16 +896,52 @@ export async function POST(req: NextRequest) {
   const rowsById = new Map(
     ((data || []) as unknown as RedeployInstanceRow[]).map((row) => [row.id, row]),
   );
+  const overlayReleases = await loadOverlayReleases();
   const getGlobalSettings = createGlobalSettingsCache();
   const results: RedeployResult[] = [];
-  for (const id of instanceIds) {
-    const row = rowsById.get(id);
-    if (!row) {
-      results.push(skippedResult(id, null, "Instance not found"));
-      continue;
-    }
-    // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
-    results.push(await redeployOne(row, getGlobalSettings, OPERATOR_LIVE_UPDATE));
+  // Same waves as the scheduled sweep: up to 10 serial redeploys (~30-90s each)
+  // would run past maxDuration and lose the results of the ones already done.
+  // Results keep the order of instanceIds.
+  for (let i = 0; i < instanceIds.length; i += CONCURRENT_REDEPLOYS) {
+    const waveIds = instanceIds.slice(i, i + CONCURRENT_REDEPLOYS);
+    const settled = await Promise.allSettled(
+      waveIds.map(async (id) => {
+        const row = rowsById.get(id);
+        if (!row) {
+          return skippedResult(id, null, "Instance not found");
+        }
+        // Operator-initiated targeted rescue: recreate now, no in-flight deferral.
+        return redeployOne(
+          row,
+          getGlobalSettings,
+          OPERATOR_LIVE_UPDATE,
+          overlayReleases,
+          noForkMode,
+          targetDiskGb,
+        );
+      }),
+    );
+    settled.forEach((outcome, index) => {
+      if (outcome.status === "fulfilled") {
+        results.push(outcome.value);
+        return;
+      }
+      const id = waveIds[index];
+      log.error("webui redeploy threw", new Error("redeploy_one_threw"), {
+        source: SOURCE,
+        route: ROUTE,
+        method: "POST",
+        instanceId: id,
+        failureType: "webui_redeploy_unexpected_throw",
+        errorName: outcome.reason instanceof Error ? outcome.reason.name : typeof outcome.reason,
+      });
+      results.push({
+        id,
+        name: rowsById.get(id)?.name ?? null,
+        success: false,
+        error: "Redeploy threw unexpectedly",
+      });
+    });
   }
 
   const launched = results.filter((result) => result.success).length;
@@ -532,10 +999,13 @@ async function requeueDeferredRows(ids: string[]): Promise<void> {
  *
  * Selection criteria:
  *   - backend in WEBFREE_BACKENDS ('webui' | 'gateway')
- *   - lifecycle_state in ('active', 'running', 'provisioned') OR status =
- *     'running' — the OR is load-bearing: a lifecycle_state-only filter
- *     permanently starves a healthy box whose lifecycle_state has drifted
- *     (see the comment on the query below)
+ *   - lifecycle_state = 'active' OR status = 'running' — the OR is
+ *     load-bearing: a lifecycle_state-only filter permanently starves a
+ *     healthy box whose lifecycle_state has drifted (see the comment on the
+ *     query below). lifecycle_state='failed' alone is NOT eligible: with a
+ *     non-running status there is no reachable VM to redeploy, so sweeping it
+ *     only manufactures a guaranteed daily failure; a failed row whose VM is
+ *     actually up is still rescued by the status='running' arm.
  *   - minus rows armed for teardown (status='scheduled_for_deletion')
  *   - ordered by last_sync_attempt_at NULLS FIRST so the longest-unattempted
  *     VMs get picked up first; ties broken by id for determinism
@@ -686,6 +1156,7 @@ export async function GET(req: NextRequest) {
 
   // Process in concurrent waves so a fleet of ~100 VMs lands inside the
   // 300s maxDuration ceiling. Sequential would be ~100 × 60s = far over.
+  const overlayReleases = await loadOverlayReleases();
   const getGlobalSettings = createGlobalSettingsCache();
   const results: RedeployResult[] = [];
   for (let i = 0; i < rows.length; i += CONCURRENT_REDEPLOYS) {
@@ -699,7 +1170,7 @@ export async function GET(req: NextRequest) {
     // or one that cannot confirm it is idle, is deferred (bounded by the
     // in-flight gate's cap) instead of recreated.
     const settled = await Promise.allSettled(
-      wave.map((row) => redeployOne(row, getGlobalSettings, systemLiveUpdate("fleet_sync")))
+      wave.map((row) => redeployOne(row, getGlobalSettings, systemLiveUpdate("fleet_sync"), overlayReleases))
     );
     settled.forEach((outcome, index) => {
       if (outcome.status === "fulfilled") {
@@ -782,9 +1253,19 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Dead-man heartbeat: the sweep ran to completion (per-VM failures are in
-  // `results`, not a route-level failure). Best-effort.
-  await recordCronHeartbeat("redeploy-webui-instances");
+  // Dead-man heartbeat: the sweep ran to completion, but per-VM failures are
+  // real failures — record ok:false so the run does not look clean. Best-effort.
+  await recordCronHeartbeat(
+    "redeploy-webui-instances",
+    failed > 0
+      ? {
+          ok: false,
+          detail:
+            `failed=${failed} of ${rows.length} attempted ` +
+            `(launched=${launched} skipped=${skipped} deferred=${deferred})`,
+        }
+      : undefined,
+  );
 
   return apiSuccess({
     mode: "fleet-sync",

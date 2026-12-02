@@ -1,0 +1,140 @@
+{
+  "slug": "ha-webauthn-mfa",
+  "checkedAt": "2026-12-01T08:47:06.037Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Anrolosia/ha-webauthn-mfa is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Anrolosia/ha-webauthn-mfa",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/home-assistant/home-assistant:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/home-assistant/home-assistant:stable",
+        "digest": "sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-ha-webauthn-mfa-jim4r3",
+        "hostPort": 3813,
+        "image": "ghcr.io/home-assistant/home-assistant:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ha-webauthn-mfa-jim4r3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3813:8123",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ha-webauthn-mfa-jim4r3-ha-config:/config",
+          "-v",
+          "hivra-verify-ha-webauthn-mfa-jim4r3-webauthn-mfa:/config/custom_components/webauthn_mfa",
+          "ghcr.io/home-assistant/home-assistant:stable"
+        ],
+        "pullStdout": ": Download complete\n688f78dfb06c: Verifying Checksum\nb7d2aebd1e61: Verifying Checksum\nb7d2aebd1e61: Download complete\n11a932c854d8: Verifying Checksum\n11a932c854d8: Download complete\n11a932c854d8: Pull complete\n4236d5307aef: Pull complete\n688f78dfb06c: Pull complete\nb7d2aebd1e61: Pull complete\nDigest: sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847\nStatus: Downloaded newer image for ghcr.io/home-assistant/home-assistant:stable\nghcr.io/home-assistant/home-assistant:stable\n",
+        "runStdout": "4f3ad949079923e5295c4a10dc3528feb0acc999d806a0330c90a4f9a416d99e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "472.1MiB / 7.652GiB",
+        "memBytes": 495032730
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ha-webauthn-mfa-jim4r3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /onboarding.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57668,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/onboarding.html"
+          },
+          {
+            "hop": 2,
+            "path": "/onboarding.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/onboarding.html",
+        "bodyHead": "<!DOCTYPE html><html><head><title>Home Assistant</title><meta charset=\"utf-8\"><link rel=\"manifest\" href=\"/manifest.json\" crossorigin=\"use-credentials\"><link rel=\"icon\" href=\"/static/icons/favicon.ico\"><link rel=\"modulepreload\" href=\"/frontend_latest/onboarding.dda79c166e3bdf95.js\" crossorigin=\"use-credentials\"><meta name=\"viewport\" content=\"width=device-width,user-scalable=no,viewport-fit=cover,in",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404: Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 472.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 495032730,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

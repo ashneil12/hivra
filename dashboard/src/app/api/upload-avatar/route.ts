@@ -12,8 +12,29 @@ import {
   ALLOWED_AVATAR_MIME_TYPES,
   detectImageType,
 } from "@/lib/image-magic-bytes";
+import { isLocalAuthMode } from "@/lib/self-host/config";
+import { saveLocalAvatar } from "@/lib/self-host/local-avatars";
 
 const MAX_AVATAR_SIZE_BYTES = 5 * 1024 * 1024;
+
+// The avatars bucket either exists or it doesn't — one check per process is
+// enough, and a failed create retries on the next request (the promise is
+// replaced only on success).
+let avatarsBucketEnsured: Promise<void> | null = null;
+function ensureAvatarsBucket(): Promise<void> {
+  if (!avatarsBucketEnsured) {
+    avatarsBucketEnsured = (async () => {
+      const { data: buckets } = await supabaseAdmin!.storage.listBuckets();
+      if (!buckets?.some(b => b.name === 'avatars')) {
+        await supabaseAdmin!.storage.createBucket('avatars', { public: true });
+      }
+    })();
+    avatarsBucketEnsured.catch(() => {
+      avatarsBucketEnsured = null;
+    });
+  }
+  return avatarsBucketEnsured;
+}
 
 export async function POST(req: Request) {
   try {
@@ -31,7 +52,7 @@ export async function POST(req: Request) {
       return rateLimitError;
     }
 
-    if (!supabaseAdmin) {
+    if (!isLocalAuthMode() && !supabaseAdmin) {
       return NextResponse.json(
         { success: false, error: 'Supabase admin client not initialized' },
         { status: 500 }
@@ -93,16 +114,23 @@ export async function POST(req: Request) {
       );
     }
 
-    // Ensure bucket exists
-    const { data: buckets } = await supabaseAdmin.storage.listBuckets();
-    if (!buckets?.some(b => b.name === 'avatars')) {
-      await supabaseAdmin.storage.createBucket('avatars', { public: true });
+    const fileName = `${uuidv4()}.${detected.extension}`;
+
+    if (isLocalAuthMode()) {
+      const url = await saveLocalAvatar({ fileName, buffer });
+      return NextResponse.json({
+        success: true,
+        url,
+      });
     }
 
-    const fileName = `${uuidv4()}.${detected.extension}`;
+    // Ensure bucket exists — memoized per process so uploads don't pay a
+    // listBuckets round-trip every time.
+    await ensureAvatarsBucket();
+
     const filePath = `${fileName}`;
 
-    const { error } = await supabaseAdmin.storage
+    const { error } = await supabaseAdmin!.storage
       .from('avatars')
       .upload(filePath, buffer, {
         // Trust the magic-byte sniff over the client-supplied file.type.
@@ -114,7 +142,7 @@ export async function POST(req: Request) {
       throw error;
     }
 
-    const { data: publicUrlData } = supabaseAdmin.storage
+    const { data: publicUrlData } = supabaseAdmin!.storage
       .from('avatars')
       .getPublicUrl(filePath);
 

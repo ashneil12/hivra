@@ -171,7 +171,7 @@ function validateSnapshot(snapshot:Pick<z.infer<typeof HostDiscoverySnapshotFiel
     if (snapshot.contractVersion === 1 ? hasPrivilegeFields
       : environment.privilegeVia === undefined || environment.passwordlessSudo === undefined) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["host", "environment"],
         message: "Version 2 snapshots record privilegeVia and passwordlessSudo; version 1 snapshots record neither",
       });
@@ -184,7 +184,7 @@ function validateSnapshot(snapshot:Pick<z.infer<typeof HostDiscoverySnapshotFiel
       expiresAt - observedAt !== HOST_DISCOVERY_SNAPSHOT_TTL_MS
     ) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["expiresAt"],
         message: "Discovery snapshots must use the bounded discovery TTL",
       });
@@ -193,7 +193,7 @@ function validateSnapshot(snapshot:Pick<z.infer<typeof HostDiscoverySnapshotFiel
     const memory = snapshot.host.capacity.memoryBytes;
     if (memory.total !== null && memory.available !== null && memory.available > memory.total) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["host", "capacity", "memoryBytes", "available"],
         message: "Available memory cannot exceed total memory",
       });
@@ -201,7 +201,7 @@ function validateSnapshot(snapshot:Pick<z.infer<typeof HostDiscoverySnapshotFiel
     const storage = snapshot.host.capacity.rootStorageBytes;
     if (storage.total !== null && storage.available !== null && storage.available > storage.total) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["host", "capacity", "rootStorageBytes", "available"],
         message: "Available storage cannot exceed total storage",
       });
@@ -225,7 +225,7 @@ export const ProviderGuestDiscoverySnapshotSchema = HostDiscoverySnapshotFields.
 }).superRefine((snapshot,context)=>{
   validateSnapshot(snapshot,context);
   snapshot.engines.forEach((engine,index)=>{
-    if(engine.supported)context.addIssue({code:z.ZodIssueCode.custom,path:["engines",index,"supported"],
+    if(engine.supported)context.addIssue({code:"custom",path:["engines",index,"supported"],
       message:"Provider guest discovery cannot authorize nested isolation engines"});
   });
 });

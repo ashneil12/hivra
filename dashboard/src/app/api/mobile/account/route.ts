@@ -18,6 +18,9 @@ import { supabaseAdmin } from "@/lib/supabase";
 // any of it; Clerk's auth() inside resolves from this request's ambient
 // context, so ownership checks run exactly as they do for the web client.
 import { DELETE as deleteInstanceRoute } from "@/app/api/instances/[id]/route";
+// The sweep marker tells the instance handler that these agents are removed
+// together, so a Hetzner server they share is destroyed once, not refused.
+import { attachAccountSweep, createAccountSweep } from "@/lib/services/account-sweep-scope";
 
 /**
  * DELETE /api/mobile/account — in-app account deletion (iOS Phase 2; App
@@ -76,14 +79,13 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    // Same visibility filter as the instances list: rows that are terminal on
-    // BOTH signals are already gone and need no teardown.
+    // Only rows terminal on both signals are excluded. A mismatched or NULL
+    // lifecycle may still own a runtime and must reach verified teardown.
     const { data: instanceRows, error: listError } = await supabaseAdmin
       .from("hermes_instances")
       .select("id, name")
       .eq("user_id", userId)
-      .neq("status", "deleted")
-      .neq("lifecycle_state", "deleted")
+      .or("status.neq.deleted,lifecycle_state.neq.deleted,status.is.null,lifecycle_state.is.null")
       .returns<InstanceIdRow[]>();
     if (listError) {
       return apiError("Failed to load your agents", 500, listError, undefined, {
@@ -94,8 +96,14 @@ export async function DELETE(request: NextRequest) {
       });
     }
 
+    const { data: computers, error: computerError } = await supabaseAdmin
+      .from("hivra_agents").select("id").eq("user_id", userId).neq("status", "deleted");
+    if (computerError) return apiError("Failed to check your computers", 503);
+    if (computers?.length) return apiError("Remove your computers through their verified Delete action before closing your account.", 409);
+
     const deletedInstances: string[] = [];
     const failedInstances: Array<{ id: string; status: number }> = [];
+    const sweep = createAccountSweep(userId, (instanceRows ?? []).map((row) => row.id));
 
     for (const instance of instanceRows ?? []) {
       try {
@@ -109,6 +117,7 @@ export async function DELETE(request: NextRequest) {
             body: JSON.stringify({ confirmation: instance.id }),
           }
         );
+        attachAccountSweep(deleteRequest, sweep);
         const response = await deleteInstanceRoute(deleteRequest, {
           params: Promise.resolve({ id: instance.id }),
         });
@@ -134,7 +143,9 @@ export async function DELETE(request: NextRequest) {
       // existing per-instance guards refuse precisely when a live VM might be
       // left behind, and deleting the Clerk user now would orphan it.
       return apiError(
-        "Some of your agents could not be removed. Nothing was lost — please try again, or contact support if this keeps happening.",
+        deletedInstances.length > 0
+          ? "Some agents were deleted. Account deletion could not finish. Retry or contact support."
+          : "Some of your agents could not be removed. Retry or contact support.",
         502,
         { failedInstances },
         {

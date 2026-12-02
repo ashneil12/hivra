@@ -1,0 +1,132 @@
+{
+  "slug": "originless",
+  "checkedAt": "2026-12-01T04:29:30.565Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "besoeasy/originless is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "besoeasy/originless",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/besoeasy/originless:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/besoeasy/originless:latest",
+        "digest": "sha256:0c4d26dc62be154213d7144c99e6cf979329414acd8c2ae98a5bb82416961d62",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-originless-8050oz",
+        "hostPort": 3404,
+        "image": "ghcr.io/besoeasy/originless:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-originless-8050oz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3404:3232",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-originless-8050oz-data:/data",
+          "ghcr.io/besoeasy/originless:latest"
+        ],
+        "pullStdout": "omplete\n5feb815ddc85: Pull complete\n75e1685b10a7: Verifying Checksum\n75e1685b10a7: Download complete\ne98737a2947b: Verifying Checksum\ne98737a2947b: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\n75e1685b10a7: Pull complete\ne98737a2947b: Pull complete\nDigest: sha256:0c4d26dc62be154213d7144c99e6cf979329414acd8c2ae98a5bb82416961d62\nStatus: Downloaded newer image for ghcr.io/besoeasy/originless:latest\nghcr.io/besoeasy/originless:latest\n",
+        "runStdout": "a17f205f10e72ea66d31f633e593f290efc6a0b9f8c627f139c127856878a552",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "57.4MiB / 7.652GiB",
+        "memBytes": 60188262
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-originless-8050oz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57495,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Originless</title>\n  <meta name=\"description\" content=\"Originless — content-addressed file uploads over IPFS.\">\n  <style>\n    :root {\n      --bg: #fafafa;\n      --fg: #171717;\n      --muted: #666;\n      --border: #eaeaea;\n      --card: #ffffff;\n      --ac",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 57.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 60188262,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

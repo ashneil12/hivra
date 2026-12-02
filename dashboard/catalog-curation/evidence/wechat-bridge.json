@@ -1,0 +1,132 @@
+{
+  "slug": "wechat-bridge",
+  "checkedAt": "2026-12-01T05:08:31.459Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "yuuouu/WeChat-Bridge is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "yuuouu/WeChat-Bridge",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/yuuouu/wechat-bridge:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/yuuouu/wechat-bridge:latest",
+        "digest": "sha256:e191494a1bc158b6fde57caf812c775dae5ec58275894ef7288d98f70720bbfa",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-wechat-bridge-x2kg86",
+        "hostPort": 3432,
+        "image": "ghcr.io/yuuouu/wechat-bridge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wechat-bridge-x2kg86",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3432:5200",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wechat-bridge-x2kg86-data:/data",
+          "ghcr.io/yuuouu/wechat-bridge:latest"
+        ],
+        "pullStdout": " Pull complete\n487d5e9ee293: Pull complete\nc5b7795844a8: Pull complete\nd0f91d4fbd03: Pull complete\n1726ee58a0a1: Verifying Checksum\n1726ee58a0a1: Download complete\ne1f56d58ad8b: Verifying Checksum\ne1f56d58ad8b: Download complete\ne1f56d58ad8b: Pull complete\n3a278fb27d23: Pull complete\n1726ee58a0a1: Pull complete\nDigest: sha256:e191494a1bc158b6fde57caf812c775dae5ec58275894ef7288d98f70720bbfa\nStatus: Downloaded newer image for ghcr.io/yuuouu/wechat-bridge:latest\nghcr.io/yuuouu/wechat-bridge:latest\n",
+        "runStdout": "12c632bb6c33e80f9e0580b95a12d7afc4162da5293b6b2f0e1e1ede541548ef",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "24.52MiB / 7.652GiB",
+        "memBytes": 25711084
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wechat-bridge-x2kg86",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58874,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>WeChat Bridge</title>\n<link rel=\"icon\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9IiMwN2MxNjAiLz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg4IDg",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\": \"not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 24.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 25711084,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

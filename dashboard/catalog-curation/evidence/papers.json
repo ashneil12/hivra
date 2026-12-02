@@ -1,0 +1,136 @@
+{
+  "slug": "papers",
+  "checkedAt": "2026-12-01T08:01:57.541Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "hBouanane/papers is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "hBouanane/papers",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/hbouanane/papers:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/hbouanane/papers:latest",
+        "digest": "sha256:be17e0533ebfa6ad45d9453afd4a1167d29be6c7c55d24bb9993b18067390b2b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-papers-hmk9bh",
+        "hostPort": 3599,
+        "image": "ghcr.io/hbouanane/papers:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-papers-hmk9bh",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3599:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-papers-hmk9bh-papers-data:/data",
+          "ghcr.io/hbouanane/papers:latest"
+        ],
+        "pullStdout": "load complete\nb73f3ec49e19: Pull complete\n3c4c0ce989e4: Verifying Checksum\n3c4c0ce989e4: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n149ac38511fc: Verifying Checksum\n149ac38511fc: Download complete\n149ac38511fc: Pull complete\n3c4c0ce989e4: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:be17e0533ebfa6ad45d9453afd4a1167d29be6c7c55d24bb9993b18067390b2b\nStatus: Downloaded newer image for ghcr.io/hbouanane/papers:latest\nghcr.io/hbouanane/papers:latest\n",
+        "runStdout": "5d06db0d1924c2827d46da23e8ab3d5b17e87d46037c8a75f6c110d206fb93ff",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "99.09MiB / 7.652GiB",
+        "memBytes": 103903396
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-papers-hmk9bh",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51182,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\r\n<html lang=\"en\">\r\n<head>\r\n  <meta charset=\"utf-8\">\r\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\r\n  <title>Papers</title>\r\n  <link rel=\"icon\" href=\"/icons/papers.ico\" sizes=\"any\">\r\n  <link rel=\"icon\" href=\"/icons/icon-64.png\" type=\"image/png\">\r\n  <link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\">\r\n  <link rel=\"manifest\" href=\"/manifest.webma",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/main.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 99.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 103903396,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

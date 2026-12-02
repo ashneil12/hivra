@@ -361,7 +361,42 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
   // 13: the host-connector job adds one pinned actions/checkout.
   // 19: Dashboard CI's parallel jobs each pin checkout and setup-node, and the
   // attach fixtures job adds one more of each.
-  assert.equal(actionCount, 19, 'review the complete workflow action inventory when it changes');
+  // 23: the browser-sidecar workflow adds checkout to its test and image jobs,
+  // setup-node to its test job, and one upload of the tested image (its
+  // publish job fetches that with the preinstalled gh CLI, not a new action).
+  // 26: the Windows desktop app build pins checkout, setup-node and one upload
+  // of the unsigned installer.
+  // 31: the Linux desktop app build adds the same three pinned actions.
+  // 37: the desktop release workflow adds the same three pinned actions for
+  // Windows and three for Linux (publishing uses the preinstalled gh CLI).
+  // 38: the agent-overlay image workflow adds one pinned actions/checkout.
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/managed-launch-bridge.yml'), 'managed-launch-bridge.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+  ], 'the bridge rehearsal only uses the reviewed checkout action');
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/claude-sandbox-image.yml'), 'claude-sandbox-image.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+  ], 'the source-only sandbox smoke only uses the reviewed checkout action');
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/agent-overlay-image.yml'), 'agent-overlay-image.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+  ], 'the agent-overlay image workflow only uses the reviewed checkout action');
+  // 44: the catalog-rolling-health workflow adds checkout, setup-node, and
+  // upload-artifact to both its registry audit and rotating Docker boot jobs.
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/catalog-rolling-health.yml'), 'catalog-rolling-health.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
+  ], 'the catalog-rolling-health workflow only uses the reviewed checkout, setup-node, and upload-artifact actions');
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/security-cve-scan.yml'), 'security-cve-scan.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+  ], 'the 4-hour CVE scan workflow only uses the reviewed checkout and setup-node actions');
+  // 49: self-host-image.yml adds one pinned actions/checkout.
+  assert.equal(actionCount, 49, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {

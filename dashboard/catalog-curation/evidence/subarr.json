@@ -1,0 +1,150 @@
+{
+  "slug": "subarr",
+  "checkedAt": "2026-12-01T03:19:18.756Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "coaxk/subarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "coaxk/subarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/coaxk/subarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/coaxk/subarr:latest",
+        "digest": "sha256:41db5425f3ae73c0da480b7c9231738ecf0b95ac1ced8221423e41e12dd080a6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-subarr-6sva5e",
+        "hostPort": 3390,
+        "image": "ghcr.io/coaxk/subarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-subarr-6sva5e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3390:9922",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-subarr-6sva5e-data:/data",
+          "-v",
+          "hivra-verify-subarr-6sva5e-media:/media/library",
+          "ghcr.io/coaxk/subarr:latest"
+        ],
+        "pullStdout": "omplete\nfa5de3331977: Verifying Checksum\nfa5de3331977: Download complete\nfa5de3331977: Pull complete\n09ced3e630eb: Pull complete\n071801921962: Pull complete\nca6f09c9fe41: Pull complete\n11219f227995: Download complete\n11219f227995: Pull complete\n1e7b01b7c5dc: Pull complete\n86ffeffd8506: Pull complete\n7ddca161fd24: Pull complete\nDigest: sha256:41db5425f3ae73c0da480b7c9231738ecf0b95ac1ced8221423e41e12dd080a6\nStatus: Downloaded newer image for ghcr.io/coaxk/subarr:latest\nghcr.io/coaxk/subarr:latest\n",
+        "runStdout": "40420e196022c8007cf67e29b50e43c862fb6ac3744e9221283bdf7fe3fa8f39",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "70.54MiB / 7.652GiB",
+        "memBytes": 73966551
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-subarr-6sva5e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /setup -> 200 /static/v1/auth.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53764,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 302,
+            "location": "/static/v1/auth.html"
+          },
+          {
+            "hop": 3,
+            "path": "/static/v1/auth.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/static/v1/auth.html",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n<title>Subarr · Sign in</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/v1/favicon.svg\">\n<link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/static/v1/favicon-32.png\">\n<link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/static/v1/favicon-16.png\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/v1/vendor/react.production.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 70.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 73966551,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

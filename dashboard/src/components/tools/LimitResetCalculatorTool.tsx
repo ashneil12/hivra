@@ -4,7 +4,7 @@
 //
 // Answers one question: you hit "session limit", so when can you work again.
 // Anthropic describes the session limit as a rolling five-hour window. It does
-// not document what opens the window; the widely reported behavior, which this
+// not document what opens the window; the widely reported behaviour, which this
 // tool assumes and says so on the page, is that the first message of a session
 // opens it. The weekly limit is a separate limit that resets at a fixed time each
 // week assigned to the account, and waiting out the five-hour window does not
@@ -15,7 +15,7 @@
 // the page renders. All state is client side, all times are the user's own
 // local clock, nothing is sent anywhere.
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 
@@ -23,6 +23,19 @@ import styles from "@/app/tools/tools.module.css";
 import { CLAUDE_PLAN_FACTS } from "@/lib/tools/claude-plan-facts";
 import { TOOLS_CTA } from "@/lib/tools/tool-catalog";
 import { monthYear } from "@/lib/tools/month-year";
+import { trackToolCopy, trackToolCta, trackToolShare } from "@/lib/tools/tool-analytics";
+import {
+  LIMIT_RESET_PARAM_KEYS,
+  absoluteLinkFor,
+  buildResetIcs,
+  currentSearch,
+  parseLimitResetParams,
+  replaceToolSearch,
+  serializeLimitResetParams,
+} from "@/lib/tools/tool-params";
+import CopyButton from "./CopyButton";
+
+const SLUG = "claude-code-limit-reset-calculator";
 
 // External facts, checked on 2026-09-24 against claude.com/pricing (rolling
 // five-hour session window, weekly limits on paid plans, one pool across web,
@@ -148,6 +161,29 @@ export default function LimitResetCalculatorTool() {
   const [firstPrompt, setFirstPrompt] = useState("09:00");
   const [weeklyDay, setWeeklyDay] = useState<string>("unknown");
   const [weeklyTime, setWeeklyTime] = useState("09:00");
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    const parsed = parseLimitResetParams(currentSearch());
+    // Reading an external system (the address bar) once after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFirstPrompt(parsed.firstPrompt);
+    setWeeklyDay(parsed.weeklyDay);
+    setWeeklyTime(parsed.weeklyTime);
+    setHydrated(true);
+  }, []);
+
+  const shareSearch = serializeLimitResetParams({ firstPrompt, weeklyDay, weeklyTime });
+
+  useEffect(() => {
+    if (!hydrated) return;
+    replaceToolSearch(shareSearch, LIMIT_RESET_PARAM_KEYS);
+  }, [hydrated, shareSearch]);
+
+  const shareUrl = () =>
+    typeof window === "undefined"
+      ? `https://hivra.cloud/tools/${SLUG}${shareSearch ? `?${shareSearch}` : ""}`
+      : absoluteLinkFor(shareSearch);
   // The wall clock is an external store, read through useSyncExternalStore
   // rather than seeded in an effect. This page is statically generated, so the
   // server snapshot has to be a value the client can hydrate against: 0 means
@@ -181,6 +217,21 @@ export default function LimitResetCalculatorTool() {
   function setToNow() {
     const current = new Date();
     setFirstPrompt(`${String(current.getHours()).padStart(2, "0")}:${String(current.getMinutes()).padStart(2, "0")}`);
+  }
+
+  function downloadReminder() {
+    if (result === null) return;
+    const ics = buildResetIcs(result.closeAbs, now ?? new Date());
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "claude-code-reset.ics";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    trackToolCopy(SLUG, "ics");
   }
 
   return (
@@ -219,6 +270,7 @@ export default function LimitResetCalculatorTool() {
             value={weeklyTime}
             onChange={(e) => setWeeklyTime(e.target.value)}
             disabled={weeklyDay === "unknown"}
+            title={weeklyDay === "unknown" ? "Choose a weekly reset day first" : undefined}
           />
         </div>
       </div>
@@ -245,6 +297,12 @@ export default function LimitResetCalculatorTool() {
                   : `${formatDuration(remaining)} left in this window.`}
               </p>
             )}
+            <div className={styles.citeActions} style={{ marginTop: 12 }}>
+              <button type="button" onClick={downloadReminder} className={styles.smallButton}>
+                Download reminder (.ics)
+              </button>
+              <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
+            </div>
           </>
         )}
       </div>
@@ -275,7 +333,7 @@ export default function LimitResetCalculatorTool() {
 
       {schedule.length > 0 && (
         <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="The next three windows">
-          <table className={styles.table}>
+          <table className={[styles.table, styles.tableCompact].join(" ")}>
             <thead>
               <tr>
                 <th scope="col">Window</th>
@@ -299,8 +357,8 @@ export default function LimitResetCalculatorTool() {
       )}
 
       <p className={styles.note}>
-        How this works. Anthropic describes the session limit as a rolling {LIMITS.windowHours} hour window and does
-        not document what opens it. This calculator assumes the widely reported behavior: the first message of a
+        <strong className={styles.noteLead}>How this works.</strong> Anthropic describes the session limit as a rolling {LIMITS.windowHours} hour window and does
+        not document what opens it. This calculator assumes the widely reported behaviour: the first message of a
         session opens the window, and it closes {LIMITS.windowHours} hours later whether you keep working or step
         away. The reset time in Claude Code&apos;s limit message and in /usage is the authority; trust it over this
         page. Weekly limits sit on top and reset at a fixed time each week assigned to your account. Your allowance
@@ -323,11 +381,15 @@ export default function LimitResetCalculatorTool() {
           Hosting does not change your limits. The quota follows your Anthropic account, so it is the same on a
           laptop or a server. What a server changes is whether the window gets used: Claude Code can pick a task back
           up after a reset only while its session stays open. Hivra runs Claude Code on its own computer with your
-          own Anthropic login, and paid plans are not paused for inactivity. A session you start inside tmux in its
+          own Anthropic login (subject to the provider&apos;s terms), and paid plans are not paused for inactivity. A session you start inside tmux in its
           Terminal tab stays open after you close the laptop, so it is still there when the window resets. See{" "}
           <Link href={TOOLS_CTA.secondaryHref}>the pricing page</Link> for plans.
         </p>
-        <Link href={TOOLS_CTA.claudeCodeHref} className={styles.bridgeLink}>
+        <Link
+          href={TOOLS_CTA.claudeCodeHref}
+          className={styles.bridgeLink}
+          onClick={() => trackToolCta(SLUG, "inline", TOOLS_CTA.claudeCodeHref)}
+        >
           Run Claude Code on Hivra
           <ArrowUpRight size={18} aria-hidden="true" />
         </Link>

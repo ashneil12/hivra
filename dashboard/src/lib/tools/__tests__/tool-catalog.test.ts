@@ -11,6 +11,11 @@ import {
   type ToolComponentKey,
 } from "../tool-catalog";
 import { findBannedClaims } from "../copy-rules";
+import { AGENT_TOOL_ENTRIES } from "../agent-tools/entries";
+
+// The six original tools. The agent tools join TOOL_ENTRIES only while their flag is on and are
+// checked as a set in agent-tools/__tests__.
+const AGENT_SLUGS = new Set(AGENT_TOOL_ENTRIES.map((entry) => entry.slug));
 import { CLAUDE_PLAN_FACTS, usd } from "../claude-plan-facts";
 import { agentDeployHref, getAgentSeoEntry, unqualifiedKeepRunningClaims } from "@/lib/hivra/agent-seo-catalog";
 import { unknownDashboardNames } from "@/lib/blog/runtime-facts";
@@ -25,6 +30,22 @@ const COMPONENT_FILES: Record<ToolComponentKey, string> = {
   "limit-reset-calculator": "LimitResetCalculatorTool.tsx",
   "keep-mac-awake": "KeepMacAwakeTool.tsx",
   "tmux-cheat-sheet": "TmuxCheatSheetTool.tsx",
+  "codex-pricing-calculator": "CodexPlanCalculatorTool.tsx",
+  "claude-code-permissions-check": "PermissionsCheckTool.tsx",
+  "mac-mini-vs-cloud-cost": "MacMiniCostCalculatorTool.tsx",
+  "agents-md-generator": "AgentsMdGeneratorTool.tsx",
+  "headless-agent-daemon-builder": "HeadlessDaemonBuilderTool.tsx",
+  "subagent-cost-simulator": "SubagentCostSimulatorTool.tsx",
+  "prompt-cache-auditor": "PromptCacheAuditorTool.tsx",
+  "agent-webhook-debugger": "WebhookDebuggerTool.tsx",
+  "agent-preflight": "AgentPreflightTool.tsx",
+  "agent-picker": "AgentPickerTool.tsx",
+  "agent-running-cost": "AgentRunningCostTool.tsx",
+  "agent-model-finder": "AgentModelFinderTool.tsx",
+  "agent-job-library": "AgentJobLibraryTool.tsx",
+  "bot-connect-wizard": "BotConnectWizardTool.tsx",
+  "agent-security-check": "AgentSecurityCheckTool.tsx",
+  "soul-md-builder": "SoulMdBuilderTool.tsx",
 };
 
 const COMPONENTS_DIR = path.join(__dirname, "..", "..", "..", "components", "tools");
@@ -38,12 +59,28 @@ const PLAN_HUB_POST = "/blog/claude-max-vs-pro-for-claude-code";
 // Resume guide linked from the tmux cheat sheet. Written 2026-10-05 from OpenAI
 // and Anthropic docs plus Hivra chat spawn code; no stale price claims.
 const CODEX_RESUME_POST = "/blog/codex-resume-session";
+const CODEX_PRICING_POST = "/blog/codex-pricing-by-chatgpt-plan";
+const SKIP_PERMISSIONS_POST = "/blog/claude-code-dangerously-skip-permissions";
+const COST_OF_AGENT_POST = "/blog/cost-of-running-ai-agent";
+const HOSTING_GUIDE_POST = "/blog/ai-agent-hosting-guide";
+const KEEP_RUNNING_POST = "/blog/keep-claude-code-running-24-7";
+const CLAUDE_VS_CODEX_POST = "/blog/claude-code-vs-codex-24-7";
 const ALLOWED_RELATED = new Set([
   "/pricing",
   "/agents/claude-code",
   "/agents/codex",
+  "/agents/hermes",
+  "/agents/openclaw",
+  "/compare/openclaw-to-hermes",
+  "/compare/vs-self-hosted",
   PLAN_HUB_POST,
   CODEX_RESUME_POST,
+  CODEX_PRICING_POST,
+  SKIP_PERMISSIONS_POST,
+  COST_OF_AGENT_POST,
+  HOSTING_GUIDE_POST,
+  KEEP_RUNNING_POST,
+  CLAUDE_VS_CODEX_POST,
   ...TOOL_ENTRIES.map((entry) => toolPath(entry.slug)),
 ]);
 
@@ -60,14 +97,23 @@ function collectStrings(value: unknown, out: string[] = []): string[] {
 }
 
 describe("tools catalog", () => {
-  it("has six entries with unique slugs", () => {
-    expect(TOOL_ENTRIES.map((entry) => entry.slug)).toEqual([
+  it("has fifteen base entries with unique slugs", () => {
+    expect(TOOL_ENTRIES.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
       "claude-code-plan-calculator",
       "agent-survival-check",
       "ai-agent-hosting-cost-calculator",
       "claude-code-limit-reset-calculator",
       "keep-mac-awake",
       "tmux-cheat-sheet",
+      "codex-pricing-calculator",
+      "claude-code-permissions-check",
+      "mac-mini-vs-cloud-cost",
+      "agents-md-generator",
+      "headless-agent-daemon-builder",
+      "subagent-cost-simulator",
+      "prompt-cache-auditor",
+      "agent-webhook-debugger",
+      "agent-preflight",
     ]);
   });
 
@@ -136,7 +182,8 @@ describe("tools catalog", () => {
     expect(entry.h1.trim().length).toBeGreaterThan(0);
     expect(entry.subhead.trim().length).toBeGreaterThan(0);
     expect(entry.primaryKeyword.trim().length).toBeGreaterThan(0);
-    expect(entry.longIntro).toHaveLength(2);
+    expect(entry.intro.lede.trim().length).toBeGreaterThan(0);
+    expect(entry.intro.body.length).toBeGreaterThanOrEqual(1);
     expect(entry.vendors.length).toBeGreaterThan(0);
   });
 
@@ -206,9 +253,10 @@ describe("tools catalog", () => {
   });
 
   it("does not imply the Hivra side of the cost calculator includes backups", () => {
-    const intro = getToolEntry("ai-agent-hosting-cost-calculator")!.longIntro.join(" ");
+    const { lede, body, note } = getToolEntry("ai-agent-hosting-cost-calculator")!.intro;
+    const intro = [lede, ...body, note ?? ""].join(" ");
     expect(intro).not.toMatch(/the server, backups, setup time/);
-    expect(intro).toMatch(/Hivra's price doesn't include backups/);
+    expect(intro).toMatch(/Hivra's price doesn't include backups|bundle backups into Hivra's entry-level price when they are not included/);
   });
 
   it("names the vendors each page discusses in its non-affiliation line", () => {
@@ -232,8 +280,24 @@ describe("tools catalog", () => {
   describe("method section and worked examples", () => {
     const WITH_METHOD = TOOL_ENTRIES.filter((entry) => entry.method);
 
-    it("is carried by the plan calculator, the keep-awake builder and the tmux cheat sheet", () => {
-      expect(WITH_METHOD.map((entry) => entry.slug)).toEqual(["claude-code-plan-calculator", "keep-mac-awake", "tmux-cheat-sheet"]);
+    it("is carried by all fifteen base tools", () => {
+      expect(WITH_METHOD.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
+        "claude-code-plan-calculator",
+        "agent-survival-check",
+        "ai-agent-hosting-cost-calculator",
+        "claude-code-limit-reset-calculator",
+        "keep-mac-awake",
+        "tmux-cheat-sheet",
+        "codex-pricing-calculator",
+        "claude-code-permissions-check",
+        "mac-mini-vs-cloud-cost",
+        "agents-md-generator",
+        "headless-agent-daemon-builder",
+        "subagent-cost-simulator",
+        "prompt-cache-auditor",
+        "agent-webhook-debugger",
+        "agent-preflight",
+      ]);
     });
 
     it.each(WITH_METHOD)("$slug: method has a heading, an ISO verified date and linked https sources", (entry) => {
@@ -267,12 +331,19 @@ describe("tools catalog", () => {
     });
 
     it("targets the head queries the pipeline names, without the brand in the title", () => {
+      // The H1s are the owner's wording (copy overhaul, 2026-10-20) and no longer repeat the head
+      // query, so the title, the description and the first words of the page carry it instead.
       const awake = getToolEntry("keep-mac-awake")!;
       expect(awake.primaryKeyword).toBe("caffeinate mac");
-      expect(awake.h1).toMatch(/^Caffeinate on Mac/);
+      expect(awake.h1).toBe("Keep your Mac awake while an agent works");
+      expect(awake.metaTitle).toMatch(/^Caffeinate Mac/);
+      expect(awake.metaDescription).toMatch(/caffeinate command/);
+      expect(awake.intro.lede).toMatch(/`caffeinate`/);
       const tmux = getToolEntry("tmux-cheat-sheet")!;
       expect(tmux.primaryKeyword).toBe("tmux cheat sheet");
-      expect(tmux.h1).toBe("tmux cheat sheet");
+      expect(tmux.h1).toBe("tmux commands worth keeping nearby");
+      expect(tmux.metaTitle).toMatch(/^tmux Cheat Sheet/);
+      expect(tmux.metaDescription).toMatch(/^A tmux cheat sheet/);
     });
 
     it("never names the operating system the public copy rules ban, in any catalog string", () => {

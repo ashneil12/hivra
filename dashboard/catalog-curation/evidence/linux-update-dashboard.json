@@ -1,0 +1,136 @@
+{
+  "slug": "linux-update-dashboard",
+  "checkedAt": "2026-12-01T07:54:31.940Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TheDuffman85/linux-update-dashboard is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TheDuffman85/linux-update-dashboard",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/theduffman85/linux-update-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/theduffman85/linux-update-dashboard:latest",
+        "digest": "sha256:65ccf1ced04a5249739f55891b0930d126bcb3c434064c07f76ac7159d912e80",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-linux-update-dashboard-xpnmed",
+        "hostPort": 3542,
+        "image": "ghcr.io/theduffman85/linux-update-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-linux-update-dashboard-xpnmed",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3542:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-linux-update-dashboard-xpnmed-ludash-data:/data",
+          "ghcr.io/theduffman85/linux-update-dashboard:latest"
+        ],
+        "pullStdout": "te\n8307dc68571e: Pull complete\nd0dce89f8bb2: Pull complete\na27ccc34d119: Pull complete\n11f3e38ebe42: Pull complete\n2aeea6bb8deb: Pull complete\ne0d16849a4bf: Pull complete\ne374b37a3c1a: Pull complete\n01898df65243: Pull complete\nb0eb93c952e0: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:65ccf1ced04a5249739f55891b0930d126bcb3c434064c07f76ac7159d912e80\nStatus: Downloaded newer image for ghcr.io/theduffman85/linux-update-dashboard:latest\nghcr.io/theduffman85/linux-update-dashboard:latest\n",
+        "runStdout": "baa6a8e98d4b0993aa229fd630b8009065342b287f6cf197226d93fdaff05933",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "178.3MiB / 7.652GiB",
+        "memBytes": 186961101
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-linux-update-dashboard-xpnmed",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58095,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Linux Update Dashboard</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Cellipse cx='32' cy='38' rx='18' ry='22' fill='%232d2d2d'/%3E%3Ce",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CgdbNYm6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 178.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 186961101,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

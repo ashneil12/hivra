@@ -13,6 +13,7 @@ import {
   CookieConsentBanner,
   OPEN_COOKIE_PREFERENCES_EVENT,
 } from "../CookieConsentBanner";
+import { CookieConsentDock, CookieConsentDockProvider } from "../CookieConsentDock";
 import {
   CONSENT_STORAGE_KEY,
   CONSENT_VERSION,
@@ -40,6 +41,34 @@ describe("CookieConsentBanner", () => {
     expect(screen.getByText("Reject all")).toBeInTheDocument();
     expect(screen.getByText("Manage preferences")).toBeInTheDocument();
     expect(grant).not.toHaveBeenCalled();
+  });
+
+  it("puts the consent banner after the workspace instead of over it and preserves an open preferences panel", async () => {
+    mockGeo(true);
+    const view = render(
+      <CookieConsentDockProvider>
+        <main><iframe title="Hermes dashboard" /><CookieConsentDock /></main>
+        <CookieConsentBanner />
+      </CookieConsentDockProvider>
+    );
+    const banner = await screen.findByRole("dialog", { name: "Cookie consent" });
+    expect(screen.getByRole("main")).toContainElement(banner);
+    expect(screen.getByTitle("Hermes dashboard").nextElementSibling).toContainElement(banner);
+    expect(banner).not.toHaveStyle({ position: "fixed" });
+    fireEvent.click(screen.getByRole("button", { name: "Manage cookie preferences" }));
+    expect(grant).not.toHaveBeenCalled();
+    expect(readStoredConsent()).toBeNull();
+
+    view.rerender(
+      <CookieConsentDockProvider>
+        <main><p>Outside the workspace</p></main>
+        <CookieConsentBanner />
+      </CookieConsentDockProvider>
+    );
+    const floating = screen.getByRole("dialog", { name: "Cookie consent" });
+    expect(screen.getByRole("main")).not.toContainElement(floating);
+    expect(floating).toHaveStyle({ position: "fixed" });
+    expect(screen.getByRole("button", { name: "Save cookie preferences" })).toBeInTheDocument();
   });
 
   it("Accept all grants analytics, persists 'accepted', and hides the banner", async () => {
@@ -141,5 +170,58 @@ describe("CookieConsentBanner", () => {
     });
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("Save preferences")).toBeInTheDocument();
+  });
+
+  describe("inside a Hivra desktop app", () => {
+    beforeEach(() => {
+      // The user agent alone, as in every app window, including the Mac alpha's
+      // detached ones that get no workspace marker.
+      Object.defineProperty(window.navigator, "userAgent", {
+        value: "Mozilla/5.0 AppleWebKit/605.1.15 (KHTML, like Gecko) HivraMac/0.2.1",
+        configurable: true,
+      });
+    });
+    afterEach(() => {
+      delete (window.navigator as unknown as Record<string, unknown>).userAgent;
+    });
+
+    it("never shows the web banner and never assumes consent, even where geo would allow opt-out", async () => {
+      mockGeo(false);
+      const { container } = render(<CookieConsentBanner />);
+      // Give any pending geo resolution a chance to (wrongly) grant.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(grant).not.toHaveBeenCalled();
+      expect(readStoredConsent()).toBeNull();
+    });
+
+    it("still opens Cookie settings on request, as an opt-in that starts off", async () => {
+      mockGeo(false);
+      render(<CookieConsentBanner />);
+      fireEvent(window, new Event(OPEN_COOKIE_PREFERENCES_EVENT));
+
+      const toggle = await screen.findByRole("switch", { name: /Product analytics & session replay/i });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByText("Reject all")).toBeInTheDocument();
+      expect(screen.getByText("We use cookies for product analytics and session replay to understand how Hivra is used and to fix bugs. These stay off until you accept.", { exact: false })).toBeInTheDocument();
+      expect(grant).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText("Accept all"));
+      expect(grant).toHaveBeenCalledTimes(1);
+      expect(readStoredConsent()?.choice).toBe("accepted");
+    });
+
+    it("keeps a choice already stored in the app's web data", async () => {
+      window.localStorage.setItem(
+        CONSENT_STORAGE_KEY,
+        JSON.stringify({ choice: "rejected", version: CONSENT_VERSION, timestamp: 1 })
+      );
+      render(<CookieConsentBanner />);
+      fireEvent(window, new Event(OPEN_COOKIE_PREFERENCES_EVENT));
+      const toggle = await screen.findByRole("switch", { name: /Product analytics & session replay/i });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      expect(readStoredConsent()?.choice).toBe("rejected");
+    });
   });
 });

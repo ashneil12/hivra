@@ -8,6 +8,8 @@ import { isTokenGeoPolicyActive } from "@/lib/compliance/token-geo-policy";
 import { buildLlmsTxt } from "@/lib/llms-txt";
 import { SITE_URL } from "@/lib/seo-urls";
 import { newTokenSurfacesEnabled } from "@/lib/token-surfaces";
+import { getCardTrialOffer } from "@/lib/billing/card-trial";
+import { paidKvmSleepAvailable } from "@/lib/hivra/paid-kvm-sleep-availability";
 
 // The link map is in-source, but the body depends on the viewer's country once
 // the token geo-policy lists one: a listed country gets the copy with no token
@@ -22,19 +24,26 @@ export const dynamic = "force-dynamic";
 const SAME_FOR_EVERYONE = "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400";
 const PER_VIEWER = "private, no-store";
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   const tokenSurfaces = newTokenSurfacesEnabled();
   // The country list is inert while the token surfaces are held back.
   const countryListed = tokenSurfaces && isTokenGeoPolicyActive();
   // A crawler is signed out, so the request's IP country is the only signal.
   const restricted = countryListed && (await resolveTokenGeoBlock(request, null)).blocked;
-  const body = buildLlmsTxt({ siteUrl: SITE_URL, restricted, tokenSurfaces });
+  const paidSleep = await paidKvmSleepAvailable();
+  const body = buildLlmsTxt({
+    siteUrl: SITE_URL,
+    restricted,
+    tokenSurfaces,
+    entryMonthlyCents: getCardTrialOffer()?.monthlyCents,
+    paidSleep,
+  });
 
   return new Response(body, {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": countryListed ? PER_VIEWER : SAME_FOR_EVERYONE,
+      "Cache-Control": countryListed || paidSleep ? PER_VIEWER : SAME_FOR_EVERYONE,
     },
   });
 }

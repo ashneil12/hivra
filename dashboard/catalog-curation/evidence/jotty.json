@@ -1,0 +1,152 @@
+{
+  "slug": "jotty",
+  "checkedAt": "2026-12-01T04:35:06.499Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fccview/jotty is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "fccview/jotty",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fccview/jotty:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fccview/jotty:latest",
+        "digest": "sha256:4face8fd1049d1ec3813f3da949d69fb68703f0f8421902a7a2de8ba3f1d61a6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-jotty-93444r",
+        "hostPort": 3413,
+        "image": "ghcr.io/fccview/jotty:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-jotty-93444r",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3413:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-jotty-93444r-data:/app/data",
+          "-v",
+          "hivra-verify-jotty-93444r-config:/app/config",
+          "-v",
+          "hivra-verify-jotty-93444r-cache:/app/.next/cache",
+          "ghcr.io/fccview/jotty:latest"
+        ],
+        "pullStdout": "g Checksum\ncd876b68f6d7: Download complete\nf84c16855d81: Download complete\nf84c16855d81: Pull complete\n1efca1caa0e1: Pull complete\ncd876b68f6d7: Pull complete\n9fe77b6128d9: Pull complete\n48bde4df1e81: Pull complete\n0fd8ce848c4f: Pull complete\n2d4c65726b46: Pull complete\n72fa2a359e0d: Pull complete\n2df8066c5c4b: Pull complete\nDigest: sha256:4face8fd1049d1ec3813f3da949d69fb68703f0f8421902a7a2de8ba3f1d61a6\nStatus: Downloaded newer image for ghcr.io/fccview/jotty:latest\nghcr.io/fccview/jotty:latest\n",
+        "runStdout": "17d84c01c47d55511d041f4f664e9d96257ed55fa90388f9c31b972f9cc71e15",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "169.9MiB / 7.652GiB",
+        "memBytes": 178153062
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-jotty-93444r",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 307 /auth/login -> 200 /auth/setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65119,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/auth/login"
+          },
+          {
+            "hop": 2,
+            "path": "/auth/login",
+            "status": 307,
+            "location": "/auth/setup"
+          },
+          {
+            "hop": 3,
+            "path": "/auth/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/auth/setup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-rwmarkable=\"false\" data-user-theme=\"\" style=\"--jotty-radius-admin:0.25rem\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0co58ppny0rxx.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3t1n_5f-m2lhk.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "/auth/login"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 169.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 178153062,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

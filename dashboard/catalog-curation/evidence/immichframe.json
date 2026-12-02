@@ -1,0 +1,138 @@
+{
+  "slug": "immichframe",
+  "checkedAt": "2026-12-01T07:06:13.143Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "immichFrame/ImmichFrame is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "immichFrame/ImmichFrame",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/immichframe/immichframe:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/immichframe/immichframe:latest",
+        "digest": "sha256:907902c8be42629ea71b13e5f5b7996d83f2420270e2c404ebf282d2fd00c39a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-immichframe-c9lqc6",
+        "hostPort": 3647,
+        "image": "ghcr.io/immichframe/immichframe:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-immichframe-c9lqc6",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3647:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-immichframe-c9lqc6-data:/data",
+          "ghcr.io/immichframe/immichframe:latest"
+        ],
+        "pullStdout": "53f1038: Download complete\nd54050ba83ce: Pull complete\n5a8ad9a160f1: Pull complete\n47526e32734a: Pull complete\nfd973353fd08: Pull complete\na0fd64a71b81: Pull complete\nd27a166f7154: Pull complete\n6469ab37fdb2: Pull complete\n03de6fd3c225: Pull complete\n886af5194b00: Pull complete\nb009c53f1038: Pull complete\nDigest: sha256:907902c8be42629ea71b13e5f5b7996d83f2420270e2c404ebf282d2fd00c39a\nStatus: Downloaded newer image for ghcr.io/immichframe/immichframe:latest\nghcr.io/immichframe/immichframe:latest\n",
+        "runStdout": "7a106d2cb11fc2f7b70128b094e4f18f9238205fad0d29ce05c9350ea3e76550",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "50.33MiB / 7.652GiB",
+        "memBytes": 52774830
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-immichframe-c9lqc6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62675,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\n<head>\n\t<meta charset=\"utf-8\" />\n\t<link rel=\"icon\" href=\"/favicon.png\" />\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n\t<!-- iOS PWA Meta Tags -->\n\t<meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n\t<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\" />\n\t<meta name=\"apple-mobile-web",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.Jc5Q0eZg.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 50.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 52774830,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

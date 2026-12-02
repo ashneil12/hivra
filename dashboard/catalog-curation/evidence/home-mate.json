@@ -1,0 +1,134 @@
+{
+  "slug": "home-mate",
+  "checkedAt": "2026-12-01T05:15:22.310Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "yes999zc/home-mate is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "yes999zc/home-mate",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/yes999zc/home-mate:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/yes999zc/home-mate:latest",
+        "digest": "sha256:4e6734df8951da2a910a629b8427123f5aaab765c42afbc3ad4080f63bd18e28",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-home-mate-c7r9l3",
+        "hostPort": 3446,
+        "image": "ghcr.io/yes999zc/home-mate:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-home-mate-c7r9l3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3446:8930",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-home-mate-c7r9l3-data:/data",
+          "ghcr.io/yes999zc/home-mate:latest"
+        ],
+        "pullStdout": "47f36c36: Download complete\na8494e7a7e2d: Verifying Checksum\na8494e7a7e2d: Download complete\n713d47f36c36: Pull complete\ne803988ee70e: Pull complete\n6ea41b853a4e: Pull complete\naa43175f6216: Pull complete\ne5c196804972: Pull complete\n1fbab473d704: Pull complete\n3cd0628dc86a: Pull complete\na8494e7a7e2d: Pull complete\nDigest: sha256:4e6734df8951da2a910a629b8427123f5aaab765c42afbc3ad4080f63bd18e28\nStatus: Downloaded newer image for ghcr.io/yes999zc/home-mate:latest\nghcr.io/yes999zc/home-mate:latest\n",
+        "runStdout": "1b6f5bcc50dc2b1ef0546d8dee84a677792b16631d25f4549b46e07991c72fcc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.777MiB / 7.652GiB",
+        "memBytes": 10251928
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-home-mate-c7r9l3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52221,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-Hans\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#f6f7f3\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/home-mate-icon-v2.svg\" sizes=\"any\" />\n    <title>Home Mate · 家庭助手控制台</title>\n    <script>\n      // Theme + language before first paint. This is the ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D-0XZ7U1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"zh-Hans\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#f6f7f3\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/home-mate-icon-v2.svg\" sizes=\"any\" />\n    <title"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10251928,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

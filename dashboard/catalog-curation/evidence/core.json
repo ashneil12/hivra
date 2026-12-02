@@ -1,0 +1,136 @@
+{
+  "slug": "core",
+  "checkedAt": "2026-12-01T03:08:46.410Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Windshiftapp/core is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Windshiftapp/core",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/windshiftapp/windshift:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/windshiftapp/windshift:latest",
+        "digest": "sha256:b430c45b1449486bfae157636a76cd98a41cca849c1305ec100747a0e3c50b9b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-core-be028s",
+        "hostPort": 3311,
+        "image": "ghcr.io/windshiftapp/windshift:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-core-be028s",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3311:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-core-be028s-windshift-data:/data",
+          "ghcr.io/windshiftapp/windshift:latest"
+        ],
+        "pullStdout": "e\n43675129e124: Pull complete\na37c4972c33f: Verifying Checksum\na37c4972c33f: Download complete\ne619b7f8c953: Verifying Checksum\ne619b7f8c953: Download complete\nbe78c67dca4b: Verifying Checksum\nbe78c67dca4b: Download complete\nbe78c67dca4b: Pull complete\na37c4972c33f: Pull complete\ne619b7f8c953: Pull complete\nDigest: sha256:b430c45b1449486bfae157636a76cd98a41cca849c1305ec100747a0e3c50b9b\nStatus: Downloaded newer image for ghcr.io/windshiftapp/windshift:latest\nghcr.io/windshiftapp/windshift:latest\n",
+        "runStdout": "23dd54c1cf8b091a68a9b40fecd77a231a2370d4152674875536dac1a2f5a913",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "46.99MiB / 7.652GiB",
+        "memBytes": 49272586
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-core-be028s",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50927,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\">\n    <script nonce=\"t6W0rUCmet5JOZuhbhoKag==\">window.__WINDSHIFT_CONTEXT_PATH__=\"\";window.__WINDSHIFT_BASE_URL__=\"http://localhost:8080\";window.__WINDSHIFT_BASE_URL_CONFIGURED__=false;</script>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./windshift-3.svg\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"3",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/index-P3C6MTF7.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 47.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 49272586,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

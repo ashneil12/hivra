@@ -1,0 +1,179 @@
+{
+  "slug": "recyclarr",
+  "checkedAt": "2026-12-01T04:20:00.552Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "recyclarr/recyclarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "recyclarr/recyclarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "3 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "radarr-develop1",
+            "ref": "lscr.io/linuxserver/radarr:latest",
+            "digest": "sha256:77dff080a4596fc5d13ed3af0753aa34747d7b600b8d7b831b6f5bb9e1cbeb9b",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "radarr-develop2",
+            "ref": "lscr.io/linuxserver/radarr:develop",
+            "digest": "sha256:1210de7cc6afd3df1865badaee6bf8a906afe78839d7cae2fb1e6d7e3eb55f8b",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "sonarr-develop2",
+            "ref": "lscr.io/linuxserver/sonarr:develop",
+            "digest": "sha256:60469d6ce41dd30b6bbedaee7fc4b67309e5a399e163579d58bf2532c49a37f2",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 4.1s across 3 container(s)",
+      "evidence": {
+        "project": "hivra-verify-recyclarr-f9odhy",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-recyclarr-TyC4Mw/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-recyclarr-TyC4Mw/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-recyclarr-TyC4Mw/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "containerCount": 3,
+        "perContainerMem": [
+          {
+            "id": "858fd441dca2",
+            "memUsage": "197.3MiB / 7.652GiB",
+            "memBytes": 206884045
+          },
+          {
+            "id": "f2e5adc8996e",
+            "memUsage": "179.2MiB / 7.652GiB",
+            "memBytes": 187904819
+          },
+          {
+            "id": "d8e791dc40e3",
+            "memUsage": "136.6MiB / 7.652GiB",
+            "memBytes": 143235482
+          }
+        ],
+        "memBytes": 538024346
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "3 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-recyclarr-f9odhy-sonarr-develop2-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-recyclarr-f9odhy-radarr-develop1-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-recyclarr-f9odhy-radarr-develop2-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61187,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#595959\"/><meta name=\"msapplication-navbutton-color\" content=\"#464b51\"/><meta name=\"mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-status-bar-style\" content",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index-4d3bfe1c8c17fedbb7b3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 513.1MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 538024346,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

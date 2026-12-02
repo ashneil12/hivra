@@ -1,0 +1,134 @@
+{
+  "slug": "app-13ft",
+  "checkedAt": "2026-12-01T08:23:17.923Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wasi-master/13ft is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "wasi-master/13ft",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wasi-master/13ft:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wasi-master/13ft:latest",
+        "digest": "sha256:a43146f6b6e6d4b2b516baaa5773707e8ce4611a3d2c54c882377104ade89a0f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-app-13ft-yiettt",
+        "hostPort": 3726,
+        "image": "ghcr.io/wasi-master/13ft:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-app-13ft-yiettt",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3726:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-app-13ft-yiettt-data:/data",
+          "ghcr.io/wasi-master/13ft:latest"
+        ],
+        "pullStdout": " Download complete\ncdc2aabc99b7: Pull complete\n45462ffe2ba2: Pull complete\n98d0541070b8: Verifying Checksum\n98d0541070b8: Download complete\n4f4fb700ef54: Download complete\n98d0541070b8: Pull complete\n9257b9840e5a: Verifying Checksum\n9257b9840e5a: Download complete\n9257b9840e5a: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:a43146f6b6e6d4b2b516baaa5773707e8ce4611a3d2c54c882377104ade89a0f\nStatus: Downloaded newer image for ghcr.io/wasi-master/13ft:latest\nghcr.io/wasi-master/13ft:latest\n",
+        "runStdout": "065cf9795e6190cfdbf95cd9d84cf2e7625ca1606fec24b374984f04b301ad97",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "41.47MiB / 7.652GiB",
+        "memBytes": 43484447
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-app-13ft-yiettt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60856,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <title>13ft Ladder</title>\n    <link rel=\"icon\" href=\"/favicon.ico\" type=\"image/png\">\n    <link href=\"https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600&display=swap\" rel=\"styleshee",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 41.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 43484447,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

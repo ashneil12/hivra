@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const APPROVED_SOURCE_SHA256 = '6c4b5015fcdc7e529e285e53015262be7a4606258f21291e097f6ccd04cdc2b9';
+export const APPROVED_SOURCE_SHA256 = '3e7091ac639b6f8349364c8402129017b04870e70afd5f43e4fc7882886dc4c1';
 export const LITEPAPER_FILES = Object.freeze([
   'THOUGHTS.md',
   'docs/litepaper/restricted.html',

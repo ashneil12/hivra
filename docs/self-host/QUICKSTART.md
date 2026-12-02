@@ -1,67 +1,56 @@
 # Self-host Hivra quickstart
 
-**Status:** Implemented review path. Local authentication and the production
-dashboard build have passed focused tests and a local HTTP/browser smoke test.
-A local source-checkout recovery rehearsal has also passed authenticated
-encrypted backup/restore, exact database-marker and uploaded-file byte checks, guarded uninstall,
-master-key rewrap with rejection by the retired key, and zero retained Hivra
-containers, volumes, or networks.
-A live source-checkout acceptance run also created and prepared a fresh Hetzner
-computer, launched Codex through the original agent flow, opened the native
-interfaces, captured the installed-state receipt/SBOM/notices, and removed every
-provider resource. The initial exported-source control-plane installation and
-recovery rehearsal
-has since passed; see [verification status](../release/VERIFICATION-STATUS.md).
-This does not establish provider-agent restart, model inference, or acceptance
-of every runtime from that export.
+## Option 1: One-command Docker install (Recommended)
 
-Release reviewers can now repeat the local control-plane half from the exact
-committed source archive rather than trusting a developer checkout:
+Run the standalone self-host stack (`postgres:17-alpine` + `postgrest` + `caddy` + prebuilt Hivra image). It requires only Docker Compose v2, uses ~250–350 MB RAM, needs no Node.js or Supabase CLI on the host, and finishes operator setup in your browser.
 
 ```bash
-mkdir -m 700 /absolute/private/public-source-rehearsal
-cd dashboard
-npm run test:self-host-public-source -- \
-  --work-dir /absolute/private/public-source-rehearsal
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
 ```
 
-The command requires a clean committed tree, builds the private fail-closed
-public-source candidate, installs the candidate's exact dashboard lockfile in
-the extracted Git archive, runs the prerequisite doctor, then completes the
-authenticated encrypted backup/restore, master-key rotation, and guarded
-uninstall rehearsal from that Git-free export. On success it removes the
-candidate, extracted source, and nested local state and leaves one owner-only
-`public-source-bootstrap-e2e.json` receipt. It does not create provider capacity
-or turn a private review candidate into a public release.
+To expose Hivra on your own domain with automatic Let's Encrypt HTTPS:
 
-This is the simple single-operator path. It keeps the control plane, database,
-credentials and provider connections under the operator's control. It does not
-require a Hivra Cloud account or Clerk, and hosted payment endpoints are disabled.
+```bash
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --domain hivra.example.com
+```
+
+Or build directly from a local git checkout:
+
+```bash
+bash self-host/install.sh --from-source
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) (or your configured `--domain`). On first boot, Hivra detects that no operator exists yet and displays **Create your Hivra operator** right in the browser. Verify readiness at any time with:
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/self-host/health
+```
+
+**Using Claude Code, Codex, or another coding agent?** Point your agent at [`skills/hivra-self-host/SKILL.md`](../../skills/hivra-self-host/SKILL.md) — `install.sh` supports `--dry-run`, `--yes`, and `--json` for automated setup. See [the self-host and open-core split specification](../superpowers/specs/2026-12-01-self-host-and-repo-split-design.md) for the full architecture.
+
+---
+
+## Option 2: Source-checkout & recovery rehearsal path
+
+**Status: Single-operator preview.** This path runs the dashboard and database
+under your control without a Hivra Cloud or Clerk account. Hosted payment
+endpoints are disabled. For current availability across all paths, see
+[what Hivra offers today](../STATUS.md).
+
+To evaluate the dashboard, [install](#install) and [start](#start-and-stop) it.
+To run a first agent, also plan for [supported compute](#connect-compute) and the
+agent's own model credentials. The dashboard's Docker stack does not supply
+agent compute or local inference. The root `docker-compose.yml` is standalone
+Hermes development wiring, not an alternative to these install steps.
 
 ## Requirements
 
-### Failed recovery and interrupted Docker operations
-
-If a restore fails and Docker cannot prove that its temporary containers,
-volumes and network were removed, the launcher retains its owner-only
-`.hivra-restore-…/state` directory and prints that exact path. Keep it and the
-original encrypted backup: `database-runtime.json` and the private control-plane
-configuration identify the resources that need reconciliation. Do not delete
-the directory or start a second restore to hide an unresolved cleanup failure.
-The incomplete directory is recovery evidence, not a ready installation.
-
-Backup/restore also reconciles the original storage container after a lost stop
-acknowledgement. It restores a previously running service only after inspecting
-that exact container; an unavailable Docker daemon remains an explicit failure.
-
-### Supported local environment
-
 - Linux or macOS. On Windows, use WSL 2 for this review path.
-- Node.js 22.22 or newer in the Node 22 line.
+- Node.js 22.22 or newer (use an active LTS release).
 - At least 4 CPU cores, 8 GB RAM and 20 GB free disk for a comfortable local
   control-plane setup. Agent computers need additional provider capacity.
-- A running Docker-compatible engine: Docker Desktop, OrbStack, Rancher Desktop,
-  Podman with Docker compatibility, or Colima.
+- A running Docker-compatible engine and permission to reach its daemon as the
+  user running the installer. Check with `docker info`.
 - `npx`, used to run the pinned Supabase CLI `2.116.0` regardless of any older
   machine-global CLI. A repository-local Supabase binary takes precedence when
   present, but it must match the pinned version before services can start.
@@ -73,7 +62,13 @@ Do not expose these ports directly to the public internet.
 
 ## Install
 
-From a clean checkout:
+Use a clean source checkout and an interactive terminal. If you don't have the
+source yet, clone it first:
+
+```bash
+git clone https://github.com/ashneil12/hivra.git
+cd hivra
+```
 
 ```bash
 cd dashboard
@@ -86,11 +81,11 @@ npm run self-host:init
 
 1. verifies Node, dependencies, the container runtime, the Supabase CLI and the
    committed database inputs;
-2. creates a private container network and scopes explicit loopback port bindings
+2. asks for one operator email, name and password before creating Docker resources;
+3. creates a private container network and scopes explicit loopback port bindings
    to this installation's Supabase commands;
-3. starts the local Supabase subset and applies every committed migration plus
+4. starts the local Supabase subset and applies every committed migration plus
    the deliberately empty seed;
-4. asks for one operator email, name and password;
 5. generates separate encryption, chat-encryption, session, API and cron keys;
 6. writes an owner-only private configuration and non-secret receipt outside
    the repository; and
@@ -107,9 +102,10 @@ npm run self-host:init -- --state-dir /absolute/private/hivra-state
 
 The command refuses to overwrite an existing installation. It never runs
 `supabase db reset`, never links a cloud Supabase project and never prints secret
-values. For non-interactive test automation only, provide the password through
-the process environment as `HIVRA_SETUP_PASSWORD`; it is removed from build and
-runtime child environments after hashing.
+values. For non-interactive test automation only, set the operator email with
+`HIVRA_SETUP_EMAIL` or `--email`, and the password with `HIVRA_SETUP_PASSWORD`.
+Without a terminal the email prompt does not run, and setup stops. The password
+is removed from build and runtime child environments after hashing.
 
 Options use separate name/value pairs, such as `--state-dir /absolute/path`.
 Unknown, command-inappropriate and duplicate options are rejected before any
@@ -118,6 +114,9 @@ default installation. Keep passwords in the interactive prompt or the documented
 test environment variable, not in command-line arguments.
 
 ## Start and stop
+
+From `dashboard/`, start the control plane. The launcher builds the dashboard
+again, then keeps it running in the foreground.
 
 ```bash
 npm run self-host:start
@@ -192,6 +191,18 @@ provider connections or agent records. Do not use `supabase stop --no-backup` or
 `supabase db reset` on an installation you intend to keep.
 
 ## Encrypted backup and recovery
+
+If a restore fails and Docker cannot prove that its temporary containers,
+volumes and network were removed, the launcher retains its owner-only
+`.hivra-restore-…/state` directory and prints that exact path. Keep it and the
+original encrypted backup: `database-runtime.json` and the private control-plane
+configuration identify the resources that need reconciliation. Do not delete
+the directory or start a second restore to hide an unresolved cleanup failure.
+The incomplete directory is recovery evidence, not a ready installation.
+
+Backup/restore also reconciles the original storage container after a lost stop
+acknowledgement. It restores a previously running service only after inspecting
+that exact container; an unavailable Docker daemon remains an explicit failure.
 
 Stop the dashboard, create an owner-only directory outside the checkout and
 installation state, then write an encrypted backup:
@@ -287,7 +298,9 @@ the state directory, and never deletes provider servers, hosts or cloud accounts
 
 ## Connect compute
 
-After signing in, open **Infrastructure**.
+The dashboard can start without a compute host. To launch an agent, sign in and
+open **Infrastructure**. A remote provider computer also needs the
+[HTTPS callback origin](#start-and-stop) set before first-boot preparation.
 
 - Simple mode: add a Hetzner Cloud API token, select a location and size, create
   a server in Hivra, then prepare it. The token is encrypted at rest. The provider
@@ -303,6 +316,31 @@ After signing in, open **Infrastructure**.
 Provider credentials belong in the encrypted Infrastructure flow, not in the
 dashboard environment file. Model/API keys belong in the selected agent's
 credential flow, not in source control or a URL.
+
+## Verify the preview from source
+
+The initial public source export passed the local control-plane installation and
+recovery rehearsal. A separate source-checkout run prepared a fresh Hetzner
+computer, launched Codex, opened its native interfaces and removed every provider
+resource. Neither result proves provider-agent restart, model inference or every
+runtime combination. See [verification status](../release/VERIFICATION-STATUS.md).
+
+Release reviewers can repeat the control-plane rehearsal from a clean, committed
+tree:
+
+```bash
+mkdir -m 700 /absolute/private/public-source-rehearsal
+cd dashboard
+npm run test:self-host-public-source -- \
+  --work-dir /absolute/private/public-source-rehearsal
+```
+
+The command builds a private, fail-closed source candidate and rehearses
+installation, encrypted backup and restore, key rotation and guarded uninstall
+from the exact extracted archive. On success it removes the candidate, extracted
+source and nested state and leaves one owner-only
+`public-source-bootstrap-e2e.json` receipt. It does not create provider capacity
+or publish the candidate.
 
 ## What is not yet a completed release claim
 
@@ -326,6 +364,24 @@ they are not automatic installation steps.
   source-checkout acceptance run.
 - Hivra Cloud account linking from an independent local control plane is still a
   hosted integration boundary, not a local billing surface.
+
+## Spare-laptop Host Mode & Agent Hub (`hivra` CLI + MCP)
+
+Once your Hivra control plane is running, you can turn any spare Windows, macOS, or Linux laptop into a lid-closed low-power host and discover it automatically on your LAN:
+
+```bash
+# On the spare laptop: keep awake with lid closed on AC power + broadcast LAN beacon
+node services/hivra-cli/bin/hivra.mjs host enable --lid-closed
+
+# On your main machine: scan LAN and pair
+node services/hivra-cli/bin/hivra.mjs discover
+node services/hivra-cli/bin/hivra.mjs pair 192.168.1.42 --code ABCD-1234
+
+# Print MCP config for Claude Code / Codex / Cursor / Antigravity
+node services/hivra-cli/bin/hivra.mjs mcp-config
+```
+
+See [`services/hivra-cli/README.md`](../../services/hivra-cli/README.md) and [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full CLI, MCP tool list, and native macOS / Windows desktop Host Mode controls.
 
 Use [the active roadmap](../../ROADMAP.md) and
 [the canonical design](../superpowers/specs/2026-08-24-hivra-agent-computers-design.md)

@@ -1,0 +1,136 @@
+{
+  "slug": "mitsuzo",
+  "checkedAt": "2026-12-01T08:01:53.393Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "metantesan/mitsuzo is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "metantesan/mitsuzo",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/metantesan/mitsuzo:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/metantesan/mitsuzo:latest",
+        "digest": "sha256:a5fe67bb8cf8e3337da4735419968cd3b373b7b24dea38989a86572825ea7bf3",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mitsuzo-cogims",
+        "hostPort": 3602,
+        "image": "ghcr.io/metantesan/mitsuzo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mitsuzo-cogims",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3602:3030",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mitsuzo-cogims-data:/data",
+          "ghcr.io/metantesan/mitsuzo:latest"
+        ],
+        "pullStdout": " complete\ncb792ddd7bcf: Pull complete\nc6c4eeb9d21e: Verifying Checksum\nc6c4eeb9d21e: Download complete\nc6c4eeb9d21e: Pull complete\na1e2e031dd71: Verifying Checksum\na1e2e031dd71: Download complete\na1e2e031dd71: Pull complete\n840a2ace51e1: Verifying Checksum\n840a2ace51e1: Download complete\n840a2ace51e1: Pull complete\nDigest: sha256:a5fe67bb8cf8e3337da4735419968cd3b373b7b24dea38989a86572825ea7bf3\nStatus: Downloaded newer image for ghcr.io/metantesan/mitsuzo:latest\nghcr.io/metantesan/mitsuzo:latest\n",
+        "runStdout": "c7ad4c084cc59b04ded802023ea9b6013998d997f06ce515a4f1fb1af21befde",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.293MiB / 7.652GiB",
+        "memBytes": 9744417
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mitsuzo-cogims",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51165,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n    <head>\n        <title>Mitsuzo — Private encrypted sharing</title>\n        <meta content=\"text/html;charset=utf-8\" http-equiv=\"Content-Type\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n        <meta charset=\"UTF-8\">\n    <link rel=\"preload\" as=\"script\" href=\"/./assets/mitsuzo-frontend-dxh196378a8249f48e2.js\" crossorigin></head>\n    <body>\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/mitsuzo-frontend-dxh196378a8249f48e2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 9744417,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

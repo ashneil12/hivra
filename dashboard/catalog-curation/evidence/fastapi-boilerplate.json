@@ -1,0 +1,132 @@
+{
+  "slug": "fastapi-boilerplate",
+  "checkedAt": "2026-12-01T07:09:36.902Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "WMRamadan/fastapi-boilerplate is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "WMRamadan/fastapi-boilerplate",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wmramadan/fastapi-boilerplate:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wmramadan/fastapi-boilerplate:latest",
+        "digest": "sha256:8baa2dc1d579bc4e96f569c86edfa178538a30ba4f121fa6ca3d1e7253ec3bba",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-fastapi-boilerplate-qfd099",
+        "hostPort": 3669,
+        "image": "ghcr.io/wmramadan/fastapi-boilerplate:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fastapi-boilerplate-qfd099",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3669:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fastapi-boilerplate-qfd099-api-data:/app/api/data",
+          "ghcr.io/wmramadan/fastapi-boilerplate:latest"
+        ],
+        "pullStdout": "plete\ne154f12a68d4: Pull complete\n41a4e6de4142: Pull complete\nbf2133636eec: Pull complete\n44580ab283e4: Pull complete\ne6b1c4d27e73: Pull complete\n1752d0029467: Verifying Checksum\n1752d0029467: Download complete\n1752d0029467: Pull complete\ncebb035277f4: Pull complete\nd85186fcd890: Pull complete\nDigest: sha256:8baa2dc1d579bc4e96f569c86edfa178538a30ba4f121fa6ca3d1e7253ec3bba\nStatus: Downloaded newer image for ghcr.io/wmramadan/fastapi-boilerplate:latest\nghcr.io/wmramadan/fastapi-boilerplate:latest\n",
+        "runStdout": "b59af67de512c19ad7df1c24effba425b152ab40ecaf797a6b16787d869c13fe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "55.51MiB / 7.652GiB",
+        "memBytes": 58206454
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fastapi-boilerplate-qfd099",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50896,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"message\":\"Hello from the FastAPI Boilerplate!\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 55.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 58206454,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

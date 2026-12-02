@@ -1,0 +1,135 @@
+{
+  "slug": "qiu-pay",
+  "checkedAt": "2026-12-01T06:41:48.268Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "leoxie2006/qiu-pay is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "leoxie2006/qiu-pay",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/leoxie2006/qiu-pay:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/leoxie2006/qiu-pay:latest",
+        "digest": "sha256:d86304b19645fc443f87b34888a0f86976c55f2ec715d4f8da17d9f8c5d8d880",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-qiu-pay-zebsh4",
+        "hostPort": 3587,
+        "image": "ghcr.io/leoxie2006/qiu-pay:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-qiu-pay-zebsh4",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3587:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-qiu-pay-zebsh4-data:/app/data",
+          "ghcr.io/leoxie2006/qiu-pay:latest"
+        ],
+        "pullStdout": " complete\n21282b173790: Pull complete\n5be646ae6b1f: Verifying Checksum\n5be646ae6b1f: Download complete\n5be646ae6b1f: Pull complete\ne7d145ca4757: Verifying Checksum\ne7d145ca4757: Download complete\ne7d145ca4757: Pull complete\n3e981b732298: Verifying Checksum\n3e981b732298: Download complete\n3e981b732298: Pull complete\nDigest: sha256:d86304b19645fc443f87b34888a0f86976c55f2ec715d4f8da17d9f8c5d8d880\nStatus: Downloaded newer image for ghcr.io/leoxie2006/qiu-pay:latest\nghcr.io/leoxie2006/qiu-pay:latest\n",
+        "runStdout": "25ab1b062959ffe4e2c9b754358b2d2cff941ad30c222e4066258241ea70432c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "58.75MiB / 7.652GiB",
+        "memBytes": 61603840
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-qiu-pay-zebsh4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62856,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/assets/favicon-KdWBGJSX.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Qiu-Pay 管理后台</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-JGLvQGhQ.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-C",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-JGLvQGhQ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 58.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 61603840,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

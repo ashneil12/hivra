@@ -1,0 +1,466 @@
+{
+  "apps": {
+    "zeroclaw": {
+      "manifestSha256": "42853fc03455014879696bedf8c174e01c0b7483328ae69bb8a41b9a29e487b2",
+      "provisionerVersion": "2026.11.29.3",
+      "canarySha": "2e5a0f84e2ee7f0c6373044db33b66d16fe29746",
+      "certifiedAt": "2026-11-30T12:54:50.697Z"
+    },
+    "picoclaw": {
+      "manifestSha256": "77967df79142367fcaa84775a5b2d90c8b83021b093effac16210c6ca1eaab43",
+      "provisionerVersion": "2026.11.29.3",
+      "canarySha": "2e5a0f84e2ee7f0c6373044db33b66d16fe29746",
+      "certifiedAt": "2026-11-30T13:50:21.917Z"
+    },
+    "anythingllm": {
+      "manifestSha256": "e4d4dbf9d5179da8b6175fc33d32e2351ffbd730c423f5c8c26e564369f974f6",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "9a6ce880de11a2b42b6fa697ba4fb27b64ad855d",
+      "certifiedAt": "2026-11-27T18:45:01.515Z"
+    },
+    "qdrant": {
+      "manifestSha256": "8815dfa2e7f49fd3d169be6df1a13d1149344adfacdadf2d3e4623198f265895",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "9a6ce880de11a2b42b6fa697ba4fb27b64ad855d",
+      "certifiedAt": "2026-11-27T18:53:11.027Z"
+    },
+    "chroma": {
+      "manifestSha256": "2a1e9e543f28e7a4782ef66761e7a73a86a0ec6924c2081b342b5c14742a05bf",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "bea43a89d4b39b99892e2e70bf5992be195e29c4",
+      "certifiedAt": "2026-11-27T02:19:53.835Z"
+    },
+    "ollama": {
+      "manifestSha256": "f7ea72143ecf9e6610fab956cf8f9cb730049e4728c6a0fc52e83800afcd68c5",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "9a6ce880de11a2b42b6fa697ba4fb27b64ad855d",
+      "certifiedAt": "2026-11-27T19:11:15.911Z"
+    },
+    "new-api": {
+      "manifestSha256": "b2c66dca1edcd1b084b4927186e0b92012f934e4bed840d55a8d0fa6ad6e4848",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "9a6ce880de11a2b42b6fa697ba4fb27b64ad855d",
+      "certifiedAt": "2026-11-27T19:16:44.957Z"
+    },
+    "gogs": {
+      "manifestSha256": "ec04b809086122277de0b09c4cb633f49ecb60eb050258828d323068eb8c3680",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "9a6ce880de11a2b42b6fa697ba4fb27b64ad855d",
+      "certifiedAt": "2026-11-27T19:23:06.781Z"
+    },
+    "drawio": {
+      "manifestSha256": "4089c674daffef740d312a530705d2552e0af51d2235cf1a3bdc104264a9b17f",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "2af38ed0ce01a42749299f4039c78da38cae9c8e",
+      "certifiedAt": "2026-11-27T19:28:54.936Z"
+    },
+    "excalidraw": {
+      "manifestSha256": "0783acc029794332448d82ddca04c176cb84dc066169a2758cedc2b1e292ba3a",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "2af38ed0ce01a42749299f4039c78da38cae9c8e",
+      "certifiedAt": "2026-11-27T19:34:43.311Z"
+    },
+    "mermaid-live": {
+      "manifestSha256": "f5c51515f11f9ea27ba2cf75362a76c370685d644ed2d069f716360e7ed75534",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "0b20d865c2ba301eefc4af111a56321cbbbf8fd4",
+      "certifiedAt": "2026-11-27T19:40:46.552Z"
+    },
+    "cyberchef": {
+      "manifestSha256": "5b6e658f82b1c26a7c7cf9dfa6a8e39ec1b4f883cb915f460880ad47c03a86b2",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "0b20d865c2ba301eefc4af111a56321cbbbf8fd4",
+      "certifiedAt": "2026-11-27T19:46:01.737Z"
+    },
+    "swagger-ui": {
+      "manifestSha256": "57e48235f95bb30b118042285d0cac80c7adda154e05d8a316253d13763a5446",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "0b20d865c2ba301eefc4af111a56321cbbbf8fd4",
+      "certifiedAt": "2026-11-27T19:51:43.062Z"
+    },
+    "node-red": {
+      "manifestSha256": "305c311dab1f88ff0e63624ef27ac70dc0ac444ee918f540579086ec248608c4",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "0b2a03aced57f971105cd27b6e7907175f1404b0",
+      "certifiedAt": "2026-11-27T19:57:15.205Z"
+    },
+    "kanboard": {
+      "manifestSha256": "dac2c53ee4654263c2e5c24bb1f321f402fdfaebb0f3d949d07a48a5b6e87b3d",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "0b2a03aced57f971105cd27b6e7907175f1404b0",
+      "certifiedAt": "2026-11-27T20:05:58.039Z"
+    },
+    "kroki": {
+      "manifestSha256": "2bb8654736ffeb078daf890d8d8d80f4e9639d64913dc9c29fbf83552fa39b8f",
+      "provisionerVersion": "2026.11.27.3",
+      "canarySha": "75262a091f36849d89d0baac378f327936f666f5",
+      "certifiedAt": "2026-11-27T20:12:18.305Z"
+    },
+    "syncthing": {
+      "manifestSha256": "86e279106d7204c204eedfb4720b21b693aac3b2666b823e17b833fdee7a2599",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "97db8aac0f4aa6d23a8a5bff6ccac9bf1436507e",
+      "certifiedAt": "2026-11-27T20:17:58.270Z"
+    },
+    "jenkins": {
+      "manifestSha256": "d5e4153c3da18931e6bc75781e12504f2ca13ec51c2207ce1a4651faed49e9d6",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "ceb7b26f58538deff5fa83f4bf235dfbe347a75d",
+      "certifiedAt": "2026-11-27T08:48:49.428Z"
+    },
+    "clickhouse": {
+      "manifestSha256": "2fdfb8c69b3a6ac964b5fbceef9d7bb9f51d5500de9f353e37d91b13ad1e50e0",
+      "provisionerVersion": "2026.11.27.1",
+      "canarySha": "b21067bad2c6a4c0a21508feb47b30877fcf0639",
+      "certifiedAt": "2026-11-27T17:36:13.922Z"
+    },
+    "appsmith": {
+      "manifestSha256": "4c288a9578a94b1f9fa6ed68f6976c7cecce9ae3bcc7f0cf008f12b5e06bde2a",
+      "provisionerVersion": "2026.11.27.1",
+      "canarySha": "5934e664851e1912d774943aac2b37019f6d7dce",
+      "certifiedAt": "2026-11-27T17:42:51.227Z"
+    },
+    "dufs": {
+      "manifestSha256": "1a7b38fed56b94b6ebe546c88cfb3d956d8ab4a3d5481f1e226a455c23e7f266",
+      "provisionerVersion": "2026.11.27.1",
+      "canarySha": "8ea3c0e6a8e4ef3bf9590ea67d5472895e4bcba3",
+      "certifiedAt": "2026-11-27T17:48:38.490Z"
+    },
+    "gotenberg": {
+      "manifestSha256": "76debc7f5bfa3588a38fad2cbb459818d08cb25a73e18e028f492858a83f802b",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "97db8aac0f4aa6d23a8a5bff6ccac9bf1436507e",
+      "certifiedAt": "2026-11-27T20:23:52.294Z"
+    },
+    "convertx": {
+      "manifestSha256": "9a61905b89cedc9d92b636eea81f74129813b9b2abfc4fabbf59df17f431864a",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "4734d4c258c5ec6ff4d40818e00847b4e11fef24",
+      "certifiedAt": "2026-11-27T20:32:11.807Z"
+    },
+    "termix": {
+      "manifestSha256": "1280f6ffd2decf5749615dba6a40e869147ad37a814e414405b49381fc3282b8",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "7df7e6a5ee0fc540d73596e483b5ea50eba18966",
+      "certifiedAt": "2026-11-27T20:37:47.321Z"
+    },
+    "dagu": {
+      "manifestSha256": "ad7092a4fbd707983fc474334a3a93ea06288be45198d17c38bfc8fa2f3f99b4",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "7df7e6a5ee0fc540d73596e483b5ea50eba18966",
+      "certifiedAt": "2026-11-27T20:43:20.317Z"
+    },
+    "apache-solr": {
+      "manifestSha256": "1605c4e9902067c107c4427e56b53f2035093c28e123983819a5f46455788c32",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "e999cf0785a5348c8101f8ba432be80907cb435b",
+      "certifiedAt": "2026-11-27T20:48:43.683Z"
+    },
+    "memos": {
+      "manifestSha256": "8ff879d27da175a92c7f9d62603c8c7f0316658b9ffce6e62d5308047c52c737",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "e999cf0785a5348c8101f8ba432be80907cb435b",
+      "certifiedAt": "2026-11-27T20:53:58.083Z"
+    },
+    "wallos": {
+      "manifestSha256": "ddb2bffe1bf85fb261293f8cee696816b0b63b30471b90c624c10c9962ce8f64",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "0588277a1359b5797ce6afa7a4d4114143c6dcc8",
+      "certifiedAt": "2026-11-27T20:59:09.125Z"
+    },
+    "shiori": {
+      "manifestSha256": "cac991adbef115204c04f918c4fdace7a945afb5418cc19f1f1a30047d1eacd2",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "ec543ac34b23e5b12167568a81e69cd26610b48e",
+      "certifiedAt": "2026-11-27T21:04:33.802Z"
+    },
+    "actual-budget": {
+      "manifestSha256": "2afde4fd779268fba909f8818b6725faafd0c1cea72d792e8c1b6ecaaf914be6",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "ec543ac34b23e5b12167568a81e69cd26610b48e",
+      "certifiedAt": "2026-11-27T21:09:34.638Z"
+    },
+    "mealie": {
+      "manifestSha256": "1ed16d73117383946bacc1ab76fdf5823b2c1fc1b04b746ba99ba3af931f4a27",
+      "provisionerVersion": "2026.11.27.4",
+      "canarySha": "ec543ac34b23e5b12167568a81e69cd26610b48e",
+      "certifiedAt": "2026-11-27T21:16:52.743Z"
+    },
+    "vaultwarden": {
+      "manifestSha256": "73afb1ce06a699ddb98b926cd8cee47076d01f6c9722e0718fa567e16242bb4a",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "79a3cd03331fe656c680ffa3498dd85c708e4185",
+      "certifiedAt": "2026-11-27T18:06:11.313Z"
+    },
+    "it-tools": {
+      "manifestSha256": "96f4a05266ce0ef8e01b0e2503ae64df14bcd718e23bb6e6e1b2a182329fb31f",
+      "provisionerVersion": "2026.11.27.1",
+      "canarySha": "7215d4edb5d60e079df6a1c7f3b86f57ec07eaa7",
+      "certifiedAt": "2026-11-27T18:00:38.175Z"
+    },
+    "freshrss": {
+      "manifestSha256": "7a1537da5f61c95d8e3403c73f53511ef57486f90cd24ff40731705b38383ede",
+      "provisionerVersion": "2026.11.28.1",
+      "canarySha": "2ca24b8e39b045232a587caee94f1b2172e2ab71",
+      "certifiedAt": "2026-11-28T03:13:17.325Z"
+    },
+    "nextcloud": {
+      "manifestSha256": "949bd9758365e56e53156eaf67636254778e9e7620bd8f6504659599d7c656b9",
+      "provisionerVersion": "2026.11.28.1",
+      "canarySha": "2ca24b8e39b045232a587caee94f1b2172e2ab71",
+      "certifiedAt": "2026-11-28T03:18:26.751Z"
+    },
+    "miniflux": {
+      "manifestSha256": "b2f427319882a1499d949fafda383ebf1c46aeaa7472acead7f119e04f55aab5",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T04:42:24.359Z"
+    },
+    "docmost": {
+      "manifestSha256": "c498eb8ac5d960f6d5d5dae4592466779bb92316390f54934caf75c3e5602931",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T04:47:57.089Z"
+    },
+    "wiki-js": {
+      "manifestSha256": "62cdd8505a056d14253d63a3f3c8227ec151e571fa1eec3f23af5c4f3ddf0995",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T04:53:29.524Z"
+    },
+    "linkwarden": {
+      "manifestSha256": "84749ae540acefadfa080c2e7d40a4878181209924848ae232617c60dbc14e6f",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T04:59:41.064Z"
+    },
+    "hedgedoc": {
+      "manifestSha256": "1f6fa84f81d52de3f418ce23345b0228a53baf106341b6a3fb39356b193f66c8",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:05:10.975Z"
+    },
+    "rsshub": {
+      "manifestSha256": "6257208660672d8330cec7cfb47c72886f922f40b80e1d8f8a5f97a3b9e3e455",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:10:24.147Z"
+    },
+    "ezbookkeeping": {
+      "manifestSha256": "bd1f0f785c9e14287764762638493e6610647591376b0cd1a58530fff126d269",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:15:29.359Z"
+    },
+    "pairdrop": {
+      "manifestSha256": "250d24a2fa4180f926fcdf9cdea4d9421642d59ca1274c2f4fa1db2b93f37551",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:20:43.569Z"
+    },
+    "artalk": {
+      "manifestSha256": "021631610df0ccaafac9e711b1d1bb34646263582c322455a274fdf695ebdc52",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:25:47.045Z"
+    },
+    "answer": {
+      "manifestSha256": "2f4630fee7d1e443aaae3b00309d8c3766ecc043f33adac0b5957308451328b4",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "72c1dcf40e048a9498fd1fc476117e0ea9333823",
+      "certifiedAt": "2026-11-27T10:37:21.850Z"
+    },
+    "silverbullet": {
+      "manifestSha256": "d1295c8926fed28a3b3abf7408d9bfd89333e82ad80b786fe055e2b8ab07d650",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:48:30.291Z"
+    },
+    "wakapi": {
+      "manifestSha256": "f0ab8d2b782d7345d571da7006e19cd938e6e2a4ab19dcc41f1c5428b3f7ab72",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:53:35.834Z"
+    },
+    "stump": {
+      "manifestSha256": "20e9699ff94c43ba70bad8daed582ed72ccd308be88ee0a26d37cb3a7558d259",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T05:58:51.947Z"
+    },
+    "thelounge": {
+      "manifestSha256": "52e01a3819ce4902911302ef92d21449352cbb4c5a99b2e8b57fac20b9efcb7c",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:04:07.358Z"
+    },
+    "wekan": {
+      "manifestSha256": "c4453d0f7d7f061be57afaaf21b759875b3bd93f0c579cd658d34cadcf0f5718",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:09:20.681Z"
+    },
+    "airtrail": {
+      "manifestSha256": "7b4f25302c60792dad40c8486dd7641a191186099a32aaa67242a502208edd82",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:14:59.021Z"
+    },
+    "adventurelog": {
+      "manifestSha256": "15d4e61c63577a63b6f99e0578a997cea6164f033b3bf2c8da92ce1831296d98",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:20:16.420Z"
+    },
+    "rustpad": {
+      "manifestSha256": "80e3fb6098dcc3173c6ecc19a392f89d114ddd2ef331630c57e3222395fbfc3b",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "be8cf08d82a1ce040580f1566795a0f4309f592d",
+      "certifiedAt": "2026-11-27T00:26:28.492Z"
+    },
+    "dashy": {
+      "manifestSha256": "a9a2008fde8ceef6c38362ef7c560007b61faf1044b423328f05dd50b0772c26",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:25:25.212Z"
+    },
+    "homepage": {
+      "manifestSha256": "22ad4e89bb8fa2ba32d3c187eadffec20e9819fa25653e0ffc07c2aa699676d8",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:30:39.894Z"
+    },
+    "flame": {
+      "manifestSha256": "898105a89034f3c941a95956ec3bbde3e2554095641edccbf385d9a78cdceb20",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T06:35:47.578Z"
+    },
+    "homer": {
+      "manifestSha256": "4b5b469dbc3a4139160c844655f10b7d075510156cfa6fb5fff2fbb498b19c9e",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "72c1dcf40e048a9498fd1fc476117e0ea9333823",
+      "certifiedAt": "2026-11-27T10:42:39.313Z"
+    },
+    "sun-panel": {
+      "manifestSha256": "4b4193300021b1bcfa92cb112712f16ba1ee07e05c02ea72e49974bc7159403b",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:03:07.250Z"
+    },
+    "uptime-kuma": {
+      "manifestSha256": "2465e0cb408365618c4a36cbf4ecc1f8d36a572a03e7e040f683ec838eeac688",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:08:46.360Z"
+    },
+    "grafana": {
+      "manifestSha256": "86a43cf4a504d51323263961a517599dc847c798fcd8a6ca75a6d6954ddba489",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:14:05.005Z"
+    },
+    "beszel": {
+      "manifestSha256": "c2ad2dea90e7a66d35d3869791214c9bf29d8fce9e0b456210042c1559abbf3c",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:19:26.896Z"
+    },
+    "openspeedtest": {
+      "manifestSha256": "4579b87d95b86f91936c78cd12ea97e5e0bdf69dafab2c681e9d228930d6ea08",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:24:52.493Z"
+    },
+    "netdata": {
+      "manifestSha256": "64d8894415c3f862d99f3a511049fdc22616174be25174ee2b1b4ef71bda8071",
+      "provisionerVersion": "2026.11.27.7",
+      "canarySha": "bb9a8b45bbdb25cd2ec6ca64154f689f59d725d4",
+      "certifiedAt": "2026-11-28T01:01:28.145Z"
+    },
+    "traccar": {
+      "manifestSha256": "e69092729b46a015cfd9f114256c475b7b11a5bac34e3e9ef072b628c7b28648",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:35:23.607Z"
+    },
+    "umami": {
+      "manifestSha256": "4aed2ec40090b0acd2e665a4d25a1c173b15dd81fd51cd5f4e0d2d4b20e29fb5",
+      "provisionerVersion": "2026.11.27.2",
+      "canarySha": "a956a8e329563a42dd3e16882a987f917eb59802",
+      "certifiedAt": "2026-11-27T18:13:47.613Z"
+    },
+    "openobserve": {
+      "manifestSha256": "2c91bffefc6caf7dd8339b89c9c0f983f6df6ac9c4573f37e08414b5fd3be0fa",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:40:41.095Z"
+    },
+    "adguard-home": {
+      "manifestSha256": "c9378c98e3aa87da1a53d6a0587b39d527107db0a0298667ae132e3382b55586",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:46:08.104Z"
+    },
+    "zoraxy": {
+      "manifestSha256": "44b2d750de4a56c573653ee7b2e598ee5eed902362da9288a2720a9f30a9714e",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:51:27.530Z"
+    },
+    "librespeed": {
+      "manifestSha256": "ab514cebca4c475ca0f01244c44c3cdf863ab05e2ca73fdd1d3ea37f552710f8",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T07:59:13.867Z"
+    },
+    "audiobookshelf": {
+      "manifestSha256": "acd17a127d4049feccec58d0c7c3a1236604938ab500bfce353db005c4131d64",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:04:37.758Z"
+    },
+    "kavita": {
+      "manifestSha256": "5238ddd78954b9da590ab3504648bbe96123db0ca6c18f36b0d74f11c96c2b81",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:09:55.093Z"
+    },
+    "calibre-web": {
+      "manifestSha256": "c0b4d5aec88715d746ec09519b526e1780e491f4fd23f8332d506b31c3024d24",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:15:25.789Z"
+    },
+    "suwayomi": {
+      "manifestSha256": "6d0d22f41c36c4d0539b8a676fb8d5fd957ebf813f15e51991ac7e827fee492b",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:21:59.886Z"
+    },
+    "komga": {
+      "manifestSha256": "f51556c3c70d9dece73fb91ee635c81504fabcf657cf63592afa7b8c00dc75cc",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:27:19.094Z"
+    },
+    "immich": {
+      "manifestSha256": "acf1526e01e631878fe02d59178036878df0b59ceec8cb4a0b14942f0809e700",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:33:15.682Z"
+    },
+    "profilarr": {
+      "manifestSha256": "79cf262cd54a19e1552030124c5d85d1869cbb3f0b48ec59a155de45fa70af2e",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:38:34.810Z"
+    },
+    "owncast": {
+      "manifestSha256": "c5ddb1e10352f2252d72fec3f523244784ef4a937e694c5ced34fe39929fe0e8",
+      "provisionerVersion": "2026.11.26.1",
+      "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
+      "certifiedAt": "2026-11-27T08:43:49.475Z"
+    }
+  }
+}

@@ -1,3 +1,6 @@
+import { COMPUTER_ROADMAP } from "@/app/ecosystem/ecosystem-content";
+import { CONNECTED_SERVER_ELIGIBILITY, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
+import { ECOSYSTEM_STAGES } from "@/lib/ecosystem-map";
 import { NON_AFFILIATION_LINE, SITE_DESCRIPTION } from "../brand-description";
 import { buildLlmsTxt, llmsTxtSections, PUBLIC_REPOSITORY_URL } from "../llms-txt";
 
@@ -45,16 +48,22 @@ describe("buildLlmsTxt", () => {
     }
   });
 
-  it("separates what is available now from preview, coming and proposed work", () => {
-    const txt = buildLlmsTxt({ siteUrl: SITE });
-    expect(txt).toContain("Available now on Hivra Cloud:");
-    // Windows and Omarchy are listed as available, with the real Windows condition,
-    // because the homepage, its meta description and the roadmap say so (owner copy
-    // 2026-09-28, commit 2f7fdcea 2026-09-30; truth table row "Ubuntu, Windows and
-    // Omarchy computers"). llms.txt must not contradict them.
-    expect(txt).toMatch(/Also available: Windows \(on your own Proxmox host, from your own licensed ISO\) and Omarchy\./);
+  it("separates what is available now from conditional, preview, coming and proposed work", () => {
+    // Dormant explicitly: the committed launch block is filled in, and the launched lines are checked below.
+    const txt = buildLlmsTxt({ siteUrl: SITE, phase: "dormant" });
+    expect(txt).toContain("Examples of agents you can launch on Hivra Cloud:");
+    // Omarchy and Windows are never listed as plainly available. The code runs Omarchy as a
+    // prepared computer and refuses a launch when no prepared slot exists, and Windows runs on
+    // the user's own Proxmox host from their own licensed ISO, so each carries its condition
+    // (the homepage, About and the home JSON-LD use the same two phrases).
+    expect(txt).toContain(
+      "Also offered, with conditions: Omarchy (prepared computer), and Windows on your own server with your licensed image (your own Proxmox host and your own licensed ISO).",
+    );
+    expect(txt).not.toMatch(/Also available|Windows and Omarchy are available/i);
     expect(txt).not.toMatch(/private preview/i);
-    expect(txt).toContain("In preview: DeepSeek.");
+    // DeepSeek Harness launches from Launch (alpha), so it is listed as available, not as a preview.
+    expect(txt).toContain("OpenClaw, Aeon and DeepSeek Harness (alpha).");
+    expect(txt).not.toMatch(/In preview/);
     expect(txt).toContain("$HIVRA is a proposed new token and does not exist yet.");
     expect(txt).not.toMatch(/one click|Free tier is live/i);
     // No em or en dashes in the public machine-readable map.
@@ -82,17 +91,35 @@ describe("buildLlmsTxt", () => {
   it("says Hermes is Hivra Cloud only and never implies it runs on your own cloud account or server", () => {
     const txt = buildLlmsTxt({ siteUrl: SITE });
     expect(txt).toContain("Hermes runs on Hivra Cloud only.");
-    expect(txt).toContain("OpenClaw and Agent Zero need a paid plan.");
     // The retired sentence listed Hermes among agents that launch "on Hivra Cloud
     // or your own cloud account or server".
     expect(txt).not.toMatch(/your own cloud account/i);
     expect(txt).toContain("self-host the platform on your own server");
   });
 
+  it("describes hosted plans and connected-server eligibility without advertising Free", () => {
+    const txt = buildLlmsTxt({ siteUrl: SITE });
+    const rule =
+      "Paid Hivra Cloud plans start at $9.99 a month for 2 vCPU and 4 GB of RAM.";
+    expect(txt).toContain(rule);
+    expect(txt).toContain(`[Linux sandboxes](${SITE}/sandboxes)`);
+    expect(txt).toContain("Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers.");
+    expect(txt).toContain(`[Agent catalog](${SITE}/agents)`);
+    expect(txt).toContain("DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later.");
+    expect(txt).toContain("OpenBot and Nuphos are previews, off by default.");
+    expect(txt.split(rule)).toHaveLength(2);
+    expect(txt).not.toMatch(/\bneed a paid (?:size|plan)\b/i);
+    expect(txt).not.toMatch(/OpenClaw and Agent Zero need/);
+    const pricing = LLMS_TXT_SECTIONS.flatMap((section) => section.links).find((link) => link.path === "/pricing");
+    expect(pricing?.note).toContain(CONNECTED_SERVER_ELIGIBILITY);
+    // No free hosted computer, trial or starter credit is offered anywhere in the map.
+    expect(txt).not.toMatch(/free (?:hosted|computer|tier|plan|(?:Hivra )?account)|free trial|starter credit|promo/i);
+  });
+
   it("states plans by price and size, never per computer, and drops the multi-agent promise", () => {
     const txt = buildLlmsTxt({ siteUrl: SITE });
     expect(txt).toContain(
-      "Self-host free, or Hivra Cloud at $9.99 a month for 2 vCPU and 4 GB of RAM or $19.99 a month for 4 vCPU and 8 GB of RAM",
+      "Self-host the open-source platform at no software cost, or use Hivra Cloud at $9.99 a month for 2 vCPU and 4 GB of RAM or $19.99 a month for 4 vCPU and 8 GB of RAM",
     );
     expect(txt).not.toMatch(/computer from \$/i);
     expect(txt).not.toMatch(/multi-agent/i);
@@ -104,6 +131,44 @@ describe("buildLlmsTxt", () => {
     expect(txt).toContain(`\n${NON_AFFILIATION_LINE}\n`);
     for (const path of ["/agents", "/pricing", "/tools", "/compare"]) {
       expect(txt).toContain(`(${SITE}${path})`);
+    }
+  });
+
+  it("links the comparison directory and individual hosted pricing comparisons", () => {
+    const txt = buildLlmsTxt({ siteUrl: SITE });
+    const line = txt.split("\n").find((l) => l.includes(`(${SITE}/compare)`)) ?? "";
+    expect(line).toContain("personal agent hosting, sandbox services and self-hosting");
+    expect(txt).toContain(`[Hivra vs Agent 37](${SITE}/compare/agent37)`);
+    expect(txt).toContain(`[Hivra vs xCloud](${SITE}/compare/xcloud)`);
+  });
+
+  it("says what is coming next in the ecosystem page's own words, so the two cannot disagree", () => {
+    const txt = buildLlmsTxt({ siteUrl: SITE });
+    // The four products the page puts under "Next", read from the same module.
+    const next = ECOSYSTEM_STAGES.find((stage) => stage.id === "next")!.products.map((product) => product.name);
+    expect(next).toEqual(["Gate", "Exchange", "Arena", "Signal"]);
+    expect(txt).toContain("Coming next, planned and not yet available: Gate, Exchange, Arena and Signal on the ecosystem map.");
+    // The page says "we intend to explore an Orchestrator, additional computer images including macOS where
+    // technically and legally feasible, and custom images": llms.txt says the same, not that they are coming.
+    expect(COMPUTER_ROADMAP.paragraph).toContain("we intend to explore an **Orchestrator**");
+    expect(txt).toContain(
+      "We also intend to explore an Orchestrator, macOS computers where technically and legally feasible, and custom images.",
+    );
+    expect(txt).not.toMatch(/Coming next: Hivra Orchestrator/);
+  });
+
+  it("describes the rewritten pages by what they now say", () => {
+    const notes = new Map(LLMS_TXT_SECTIONS.flatMap((section) => section.links).map((link) => [link.path, link.note ?? ""]));
+    expect(notes.get("/pricing")).toContain(`with a ${MONEY_BACK_GUARANTEE}. The plan does not include AI usage`);
+    expect(notes.get("/ecosystem")).toMatch(/available now, what is planned next and then, and what is still research/);
+    expect(notes.get("/why-hivra")).toMatch(/^The founder's note on why AI agents need separate computers/);
+    expect(notes.get("/security")).toContain("which versions receive fixes");
+    expect(notes.get("/roadmap")).toContain("what is planned next");
+    expect(notes.get("/stats")).toContain("dated count of the agents and computers launched on Hivra");
+    expect(notes.get("/changelog")).toContain("Not a promise of future features");
+    // Never a plan name, a trial, a free hosted plan or a funding word in a note.
+    for (const [path, note] of notes) {
+      expect([path, note]).toEqual([path, note.replace(/\b(Starter|Power)\b|free trial|no card required|funded|funding/gi, "")]);
     }
   });
 
@@ -122,6 +187,34 @@ describe("buildLlmsTxt", () => {
     const txt = buildLlmsTxt({ siteUrl: SITE });
     expect(txt.endsWith("\n")).toBe(true);
     expect(txt.endsWith("\n\n")).toBe(false);
+  });
+});
+
+describe("buildLlmsTxt once $HIVRA is launched", () => {
+  it.each(["scheduled", "active"] as const)(
+    "states the holder-paid Sablier claim and the activation conditions, never an automatic airdrop or new accounts using $HIVRA (%s)",
+    (phase) => {
+      const txt = buildLlmsTxt({ siteUrl: SITE, phase });
+      expect(txt).toContain(
+        "$HIVRA is live on Base. New $HIVRA-based access and payments become available only once the published activation conditions have been met. $HermesOS is the legacy token, and its holders keep their existing access. Eligible snapshot holders can claim $HIVRA through the official Sablier campaign. The claimant pays the applicable claim and network fees; no legacy-token burn is required.",
+      );
+      expect(txt).toContain(
+        `[Tokenomics](${SITE}/TOKENOMICS.md): How Hivra's token access works, how eligible $HermesOS holders claim $HIVRA, and what token-based services Hivra is considering next`,
+      );
+      expect(txt).not.toMatch(/airdrop|automatically|nothing to claim|new accounts use|new Hivra accounts use|new users hold|starts using it|launch time|proposed new token|does not exist yet/i);
+      expect(txt).not.toMatch(/[–—]/);
+    },
+  );
+});
+
+describe("buildLlmsTxt while the new token surfaces are off", () => {
+  it("names no token, ticker, snapshot, airdrop, litepaper or Bankr anywhere, in any phase", () => {
+    for (const phase of ["dormant", "scheduled", "active"] as const) {
+      const txt = buildLlmsTxt({ siteUrl: SITE, phase, tokenSurfaces: false });
+      expect(txt).not.toMatch(/\$HIVRA|\$HermesOS|tokenomics|snapshot|airdrop|litepaper|whitepaper|\bBankr\b|claim/i);
+      expect(txt).not.toContain("## Papers");
+      expect(txt).not.toMatch(/[\u2013\u2014]/);
+    }
   });
 });
 

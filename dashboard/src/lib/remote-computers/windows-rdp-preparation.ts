@@ -20,17 +20,10 @@ import {
   type WindowsRdpPreparationRequest,
 } from "@/lib/remote-computers/windows-rdp-preparation-host";
 import { gatewaySourceCidrForWindowsComputer } from "@/lib/remote-computers/windows-rdp-gateway";
+import { REMOTE_DESKTOP_AGENT_FIELDS } from "@/lib/remote-computers/agent-row";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-const AGENT_FIELDS = [
-  "id", "user_id", "type", "computer_profile", "status", "desired_state", "operation_id", "operation_kind",
-  "vmid", "ip", "chat_url", "computer_substrate", "provider_capacity_order_id",
-  "provider_enrollment_attempt_id", "provider_server_id", "deployment_mode", "proxmox_host",
-  "infrastructure_connection_id", "deployment_target_id", "infrastructure_connection_revision",
-  "infrastructure_binding_token_hash", "infrastructure_binding_token_enforced", "managed_provisioner_channel",
-].join(",");
 
 type Dependencies = {
   loadAgent: (agentId: string) => Promise<RemoteDesktopAgentRow | null>;
@@ -42,6 +35,7 @@ type Dependencies = {
   completePrepare: typeof completeDesktopPrepare;
   retainPrepare: typeof recordHivraAgentOperationFailure;
   gatewaySourceCidr: typeof gatewaySourceCidrForWindowsComputer;
+  recordCertificatePin: typeof recordWindowsRdpCertificatePin;
 };
 
 export type WindowsRdpPreparationResult = {
@@ -58,10 +52,31 @@ export type WindowsRdpPreparationResult = {
 
 async function loadAgent(agentId: string): Promise<RemoteDesktopAgentRow | null> {
   if (!supabaseAdmin) throw new Error("Windows preparation database is unavailable.");
-  const { data, error } = await supabaseAdmin.from("hivra_agents").select(AGENT_FIELDS)
+  const { data, error } = await supabaseAdmin.from("hivra_agents").select(REMOTE_DESKTOP_AGENT_FIELDS)
     .eq("id", agentId).maybeSingle();
   if (error) throw new Error("Windows preparation lookup failed.");
   return (data as RemoteDesktopAgentRow | null) ?? null;
+}
+
+const CERTIFICATE_FINGERPRINT = /^sha256:[a-f0-9]{64}$/;
+
+/**
+ * Store the RDP certificate this preparation read from the guest as the one
+ * the computer's sessions pin. Windows renews its self-signed certificate on
+ * its own; without this a renewed certificate could never match again. The
+ * write is fenced by this preparation's own operation lease, so it lands
+ * only while that preparation still owns the computer.
+ */
+async function recordWindowsRdpCertificatePin(input: {
+  userId: string; agentId: string; operationId: string; fingerprint: string;
+}): Promise<boolean> {
+  if (!supabaseAdmin || !CERTIFICATE_FINGERPRINT.test(input.fingerprint)) return false;
+  const { data, error } = await supabaseAdmin.from("hivra_agents")
+    .update({ windows_rdp_certificate_fingerprint: input.fingerprint, windows_rdp_certificate_observed_at: new Date().toISOString() })
+    .eq("id", input.agentId).eq("user_id", input.userId).eq("computer_profile", "windows")
+    .eq("operation_id", input.operationId).eq("operation_kind", DESKTOP_PREPARE_KIND)
+    .select("id");
+  return !error && Array.isArray(data) && data.length === 1;
 }
 
 const DEFAULT_DEPENDENCIES: Dependencies = {
@@ -74,6 +89,7 @@ const DEFAULT_DEPENDENCIES: Dependencies = {
   completePrepare: completeDesktopPrepare,
   retainPrepare: recordHivraAgentOperationFailure,
   gatewaySourceCidr: gatewaySourceCidrForWindowsComputer,
+  recordCertificatePin: recordWindowsRdpCertificatePin,
 };
 
 function privateIpv4(value: string): boolean {
@@ -189,6 +205,10 @@ export async function prepareWindowsRdpOnHivraAgent(
       || descriptor.privateNetworkReachable !== false
       || JSON.stringify(descriptor.route.sourceCidrs) !== JSON.stringify([target.gatewayCidr])) {
       return pending("capability_unverified");
+    }
+    if (!await deps.recordCertificatePin({ userId: agent.user_id, agentId, operationId: claim.operationId,
+      fingerprint: descriptor.certificateFingerprint })) {
+      return pending("certificate_pin_unconfirmed");
     }
     const receipt: DesktopPrepareReceipt = {
       version: 1,

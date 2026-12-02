@@ -4,10 +4,12 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 
 import { ClientLayoutWrapper } from "@/components/layout/ClientLayoutWrapper";
 import { LocaleProvider } from "@/components/i18n/LocaleProvider";
-import { PostHogIdentify } from "@/app/providers/PostHogProvider";
+import { PostHogIdentify } from "@/app/providers/PostHogIdentify";
 import { AuthClerkProvider } from "@/components/auth/AuthClerkProvider";
-import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME, resolveRequestLocale } from "@/lib/i18n-core";
 import { isOpsAdminUser, verifiedPrimaryEmailOf } from "@/lib/ops-access";
+import { detectDesktopPlatformFromHeaders, resolveSidebarDesktopDownload } from "@/lib/desktop/detect-platform";
+import { getDesktopDownloads } from "@/lib/public-project-links";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -33,6 +35,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
     email: verifiedPrimaryEmailOf(user),
   });
 
+  const downloads = getDesktopDownloads();
+  const detectedPlatform = detectDesktopPlatformFromHeaders(headerStore);
+  const { macDownloadHref, desktopDownload } = resolveSidebarDesktopDownload(downloads, detectedPlatform);
+
   return (
     <AuthClerkProvider>
       <PostHogIdentify />
@@ -42,6 +48,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
           userEmail={userEmail}
           resourceOwnerKey={userId || user?.id || undefined}
           showOpsLink={showOpsLink}
+          macDownloadHref={macDownloadHref}
+          desktopDownload={desktopDownload}
         >
           {children}
         </ClientLayoutWrapper>

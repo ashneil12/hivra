@@ -28,6 +28,12 @@ const mockSearchParamsHolder: { current: { get: (key: string) => string | null }
   current: mockSearchParams,
 };
 
+// Written for the $HermesOS-only registry: pin an empty $HIVRA launch block so the suite does not
+// change behaviour when the committed block's activatesAt passes. The launched paths have their own suites.
+jest.mock("@/lib/billing/hivra-token-launch", () => ({
+  HIVRA_TOKEN_LAUNCH: { contractAddress: "", decimals: 18, poolId: "", activatesAt: "" },
+}));
+
 jest.mock("next/navigation", () => ({
   useRouter: () => mockRouter,
   useSearchParams: () => mockSearchParamsHolder.current,
@@ -119,6 +125,8 @@ describe("BillingPage", () => {
   let tokenHoldingData: Record<string, unknown>;
   let tokenRefreshData: Record<string, unknown>;
   let managedVeniceSummaryData: Record<string, unknown>;
+  let holderAdmissionPayload: { state: "none" | "waitlisted" | "admitted" };
+  let holderAdmissionStatus: number;
 
   function jsonResponse(data: Record<string, unknown>) {
     return {
@@ -164,6 +172,8 @@ describe("BillingPage", () => {
     process.env.NEXT_PUBLIC_CREDIT_TOPUPS_ENABLED = "true";
     delete process.env.NEXT_PUBLIC_SELF_SERVE_DOWNGRADE_ENABLED;
     global.fetch = fetchMock as typeof fetch;
+    holderAdmissionPayload = { state: "none" };
+    holderAdmissionStatus = 200;
     delete (window as unknown as { ethereum?: unknown }).ethereum;
 
     usageData = {
@@ -199,7 +209,6 @@ describe("BillingPage", () => {
       },
       credits: {
         balance: 2450,
-        monthlyGrant: 3480,
         unit: "100 credits = $1",
       },
     };
@@ -381,6 +390,12 @@ describe("BillingPage", () => {
 
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
+      if (url.includes("/api/billing/holder-admission")) {
+        return Promise.resolve(apiResponse(holderAdmissionPayload, {
+          ok: holderAdmissionStatus < 400,
+          status: holderAdmissionStatus,
+        }));
+      }
       if (url.includes("/api/billing/wallet/challenge")) {
         return Promise.resolve(jsonResponse({
           challengeId: "challenge_123",
@@ -703,6 +718,59 @@ describe("BillingPage", () => {
 
       expect(await screen.findByText("Payment under review")).toBeInTheDocument();
     });
+
+    it("polls the yearly quote every 15 s only while the tab is visible, and never stacks a read", async () => {
+      withYearlyResponse({ pro: yearlyQuote(), power: null, proSubscription: currentYear, powerSubscription: null });
+      // Capture the 15 s poll's callback so the test can run ticks by hand.
+      const quotePolls: Array<() => void> = [];
+      const realSetInterval = window.setInterval.bind(window);
+      const setIntervalSpy = jest.spyOn(window, "setInterval").mockImplementation(((
+        handler: () => void,
+        timeout?: number,
+        ...rest: unknown[]
+      ) => {
+        if (timeout === 15_000) {
+          quotePolls.push(handler);
+          return 0;
+        }
+        return (realSetInterval as (...args: unknown[]) => number)(handler, timeout, ...rest);
+      }) as unknown as typeof window.setInterval);
+      const quoteReads = () => fetchMock.mock.calls.filter(([input, init]) =>
+        requestUrl(input as RequestInfo).includes("/api/billing/yearly-token-quote") &&
+        requestMethod(input as RequestInfo, init as RequestInit) === "GET"
+      ).length;
+      const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        render(<BillingPage />);
+        expect(await screen.findByText(/Yearly \$HermesOS · Pro/)).toBeInTheDocument();
+        await waitFor(() => expect(quotePolls.length).toBeGreaterThan(0));
+        const tick = () => quotePolls[quotePolls.length - 1]();
+
+        hidden.mockReturnValue(true);
+        const beforeHidden = quoteReads();
+        act(() => tick());
+        expect(quoteReads()).toBe(beforeHidden);
+
+        hidden.mockReturnValue(false);
+        act(() => tick());
+        await waitFor(() => expect(quoteReads()).toBe(beforeHidden + 1));
+
+        // A read that never settles: the next tick must not start another behind it.
+        const base = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+          requestUrl(input).includes("/api/billing/yearly-token-quote") && requestMethod(input, init) === "GET"
+            ? new Promise(() => undefined)
+            : base(input, init)
+        );
+        act(() => tick());
+        const pending = quoteReads();
+        act(() => tick());
+        expect(quoteReads()).toBe(pending);
+      } finally {
+        hidden.mockRestore();
+        setIntervalSpy.mockRestore();
+      }
+    });
   });
 
   async function openTab(name: string) {
@@ -726,7 +794,6 @@ describe("BillingPage", () => {
       usage: null,
       credits: {
         balance: 0,
-        monthlyGrant: 0,
         unit: "100 credits = $1",
       },
     };
@@ -782,9 +849,11 @@ describe("BillingPage", () => {
       render(<BillingPage />);
 
       expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("heading", { name: "Pro plan on hold" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Hivra Cloud plan on hold" })).toBeInTheDocument();
+      // After the 48 hours the computers are stopped, their files are kept, and
+      // Start works again once the plan is paid.
       expect(screen.getByText(
-        "A payment didn't go through, so this plan isn't active right now. Pay the open invoice or update your card in the billing portal.",
+        "A payment didn't go through, so this plan is on hold and your Hivra Cloud computers are stopped. Their files are kept. Pay the open invoice or update your card in the billing portal, then press Start on each computer.",
       )).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Open billing portal" })).toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Choose a plan" })).not.toBeInTheDocument();
@@ -801,7 +870,7 @@ describe("BillingPage", () => {
       };
       render(<BillingPage />);
 
-      expect(await screen.findByRole("heading", { name: "Power plan on hold" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Hivra Cloud plan on hold" })).toBeInTheDocument();
       expect(screen.getByText("This plan has no agent slots right now. Contact support to check it.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Open billing portal" })).not.toBeInTheDocument();
       // Nothing bills this plan by card, so Checkout for a plan still works.
@@ -809,6 +878,38 @@ describe("BillingPage", () => {
       await waitFor(() => {
         expect(screen.getByRole("tab", { name: "Plans" })).toHaveAttribute("aria-selected", "true");
       });
+    });
+
+    it("shows the starting paid plan price and explains what happens to computers funded by a plan that ends", async () => {
+      notSubscribed();
+      render(<BillingPage />);
+
+      // Plans opens for someone with no plan: the intro says the same thing.
+      expect(await screen.findByText(
+        /^Paid Hivra Cloud plans start at \$9\.99 a month for 2 vCPU and 4 GB of RAM\. A free account works with a computer or server you connect yourself\./,
+      )).toBeInTheDocument();
+      expect(screen.queryByText(/Every plan runs/)).not.toBeInTheDocument();
+
+      await openTab("Overview");
+      expect(screen.getByText(
+        "Paid Hivra Cloud plans start at $9.99 a month for 2 vCPU and 4 GB of RAM. A free account works with a computer or server you connect yourself. If a paid plan ends, the computers it funded stop and their files are kept. Choose a plan, then press Start.",
+      )).toBeInTheDocument();
+    });
+
+    it("names the 48 hours on a card plan whose payment failed, and only there", async () => {
+      subscribedAs({ status: "past_due" });
+      const { unmount } = render(<BillingPage />);
+
+      expect(await screen.findByText(
+        "A payment didn't go through. Your computers keep running for up to 48 hours after the first failed payment. If it is still unpaid then, they are stopped. Pay the open invoice or update your card in the billing portal, then press Start on each computer.",
+      )).toBeInTheDocument();
+      unmount();
+
+      // Apple has its own grace period, so the 48 hours would be wrong there.
+      subscribedAs({ status: "past_due", source: "apple_iap", canChangePlanInPlace: false });
+      render(<BillingPage />);
+      expect(await screen.findByText("Payment due")).toBeInTheDocument();
+      expect(screen.queryByText(/up to 48 hours/)).not.toBeInTheDocument();
     });
 
     it("renders only the active panel and wires tabs to their panels", async () => {
@@ -1300,6 +1401,7 @@ describe("BillingPage", () => {
   });
 
   it("puts card first and the $HermesOS holder controls in Payment methods", async () => {
+    holderAdmissionPayload = { state: "admitted" };
     render(<BillingPage />);
 
     await openTab("Payment methods");
@@ -1885,7 +1987,6 @@ describe("BillingPage", () => {
       },
       credits: {
         balance: 0,
-        monthlyGrant: 0,
         unit: "100 credits = $1",
       },
     };
@@ -1904,7 +2005,10 @@ describe("BillingPage", () => {
       // Overview: the free plate, with no card controls to manage.
       expect(await screen.findByText("Free · no charge")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /manage payment method/i })).not.toBeInTheDocument();
-      expect(screen.getByText("Sleeps after 4 idle days")).toBeInTheDocument();
+      // A free account that still holds a Hivra-run computer needs a paid plan
+      // for it, so the plate no longer promises a sleep rule.
+      expect(screen.getByText("Needs a paid plan")).toBeInTheDocument();
+      expect(screen.queryByText(/Sleeps after/)).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Change plan" }));
       await waitFor(() => {
@@ -1976,7 +2080,6 @@ describe("BillingPage", () => {
       },
       credits: {
         balance: 0,
-        monthlyGrant: 2090,
         unit: "100 credits = $1",
       },
     };
@@ -2182,7 +2285,7 @@ describe("BillingPage", () => {
       subscribed: true,
       plan: { key: "free", name: "Free", price: 0, maxAgents: 1, totalCpu: 0.5, totalRam: 1024, status: "active", currentPeriodEnd: null, source: "free" },
       usage: { agentCount: 0, maxAgents: 1, usedCpu: 0, totalCpu: 0.5, usedRam: 0, totalRam: 1024, instances: [] },
-      credits: { balance: 0, monthlyGrant: 0, unit: "100 credits = $1" },
+      credits: { balance: 0, unit: "100 credits = $1" },
     };
 
     render(<BillingPage />);
@@ -2303,6 +2406,64 @@ describe("BillingPage", () => {
       });
     });
     expect(await screen.findByRole("dialog", { name: /Pay Pro yearly with \$HermesOS/ })).toBeInTheDocument();
+  });
+
+  it("lets a first-time holder verify a wallet, then shows the waitlist on returning to Billing", async () => {
+    notSubscribed();
+    const verifiedHolding = tokenHoldingData;
+    tokenHoldingData = {
+      ...verifiedHolding,
+      wallet: null,
+      snapshot: null,
+      entitlement: { verified: false, qualifiesBaseTier: false },
+    };
+    const firstVisit = render(<BillingPage />);
+    fireEvent.click(await screen.findByRole("radio", { name: "$HermesOS" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Hold to qualify" }));
+    for (const [plan, tier] of [["Pro", "pro"], ["Power", "power"]]) {
+      expect(within(screen.getByRole("article", { name: plan })).getByRole("link", { name: /verify a wallet/i }))
+        .toHaveAttribute("href", `/dashboard/wallet?from=billing&plan=${tier}`);
+    }
+    await openTab("Payment methods");
+    expect(await screen.findByText(/qualify to join the holder access waitlist/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: /connect wallet/i })).toBeEnabled();
+    expect(screen.getByRole("link", { name: /verify a wallet and track your holding/i }))
+      .toHaveAttribute("href", "/dashboard/wallet?from=billing");
+
+    firstVisit.unmount();
+    tokenHoldingData = verifiedHolding;
+    holderAdmissionPayload = { state: "waitlisted" };
+    render(<BillingPage />);
+    await openTab("Payment methods");
+    expect(await screen.findByText(/on the holder access waitlist.*capacity/i)).toBeVisible();
+    expect(screen.getByRole("link", { name: /manage your token holding/i })).toBeVisible();
+    expect(screen.queryByText("Your plan is active while you hold.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Pro · $49 a year" })).toBeEnabled();
+  });
+
+  it("uses the server holder-admission state for Hold to qualify", async () => {
+    notSubscribed();
+    holderAdmissionPayload = { state: "waitlisted" };
+    render(<BillingPage />);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "$HermesOS" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Hold to qualify" }));
+
+    expect(await screen.findAllByText("You're on the holder access waitlist")).toHaveLength(2);
+    expect(screen.queryByRole("link", { name: /verify a wallet to hold/i })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/billing/holder-admission", { cache: "no-store" });
+  });
+
+  it("fails Hold to qualify closed when holder admission errors", async () => {
+    notSubscribed();
+    holderAdmissionStatus = 503;
+    render(<BillingPage />);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "$HermesOS" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Hold to qualify" }));
+
+    expect(await screen.findAllByText("Holder access is unavailable right now")).toHaveLength(2);
+    expect(screen.queryByRole("link", { name: /verify a wallet to hold/i })).not.toBeInTheDocument();
   });
 
   it("shows the no-wallet token state without blocking billing", async () => {
@@ -2719,6 +2880,110 @@ describe("BillingPage", () => {
         HTMLElement.prototype.getBoundingClientRect = originalRect;
         HTMLElement.prototype.scrollIntoView = originalScroll;
       }
+    });
+  });
+
+  describe("$HIVRA payments and holder tiers follow $HIVRA readiness", () => {
+    function serveTokenPayments(data: Record<string, unknown>, extra?: (url: string) => Response | null) {
+      const defaultFetch = fetchMock.getMockImplementation();
+      fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        if (url.includes("/api/billing/token-payments")) return Promise.resolve(jsonResponse(data));
+        const override = extra?.(url);
+        if (override) return Promise.resolve(override);
+        return defaultFetch?.(input, init) ?? Promise.resolve(jsonResponse({}));
+      });
+    }
+
+    it("hides every $HIVRA payment option and holder tier while $HIVRA is not usable, keeping card and USDC", async () => {
+      notSubscribed();
+      serveTokenPayments({ available: false, paymentToken: "hivra", displayUnit: "$HIVRA" });
+      render(<BillingPage />);
+
+      // Plans: card only, no token chip or token path.
+      await screen.findByRole("article", { name: "Pro" });
+      await waitFor(() => {
+        expect(screen.queryByRole("radiogroup", { name: "Payment method" })).not.toBeInTheDocument();
+      });
+      expect(screen.queryByRole("button", { name: /in \$HIVRA|in \$HermesOS/ })).not.toBeInTheDocument();
+
+      // Payment methods: one plain line, no year payment and no hold-to-qualify UI.
+      await openTab("Payment methods");
+      expect(screen.getByRole("heading", { name: "USDC on Base" })).toBeInTheDocument();
+      expect(screen.getByText(/Token payments aren't available yet\./)).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /Pay a year with/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /Hold .* for ongoing access/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("table", { name: /to hold for each plan/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Top up credits with USDC on Base" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Card" })).toBeInTheDocument();
+
+      // Credits: no token top-up for managed Venice.
+      await openTab("Credits");
+      expect(screen.getByRole("button", { name: /top up by card/i })).toBeVisible();
+      expect(screen.queryByText("Optional token top-ups")).not.toBeInTheDocument();
+    });
+
+    it("still shows a holding the account already has, read-only, while $HIVRA is not usable", async () => {
+      subscribedAs({ key: "operator", name: "Operator", source: "token_holding" });
+      serveTokenPayments({ available: false, paymentToken: "hivra", displayUnit: "$HIVRA" });
+      render(<BillingPage />);
+      await openTab("Payment methods");
+
+      const heading = await screen.findByRole("heading", { name: "Your $HIVRA holding" });
+      const block = heading.parentElement as HTMLElement;
+      expect(within(block).getByText("Your plan is active while you hold.")).toBeInTheDocument();
+      expect(await within(block).findByText("0x000000000000000000000000000000000000dEaD")).toBeInTheDocument();
+      // Refresh stays; no new wallet verification, and no new tier offer.
+      expect(within(block).getByRole("button", { name: /refresh/i })).toBeInTheDocument();
+      expect(within(block).queryByRole("button", { name: /connect wallet|verify a different/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /Hold .* for ongoing access/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /Manage an existing token holding/ })).toHaveAttribute(
+        "href",
+        "/dashboard/wallet?from=billing"
+      );
+    });
+
+    it("keeps the managed Venice token top-up out of a deep link while $HIVRA is not usable", async () => {
+      serveTokenPayments({ available: false, paymentToken: "hivra", displayUnit: "$HIVRA" });
+      mockGet.mockImplementation((key: string) =>
+        ({ managedVenice: "deposit", wallet: "hermesos", amountUsd: "50" } as Record<string, string>)[key] ?? null
+      );
+      render(<BillingPage />);
+      const dialog = await screen.findByRole("dialog", { name: "Top up managed Venice credits" });
+      await waitFor(() => {
+        expect(within(dialog).queryByRole("button", { name: /Pay with \$HIVRA/ })).not.toBeInTheDocument();
+      });
+      expect(within(dialog).getByRole("button", { name: /Start card checkout/ })).toBeInTheDocument();
+    });
+
+    it("shows $HIVRA payments, labelled $HIVRA, once $HIVRA is usable", async () => {
+      notSubscribed();
+      serveTokenPayments({ available: true, paymentToken: "hivra", displayUnit: "$HIVRA" });
+      render(<BillingPage />);
+
+      fireEvent.click(await screen.findByRole("radio", { name: "$HIVRA" }));
+      expect(screen.getByRole("radiogroup", { name: "$HIVRA option" })).toBeInTheDocument();
+      const pro = screen.getByRole("article", { name: "Pro" });
+      expect(within(pro).getByRole("button", { name: "Pay a year · $49 in $HIVRA" })).toBeInTheDocument();
+      expect(pro).toHaveTextContent("Paid once in $HIVRA");
+
+      await openTab("Payment methods");
+      expect(screen.getByRole("heading", { name: "$HIVRA and USDC on Base" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Pay a year with $HIVRA" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Hold $HIVRA for ongoing access" })).toBeInTheDocument();
+    });
+
+    it("leaves a grandfathered $HermesOS account exactly as before", async () => {
+      notSubscribed();
+      serveTokenPayments({ available: true, paymentToken: "hermesos", displayUnit: "$HermesOS" });
+      render(<BillingPage />);
+
+      fireEvent.click(await screen.findByRole("radio", { name: "$HermesOS" }));
+      const pro = screen.getByRole("article", { name: "Pro" });
+      expect(within(pro).getByRole("button", { name: "Pay a year · $49 in $HermesOS" })).toBeInTheDocument();
+      await openTab("Payment methods");
+      expect(screen.getByRole("heading", { name: "$HermesOS and USDC on Base" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Hold $HermesOS for ongoing access" })).toBeInTheDocument();
     });
   });
 

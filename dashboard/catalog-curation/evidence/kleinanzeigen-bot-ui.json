@@ -1,0 +1,134 @@
+{
+  "slug": "kleinanzeigen-bot-ui",
+  "checkedAt": "2026-12-01T07:06:11.195Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bkd3sign/kleinanzeigen-bot-ui is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "bkd3sign/kleinanzeigen-bot-ui",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bkd3sign/kleinanzeigen-bot-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bkd3sign/kleinanzeigen-bot-ui:latest",
+        "digest": "sha256:961da0730769e784660515a30a90cfee551c79a0c2feae690c1ec4d62dbedf34",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-kleinanzeigen-bot-ui-a8rf7q",
+        "hostPort": 3644,
+        "image": "ghcr.io/bkd3sign/kleinanzeigen-bot-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kleinanzeigen-bot-ui-a8rf7q",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3644:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kleinanzeigen-bot-ui-a8rf7q-data-1:/workspace",
+          "ghcr.io/bkd3sign/kleinanzeigen-bot-ui:latest"
+        ],
+        "pullStdout": " Pull complete\n12421bd31e13: Pull complete\nf3d15c2f754a: Pull complete\n3e8dd1a5a4df: Pull complete\ndf0c8f3ac3b5: Pull complete\na5f02796a754: Pull complete\nbfa4ca00a1f4: Pull complete\neb11ab56728a: Pull complete\ne97dcb4f5806: Pull complete\n4f4fb700ef54: Pull complete\nfeeef5ca7a8e: Pull complete\nDigest: sha256:961da0730769e784660515a30a90cfee551c79a0c2feae690c1ec4d62dbedf34\nStatus: Downloaded newer image for ghcr.io/bkd3sign/kleinanzeigen-bot-ui:latest\nghcr.io/bkd3sign/kleinanzeigen-bot-ui:latest\n",
+        "runStdout": "425f3a742c4ff8f078c50ee9b23499260b39118ffe8351fcd9e0fdc2442b8b3e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "112MiB / 7.652GiB",
+        "memBytes": 117440512
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kleinanzeigen-bot-ui-a8rf7q",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62667,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--X90G4T4Pr9XHAkb9NTeXM--><html lang=\"de\" data-theme=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/css/af1dbf5740f07876.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/css/65827122bf4749a7.css\" data-precedence=\"next\"/><lin",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-f785427dddbba9fb.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 112.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 117440512,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

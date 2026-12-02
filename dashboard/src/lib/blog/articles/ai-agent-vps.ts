@@ -1,5 +1,5 @@
 import { BlogArticle } from "../types";
-import { ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE, LARGER_PLAN_PRICE, LARGER_PLAN_SIZE, MONEY_BACK_GUARANTEE } from "../plan-facts";
+import { ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE, CONNECTED_SERVER_ELIGIBILITY, HOSTED_COMPUTE_NEEDS_PLAN_SHORT, LARGER_PLAN_PRICE, LARGER_PLAN_SIZE, MONEY_BACK_GUARANTEE } from "../plan-facts";
 
 export const article: BlogArticle = {
   slug: "ai-agent-vps",
@@ -8,7 +8,7 @@ export const article: BlogArticle = {
   metaDescription:
     "Most AI agents run comfortably on 2 vCPU and 4GB of RAM. Specs by agent type, prices at Hetzner, DigitalOcean, Vultr and Linode, and how to lock it down.",
   publishedDate: "2026-07-15",
-  lastModified: "2026-10-05",
+  lastModified: "2026-10-21",
   readingTimeMin: 10,
   author: "Hivra team",
   tagline: "Most agents need a smaller server and a bigger firewall than the listicles tell you.",
@@ -21,6 +21,7 @@ export const article: BlogArticle = {
       heading: "What an AI agent actually needs from a server",
       paragraphs: [
         "One split decides everything else. Agent workloads come in two kinds, and they need very different hardware:\n\n- **API-orchestrator agents.** Claude Code, Codex, Hermes, OpenClaw, and most agent frameworks. The model runs in Anthropic's or OpenAI's datacenter. Your server runs a loop: send context, receive a tool call, execute it, repeat. That loop is cheap. 1 vCPU and 1-2GB of RAM covers many agent processes, though Anthropic lists 4GB for Claude Code.\n- **Local-model agents.** You run the weights on your own hardware with Ollama or similar. Now RAM is what matters. A quantized 8B model wants 8GB+ just for weights and context. A 70B model wants 48GB+ and serious cores, and CPU inference is still slow. GPU boxes that do this well run $200-500/month.",
+        "Agent Zero is a good example of a self-hosted agent with its own sandbox, and our [Agent Zero VPS guide](/blog/how-to-self-host-agent-zero) shows the full setup.",
         "Almost everyone reading this is in the first group, and the spec worth buying sits a step above the bare minimum. Size the server for what the agent does:\n\n- **Terminal-only agent, external API:** 1 vCPU, 2GB RAM, 20GB disk. Works, but swapping starts fast if anything else runs.\n- **Comfortable single agent:** 2 vCPU, 4GB RAM, 40GB SSD. Room for Docker, a gateway process, and log growth. This is the spec to actually buy.\n- **Agent + browser automation:** 4GB minimum, 8GB comfortable. A headless Chrome instance is heavier than the agent driving it, and an uncapped Chrome will eat every gigabyte you give it.\n- **Local models:** 8GB+ for small models, and check the token speed you'll actually get before you commit.",
         "Disk fills slower than you fear but faster than zero. Session databases, JSONL logs, and files the agent downloads all accumulate. 40GB buys years for a single agent. 20GB buys months if browser downloads are involved.",
       ],
@@ -28,7 +29,7 @@ export const article: BlogArticle = {
     {
       heading: "Provider comparison: Hetzner, DigitalOcean, Vultr, Linode",
       paragraphs: [
-        "For the 2 vCPU / 4GB class that most agents want, here's where prices sat in September 2026:\n\n| Provider | Plan | vCPU | RAM | SSD | Price/mo |\n|----------|------|------|-----|-----|----------|\n| Hetzner | CX23 | 2 | 4 GB | 40 GB | €5.49 |\n| Hetzner | CX33 | 4 | 8 GB | 80 GB | €8.49 |\n| Vultr | Regular Cloud Compute | 2 | 4 GB | 80 GB | $20 |\n| Linode | Shared 4GB | 2 | 4 GB | 80 GB | $24 |\n| DigitalOcean | Basic | 2 | 4 GB | 80 GB | $24 |\n\nHetzner prices are for its Germany and Finland locations, excluding VAT, after its 15 June 2026 price change. Prices move, so check before you buy. The gap stays put, though: Hetzner costs roughly a quarter to a third of the US-brand trio for the same agent workload.",
+        "For the 2 vCPU / 4GB class that most agents want, here's where prices sat in September 2026:\n\n| Provider | Plan | vCPU | RAM | SSD | Price/mo |\n|----------|------|------|-----|-----|----------|\n| Hetzner | CX23 | 2 | 4 GB | 40 GB | €5.49 |\n| Hetzner | CX33 | 4 | 8 GB | 80 GB | €8.49 |\n| Vultr | Regular Cloud Compute | 2 | 4 GB | 80 GB | $20 |\n| Linode | Shared 4GB | 2 | 4 GB | 80 GB | $24 |\n| DigitalOcean | Basic | 2 | 4 GB | 80 GB | $24 |\n\nHetzner prices are for its Germany and Finland locations, excluding VAT and IPv4, after its 15 June 2026 price change. An IPv4 address adds to the bill: Hetzner's cost-optimised page shows €5.99 and €8.99 with one, as of October 2026. Hetzner says the number of servers in this range is limited, and that page showed both plans as unavailable in October 2026, so check stock before you plan around them. Prices move, so check before you buy. The gap stays put, though: Hetzner costs roughly a quarter to a third of the US-brand trio for the same agent workload.",
         "What the price gap does and doesn't buy:\n\n- **Hetzner** is the community default for agent hosting for a reason. The catch list is short but real: its cheapest shared plans are priced for its EU datacenters, signup verification is stricter, and its support culture assumes you know Linux.\n- **DigitalOcean** has the best documentation and tutorials in the business. If this is your first server, that's worth something, though not nearly four times the price forever.\n- **Vultr** has the widest location spread, useful if you need the box near a specific region. Pricing is otherwise DigitalOcean-shaped.\n- **Linode (Akamai)** is solid and boring in the good sense. Long-running boxes, predictable network. Same pricing problem as the other US brands.\n\nFor a personal agent where a few hours of downtime is annoying rather than fatal, take the Hetzner CX23 or CX33 and spend the savings on your API budget. To compare the full monthly picture including API costs, run your numbers through the [AI agent hosting cost calculator](/tools/ai-agent-hosting-cost-calculator).",
       ],
     },
@@ -52,7 +53,7 @@ export const article: BlogArticle = {
     {
       heading: "Per-agent notes: Claude Code, Codex, Hermes, OpenClaw",
       paragraphs: [
-        "**Claude Code** installs with Anthropic's native installer (`curl -fsSL https://claude.ai/install.sh | bash`), or with `npm install -g @anthropic-ai/claude-code` on Node.js 22 or later. It is interactive, so on a raw VPS you run it inside tmux and reattach over SSH. The headless mode (`claude -p \"...\"`) suits cron-driven jobs. Anthropic's system requirements list 4GB of RAM, so add headroom if the agent will drive a browser. Details on the [Claude Code agent page](/agents/claude-code).\n\n**Codex** follows a similar shape: Node.js, `npm install -g @openai/codex`, sign in with your ChatGPT login (`codex login --device-auth` on a headless box), run in tmux. Before you rent a server for it, check whether OpenAI's own cloud already does the job. If your ChatGPT plan lists Codex cloud and the work is one self-contained change to a GitHub repo, try OpenAI's cloud first: OpenAI's pricing page says local messages and cloud chats share one allowance. [When Codex cloud is enough](/blog/run-codex-24-7-in-the-cloud) has the rest. See the [Codex agent page](/agents/codex).",
+        "**Claude Code** installs with Anthropic's native installer (`curl -fsSL https://claude.ai/install.sh | bash`), or with `npm install -g @anthropic-ai/claude-code` on Node.js 22 or later. It is interactive, so on a raw VPS you run it inside tmux and reattach over SSH. The headless mode (`claude -p \"...\"`) suits cron-driven jobs. Anthropic's system requirements list 4GB of RAM, so add headroom if the agent will drive a browser. Details on the [Claude Code agent page](/agents/claude-code).\n\n**Codex** follows a similar shape: Node.js, `npm install -g @openai/codex`, sign in with your ChatGPT login (`codex login --device-auth` on a headless box), run in tmux. Before you rent a server for it, check whether OpenAI's own cloud already does the job. If your ChatGPT plan lists Codex cloud and the work is one self-contained change to a GitHub repo, try OpenAI's cloud first: OpenAI's pricing page says local messages and cloud chats share one allowance. [When Codex cloud is enough](/blog/run-codex-24-7-in-the-cloud) has the rest. See the [Codex agent page](/agents/codex). Full walkthroughs: [Claude Code on Linux](/blog/claude-code-on-linux) and [how to install the Codex CLI](/blog/how-to-install-codex-cli).",
         "**Hermes** is a full agent platform rather than a coding CLI: gateway, memory system, Telegram and Discord connections, scheduled tasks. It wants the 2 vCPU / 4GB spec as a working minimum and 40GB of disk for state growth. The [self-hosting guide](/blog/how-to-self-host-hermes-agent) covers the install end to end, and the [VPS comparison for Hermes](/blog/best-vps-for-hermes-agent) goes deep on provider specifics.\n\n**OpenClaw** runs as a long-lived gateway process, and its default posture assumes a trusted network. So the no-public-ports rule is a must here: loopback binding plus Tailscale, exactly as above. The [OpenClaw self-hosting walkthrough](/blog/how-to-self-host-openclaw) covers it step by step. Browser automation is core to OpenClaw workflows, so budget 8GB RAM, not 4GB.",
         "All four, plus [Aeon](/agents/aeon) and [Agent Zero](/agents/agent-zero), are also launchable as managed agents on Hivra.",
       ],
@@ -62,7 +63,7 @@ export const article: BlogArticle = {
       paragraphs: [
         "The DIY route above works. Counted properly, it costs $5-10/month in server rent, 1-3 hours of setup, and a slow drip of maintenance: OS patches, agent updates, disk cleanup, and the occasional evening lost to a gateway that stopped restarting. If you enjoy that work, nothing here needs improving. (And if you're still deciding whether a VPS is even the right shape, the [AI agent hosting guide](/blog/ai-agent-hosting-guide) compares all four options: own hardware, VPS, serverless, and managed.)",
         "[Hivra](/) is the version where most of the checklist above is someone else's job. Each agent runs on its own private VM, and Claude Code and Codex are the vendors' official CLIs. Claude Code uses your own Anthropic login and Codex uses your own ChatGPT login, so usage bills through those accounts with no Hivra markup. Hivra is independent and is not affiliated with Anthropic or OpenAI. You get a browser view of the running session instead of a bare SSH terminal.",
-        `The plan math: the ${ENTRY_PLAN_PRICE}/month plan is ${ENTRY_PLAN_SIZE}, and the ${LARGER_PLAN_PRICE}/month plan is ${LARGER_PLAN_SIZE}, shared across the agents you run. Paid plans are not paused for inactivity, and they come with a ${MONEY_BACK_GUARANTEE}. Hermes, Claude Code, Codex, Aeon, OpenClaw, and Agent Zero all launch on Hivra. OpenClaw and Agent Zero need a paid plan. Full details on the [pricing page](/pricing).`,
+        `The plan math: the ${ENTRY_PLAN_PRICE}/month plan is ${ENTRY_PLAN_SIZE}, and the ${LARGER_PLAN_PRICE}/month plan is ${LARGER_PLAN_SIZE}, shared across the agents you run. Paid plans are not paused for inactivity, and they come with a ${MONEY_BACK_GUARANTEE}. Hermes, Claude Code, Codex, Aeon, OpenClaw, and Agent Zero all launch on Hivra. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} ${CONNECTED_SERVER_ELIGIBILITY} Full details on the [pricing page](/pricing).`,
         `A reasonable decision rule: if you were going to buy one Hetzner box for one agent and follow this guide carefully, the DIY route saves a few dollars and teaches you things. If you want several agents, want them reachable from your phone, or don't want to own the security section personally, managed is cheaper than your time. If you're not sure your usage justifies always-on hosting at all, the [agent survival check](/tools/agent-survival-check) is a two-minute sanity test.`,
       ],
     },
@@ -74,7 +75,7 @@ export const article: BlogArticle = {
     },
     {
       q: "What is the cheapest VPS that can run an AI agent well?",
-      a: "Hetzner's CX23 (2 vCPU, 4GB RAM, 40GB NVMe) at €5.49/month excluding VAT is the community standard. Equivalent plans at DigitalOcean, Vultr, or Linode run $20-24/month. The premium buys better docs and more locations, not better agent performance.",
+      a: "Hetzner's CX23 (2 vCPU, 4GB RAM, 40GB NVMe) at €5.49/month excluding VAT and IPv4 is the community standard. Equivalent plans at DigitalOcean, Vultr, or Linode run $20-24/month. The premium buys better docs and more locations, not better agent performance.",
     },
     {
       q: "Is it safe to put my API keys on a VPS?",
@@ -94,6 +95,9 @@ export const article: BlogArticle = {
     },
   ],
   relatedArticles: [
+    { slug: "how-to-install-codex-cli", title: "How to install the Codex CLI on Mac, Linux and Windows" },
+    { slug: "claude-code-on-linux", title: "Claude Code on Linux: install, sign in, run it on a server and fix common errors" },
+    { slug: "how-to-self-host-agent-zero", title: "How to self-host Agent Zero on a VPS with Docker (2026 guide)" },
     {
       slug: "ai-agent-memory-systems",
       title: "AI agent memory systems in 2026: Zep, Mem0, Letta, and dual-layer architectures",

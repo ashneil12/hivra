@@ -5,6 +5,12 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { applyTierChange } from "@/lib/services/tier-change-service";
 import { refreshVerifiedHermesTokenHoldings } from "@/lib/billing/token-holdings";
 
+// Written for the $HermesOS-only registry: pin an empty $HIVRA launch block so the suite does not
+// change behaviour when the committed block's activatesAt passes. The launched paths have their own suites.
+jest.mock("@/lib/billing/hivra-token-launch", () => ({
+  HIVRA_TOKEN_LAUNCH: { contractAddress: "", decimals: 18, poolId: "", activatesAt: "" },
+}));
+
 jest.mock("@/lib/supabase", () => ({ supabaseAdmin: require("@/test-utils/supabase").createSupabaseMock().admin }));;
 
 jest.mock("@/lib/services/tier-change-service", () => ({
@@ -17,7 +23,7 @@ jest.mock("@/lib/billing/token-holdings", () => ({
   refreshVerifiedHermesTokenHoldings: jest.fn(),
 }));
 
-// Base-tier caps (tier-specs is real). fleet = 4 vCPU / 8192 MB; token_base /
+// Base-tier caps (tier-specs is real). fleet = 4 vCPU / 8192 MB;
 // credit_base = 0.5 / 1024; operator = 2 / 4096. Boost adds +1 vCPU / +2048 MB.
 const FLEET_CPU = 4;
 const FLEET_RAM = 8192;
@@ -25,6 +31,7 @@ const BASE_CPU = 0.5;
 const BASE_RAM = 1024;
 
 interface InstanceFixture {
+  seat_funding?: "holder" | "paid" | null;
   user_id: string;
   resource_tier: string | null;
   cpu_limit: number | null;
@@ -107,16 +114,48 @@ function mockSupabase(opts: {
   snapshots: SnapshotFixture[];
   subscriptions: SubscriptionFixture[];
   qualifications: QualificationFixture[];
+  admissions?: Array<{ user_id: string; state: string; tier: "pro" | "power" }>;
   yearly?: YearlyFixture[];
   yearlyError?: string;
   apple?: AppleFixture[];
   appleError?: string;
   boosts?: string[];
 }) {
-  const instancesBuilder = {
-    select: jest.fn().mockReturnThis(),
-    not: jest.fn().mockResolvedValue({ data: opts.instances, error: null }),
-  };
+  // hermes_instances is read keyset-paged (order by id, gt cursor, limit), the way
+  // PostgREST would cap it at 1000 rows per response. Rows get stable ids here.
+  const instanceRows = opts.instances.map((row, index) => ({
+    id: `inst-${String(index).padStart(6, "0")}`,
+    ...row,
+  }));
+  const instancesBuilder = (() => {
+    let cursor: string | null = null;
+    let limit = Infinity;
+    const builder: Record<string, unknown> = {
+      select: jest.fn(() => {
+        cursor = null;
+        limit = Infinity;
+        return builder;
+      }),
+      not: jest.fn(() => builder),
+      gt: jest.fn((_column: string, value: string) => {
+        cursor = value;
+        return builder;
+      }),
+      order: jest.fn(() => builder),
+      limit: jest.fn((count: number) => {
+        limit = count;
+        return builder;
+      }),
+      then: (onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) =>
+        Promise.resolve({
+          data: instanceRows
+            .filter((row) => cursor === null || row.id > cursor)
+            .slice(0, Math.min(limit, 1000)),
+          error: null,
+        }).then(onFulfilled, onRejected),
+    };
+    return builder;
+  })();
   const snapshotsBuilder = {
     select: jest.fn().mockReturnThis(),
     in: jest.fn().mockReturnThis(),
@@ -131,10 +170,12 @@ function mockSupabase(opts: {
     select: jest.fn().mockReturnThis(),
     in: jest.fn().mockResolvedValue({ data: opts.subscriptions, error: null }),
   };
+  // The route filters eligible-or-in-grace rows in the database (.or), so the
+  // fixture lists only the rows that filter would return.
   const qualificationsBuilder = {
     select: jest.fn().mockReturnThis(),
     in: jest.fn().mockReturnThis(),
-    eq: jest.fn().mockResolvedValue({ data: opts.qualifications, error: null }),
+    or: jest.fn().mockResolvedValue({ data: opts.qualifications, error: null }),
   };
   const boostsBuilder = {
     select: jest.fn().mockReturnThis(),
@@ -154,6 +195,7 @@ function mockSupabase(opts: {
   );
 
   (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+    if (table === "holder_admissions") return filteringBuilder(opts.admissions ?? []);
     if (table === "hermes_instances") return instancesBuilder;
     if (table === "token_holding_snapshots") return snapshotsBuilder;
     if (table === "hermes_subscriptions") return subscriptionsBuilder;
@@ -232,10 +274,89 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     expect(maxDuration).toBe(300);
   });
 
-  it("upgrades a Power-qualified token holder from token_base to fleet", async () => {
+  it("advances holder admissions after refreshing authoritative holdings and returns the advancement result", async () => {
+    mockSupabase({ instances: [], snapshots: [], subscriptions: [], qualifications: [] });
+    process.env.HERMES_PROXMOX_TARGETS = "Node-A node_a,Node-B";
+    process.env.HERMES_PROXMOX_CPU_OVERCOMMIT_RATIO = "2";
+    process.env.HIVRA_PLACEMENT_SKIP_DEEP_SLEEP = "on";
+    process.env.PROXMOX_VM_DISK_GB = "48";
+    process.env.PROXMOX_HOST_NODE_A_VM_DISK_GB = "96";
+    const order: string[] = [];
+    (refreshVerifiedHermesTokenHoldings as jest.Mock).mockImplementation(async () => {
+      order.push("refresh");
+      return { refreshed: 0, failed: 0 };
+    });
+    (supabaseAdmin!.rpc as jest.Mock).mockImplementation(async () => {
+      order.push("advance");
+      return { data: { advanced: 1, released: 0 }, error: null };
+    });
+
+    const res = await POST(makeRequest());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(supabaseAdmin!.rpc).toHaveBeenCalledWith("advance_holder_admissions", {
+      p_target_host_ids: ["node_a", "node_b"], p_cpu_overcommit_ratio: 2, p_skip_sleep: true,
+      p_disk_sizes: expect.objectContaining({ defaultDiskGb: 48, node_a: 96 }),
+    });
+    expect(order.slice(0, 2)).toEqual(["refresh", "advance"]);
+    expect(body.data.holder_admission).toEqual({ advanced: 1, released: 0 });
+    expect(body.data.holder_admission_error).toBeNull();
+  });
+
+  it("keeps a qualified waitlisted legacy seat at credit_base when advancement fails", async () => {
     mockSupabase({
       instances: [
-        { user_id: "user_power", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+        { user_id: "user_pro", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+      ],
+      admissions: [{ user_id: "user_pro", state: "waitlisted", tier: "pro" }],
+      snapshots: [],
+      subscriptions: [],
+      qualifications: [{ user_id: "user_pro", tier: "pro", currently_eligible: true }],
+    });
+    (applyTierChange as jest.Mock).mockResolvedValue({});
+    (supabaseAdmin!.rpc as jest.Mock).mockResolvedValueOnce({
+      data: null,
+      error: { message: "database is restarting" },
+    });
+
+    const res = await POST(makeRequest());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(applyTierChange).not.toHaveBeenCalled();
+    expect(body.data.holder_admission).toBeNull();
+    expect(body.data.holder_admission_error).toBe("database is restarting");
+  });
+
+  it("reconciles both funding cohorts and caps stale admission or qualification data at the lower tier", async () => {
+    mockSupabase({
+      instances: [
+        { user_id: "mixed", seat_funding: "paid", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+        { user_id: "mixed", seat_funding: "holder", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
+        { user_id: "pending", seat_funding: "holder", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+      ],
+      admissions: [
+        { user_id: "mixed", state: "admitted", tier: "power" }, { user_id: "pending", state: "admitted", tier: "pro" },
+      ],
+      qualifications: [
+        { user_id: "mixed", tier: "pro", currently_eligible: true }, { user_id: "pending", tier: "power", currently_eligible: true },
+      ],
+      subscriptions: [{ user_id: "mixed", status: "active", plan: "command" }], snapshots: [], boosts: ["mixed"],
+    });
+    (supabaseAdmin!.rpc as jest.Mock).mockResolvedValueOnce({ data: null, error: { message: "retry next sweep" } });
+    expect((await POST(makeRequest())).status).toBe(200);
+    expect(applyTierChange).toHaveBeenCalledTimes(3);
+    expect(applyTierChange).toHaveBeenCalledWith(expect.objectContaining({ userId: "mixed", newTier: "command", holderSeats: false, veniceBoost: true }));
+    for (const userId of ["mixed", "pending"]) {
+      expect(applyTierChange).toHaveBeenCalledWith(expect.objectContaining({ userId, newTier: "operator", holderSeats: true, veniceBoost: false }));
+    }
+  });
+
+  it("upgrades a Power-qualified token holder from credit_base to fleet", async () => {
+    mockSupabase({
+      instances: [
+        { user_id: "user_power", seat_funding: "holder", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
       ],
       snapshots: [
         {
@@ -246,6 +367,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
         },
       ],
       subscriptions: [],
+      admissions: [{ user_id: "user_power", state: "admitted", tier: "power" }],
       qualifications: [
         { user_id: "user_power", tier: "power", currently_eligible: true },
       ],
@@ -267,15 +389,65 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     expect(body.data.tier_changes).toBe(1);
     expect(body.data.tier_change_details[0]).toEqual({
       userId: "user_power",
-      from: "token_base",
+      from: "credit_base",
       to: "fleet",
     });
   });
 
-  it("upgrades a Pro-qualified token holder from token_base to operator", async () => {
+  it("re-tiers a holder past the 1000-row PostgREST cap instead of silently dropping them", async () => {
+    // Before the fix the instance scan stopped at the first 1000 rows, so user_1004
+    // was never scanned and kept a stale tier, however strong their qualification.
+    const instances = Array.from({ length: 1005 }, (_, i) => ({
+      user_id: `user_${i}`,
+      seat_funding: "holder" as const,
+      resource_tier: "credit_base",
+      cpu_limit: BASE_CPU,
+      ram_limit: BASE_RAM,
+    }));
+    mockSupabase({
+      instances,
+      snapshots: [],
+      subscriptions: [],
+      admissions: [{ user_id: "user_1004", state: "admitted", tier: "power" }],
+      qualifications: [{ user_id: "user_1004", tier: "power", currently_eligible: true }],
+    });
+    (applyTierChange as jest.Mock).mockResolvedValue({});
+
+    const res = await POST(makeRequest());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.data.users_scanned).toBe(1005);
+    expect(applyTierChange).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user_1004", newTier: "fleet" })
+    );
+  });
+
+  it("fails the run before any tier change when a user-id scan reaches the row cap", async () => {
+    // A truncated qualification read would read paid holders as "no entitlement"
+    // and downgrade them, so the run must stop instead.
+    mockSupabase({
+      instances: [{ user_id: "user_0", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM }],
+      snapshots: [],
+      subscriptions: [],
+      qualifications: Array.from({ length: 1000 }, () => ({
+        user_id: "user_0",
+        tier: "pro" as const,
+        currently_eligible: true,
+      })),
+    });
+    (applyTierChange as jest.Mock).mockResolvedValue({});
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(500);
+    expect(applyTierChange).not.toHaveBeenCalled();
+  });
+
+  it("upgrades a Pro-qualified token holder from credit_base to operator", async () => {
     mockSupabase({
       instances: [
-        { user_id: "user_pro", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+        { user_id: "user_pro", seat_funding: "holder", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
       ],
       snapshots: [
         {
@@ -286,6 +458,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
         },
       ],
       subscriptions: [],
+      admissions: [{ user_id: "user_pro", state: "admitted", tier: "pro" }],
       qualifications: [
         { user_id: "user_pro", tier: "pro", currently_eligible: true },
       ],
@@ -302,7 +475,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
   it("prefers Power over Pro when a user qualifies for both", async () => {
     mockSupabase({
       instances: [
-        { user_id: "user_both", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+        { user_id: "user_both", seat_funding: "holder", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
       ],
       snapshots: [
         {
@@ -313,6 +486,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
         },
       ],
       subscriptions: [],
+      admissions: [{ user_id: "user_both", state: "admitted", tier: "power" }],
       qualifications: [
         { user_id: "user_both", tier: "pro", currently_eligible: true },
         { user_id: "user_both", tier: "power", currently_eligible: true },
@@ -330,7 +504,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
   it("does not downgrade a Power-qualified user already on fleet with correct caps", async () => {
     mockSupabase({
       instances: [
-        { user_id: "user_steady", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
+        { user_id: "user_steady", seat_funding: "holder", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
       ],
       snapshots: [
         {
@@ -341,6 +515,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
         },
       ],
       subscriptions: [],
+      admissions: [{ user_id: "user_steady", state: "admitted", tier: "power" }],
       qualifications: [
         { user_id: "user_steady", tier: "power", currently_eligible: true },
       ],
@@ -351,7 +526,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     expect(applyTierChange).not.toHaveBeenCalled();
   });
 
-  it("falls back to token_base for users without Pro/Power qualifications but holding base threshold", async () => {
+  it("gives a 1-token holder no compute tier: the Starter tier is gone", async () => {
     const { snapshotsBuilder } = mockSupabase({
       instances: [
         { user_id: "user_base", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
@@ -367,47 +542,82 @@ describe("POST /api/cron/refresh-token-tiers", () => {
       subscriptions: [],
       qualifications: [],
     });
+
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(200);
+    expect(applyTierChange).not.toHaveBeenCalled();
+    // Holdings no longer decide a tier, so the scan reads no snapshots.
+    expect(snapshotsBuilder.select).not.toHaveBeenCalled();
+  });
+
+  it("moves a computer left on token_base to credit_base however much the owner holds", async () => {
+    mockSupabase({
+      instances: [
+        { user_id: "user_starter", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+      ],
+      snapshots: [
+        {
+          user_id: "user_starter",
+          balance_raw: "500000000000000000000",
+          qualifies_base_tier: true,
+          checked_at: new Date().toISOString(),
+        },
+      ],
+      subscriptions: [],
+      qualifications: [],
+    });
     (applyTierChange as jest.Mock).mockResolvedValue({});
 
     const res = await POST(makeRequest());
     expect(res.status).toBe(200);
     expect(applyTierChange).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: "user_base", newTier: "token_base" })
+      expect.objectContaining({ userId: "user_starter", newTier: "credit_base", veniceBoost: false })
     );
-    // Snapshots are read for the live platform tokens only: $HermesOS while
-    // $HIVRA is dormant.
-    expect(snapshotsBuilder.in).toHaveBeenCalledWith("token_address", [HERMESOS_CONTRACT]);
   });
 
-  // The holdings crons now re-read every account on a cursor, so a holder's
-  // latest snapshot is always recent. The downgrade grace must run from when
-  // the balance was first seen below the base threshold, not from the latest
-  // snapshot, or a below-threshold holder keeps a token tier forever.
-  describe("downgrade grace for holders below the base threshold", () => {
-    const HOUR_MS = 60 * 60 * 1000;
-    const at = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
-    const snapshot = (user_id: string, balance_raw: string, msAgo: number): SnapshotFixture => ({
-      user_id,
-      balance_raw,
-      qualifies_base_tier: balance_raw !== "0",
-      checked_at: at(msAgo),
+  // The evaluator sets currently_eligible = false at a breach, but the breach
+  // email promises the tier until REQUALIFICATION_GRACE_HOURS have passed, and
+  // the lapse check keeps the computer running that long. The scan keeps the
+  // tier for exactly that window, in the database filter.
+  describe("Pro/Power breach grace", () => {
+    it("reads eligible rows and rows inside their breach grace", async () => {
+      const { qualificationsBuilder } = mockSupabase({
+        instances: [
+          { user_id: "user_dipped", seat_funding: "holder", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
+        ],
+        snapshots: [],
+        subscriptions: [],
+        admissions: [{ user_id: "user_dipped", state: "admitted", tier: "power" }],
+        qualifications: [{ user_id: "user_dipped", tier: "power", currently_eligible: false }],
+      });
+
+      const before = Date.now();
+      const res = await POST(makeRequest());
+      expect(res.status).toBe(200);
+      expect(applyTierChange).not.toHaveBeenCalled();
+
+      const filter = (qualificationsBuilder.or as jest.Mock).mock.calls[0][0] as string;
+      const match = /^currently_eligible\.eq\.true,and\(last_suspend_at\.is\.null,last_breach_at\.gt\.(.+)\)$/.exec(filter);
+      expect(match).not.toBeNull();
+      const graceMs = before - Date.parse(match![1]);
+      expect(graceMs).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000 - 1000);
+      expect(graceMs).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 1000);
     });
 
-    it("drops a holder who has been below the threshold for longer than the grace, however fresh the latest read", async () => {
+    it("drops a holder whose qualification is gone to credit_base, however fresh their holding", async () => {
       mockSupabase({
         instances: [
           { user_id: "user_sold", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
         ],
-        // Newest first, as the route reads them: re-read every 6h since selling 3 days ago.
         snapshots: [
-          snapshot("user_sold", "0", 1 * HOUR_MS),
-          snapshot("user_sold", "0", 7 * HOUR_MS),
-          snapshot("user_sold", "0", 31 * HOUR_MS),
-          snapshot("user_sold", "0", 55 * HOUR_MS),
-          snapshot("user_sold", "5000000000000000000000000", 3 * DAY_MS),
+          {
+            user_id: "user_sold",
+            balance_raw: "5000000000000000000",
+            qualifies_base_tier: true,
+            checked_at: new Date().toISOString(),
+          },
         ],
         subscriptions: [],
-        // Its Power qualification was already breached by refresh-token-holdings.
         qualifications: [],
       });
       (applyTierChange as jest.Mock).mockResolvedValue({});
@@ -416,47 +626,6 @@ describe("POST /api/cron/refresh-token-tiers", () => {
       expect(res.status).toBe(200);
       expect(applyTierChange).toHaveBeenCalledWith(
         expect.objectContaining({ userId: "user_sold", newTier: "credit_base" })
-      );
-    });
-
-    it("keeps the tier while the drop is still inside the grace", async () => {
-      mockSupabase({
-        instances: [
-          { user_id: "user_dipped", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
-        ],
-        snapshots: [
-          snapshot("user_dipped", "0", 1 * HOUR_MS),
-          snapshot("user_dipped", "0", 20 * HOUR_MS),
-          snapshot("user_dipped", "5000000000000000000000000", 26 * HOUR_MS),
-        ],
-        subscriptions: [],
-        qualifications: [],
-      });
-
-      const res = await POST(makeRequest());
-      expect(res.status).toBe(200);
-      expect(applyTierChange).not.toHaveBeenCalled();
-    });
-
-    it("drops an account whose standing lost its verification wallet once the zero read is past the grace", async () => {
-      mockSupabase({
-        instances: [
-          { user_id: "user_unbacked", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
-        ],
-        // The zero-balance snapshot written when no verification wallet was found.
-        snapshots: [
-          snapshot("user_unbacked", "0", 50 * HOUR_MS),
-          snapshot("user_unbacked", "2000000000000000000", 4 * DAY_MS),
-        ],
-        subscriptions: [],
-        qualifications: [],
-      });
-      (applyTierChange as jest.Mock).mockResolvedValue({});
-
-      const res = await POST(makeRequest());
-      expect(res.status).toBe(200);
-      expect(applyTierChange).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: "user_unbacked", newTier: "credit_base" })
       );
     });
   });
@@ -510,14 +679,10 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     );
   });
 
-  it("re-applies on a boost-only change for a token-tier user (base tier unchanged)", async () => {
-    // Regression for the old `desiredTier === currentTier` skip: a user who
-    // newly earns the boost while staying on fleet would have been skipped,
-    // so the +1/+2 would never reach the VM. The effective-spec compare must
-    // catch it.
+  it("keeps a holder-funded seat inside its Power reservation when its owner earns a boost", async () => {
     mockSupabase({
       instances: [
-        { user_id: "user_boost_only", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
+        { user_id: "user_boost_only", seat_funding: "holder", resource_tier: "fleet", cpu_limit: FLEET_CPU, ram_limit: FLEET_RAM },
       ],
       snapshots: [
         {
@@ -528,6 +693,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
         },
       ],
       subscriptions: [],
+      admissions: [{ user_id: "user_boost_only", state: "admitted", tier: "power" }],
       qualifications: [
         { user_id: "user_boost_only", tier: "power", currently_eligible: true },
       ],
@@ -537,23 +703,17 @@ describe("POST /api/cron/refresh-token-tiers", () => {
 
     const res = await POST(makeRequest());
     expect(res.status).toBe(200);
-    expect(applyTierChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: "user_boost_only",
-        newTier: "fleet",
-        veniceBoost: true,
-      })
-    );
+    expect(applyTierChange).not.toHaveBeenCalled();
   });
 
-  it("does not re-apply when the boost is already reflected in the stored caps", async () => {
+  it.each([1024, 2048])("repairs a holder allocation exceeding its RAM cap by %i MB", async (excessRam) => {
     mockSupabase({
       instances: [
         {
-          user_id: "user_boosted_steady",
+          user_id: "user_boosted_steady", seat_funding: "holder",
           resource_tier: "fleet",
           cpu_limit: FLEET_CPU + 1,
-          ram_limit: FLEET_RAM + 2048,
+          ram_limit: FLEET_RAM + excessRam,
         },
       ],
       snapshots: [
@@ -565,6 +725,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
         },
       ],
       subscriptions: [],
+      admissions: [{ user_id: "user_boosted_steady", state: "admitted", tier: "power" }],
       qualifications: [
         { user_id: "user_boosted_steady", tier: "power", currently_eligible: true },
       ],
@@ -573,7 +734,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
 
     const res = await POST(makeRequest());
     expect(res.status).toBe(200);
-    expect(applyTierChange).not.toHaveBeenCalled();
+    expect(applyTierChange).toHaveBeenCalledWith(expect.objectContaining({ holderSeats: true, veniceBoost: false }));
   });
 
   it("processes Free-row users with Pro token qualification (cron upgrades resource_tier)", async () => {
@@ -582,7 +743,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     // upgrade the user's resource_tier when they qualify via $HermesOS.
     mockSupabase({
       instances: [
-        { user_id: "user_free_pro", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+        { user_id: "user_free_pro", seat_funding: "holder", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
       ],
       snapshots: [
         {
@@ -595,6 +756,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
       subscriptions: [
         { user_id: "user_free_pro", status: "active", plan: "free" },
       ],
+      admissions: [{ user_id: "user_free_pro", state: "admitted", tier: "pro" }],
       qualifications: [
         { user_id: "user_free_pro", tier: "pro", currently_eligible: true },
       ],
@@ -612,23 +774,15 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     );
   });
 
-  it("ignores qualification rows where currently_eligible is false (filtered by query)", async () => {
-    // The query filters for currently_eligible=true at the DB level, so the
-    // mock returns only eligible rows. Ineligible users fall through to the
-    // base/credit decision — token_base here, which matches the stored caps,
-    // so nothing is re-applied.
+  it("ignores qualification rows the database filter drops (not eligible, grace over)", async () => {
+    // The query keeps only eligible or in-grace rows, so the mock returns
+    // none. The user falls through to credit_base, which matches the stored
+    // caps, so nothing is re-applied.
     mockSupabase({
       instances: [
-        { user_id: "user_ineligible", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+        { user_id: "user_ineligible", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
       ],
-      snapshots: [
-        {
-          user_id: "user_ineligible",
-          balance_raw: "1000000000000000000",
-          qualifies_base_tier: true,
-          checked_at: new Date().toISOString(),
-        },
-      ],
+      snapshots: [],
       subscriptions: [],
       qualifications: [],
     });
@@ -661,10 +815,10 @@ describe("POST /api/cron/refresh-token-tiers", () => {
       expect(applyTierChange).not.toHaveBeenCalled();
     });
 
-    it("upgrades a yearly Pro subscriber's token_base instances to operator", async () => {
+    it("upgrades a yearly Pro subscriber's credit_base instances to operator", async () => {
       const { yearlyBuilder } = mockSupabase({
         instances: [
-          { user_id: "user_yearly_pro", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+          { user_id: "user_yearly_pro", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
         ],
         snapshots: [],
         subscriptions: [],
@@ -854,7 +1008,7 @@ describe("POST /api/cron/refresh-token-tiers", () => {
     it("upgrades an Apple Power subscriber in billing grace to fleet", async () => {
       const { appleBuilder } = mockSupabase({
         instances: [
-          { user_id: "user_apple_power", resource_tier: "token_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
+          { user_id: "user_apple_power", resource_tier: "credit_base", cpu_limit: BASE_CPU, ram_limit: BASE_RAM },
         ],
         snapshots: [],
         subscriptions: [],

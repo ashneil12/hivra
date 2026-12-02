@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
 import { validateHivraChatOrigin } from "./agent-host-result";
+import { discard } from "./agent-cli-meta";
 
 export const GUEST_LLM_APPLICATION_PROTOCOL = "hivra-llm-apply-v1" as const;
 const MAX_RESPONSE_BYTES = 8192;
@@ -35,16 +36,17 @@ const Application = z.object({
   expectedStateDigest: Digest,
   payload: Payload,
 }).strict();
-const Receipt = z.object({
+const ReceiptBase = z.object({
   protocol: z.literal(GUEST_LLM_APPLICATION_PROTOCOL),
   stateDigest: Digest,
   operationId: OperationId.nullable(),
   payloadDigest: Digest.nullable(),
   provider: z.literal("venice").nullable(),
   model: Model,
-}).strict().refine(value => (value.operationId === null) === (value.payloadDigest === null)
+}).strict();
+const Receipt = ReceiptBase.refine(value => (value.operationId === null) === (value.payloadDigest === null)
   && (value.provider !== null || value.model === null));
-const ResponseReceipt = z.object({ ok: z.literal(true) }).merge(Receipt.innerType()).strict()
+const ResponseReceipt = z.object({ ok: z.literal(true), ...ReceiptBase.shape }).strict()
   .transform(value => Receipt.parse({ protocol: value.protocol, stateDigest: value.stateDigest,
     operationId: value.operationId, payloadDigest: value.payloadDigest, provider: value.provider, model: value.model }));
 
@@ -98,9 +100,6 @@ function bounded<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       error => { signal.removeEventListener("abort", abort); reject(error); });
     if (signal.aborted) abort();
   });
-}
-function discard(response: Response) {
-  void response.body?.cancel().catch(() => undefined);
 }
 async function json(response: Response, signal: AbortSignal): Promise<unknown> {
   if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {

@@ -1,0 +1,138 @@
+{
+  "slug": "qui",
+  "checkedAt": "2026-12-01T02:52:57.765Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "autobrr/qui is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "autobrr/qui",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/autobrr/qui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/autobrr/qui:latest",
+        "digest": "sha256:73e662791712a01dd1f7565b21792a406e3478f7257937e9e0bb110614cc4075",
+        "platforms": [
+          "linux/arm64",
+          "linux/arm/v7",
+          "linux/amd64",
+          "linux/amd64/v2",
+          "linux/arm/v6",
+          "linux/amd64/v3"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-qui-pnq0y6",
+        "hostPort": 3373,
+        "image": "ghcr.io/autobrr/qui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-qui-pnq0y6",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3373:7476",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-qui-pnq0y6-config:/config",
+          "ghcr.io/autobrr/qui:latest"
+        ],
+        "pullStdout": "cd77: Download complete\n5ee658a1f31e: Verifying Checksum\n5ee658a1f31e: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n7d452d35b05d: Verifying Checksum\n7d452d35b05d: Download complete\n7d452d35b05d: Pull complete\n3f3b4260cd77: Pull complete\n5ee658a1f31e: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:73e662791712a01dd1f7565b21792a406e3478f7257937e9e0bb110614cc4075\nStatus: Downloaded newer image for ghcr.io/autobrr/qui:latest\nghcr.io/autobrr/qui:latest\n",
+        "runStdout": "3a42f21a31e458cf27b35417814267a18d38fecaf634d7b17177e01b26616d7b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "34.21MiB / 7.652GiB",
+        "memBytes": 35871785
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-qui-pnq0y6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50807,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" data-dynamic-favicon=\"svg\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"apple-mobile-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C48nAFxV.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 34.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 35871785,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

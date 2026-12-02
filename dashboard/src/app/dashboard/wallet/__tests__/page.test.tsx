@@ -448,6 +448,80 @@ describe("WalletPage custody migration", () => {
     expect(screen.getByText(/2.5 USDC withdrawal/i)).toBeInTheDocument();
   });
 
+  it("does not reload the wallet 60 s after a withdrawal once the page has unmounted", async () => {
+    const primaryDestination = "0x1111111111111111111111111111111111111111";
+    (loadAgentWalletsFromApi as jest.Mock).mockResolvedValueOnce({
+      totalAgents: 1,
+      cards: [{
+        instance: { id: "inst_withdraw", name: "Withdrawal Agent", status: "running", provider: "openai" },
+        wallet: {
+          evmAddress: "0x000000000000000000000000000000000000ba5e",
+          bankrWalletId: "wlt_instance",
+          status: "active",
+          withdrawalDestinationEvm: primaryDestination,
+          apiKeyStatus: "active",
+        },
+        balance: { tokenSymbol: "ETH", balanceDisplay: "0.010000" },
+        balances: [
+          { tokenSymbol: "ETH", balanceDisplay: "0.010000", chain: "Base", tokenAddress: null, tokenDecimals: 18 },
+        ],
+        withdrawalRecipients: [{
+          id: "recipient_1",
+          address: primaryDestination,
+          normalizedAddress: primaryDestination,
+          label: null,
+          isPrimary: true,
+          useCount: 1,
+          lastUsedAt: "2026-05-19T07:30:00.000Z",
+        }],
+        balanceFailed: false,
+      }],
+    });
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = requestMethod(input, init);
+      if (url === "/api/billing/bankr/wallet" && method === "GET") return json(selfCustodyWallet);
+      if (url === "/api/billing/wallet/eligibility" && method === "GET") return json(eligibility);
+      if (url === "/api/billing/wallet/quote" && method === "GET") {
+        return json({ success: true, data: { pro: null, power: null } });
+      }
+      if (url === "/api/instances/inst_withdraw/bankr-wallet/withdraw" && method === "POST") {
+        return json({
+          success: true,
+          data: {
+            status: "submitted",
+            txHash: "0xwithdraw",
+            asset: "ETH",
+            amountDisplay: "0.01",
+            recipientAddress: primaryDestination,
+          },
+        });
+      }
+      return json({ success: true, data: {} });
+    });
+
+    const { unmount } = render(<WalletPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /withdraw on base/i }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /yes, withdraw/i }));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText(/withdraw submitted/i)).toBeInTheDocument();
+
+    const eligibilityReads = () => fetchMock.mock.calls.filter(([input, init]) =>
+      requestUrl(input) === "/api/billing/wallet/eligibility" && requestMethod(input, init) === "GET"
+    ).length;
+    unmount();
+    const readsAtUnmount = eligibilityReads();
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+
+    expect(eligibilityReads()).toBe(readsAtUnmount);
+  });
+
   it("renders self-custody wallet details in Chinese when the locale is Chinese", async () => {
     render(
       <LocaleProvider initialLocale="zh-CN">
@@ -771,6 +845,88 @@ describe("WalletPage custody migration", () => {
     } finally {
       Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
     }
+  });
+
+  it.each([
+    ["unconverted grandfathered", "hermesos", "$HermesOS", "HIVRA", "$HIVRA"],
+    ["converted grandfathered", "hivra", "$HIVRA", "HERMESOS", "$HermesOS"],
+  ])("shows the %s account's new quote asset alongside its existing lock", async (_, paymentToken, unit, lockedSymbol, lockedUnit) => {
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      switch (requestUrl(input)) {
+        case "/api/billing/bankr/wallet":
+          return json({
+            success: true,
+            data: {
+              ...selfCustodyWallet.data,
+              custodyMode: "legacy_custody",
+              tokenLockWallet: { address: "0x000000000000000000000000000000000000beef" },
+            },
+          });
+        case "/api/billing/wallet/eligibility":
+          return json({
+            success: true,
+            data: {
+              ...eligibility.data,
+              tokenAccess: { grandfathered: true, paymentToken, newTiersAvailable: true },
+            },
+          });
+        case "/api/billing/wallet/quote":
+          return json({
+            success: true,
+            data: {
+              pro: { ...proQuote, tokenSymbol: lockedSymbol, expiresAt: "2099-01-01T00:00:00Z" },
+              power: null,
+            },
+          });
+        default:
+          return defaultFetch(input, init);
+      }
+    });
+
+    render(<WalletPage />);
+    const quotes = await screen.findByRole("region", { name: "Deposit quotes" });
+    expect(await within(quotes).findByText(/quote locked/i)).toBeVisible();
+    expect(quotes).toHaveTextContent(`Hold $599.00 worth of ${unit} to qualify for Power`);
+    expect(quotes).toHaveTextContent(`Lock today's ${unit} price`);
+    expect(quotes).toHaveTextContent(`100 ${lockedUnit}`);
+    expect(quotes).toHaveTextContent("$99.00 worth at");
+    expect(screen.getByLabelText("Tier eligibility")).toHaveTextContent(`100 ${lockedUnit}`);
+  });
+
+  it("does not label a pre-conversion live target as the converted quote asset", async () => {
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input) === "/api/billing/wallet/eligibility") {
+        return json({
+          success: true,
+          data: {
+            ...eligibility.data,
+            tokenAccess: { grandfathered: true, paymentToken: "hivra", newTiersAvailable: true },
+            tiers: {
+              pro: {
+                ...eligibility.data.tiers.pro,
+                tokenKey: "hermesos",
+                currentThresholdDisplay: "100",
+              },
+              power: {
+                ...eligibility.data.tiers.power,
+                tokenKey: "hermesos",
+                currentThresholdDisplay: "200",
+              },
+            },
+          },
+        });
+      }
+      return defaultFetch(input, init);
+    });
+
+    render(<WalletPage />);
+    const panel = await screen.findByLabelText("Tier eligibility");
+    expect(panel).not.toHaveTextContent("100 $HIVRA");
+    expect(panel).not.toHaveTextContent("200 $HIVRA");
+    expect(panel).toHaveTextContent("Lock a Pro quote to see the amount of $HIVRA required.");
+    expect(panel).toHaveTextContent("Lock a Power quote to see the amount of $HIVRA required.");
   });
 
   function renderLegacyCustodyOnTouch(snapshotWalletAddress: string | null) {

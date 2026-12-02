@@ -1,0 +1,136 @@
+{
+  "slug": "blackbox",
+  "checkedAt": "2026-12-01T05:34:58.856Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "maxjb-xyz/blackbox is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "maxjb-xyz/blackbox",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/maxjb-xyz/blackbox-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/maxjb-xyz/blackbox-server:latest",
+        "digest": "sha256:6e832349125b99de6e73d9164edf747b8527665f36a34de77fb47c56899867e7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-blackbox-vskx4l",
+        "hostPort": 3480,
+        "image": "ghcr.io/maxjb-xyz/blackbox-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-blackbox-vskx4l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3480:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-blackbox-vskx4l-blackbox-data:/data",
+          "ghcr.io/maxjb-xyz/blackbox-server:latest"
+        ],
+        "pullStdout": "c55facdc: Pull complete\nbdfd7f7e5bf6: Verifying Checksum\nbdfd7f7e5bf6: Download complete\nbdfd7f7e5bf6: Pull complete\na3c24f4ed7c1: Verifying Checksum\na3c24f4ed7c1: Download complete\n1a3b28158ed7: Verifying Checksum\n1a3b28158ed7: Download complete\n1a3b28158ed7: Pull complete\na3c24f4ed7c1: Pull complete\nDigest: sha256:6e832349125b99de6e73d9164edf747b8527665f36a34de77fb47c56899867e7\nStatus: Downloaded newer image for ghcr.io/maxjb-xyz/blackbox-server:latest\nghcr.io/maxjb-xyz/blackbox-server:latest\n",
+        "runStdout": "6670fb77d17ef8c492c85abeebeeaf37bea5e77f1a876b5ee8cbe2fa97fafc83",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.766MiB / 7.652GiB",
+        "memBytes": 10240393
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-blackbox-vskx4l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61392,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta\n      name=\"description\"\n      content=\"Blackbox is a self-hosted forensic event timeline for homelabs and home servers.\"\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Cj2RbhDo.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta\n      name=\"description\"\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10240393,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

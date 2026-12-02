@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { appendWebUILocaleSearchParams, type Locale } from "@/lib/i18n";
+import { appendWebUILocaleSearchParams, type Locale } from "@/lib/i18n-core";
 import {
   appendWebUIAppearanceSearchParams,
   type WebUIAppearance,

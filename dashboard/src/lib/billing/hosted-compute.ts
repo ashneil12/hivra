@@ -20,3 +20,16 @@ export function isFreeAccountEntitlement(
 ): boolean {
   return !!sub && sub.source === "free" && sub.plan === "free";
 }
+
+/**
+ * True when the entitlement pays for a Hivra-hosted computer. The Free account
+ * does not, and neither does a 'trialing' one (an App Store intro offer):
+ * refused here exactly as createInstance and the mobile launch refuse it. The
+ * Stripe card trial (billing/card-trial.ts) is stored as 'active' with the
+ * trial's smaller pool, so it passes.
+ */
+export function paysForHostedCompute(
+  sub: Pick<EffectiveSubscription, "plan" | "source" | "status"> | null | undefined
+): boolean {
+  return !!sub && !isFreeAccountEntitlement(sub) && sub.status !== "trialing";
+}

@@ -1,8 +1,10 @@
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { spawn } from "child_process";
 
 // SCRIPTURE_ANCHOR: proxmox-foundation | Luke 14:28 | Verse: Which of you, desiring to build a tower, doesn't first sit down and count the cost?
-import { Client as Ssh2Client, type ConnectConfig } from "ssh2";
+import { Client as Ssh2Client, type ClientChannel, type ConnectConfig } from "ssh2";
+
+import { parseConnectorHostname } from "@/lib/infrastructure/home-connector-host";
 import type { CodexVaultBundle } from "@/lib/codex-oauth";
 import type { NousVaultBundle } from "@/lib/nous-oauth";
 import type { InstanceBankrAgentConfig } from "@/lib/billing/bankr-instance-wallets";
@@ -59,6 +61,7 @@ import {
   PROXMOX_VM_MISSING_MARKER,
   PROXMOX_VM_STILL_RUNNING_MARKER,
   buildProxmoxDeleteScript,
+  buildProxmoxDormantArchiveRemoveScript,
   buildProxmoxDormantArchiveScript,
   buildProxmoxInfrastructureDiscoveryScript,
   buildProxmoxMetricsScript,
@@ -75,6 +78,10 @@ import {
   shQuote,
 } from "./proxmox/script-builders";
 import type { ProxmoxInstanceMetrics } from "./proxmox/output-parsers";
+import {
+  buildHermesVmidBoundGuestSshPrelude,
+  isHermesInstanceId,
+} from "@/lib/proxmox/hermes-guest-ssh";
 import {
   buildSudoTransportCommand,
   frameSudoTransportInput,
@@ -101,6 +108,7 @@ export {
   PROXMOX_VM_STILL_RUNNING_MARKER,
   buildProxmoxCaddySiteCleanupScript,
   buildProxmoxDeleteScript,
+  buildProxmoxDormantArchiveRemoveScript,
   buildProxmoxDormantArchiveScript,
   buildProxmoxGuestBootstrapScript,
   buildProxmoxInfrastructureDiscoveryScript,
@@ -115,6 +123,18 @@ export {
   buildProxmoxTenantIsolationGuard,
   resolveProxmoxBalloonFloorMb,
 } from "./proxmox/script-builders";
+export function isProxmoxResizeOutcomeIndeterminateConservative(
+  result: Parameters<typeof isProxmoxResizeOutcomeIndeterminate>[0]
+): boolean {
+  const outcome = result as { error?: unknown; stderr?: unknown; stdout?: unknown };
+  const outcomeText = [outcome.error, outcome.stderr, outcome.stdout]
+    .filter((part) => part !== undefined && part !== null)
+    .map(String)
+    .join("\n");
+  return isProxmoxResizeOutcomeIndeterminate(result)
+    || /exited with code undefined/i.test(outcomeText);
+}
+
 export {
   parseProxmoxMetricsOutput,
   parseProxmoxProvisionOutput,
@@ -203,6 +223,22 @@ export interface HostScriptResult {
   /** Sudo transport only: the command never reached the script, and the
    * fixed diagnosis says why. */
   sudoFailure?: SudoTransportFailure;
+  /** Only when asked for with reportTimings: milliseconds from the start of
+   * the SSH connect until the session was ready. */
+  sshReadyMs?: number;
+  sshSessionReused?: boolean;
+  /**
+   * How far the SSH attempt got before it ended — the same contract
+   * hetzner/ssh's SshResult.stage carries, so a caller can tell "the script
+   * provably never ran on the host" from "the transport died and it may
+   * have". "connect": the handshake never completed; "ready": authenticated
+   * but the command channel never opened; "command": the channel opened and
+   * the script was dispatched — it may have run to any depth before the
+   * result died. Set on the ssh2 path; a failure returned before connect is
+   * attempted (config, env, fingerprint refusal) has no stage because the
+   * answer is already "never ran".
+   */
+  stage?: "connect" | "ready" | "command";
 }
 
 /** Default and absolute host-output limits protect the control plane from a
@@ -247,6 +283,11 @@ type HostScriptTimeoutOverride =
   | {
       timeoutMs?: number;
       earlyFinishMarker?: string;
+      /** With earlyFinishMarker: finish only once a newline follows the
+       * marker, so a receipt line that has only partly arrived is never cut. */
+      earlyFinishOnLine?: boolean;
+      /** Add sshReadyMs to the result. */
+      reportTimings?: boolean;
       maxOutputBytes?: number;
       /** Sudo transport only. "bounded" (the default) stops the remote script
        * with TERM, then KILL, just before Hivra's own deadline. "none" is for
@@ -542,9 +583,16 @@ export type ProxmoxTargetConfiguration = {
   env: EnvLike;
 };
 
-function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
+export function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
   const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   return normalized || null;
+}
+
+export function declaredProxmoxTargetIds(env: EnvLike = process.env): string[] | null {
+  const declared = env.HERMES_PROXMOX_TARGETS?.trim() || env.PROXMOX_TARGETS?.trim() || "";
+  const ids = [...new Set(declared.split(/[,\s]+/).map(normalizeProxmoxTargetId)
+    .filter((id): id is string => Boolean(id)))];
+  return ids.length > 0 ? ids : null;
 }
 
 function resolveRequestedProxmoxTargetId(env: EnvLike, requestedTargetId?: string | null): string | null {
@@ -576,6 +624,24 @@ function resolveProxmoxTargetEnvPrefix(env: EnvLike, targetId: string | null | u
   return prefixes.find((prefix) =>
     Object.entries(env).some(([key, value]) => key.startsWith(prefix) && typeof value === "string" && value.trim())
   ) ?? null;
+}
+
+export function resizeOperationIdForAllocation(instanceId: string, cpu: number, ramMb: number): string {
+  const hex = createHash("sha256")
+    .update(`hermes-instance-resize:${instanceId}:${Number(cpu)}:${Number(ramMb)}`)
+    .digest("hex");
+  const variant = ((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80)
+    .toString(16)
+    .padStart(2, "0");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function isProxmoxResizeOutcomeIndeterminate(result: {
+  error?: unknown;
+  stderr?: unknown;
+}): boolean {
+  const detail = `${result.error == null ? "" : String(result.error)}\n${result.stderr == null ? "" : String(result.stderr)}`;
+  return /econnreset|epipe|etimedout|broken pipe|reset by peer|connection (?:reset|closed|aborted|lost)|socket (?:closed|hang up)|channel closed|timed? ?out|disconnect/i.test(detail);
 }
 
 export function resolveProxmoxTargetCandidateIds(env: EnvLike = process.env): string[] {
@@ -765,13 +831,31 @@ function sanitizeDnsLabel(value: string | null | undefined, fallback: string): s
   return label || fallback;
 }
 
-function sanitizeVmName(value: string): string {
-  const safe = value
+function hermesVmName(name: string, instanceId: string): string {
+  const suffix = `-${instanceId.slice(0, 8).toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`;
+  // A 48-character legacy name may have been truncated through its ID suffix.
+  const stem = `hermes-${name}`.toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .slice(0, 47 - suffix.length)
+    .replace(/-+$/g, "");
+  return `${stem}${suffix}`;
+}
+
+/**
+ * The provisioner used before `hermesVmName` sanitized the WHOLE
+ * `hermes-<name>-<id8>` string and cut it at 48 chars, so a name at or past
+ * ~32 chars pushed part or all of the id8 suffix off the end (e.g. a 32-char
+ * name kept all 32 chars plus the full suffix; a 40-char name kept no suffix
+ * at all). Those VMs are still out there; discovery probes this spelling too,
+ * gated on the script's ownership check since a suffix-truncated name can
+ * collide across instances.
+ */
+function legacyHermesVmName(name: string, instanceId: string): string {
+  return `hermes-${name}-${instanceId.slice(0, 8)}`
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
-  return safe || `hermes-${randomBytes(4).toString("hex")}`;
 }
 
 function dashedIpv4(ipv4: string): string {
@@ -1000,13 +1084,20 @@ export async function discoverProxmoxInfrastructureForInstance(
     publicIp,
     dnsDomain: envValue(env, "PROXMOX_GATEWAY_DOMAIN"),
   });
-  const vmName = sanitizeVmName(
-    `hermes-${params.instanceName}-${params.instanceId.slice(0, 8)}`
-  );
+  const vmName = hermesVmName(params.instanceName, params.instanceId);
+  const legacyVmName = legacyHermesVmName(params.instanceName, params.instanceId);
   const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
 
   try {
-    const result = await runner(buildProxmoxInfrastructureDiscoveryScript({ vmName }));
+    const result = await runner(buildProxmoxInfrastructureDiscoveryScript({
+      vmName,
+      // Only probe the legacy spelling when it differs — a short name produces
+      // the same VM name under both provisioners. The script itself gates a
+      // legacy hit on the instance-ownership check before reporting it.
+      ...(legacyVmName !== vmName
+        ? { legacyVmName, expectedInstanceId: params.instanceId }
+        : {}),
+    }));
     if (!result.ok) return null;
 
     const discovered = parseProxmoxInfrastructureDiscoveryOutput(result.stdout);
@@ -1531,14 +1622,37 @@ type HostInvocation = {
   stdin: string;
 };
 
+/**
+ * Whether the early-finish marker has arrived. With `wholeLine` the line that
+ * holds it must also be complete: a chunk can end in the middle of a receipt.
+ */
+export function markerSeen(stdout: string, marker: string, wholeLine: boolean): boolean {
+  const at = stdout.indexOf(marker);
+  if (at < 0) return false;
+  return !wholeLine || stdout.indexOf("\n", at + marker.length) >= 0;
+}
+
 function withoutSudoSentinel(result: HostScriptResult): HostScriptResult {
   return { ...result, stderr: stripSudoSentinel(result.stderr).stderr };
+}
+
+type ManagedHostSession = {
+  client?: Ssh2Client;
+  cancel?: () => void;
+  deadline: number;
+  closed: boolean;
+};
+
+function disconnectManagedHostSession(session: ManagedHostSession, client: Ssh2Client) {
+  if (session.client === client) session.client = undefined;
+  try { client.destroy(); } catch { /* Best-effort teardown. */ }
 }
 
 async function runProxmoxHostInvocation(
   invocation: HostInvocation,
   env: EnvLike = process.env,
-  timeoutMsOverride?: HostScriptTimeoutOverride
+  timeoutMsOverride?: HostScriptTimeoutOverride,
+  session?: ManagedHostSession,
 ): Promise<HostScriptResult> {
   env = resolveProxmoxTargetConfigurationUnlessHostResolved(env).env;
   const targetEnvError = envValue(env, HERMES_PROXMOX_TARGET_ENV_ERROR);
@@ -1554,9 +1668,11 @@ async function runProxmoxHostInvocation(
   }
   // Include asynchronous key loading in the SSH dispatch budget. A delayed
   // timer is not authority to start bash or write script input after expiry.
-  const dispatchDeadline = performance.now() + timeoutMs;
+  const dispatchDeadline = Math.min(performance.now() + timeoutMs, session?.deadline ?? Infinity);
   const earlyFinishMarker =
     typeof timeoutMsOverride === "object" ? timeoutMsOverride?.earlyFinishMarker : undefined;
+  const earlyFinishOnLine = typeof timeoutMsOverride === "object" && timeoutMsOverride.earlyFinishOnLine === true;
+  const reportTimings = typeof timeoutMsOverride === "object" && timeoutMsOverride.reportTimings === true;
   const maxOutputBytes = resolveHostScriptMaxOutputBytes(timeoutMsOverride);
   const mode = envValue(env, "PROXMOX_EXEC_MODE", "ssh");
   const userInfrastructureConnection =
@@ -1621,8 +1737,23 @@ async function runProxmoxHostInvocation(
   if (!host) {
     return { ok: false, stdout: "", stderr: "", error: "PROXMOX_SSH_HOST is not configured." };
   }
+  // A machine behind a home router: the socket is a relay session, not a
+  // direct connection. Host key pinning below is unchanged.
+  let relaySock: import("node:stream").Duplex | null = null;
+  if (userInfrastructureConnection && envValue(env, "PROXMOX_SSH_TRANSPORT") === "connector") {
+    const connectorId = envValue(env, "PROXMOX_SSH_CONNECTOR_ID");
+    if (!connectorId || parseConnectorHostname(host) !== connectorId.toLowerCase()) {
+      return { ok: false, stdout: "", stderr: "", error: "This machine's connector is not set up correctly." };
+    }
+    try {
+      relaySock = await (await import("@/lib/infrastructure/host-relay")).openRelaySocket(connectorId);
+    } catch (err) {
+      return { ok: false, stdout: "", stderr: "", error: err instanceof Error ? err.message : "Hivra's relay did not open a session to this machine." };
+    }
+  }
   const privateKeyEnv = envPrivateKey(env);
   if (!keyPath && !privateKeyEnv && envValue(env, "PROXMOX_ALLOW_SSH_AGENT") !== "true") {
+    relaySock?.destroy();
     return {
       ok: false,
       stdout: "",
@@ -1644,6 +1775,7 @@ async function runProxmoxHostInvocation(
       const { readFile } = await import("fs/promises");
       privateKeyBuf = await readFile(/*turbopackIgnore: true*/ keyPath);
     } catch (err) {
+      relaySock?.destroy();
       return {
         ok: false,
         stdout: "",
@@ -1654,8 +1786,20 @@ async function runProxmoxHostInvocation(
   }
 
   return await new Promise<HostScriptResult>((resolve) => {
-      const conn = new Ssh2Client();
+      if (session && (session.closed || performance.now() >= dispatchDeadline)) {
+        resolve({ ok: false, stdout: "", stderr: "", error: "Proxmox SSH session deadline expired", stage: "connect" });
+        return;
+      }
+      const reusable = session?.client;
+      const conn = reusable ?? new Ssh2Client();
+      let channel: ClientChannel | undefined;
       let settled = false;
+      // When the SSH session became ready, from the start of the connect.
+      let sshReadyMs: number | null = null;
+      // How far the attempt got when it ended — the same contract as
+      // SshResult.stage, stamped onto every result so a bare timeout is
+      // honest about whether the script may have been dispatched.
+      let stage: NonNullable<HostScriptResult["stage"]> = "connect";
       // What the server presented, recorded before the verifier refuses it.
       let presentedFingerprint: string | null = null;
       const stdoutChunks: Buffer[] = [];
@@ -1671,19 +1815,34 @@ async function runProxmoxHostInvocation(
         ok: false,
         ...capturedOutput(),
         error: `Proxmox SSH operation timed out after ${timeoutMs}ms`,
+        stage,
       });
 
       const finish = (result: HostScriptResult) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        const staged = result.stage === undefined ? { ...result, stage } : result;
+        const bounded = staged.ok && performance.now() >= dispatchDeadline ? timeoutResult() : staged;
+        if (session) {
+          session.cancel = undefined;
+          conn.removeListener("error", connectionError);
+          conn.removeListener("close", connectionClosed);
+          try {
+            if (bounded.ok) channel?.destroy();
+            else disconnectManagedHostSession(session, conn);
+          } catch { /* Best-effort teardown. */ }
+        } else {
+          try { conn.end(); } catch { /* Best-effort teardown. */ }
+        }
         try {
-          conn.end();
+          relaySock?.destroy();
         } catch {
           // ignore
         }
-        const bounded = result.ok && performance.now() >= dispatchDeadline ? timeoutResult() : result;
-        resolve(sudoTransport ? withoutSudoSentinel(bounded) : bounded);
+        const timed = reportTimings && sshReadyMs !== null ? { ...bounded, sshReadyMs } : bounded;
+        if (session && sshReadyMs !== null) timed.sshSessionReused = Boolean(reusable);
+        resolve(sudoTransport ? withoutSudoSentinel(timed) : timed);
       };
 
       const timer = setTimeout(() => {
@@ -1720,6 +1879,7 @@ async function runProxmoxHostInvocation(
       const connectConfig: ConnectConfig = {
         host,
         port: Number(port) || 22,
+        ...(relaySock ? { sock: relaySock } : {}),
         username: user,
         // ssh2 accepts undefined privateKey — falls through to ssh-agent
         // if PROXMOX_ALLOW_SSH_AGENT=true is configured at runtime.
@@ -1733,7 +1893,9 @@ async function runProxmoxHostInvocation(
               hostHash: "sha256",
               hostVerifier: (fingerprint: string) => {
                 presentedFingerprint = String(fingerprint).trim().toLowerCase();
-                return active() && presentedFingerprint === expectedHostFingerprint;
+                return (session && settled
+                  ? !session.closed && session.client === conn && performance.now() < session.deadline
+                  : active()) && presentedFingerprint === expectedHostFingerprint;
               },
             }
           : {}),
@@ -1750,11 +1912,15 @@ async function runProxmoxHostInvocation(
         });
       };
 
-      conn.on("ready", () => {
+      const execute = () => {
         if (!active()) return;
+        sshReadyMs = reusable ? 0 : Date.now() - t0;
+        // Authenticated: a dead result can no longer prove the script never
+        // reached the host.
+        stage = "ready";
         debugLog("ssh.ready");
         if (!active()) return;
-        conn.exec(command, (err, stream) => {
+        const consume = (err: Error | undefined, stream: ClientChannel) => {
           if (!active()) {
             // A late channel acknowledgement is not permission to send even
             // one byte of a setup/provisioning script after cancellation.
@@ -1771,6 +1937,13 @@ async function runProxmoxHostInvocation(
             });
             return;
           }
+          // The channel opened: the script is dispatched next — it may have
+          // run even if nothing below ever reports back.
+          stage = "command";
+          channel = stream;
+          if (session) stream.on("error", (error: Error) => {
+            finish({ ok: false, ...capturedOutput(), error: `SSH channel failed: ${error.message}` });
+          });
           debugLog("ssh.exec.ready");
           stream.on("close", (code: number) => {
             if (!active()) return;
@@ -1822,7 +1995,7 @@ async function runProxmoxHostInvocation(
             // independently on the host.
             if (earlyFinishMarker && !settled) {
               const stdout = Buffer.concat(stdoutChunks).toString("utf8");
-              if (stdout.includes(earlyFinishMarker)) {
+              if (markerSeen(stdout, earlyFinishMarker, earlyFinishOnLine)) {
                 debugLog("marker.found");
                 const stderr = Buffer.concat(stderrChunks).toString("utf8");
                 finish({ ok: true, stdout, stderr });
@@ -1841,8 +2014,15 @@ async function runProxmoxHostInvocation(
           stream.write(input);
           stream.end();
           debugLog("script.written", { bytes: input.length });
-        });
-      });
+        };
+        if (session) {
+          try { conn.exec(command, consume); } catch (error) {
+            finish({ ok: false, ...capturedOutput(), error: `SSH exec failed: ${String(error)}` });
+          }
+        } else {
+          conn.exec(command, consume);
+        }
+      };
 
       // Up to two fixed commands on the same connection, each bounded by the
       // same dispatch deadline and a small output cap.
@@ -1878,7 +2058,7 @@ async function runProxmoxHostInvocation(
         return sudoTrue.code === 0 ? { kind: "command_not_allowed" } : { kind: "password_required" };
       };
 
-      conn.on("error", (err: Error) => {
+      const connectionError = (err: Error) => {
         finish({
           ok: false,
           ...capturedOutput(),
@@ -1887,11 +2067,32 @@ async function runProxmoxHostInvocation(
             ? { presentedHostFingerprintSha256: presentedFingerprint }
             : {}),
         });
-      });
+      };
+      const connectionClosed = () => connectionError(new Error("Connection closed"));
 
       try {
         if (!active()) return;
-        conn.connect(connectConfig);
+        if (session) {
+          session.cancel = () => finish(timeoutResult());
+          conn.on("close", connectionClosed);
+        }
+        conn.on("error", connectionError);
+        if (reusable) execute();
+        else {
+          if (session) {
+            const forget = () => {
+              if (session.client === conn) session.client = undefined;
+            };
+            conn.on("error", forget);
+            conn.on("close", forget);
+          }
+          conn.on("ready", () => {
+            if (!active()) return;
+            if (session) session.client = conn;
+            execute();
+          });
+          conn.connect(connectConfig);
+        }
       } catch (err) {
         finish({
           ok: false,
@@ -1913,6 +2114,49 @@ export async function runProxmoxHostScript(
     env,
     timeoutMsOverride,
   );
+}
+
+export function createManagedProxmoxHostScriptSession(
+  env: EnvLike,
+  deadlineMs: number,
+  options?: { allowUnpinnedManaged?: boolean },
+): {
+  run: (script: string, timeout?: HostScriptTimeoutOverride) => Promise<HostScriptResult>;
+  close: () => void;
+} | null {
+  const { env: resolved } = resolveProxmoxTargetConfigurationUnlessHostResolved(env);
+  if (envValue(resolved, HERMES_PROXMOX_TARGET_ENV_ERROR)
+    || envValue(resolved, "HIVRA_USER_INFRA_CONNECTION").toLowerCase() === "true"
+    || envValue(resolved, "PROXMOX_EXEC_MODE", "ssh") !== "ssh"
+    || envValue(resolved, "PROXMOX_SSH_TRANSPORT") === "connector"
+    || (!options?.allowUnpinnedManaged && !envValue(resolved, "PROXMOX_SSH_HOST_FINGERPRINT"))) return null;
+  const lifetimeMs = deadlineMs - Date.now();
+  if (!Number.isFinite(lifetimeMs) || lifetimeMs <= 0 || lifetimeMs > 2_147_483_647) return null;
+  const session: ManagedHostSession = { deadline: performance.now() + lifetimeMs, closed: false };
+  let busy = false;
+  const close = () => {
+    session.closed = true;
+    clearTimeout(expiry);
+    session.cancel?.();
+    if (session.client) disconnectManagedHostSession(session, session.client);
+  };
+  const expiry = setTimeout(close, lifetimeMs);
+  return {
+    async run(script, timeout) {
+      if (busy || session.closed) {
+        return { ok: false, stdout: "", stderr: "", error: "Proxmox SSH session is unavailable", stage: "connect" };
+      }
+      busy = true;
+      try {
+        return await runProxmoxHostInvocation(
+          { loginCommand: "bash -s", loginInput: script, script, stdin: "" }, resolved, timeout, session,
+        );
+      } finally {
+        busy = false;
+      }
+    },
+    close,
+  };
 }
 
 /**
@@ -2329,7 +2573,7 @@ export async function provisionProxmoxInstance(params: {
     : { reservedVmids: [] as number[], vmidLedger: null };
   const script = buildProxmoxProvisionScript({
     instanceId: params.instanceId,
-    vmName: sanitizeVmName(`hermes-${params.name}-${params.instanceId.slice(0, 8)}`),
+    vmName: hermesVmName(params.name, params.instanceId),
     templateId,
     vmidStart,
     vmidEnd,
@@ -2549,9 +2793,36 @@ export async function archiveProxmoxDormantInstance(
   return runner(script);
 }
 
+/** Removes a dormant dump the reclaim sweep abandoned. Only a vzdump file in archiveDir is removed. */
+export async function removeProxmoxDormantArchive(
+  infrastructure: Pick<ProxmoxInfrastructure, "vmid" | "node">,
+  params: {
+    archiveDir: string;
+    archivePath: string;
+    hostConfig?: ProxmoxHostRoutingConfig | null;
+  },
+  deps: ProxmoxHostAwareDeps = {}
+): Promise<HostScriptResult> {
+  const env = params.hostConfig
+    ? resolveProxmoxHostEnv(params.hostConfig, deps.env ?? process.env)
+    : deps.hostConfig
+      ? resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env)
+      : resolveProxmoxOperationEnv(deps.env ?? process.env, infrastructure);
+  const script = buildProxmoxDormantArchiveRemoveScript({
+    archiveDir: params.archiveDir,
+    archivePath: params.archivePath,
+  });
+  const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
+  return runner(script);
+}
+
 export async function deleteProxmoxInstance(
   infrastructure: ProxmoxInfrastructure,
-  deps: ProxmoxHostAwareDeps & { expectedInstanceId: string }
+  deps: ProxmoxHostAwareDeps & {
+    expectedInstanceId: string;
+    /** Dormant reclaim: refuse a running guest instead of shutting it down. */
+    refuseIfRunning?: boolean;
+  }
 ): Promise<HostScriptResult> {
   const env = deps.hostConfig
     ? resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env)
@@ -2562,6 +2833,7 @@ export async function deleteProxmoxInstance(
     gatewayHost: infrastructure.gatewayHost,
     caddySitesDir: envValue(env, "PROXMOX_CADDY_SITES_DIR", "/etc/caddy/hermes.d"),
     gracefulShutdownTimeoutSeconds: envInt(env, "PROXMOX_DELETE_GRACEFUL_TIMEOUT_SEC", 30),
+    refuseIfRunning: deps.refuseIfRunning === true,
   });
   const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
   return runner(script);
@@ -2576,6 +2848,7 @@ export async function shutdownProxmoxInstance(
     /** Pass 0 when pausing for inactivity/capacity so a host reboot doesn't
      * auto-start the paused VM. Undefined leaves onboot untouched. */
     setOnboot?: 0 | 1;
+    verifyOnboot?: boolean;
   }
 ): Promise<HostScriptResult> {
   const env = deps.hostConfig
@@ -2587,6 +2860,7 @@ export async function shutdownProxmoxInstance(
     action: "shutdown",
     shutdownTimeoutSeconds: deps.shutdownTimeoutSeconds,
     setOnboot: deps.setOnboot,
+    verifyOnboot: deps.verifyOnboot,
   });
   const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
   return runner(script);
@@ -2763,6 +3037,8 @@ echo "[resize] container cgroup reapply: $updated container(s) set to \${MEM_MB}
  * Used by the tier-change service to apply a Stripe upgrade or downgrade
  * to a running VM with no chat interruption.
  */
+export const PROXMOX_RESIZE_VM_CONFIG_APPLIED_MARKER = "HIVRA_RESIZE_VM_CONFIG_APPLIED";
+
 export async function resizeProxmoxVm(
   params: {
     vmid: number;
@@ -2820,6 +3096,14 @@ export async function resizeProxmoxVm(
   ).toString("base64");
   const vmSshUser = envValue(env, "PROXMOX_VM_SSH_USER", "hermes");
   const vmSshKeyPath = envValue(env, "PROXMOX_VM_SSH_KEY_PATH", "/etc/hivra/keys/vm-orchestrator");
+  // The cgroup push is pinned to the guest whose SSH host key its QEMU Guest
+  // Agent attests for this VMID, never to whatever answers at the private IP.
+  const guestSshPrelude = buildHermesVmidBoundGuestSshPrelude({
+    sshUser: vmSshUser,
+    connectTimeoutSeconds: 5,
+    quiet: true,
+    ...(isHermesInstanceId(params.expectedInstanceId) ? { expectedInstanceId: params.expectedInstanceId } : {}),
+  });
   // qm set --cpulimit accepts a decimal; --balloon and --memory together
   // give the live RAM cap (ballooning shrinks/grows guest's available RAM).
   const script = `#!/usr/bin/env bash
@@ -2832,7 +3116,6 @@ BALLOON_FLOOR_MB=${shQuote(balloonMb)}
 VM_SSH_USER=${shQuote(vmSshUser)}
 VM_SSH_KEY_PATH=${shQuote(vmSshKeyPath)}
 GUEST_CGROUP_B64=${shQuote(guestCgroupScriptB64)}
-GUEST_KNOWN_HOSTS=""
 
 if ! qm status "$VMID" >/dev/null 2>&1; then
   echo "VM $VMID not found" >&2
@@ -2842,11 +3125,6 @@ ${buildProxmoxVmIdentityGuardScript(params.vmid, params.expectedInstanceId)}
 # Same ipconfig0 parse the metrics script uses — the guest's private IP is the
 # only route from the Proxmox host into the VM.
 PRIVATE_IP="$(qm config "$VMID" 2>/dev/null | sed -n 's/^ipconfig0: .*ip=\\([^,\\/]*\\).*/\\1/p' | head -n1)"
-
-cleanup_resize() {
-  if [ -n "\${GUEST_KNOWN_HOSTS:-}" ]; then rm -f "$GUEST_KNOWN_HOSTS"; fi
-}
-trap cleanup_resize EXIT
 
 # Push the tier ceiling down into the agent containers' cgroups. ALWAYS
 # best-effort (returns 0 even when it can't run): the VM-level resize is the
@@ -2859,18 +3137,14 @@ reapply_container_caps() {
     echo "[resize] container caps ($label): no guest SSH route available; skipped" >&2
     return 0
   fi
-  if [ -z "$GUEST_KNOWN_HOSTS" ]; then
-    GUEST_KNOWN_HOSTS="$(mktemp /tmp/hermes-resize-known-hosts.XXXXXX)"
-  fi
   attempt=1
   while [ "$attempt" -le "$attempts" ]; do
-    if printf '%s' "$GUEST_CGROUP_B64" | base64 -d | ssh \\
-      -i "$VM_SSH_KEY_PATH" \\
-      -o BatchMode=yes \\
-      -o StrictHostKeyChecking=accept-new \\
-      -o UserKnownHostsFile="$GUEST_KNOWN_HOSTS" \\
-      -o ConnectTimeout=5 \\
-      "$VM_SSH_USER@$PRIVATE_IP" "sudo bash -s"; then
+    # The VMID-bound prelude runs in a subshell: a refused identity check
+    # exits only this attempt, never the (already-applied) resize.
+    if (
+${guestSshPrelude}
+printf '%s' "$GUEST_CGROUP_B64" | base64 -d | "\${GUEST_SSH[@]}" "sudo bash -s"
+    ); then
       return 0
     fi
     attempt=$(( attempt + 1 ))
@@ -2890,6 +3164,7 @@ CUR_CORES=$(qm config "$VMID" 2>/dev/null | sed -n 's/^cores: *//p' | head -1)
 # nproc matches the tier — REQUIRED so docker's deploy.resources.limits.cpus
 # (= cpuLimit) never exceeds available CPUs on the VM.
 qm set "$VMID" --cpulimit "$CPU_LIMIT" --cores "$CORES" --memory "$MEMORY_MB" --balloon "$BALLOON_FLOOR_MB"${cpuUnitsArg}
+echo '${PROXMOX_RESIZE_VM_CONFIG_APPLIED_MARKER}'
 
 # Reapply the container ceiling BEFORE any reboot, while the guest is known-up.
 # docker update persists into hostconfig.json, so the new memory limit survives

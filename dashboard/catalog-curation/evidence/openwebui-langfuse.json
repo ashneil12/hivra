@@ -1,0 +1,157 @@
+{
+  "slug": "openwebui-langfuse",
+  "checkedAt": "2026-12-01T05:40:17.434Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "karaketir16/openwebui-langfuse is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "karaketir16/openwebui-langfuse",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "open-webui",
+            "ref": "ghcr.io/open-webui/open-webui:main",
+            "digest": "sha256:ff7f7cbb4545aacec2c22d085b2bc406b299c119bd98747421124a1a6c03795f",
+            "platforms": [
+              "linux/arm64",
+              "unknown/unknown",
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "pipelines",
+            "ref": "ghcr.io/open-webui/pipelines:main",
+            "digest": "sha256:b48e9bc338ce2be0acfbeff01810db72408a12f07739f9e3879c1f2b00952d6e",
+            "platforms": [
+              "linux/arm64",
+              "unknown/unknown",
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 32.1s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-openwebui-langfuse-j7pghg",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-openwebui-langfuse-UZYUGE/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-openwebui-langfuse-UZYUGE/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-openwebui-langfuse-UZYUGE/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 32.1,
+          "attempts": 17
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "660aa4857230",
+            "memUsage": "1.33GiB / 7.652GiB",
+            "memBytes": 1428076626
+          },
+          {
+            "id": "3656b4da07b9",
+            "memUsage": "73.04MiB / 7.652GiB",
+            "memBytes": 76587991
+          }
+        ],
+        "memBytes": 1504664617
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-openwebui-langfuse-j7pghg-open-webui-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-openwebui-langfuse-j7pghg-pipelines-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53805,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<!-- LICENSE covers this Open WebUI branding surface, including name, logo,\n\t\tvisual, textual, symbolic identifiers, metadata, and surrounding UI.\n\t\tDo not alter, remove, obscure, or replace it except as LICENSE permits:\n\t\thttps://docs.openwebui.com/license. -->\n\t\t<link rel=\"icon\" type=\"image/png\" href=\"/static/favicon.png\" cros",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/loader.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1435.0MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1504664617,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

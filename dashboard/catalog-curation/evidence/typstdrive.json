@@ -1,0 +1,136 @@
+{
+  "slug": "typstdrive",
+  "checkedAt": "2026-12-01T06:35:06.377Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SirBlobby/TypstDrive is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "SirBlobby/TypstDrive",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sirblobby/typstdrive:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/sirblobby/typstdrive:latest",
+        "digest": "sha256:6b8d0aae65b5e3558c1174bd2ad4f943702f0e5cd0c377ac654e6fd774e1f206",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-typstdrive-5ki67o",
+        "hostPort": 3567,
+        "image": "ghcr.io/sirblobby/typstdrive:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-typstdrive-5ki67o",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3567:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-typstdrive-5ki67o-data:/data",
+          "ghcr.io/sirblobby/typstdrive:latest"
+        ],
+        "pullStdout": "nload complete\n3e3a61cee70f: Verifying Checksum\n3e3a61cee70f: Download complete\n50ef5dfb263e: Pull complete\ne519b417a55e: Pull complete\nfeb110a3238a: Pull complete\n871ced5da62a: Pull complete\n3e3a61cee70f: Pull complete\nd616c64b8a46: Verifying Checksum\nd616c64b8a46: Download complete\nd616c64b8a46: Pull complete\nDigest: sha256:6b8d0aae65b5e3558c1174bd2ad4f943702f0e5cd0c377ac654e6fd774e1f206\nStatus: Downloaded newer image for ghcr.io/sirblobby/typstdrive:latest\nghcr.io/sirblobby/typstdrive:latest\n",
+        "runStdout": "0be453cd3956bff983592f11d20f3ea5ff8b773e376a6c9d59e5aca42415d5d2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "176.7MiB / 7.652GiB",
+        "memBytes": 185283379
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-typstdrive-5ki67o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54518,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"/favicon.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<meta name=\"text-scale\" content=\"scale\" />\n\t\t<meta http-equiv=\"content-security-policy\" content=\"default-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' https://api.github.com; font-s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.Cw6tPaLN.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 176.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 185283379,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

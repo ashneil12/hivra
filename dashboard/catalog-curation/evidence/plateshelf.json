@@ -1,0 +1,145 @@
+{
+  "slug": "plateshelf",
+  "checkedAt": "2026-12-01T06:01:35.222Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Schnuecks/plateshelf is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Schnuecks/plateshelf",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/schnuecks/plateshelf:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/schnuecks/plateshelf:latest",
+        "digest": "sha256:c63e19cb8d287c29d6a34e2a99d861599e7c19ef9e70bd317505a9e4141bab84",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-plateshelf-9hm09s",
+        "hostPort": 3520,
+        "image": "ghcr.io/schnuecks/plateshelf:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-plateshelf-9hm09s",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3520:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-plateshelf-9hm09s-library:/library",
+          "-v",
+          "hivra-verify-plateshelf-9hm09s-data:/data",
+          "ghcr.io/schnuecks/plateshelf:latest"
+        ],
+        "pullStdout": "plete\n6a68b621d2b5: Pull complete\n7c8281ebb425: Verifying Checksum\n7c8281ebb425: Download complete\n74cc71fccc58: Verifying Checksum\n74cc71fccc58: Download complete\n7c8281ebb425: Pull complete\na7d3c96b6bbf: Verifying Checksum\na7d3c96b6bbf: Download complete\na7d3c96b6bbf: Pull complete\n74cc71fccc58: Pull complete\nDigest: sha256:c63e19cb8d287c29d6a34e2a99d861599e7c19ef9e70bd317505a9e4141bab84\nStatus: Downloaded newer image for ghcr.io/schnuecks/plateshelf:latest\nghcr.io/schnuecks/plateshelf:latest\n",
+        "runStdout": "9313842d9a36a8a4830aa9ae39e5f73d7b4cf4a129e3d458fe365aac872bbdbf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "67.09MiB / 7.652GiB",
+        "memBytes": 70348964
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-plateshelf-9hm09s",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /setup; form POST -> 303",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64706,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"format-detection\" content=\"telephone=no\">\n  <script>document.documentElement.classList.add(\"js\")</script>\n  <title>Setup – PlateShelf</title>\n  <link rel=\"preload\" href=\"/static/fonts/barlow-latin-400.woff2\" as=\"font\" type=\"font/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js?v=cc9345674a",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/appearance",
+          "status": 303,
+          "location": "/",
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "<!doctype html>\n\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"format-detection\" content=\"telephone=no\">\n  <script>document.documentElement.classList.add(\"js\")</script>\n  <title>Sign in – Plat"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 67.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 70348964,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

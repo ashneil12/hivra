@@ -63,16 +63,16 @@ export const ProviderResizeQuoteSchema = z.object({
   billingConfirmation: z.literal(PROVIDER_RESIZE_BILLING_CONFIRMATION),
 }).strict().superRefine((quote, context) => {
   if (quote.source.serverType === quote.target.serverType) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["target", "serverType"], message: "Choose a different server type" });
+    context.addIssue({ code: "custom", path: ["target", "serverType"], message: "Choose a different server type" });
   }
   if (quote.source.architecture !== quote.target.architecture) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["target", "architecture"], message: "Architecture must be preserved" });
+    context.addIssue({ code: "custom", path: ["target", "architecture"], message: "Architecture must be preserved" });
   }
   if (quote.target.advertisedDiskGb < quote.existingDiskGb) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["target", "advertisedDiskGb"], message: "Target plan cannot hold the existing disk" });
+    context.addIssue({ code: "custom", path: ["target", "advertisedDiskGb"], message: "Target plan cannot hold the existing disk" });
   }
   if (Date.parse(quote.expiresAt) <= Date.parse(quote.observedAt)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["expiresAt"], message: "Quote expiry must follow observation" });
+    context.addIssue({ code: "custom", path: ["expiresAt"], message: "Quote expiry must follow observation" });
   }
 });
 
