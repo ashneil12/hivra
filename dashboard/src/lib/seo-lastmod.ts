@@ -53,8 +53,8 @@ export const PAGE_LAST_MODIFIED = {
   // 2026-11-17: nine pages deepened and six new product comparisons added (the new pages are dated
   // by PRODUCT_FACTS_CHECKED in seo-urls.ts).
   compareDetail: "2026-12-01",
-  // The /tools hub lists every tool; gained Codex pricing and permissions check on 2026-12-01.
-  tools: "2026-12-01",
+  // The /tools hub lists every tool; gained 5 agent-native tools on 2026-12-02.
+  tools: "2026-12-02",
   // Phase-aware token copy and official accounts, 2026-09-24.
   token: "2026-09-24",
   // The founder note was rewritten in the copy overhaul, 2026-10-20 (before:
@@ -132,6 +132,11 @@ export const TOOL_PAGE_LAST_MODIFIED: Record<string, string> = {
   "claude-code-permissions-check": "2026-12-01",
   "mac-mini-vs-cloud-cost": "2026-12-01",
   "agents-md-generator": "2026-12-01",
+  "headless-agent-daemon-builder": "2026-12-02",
+  "subagent-cost-simulator": "2026-12-02",
+  "prompt-cache-auditor": "2026-12-02",
+  "agent-webhook-debugger": "2026-12-02",
+  "agent-preflight": "2026-12-02",
   ...(isAgentToolsEnabled() ? AGENT_TOOL_PAGE_LAST_MODIFIED : {}),
 };
 

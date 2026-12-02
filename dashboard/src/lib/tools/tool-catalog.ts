@@ -26,12 +26,17 @@ import { CLI_RUN_LIFETIME } from "@/lib/blog/runtime-facts";
 import { PUBLIC_START_HREF } from "@/lib/public-start";
 import { apiCostPerActiveHour, formatUsd } from "./claude-plan-calc";
 import { AGENTS_MD_FACTS } from "./agents-md-generator";
+import { PREFLIGHT_FACTS } from "./agent-preflight";
 import { CLAUDE_PLAN_FACTS, usd } from "./claude-plan-facts";
 import { CODEX_PLAN_FACTS } from "./codex-plan-facts";
+import { HEADLESS_DAEMON_FACTS } from "./headless-daemon";
 import { KEEP_AWAKE_FACTS } from "./keep-awake";
 import { MAC_MINI_FACTS } from "./mac-mini-cost";
 import { PERMISSIONS_FACTS } from "./permissions-check";
+import { PROMPT_CACHE_FACTS } from "./prompt-cache-audit";
+import { SUBAGENT_COST_FACTS } from "./subagent-cost";
 import { TMUX_FACTS, TMUX_KEYS_NOTE } from "./tmux-sheet";
+import { WEBHOOK_DEBUGGER_FACTS } from "./webhook-debugger";
 import { monthYear } from "@/lib/tools/month-year";
 import { isAgentToolsEnabled } from "./agent-tools-flag";
 import { AGENT_TOOL_ENTRIES } from "./agent-tools/entries";
@@ -47,6 +52,11 @@ export type ToolComponentKey =
   | "claude-code-permissions-check"
   | "mac-mini-vs-cloud-cost"
   | "agents-md-generator"
+  | "headless-agent-daemon-builder"
+  | "subagent-cost-simulator"
+  | "prompt-cache-auditor"
+  | "agent-webhook-debugger"
+  | "agent-preflight"
   | "agent-picker"
   | "agent-running-cost"
   | "agent-model-finder"
@@ -1324,6 +1334,478 @@ const BASE_TOOL_ENTRIES: ToolEntry[] = [
         command: "AGENTS.md (34 lines, ~230 tokens) prohibiting edits and requiring file:line citations",
         result:
           "Pairs with codex exec --sandbox read-only for safe overnight security or code-quality reviews.",
+      },
+    ],
+  },
+  {
+    slug: "headless-agent-daemon-builder",
+    name: "Headless Agent Daemon Builder",
+    h1: "Headless agent daemon builder",
+    subhead: "Generate a flock-guarded wrapper script and systemd timer, launchd plist, or crontab schedule for unattended Claude Code and Codex CLI runs.",
+    metaTitle: "Headless Agent Daemon Builder (systemd, cron, launchd)",
+    browserTitle: "Headless Agent Daemon Builder | Hivra",
+    metaDescription: "Build a flock-guarded wrapper script and systemd timer, launchd plist, or crontab for unattended Claude Code and Codex CLI runs. Free, no signup.",
+    intro: {
+      lede: "Schedule Claude Code (`claude -p`) or Codex (`codex exec`) to run unattended without silent PATH failures, overlapping jobs, or runaway loops.",
+      body: [
+        "Choose your CLI, scheduler, cadence, permission boundary, and max-turn cap. The builder outputs a ready-to-save `run-agent.sh` wrapper with `flock -n` overlap protection plus the matching `systemd` unit/timer, macOS `launchd` plist, or `crontab` entry.",
+        "Optional repository paths and task prompts stay strictly in your browser and never enter shared links.",
+      ],
+      note: "macOS launchd and cron skip or delay scheduled runs while a laptop lid is closed or asleep. For reliable overnight runs, use a Linux computer that stays on.",
+    },
+    faqs: [
+      {
+        q: "Why do scheduled Claude Code or Codex cron jobs fail silently?",
+        a: "cron and systemd launch with a minimal PATH that omits ~/.local/bin, /usr/local/bin, and /opt/homebrew/bin, so claude or codex exits with command not found. Exporting PATH inside a wrapper script fixes this.",
+      },
+      {
+        q: "Why use flock -n in a scheduled agent wrapper?",
+        a: "If a 03:00 run takes longer than expected or hangs on a test suite, flock -n prevents the next scheduled trigger from launching a second overlapping agent in the same git working tree.",
+      },
+      {
+        q: "Should I prefer systemd timers over crontab on Linux?",
+        a: "Yes. systemd user timers give you journalctl logs, Persistent=true catch-up after reboots, and clean NoNewPrivileges hardening. Remember to run loginctl enable-linger $USER so user timers fire without an active SSH login.",
+      },
+      {
+        q: "How do I cap runaway loops in headless Claude Code runs?",
+        a: "Combine --max-turns (for example --max-turns 25) with a Linux timeout wrapper such as timeout 1800 so a stuck retry loop exits cleanly instead of burning quota all night.",
+      },
+      {
+        q: "Can macOS launchd run my agent while the laptop lid is closed?",
+        a: "No. When a Mac laptop sleeps, launchd pauses scheduled jobs until the machine wakes. For reliable unattended schedules, run systemd timers on a dedicated Linux computer.",
+      },
+      {
+        q: "Are my custom repository path and task prompt included in share links?",
+        a: "No. Share links serialize only the structured dropdown and checkbox choices. Typed paths and prompts remain in your browser.",
+      },
+    ],
+    faqCode: ["flock -n", "--max-turns 25", "timeout 1800", "loginctl enable-linger $USER"],
+    relatedLinks: [
+      { href: "/tools/claude-code-permissions-check", label: "Claude Code & Codex Permissions Check" },
+      { href: "/tools/agent-preflight", label: "Agent Environment Preflight Check" },
+      { href: "/blog/keep-claude-code-running-24-7", label: "How to keep Claude Code running 24/7" },
+      { href: "/blog/claude-code-vs-codex-24-7", label: "Claude Code vs Codex for 24/7 runs" },
+    ],
+    componentKey: "headless-agent-daemon-builder",
+    primaryKeyword: "headless claude code cron systemd builder",
+    vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How this headless daemon builder works",
+      lastVerified: HEADLESS_DAEMON_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "Non-interactive CLI flags (`claude -p`, `--allowedTools`, `--max-turns`, `--output-format json`, and `codex exec --sandbox`) come from Anthropic's Claude Code CLI reference and OpenAI's Codex CLI reference.",
+          sources: [HEADLESS_DAEMON_FACTS.sources[0], HEADLESS_DAEMON_FACTS.sources[1]],
+        },
+        {
+          text: "Linux systemd timer syntax (`OnCalendar`, `Persistent=true`, `Type=oneshot`) follows the freedesktop systemd.timer manual page.",
+          sources: [HEADLESS_DAEMON_FACTS.sources[2]],
+        },
+        {
+          text: "Every wrapper script includes `set -Eeuo pipefail`, an explicit `PATH`, a 30-minute `timeout 1800` wall clock ceiling, and optional `flock -n` locking to stop concurrent runs from corrupting a git checkout.",
+        },
+        {
+          text: "Generation and file downloads run entirely in your browser. Typed paths and prompts never leave your machine.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Nightly scoped Claude Code run on a Linux systemd timer",
+        inputs: "Claude Code, systemd, nightly 03:00, workspace-only, 25 max turns, flock enabled",
+        command: "run-agent.sh (flock -n 9 + timeout 1800 claude -p --max-turns 25) + agent-job.timer",
+        result:
+          "Runs at 03:00 with explicit PATH, bounded turn count, and zero overlapping processes if a run runs long.",
+      },
+      {
+        title: "Read-only Codex audit every 6 hours via crontab",
+        inputs: "Codex CLI, cron, every 6 hours, readonly, flock enabled",
+        command: "0 */6 * * * /usr/bin/env bash '/home/agent/repo/run-agent.sh' (codex exec --sandbox read-only)",
+        result:
+          "Safe recurring code health or log audit that cannot modify repository files.",
+      },
+      {
+        title: "Weekday macOS launchd plist for daytime runs",
+        inputs: "Claude Code, launchd, weekdays 07:00, workspace-only",
+        command: "com.agent.daemon.plist with StartCalendarInterval weekdays 07:00",
+        result:
+          "Runs on a plugged-in Mac when awake, with a clear caveat that closed-lid sleep pauses scheduled runs.",
+      },
+    ],
+  },
+  {
+    slug: "subagent-cost-simulator",
+    name: "Subagent Fan-Out Cost Simulator",
+    h1: "Subagent fan-out and runaway loop cost simulator",
+    subhead: "Model multi-turn coding agent spend across parallel subagents, MCP tool-schema tax, prompt caching, and worst-case 3-hour runaway loops.",
+    metaTitle: "Subagent Fan-Out & Runaway Loop Cost Simulator",
+    browserTitle: "Subagent Fan-Out Cost Simulator | Hivra",
+    metaDescription: "Estimate multi-turn coding agent cost with parallel subagent fan-out, MCP schema token tax, prompt caching, and 3-hour runaway loop risk. Free.",
+    intro: {
+      lede: "Spawning 4 parallel subagents looks neat in a terminal, until each child spins up its own context window and multiplies your token bill 4x to 6x.",
+      body: [
+        "Set your lead model, number of parallel subagents, turns per agent, connected MCP servers, and prompt-cache hit rate. Compare running all children on the lead model versus stepping subagents down to Haiku 5.5.",
+        "The simulator also estimates a worst-case 3-hour unattended retry loop so you can see why flat-rate subscriptions or hard turn caps matter overnight.",
+      ],
+    },
+    faqs: [
+      {
+        q: "Why do parallel subagents cost 3x to 6x more than a single coding agent?",
+        a: "Each subagent opens an independent context window, re-reads system instructions and connected MCP tool schemas, and runs its own multi-turn loop before returning a short summary to the lead agent.",
+      },
+      {
+        q: "How much does each connected MCP server add to token cost?",
+        a: "Every connected MCP server injects its JSON tool schemas into the prompt on every single turn. A typical server adds roughly 500 to 1,500 tokens per turn, and complex servers can add several thousand tokens across every child agent.",
+      },
+      {
+        q: "How much does routing subagents to Haiku 5.5 save?",
+        a: "Using a frontier model for lead coordination while routing read-only search, lint, or review subagents to Claude Haiku 5.5 ($0.10 input / $0.50 output per MTok) typically cuts fan-out token spend by 60% to 80%.",
+      },
+      {
+        q: "How does prompt caching affect multi-turn agent cost?",
+        a: "Cached input reads are priced at roughly 10% of standard input rates on Anthropic and OpenAI. Keeping static instructions and tool schemas at the top of the prompt preserves high cache hit rates across turns.",
+      },
+      {
+        q: "Why is a 3-hour runaway loop estimate included?",
+        a: "On pay-per-token API keys with no spending cap, an unattended agent stuck retrying a broken test or failing MCP call overnight can burn tens or hundreds of dollars before morning.",
+      },
+      {
+        q: "How do flat-rate subscriptions compare for 24/7 coding agents?",
+        a: "Signing into Claude Code with a Claude subscription or Codex with a ChatGPT plan caps spend at the monthly subscription fee (hitting rolling window limits instead of an open API bill). Hivra hosts those CLIs on Linux computers from $9.99 a month for 2 vCPU and 4 GB, not paused for inactivity.",
+      },
+    ],
+    faqCode: ["Haiku 5.5", "MCP", "10%"],
+    relatedLinks: [
+      { href: "/tools/prompt-cache-auditor", label: "Prompt-Cache Prefix Auditor" },
+      { href: "/tools/claude-code-plan-calculator", label: "Claude Code Plan Calculator" },
+      { href: "/tools/codex-pricing-calculator", label: "Codex Pricing Calculator" },
+      { href: "/blog/cost-of-running-ai-agent", label: "The real cost of running an AI agent" },
+    ],
+    componentKey: "subagent-cost-simulator",
+    primaryKeyword: "subagent token cost calculator",
+    vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How this subagent cost simulator models token burn",
+      lastVerified: SUBAGENT_COST_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "Token list prices (Claude Sonnet 5.5, Opus 5.5, Haiku 5.5, and GPT-5 mini) and the 90% prompt-cache read discount come from Anthropic's and OpenAI's published API rate cards.",
+          sources: [SUBAGENT_COST_FACTS.sources[0], SUBAGENT_COST_FACTS.sources[1]],
+        },
+        {
+          text: "Each agent turn models 18,000 rolling context tokens, 1,400 output tokens, and 1,200 schema tokens per connected MCP server. Child subagents start with fresh contexts and are modeled at a 15-percentage-point lower cache hit rate than the lead agent.",
+        },
+        {
+          text: "The 3-hour runaway estimate models a stuck retry loop across 4 concurrent workers (~120 turns per hour per worker) with degraded cache hits, showing the financial ceiling of uncapped API keys.",
+        },
+        {
+          text: "All figures are transparent estimates, not vendor quotes. Everything runs locally in your browser with no server calls.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "4 Sonnet 5.5 subagents with 4 MCP servers (same model)",
+        inputs: "Claude Sonnet 5.5, 4 subagents, 20 turns, 4 MCP servers, 70% cache hit, same model",
+        command: "Estimated single run: ~$3.40 (~5.4x single-agent baseline) | 3h runaway loop: ~$65+",
+        result:
+          "Shows how parallel fan-out multiplies single-agent spend and why uncapped overnight API loops need hard turn limits.",
+      },
+      {
+        title: "Same fan-out with subagents stepped down to Haiku 5.5",
+        inputs: "Claude Sonnet 5.5 lead, 4 Haiku 5.5 subagents, 20 turns, 4 MCP servers, 70% cache hit",
+        command: "Estimated single run drops to ~$0.95 (saves ~$2.45 per run vs all-Sonnet)",
+        result:
+          "Keeping the lead agent on Sonnet while routing child workers to Haiku cuts fan-out spend by over 70%.",
+      },
+      {
+        title: "Single agent with 0 subagents and 10 MCP servers",
+        inputs: "Claude Opus 5.5, 0 subagents, 20 turns, 10 MCP servers, 70% cache hit",
+        command: "Single run with 12,000 MCP schema tokens injected on every turn",
+        result:
+          "Highlights the permanent per-turn MCP tax even without spawning any subagents.",
+      },
+    ],
+  },
+  {
+    slug: "prompt-cache-auditor",
+    name: "Prompt-Cache Prefix Auditor",
+    h1: "Prompt-cache prefix and context-rot auditor",
+    subhead: "Audit a system prompt or AGENTS.md locally in your browser to catch cache-busting timestamps, estimate monthly savings, and reorder the prefix.",
+    metaTitle: "Prompt-Cache Prefix & Context-Rot Auditor",
+    browserTitle: "Prompt-Cache Prefix Auditor | Hivra",
+    metaDescription: "Audit a system prompt or AGENTS.md locally in your browser to catch cache-busting timestamps, estimate monthly savings, and reorder the prefix.",
+    intro: {
+      lede: "Putting a single live timestamp or session UUID on line 1 of your system prompt invalidates prompt caching for every token below it.",
+      body: [
+        "Paste your system prompt, `AGENTS.md`, or tool prefix below (or load a sample preset). The auditor scans locally in your browser for dynamic cache-busters, calculates the exact cache-safe prefix percentage, and generates a reordered version with dynamic values moved to the end.",
+        "Nothing you paste ever leaves your browser or enters shared URLs.",
+      ],
+    },
+    faqs: [
+      {
+        q: "Why does one timestamp at the top of a system prompt break prompt caching?",
+        a: "Anthropic and OpenAI prompt caches match exact byte-for-byte prefixes starting from token 0. If line 1 changes on every turn or session (such as Current time or a UUID), every static rule and tool schema below line 1 misses the cache.",
+      },
+      {
+        q: "Where should dynamic runtime variables like dates or session IDs go?",
+        a: "Place static system instructions, repository maps, and tool schemas first, then append changing values like timestamps, user IDs, or active branch names at the very bottom or inside the user message.",
+      },
+      {
+        q: "How much can fixing prompt-cache prefix order save?",
+        a: "Because cached input reads cost roughly 10% of standard input tokens, moving a cache-busting timestamp from line 1 to the bottom of a 40-turn session can cut prefix input costs by 70% to 85%.",
+      },
+      {
+        q: "Does this auditor send my prompt text to Hivra or any third-party API?",
+        a: "No. All pattern checks, token estimates, and prefix reordering run 100% locally in your browser. Share links only encode the dropdown preset and session counts.",
+      },
+      {
+        q: "What causes context rot in long coding agent sessions?",
+        a: "Oversized static rule files, verbose tool outputs, and missing stop conditions cause the context window to fill with stale failed-attempt text, degrading reasoning quality over long runs.",
+      },
+      {
+        q: "How long should my static AGENTS.md or system prompt prefix be?",
+        a: "Aim for concise, verifiable commands and hard rules under roughly 1,000 to 2,000 tokens, loading deeper docs only when a task actually needs them.",
+      },
+    ],
+    faqCode: ["Current time", "10%"],
+    relatedLinks: [
+      { href: "/tools/agents-md-generator", label: "AGENTS.md & CLAUDE.md Generator" },
+      { href: "/tools/subagent-cost-simulator", label: "Subagent Fan-Out Cost Simulator" },
+      { href: "/blog/cost-of-running-ai-agent", label: "The real cost of running an AI agent" },
+    ],
+    componentKey: "prompt-cache-auditor",
+    primaryKeyword: "prompt cache prefix auditor",
+    vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How this prompt-cache auditor checks your prefix",
+      lastVerified: PROMPT_CACHE_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "Prefix-matching cache semantics and the 90% cached-read input discount follow Anthropic's prompt caching documentation and OpenAI's prompt caching guide.",
+          sources: [PROMPT_CACHE_FACTS.sources[0], PROMPT_CACHE_FACTS.sources[1]],
+        },
+        {
+          text: "The scanner checks each line sequentially for ISO dates/timestamps, live clock labels, UUIDs, and request/session ID patterns, measuring what percentage of the prompt precedes the first changing line.",
+        },
+        {
+          text: "Monthly savings compare Turn 2..N prefix input cost at the current cache-safe fraction against a reordered 92%-cacheable prefix at the selected model's published input rate.",
+        },
+        {
+          text: "All inspection and reordering happen client-side in JavaScript; zero pasted text is transmitted or stored.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "ISO timestamp and UUID on lines 1 and 2",
+        inputs: "busted-timestamp preset, Claude Sonnet 5.5, 40 turns, 60 sessions/mo",
+        command: "Cache-safe prefix: 0% -> Reordered moves 2 dynamic lines under ## Runtime context (append last)",
+        result:
+          "Restores prompt-cache hits across turns 2 to 40 without changing a single rule in the prompt.",
+      },
+      {
+        title: "Dynamic request ID plus 45 verbose tool rules",
+        inputs: "bloated-mcp preset, Claude Sonnet 5.5, 40 turns, 60 sessions/mo",
+        command: "Flags both line-1 cache break and missing stop condition",
+        result:
+          "Shows how moving the request ID down and adding a two-failure stop rule prevents both cache misses and retry-loop rot.",
+      },
+      {
+        title: "Clean static prefix with runtime footer",
+        inputs: "clean-cached preset, Claude Sonnet 5.5, 40 turns, 60 sessions/mo",
+        command: "Cache-safe prefix: ~88% (Cache-safe)",
+        result:
+          "Confirms static rules sit ahead of changing context.",
+      },
+    ],
+  },
+  {
+    slug: "agent-webhook-debugger",
+    name: "Agent Webhook & HTTP Echo Debugger",
+    h1: "Agent webhook and HTTP echo debugger",
+    subhead: "Test webhooks with a keyless, zero-CAPTCHA HTTP echo endpoint (/api/public/echo), a zero-dependency local catcher, and an offline HMAC verifier.",
+    metaTitle: "Agent Webhook Debugger & Keyless HTTP Echo API",
+    browserTitle: "Agent Webhook & HTTP Echo Debugger | Hivra",
+    metaDescription: "Test webhooks with a keyless, zero-CAPTCHA HTTP echo endpoint (/api/public/echo), zero-dependency local catcher, and offline HMAC-SHA256 verifier.",
+    intro: {
+      lede: "Most webhook test bins block coding agents behind CAPTCHAs or logins. Hit `/api/public/echo` directly from `curl` or your agent with no API key.",
+      body: [
+        "Fire a live test request right from this page, copy the `curl` command for GitHub, Stripe, or Telegram payloads, or spin up a zero-dependency Python 3 or Node.js local webhook catcher on your own machine.",
+        "Use the offline Web Crypto HMAC-SHA256 verifier at the bottom to check webhook signatures without sending your signing secret to any server.",
+      ],
+      note: "/api/public/echo is stateless, stores nothing, caps bodies at 32 KiB (30 req/min per IP), and strips cookies, Authorization headers, and internal proxy headers before echoing.",
+    },
+    faqs: [
+      {
+        q: "Can an AI coding agent call /api/public/echo directly via curl without an API key?",
+        a: "Yes. /api/public/echo accepts GET, POST, PUT, PATCH, and DELETE requests with no API key, no signup, and no CAPTCHA, returning structured JSON with sanitized headers, parsed JSON body, and raw SHA-256 digest.",
+      },
+      {
+        q: "Does /api/public/echo store payloads or reflect session cookies?",
+        a: "No. The endpoint is stateless and writes nothing to disk or a database. Cookie, Authorization, X-API-Key, and internal proxy headers are stripped before the JSON response is built.",
+      },
+      {
+        q: "What are the rate and payload limits on /api/public/echo?",
+        a: "Requests are capped at 32 KiB per body (returning HTTP 413 if larger) and 30 requests per minute per IP (returning HTTP 429 with Retry-After).",
+      },
+      {
+        q: "How does the offline HMAC-SHA256 verifier protect my webhook secret?",
+        a: "It uses the browser's built-in Web Crypto API (crypto.subtle) to compute the sha256 digest locally. Your signing secret never leaves your browser tab.",
+      },
+      {
+        q: "When should I use the local Python or Node catcher instead of /api/public/echo?",
+        a: "Use the local catcher on 127.0.0.1 when you want to inspect real webhook deliveries inside your own machine or test private payloads without sending them over the public internet.",
+      },
+      {
+        q: "Can I host a persistent webhook receiver for my agent on Hivra?",
+        a: "Yes. Hivra Linux computers start at $9.99 a month for 2 vCPU and 4 GB, not paused for inactivity, so your agent can run persistent listeners or background workers off your laptop.",
+      },
+    ],
+    faqCode: ["/api/public/echo", "crypto.subtle", "32 KiB", "127.0.0.1"],
+    relatedLinks: [
+      { href: "/tools/agent-preflight", label: "Agent Environment Preflight Check" },
+      { href: "/tools/headless-agent-daemon-builder", label: "Headless Agent Daemon Builder" },
+      { href: "/blog/ai-agent-hosting-guide", label: "AI agent hosting guide" },
+    ],
+    componentKey: "agent-webhook-debugger",
+    primaryKeyword: "agent webhook echo debugger",
+    vendors: ["GitHub", "Stripe"],
+    method: {
+      heading: "How this webhook debugger and echo endpoint work",
+      lastVerified: WEBHOOK_DEBUGGER_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "HMAC-SHA256 webhook signature formats (`sha256=` hex digests over raw request bytes) follow GitHub's webhook validation docs and Stripe's webhook signature documentation.",
+          sources: [WEBHOOK_DEBUGGER_FACTS.sources[0], WEBHOOK_DEBUGGER_FACTS.sources[1]],
+        },
+        {
+          text: "The public `/api/public/echo` route is a stateless Node.js handler that parses raw bytes, computes SHA-256, strips sensitive headers (`cookie`, `authorization`, `x-clerk-*`, `x-vercel-*`, `x-forwarded-*`), and enforces a 32 KiB body cap and 30 req/min per-IP rate limit.",
+        },
+        {
+          text: "Local webhook catcher scripts use only standard library modules (`http.server` in Python 3 or `http`/`crypto` in Node.js) so agents can run them on any machine with zero `npm install` or `pip install`.",
+        },
+        {
+          text: "The browser HMAC verifier runs strictly in Web Crypto (`crypto.subtle`) and never transmits your secret.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Agent smoke-testing a GitHub push payload via curl",
+        inputs: "github-push preset -> POST https://hivra.cloud/api/public/echo?preset=github-push",
+        command: 'curl -sS -X POST "https://hivra.cloud/api/public/echo?preset=github-push" -H "Content-Type: application/json" -d \'{"ref":"refs/heads/canary"}\'',
+        result:
+          "Returns HTTP 200 JSON with parsed payload, bodyBytes, sha256 digest, and sanitized headers with zero CAPTCHA friction.",
+      },
+      {
+        title: "Spinning up a zero-dependency local Python 3 webhook catcher",
+        inputs: "Python 3 runtime, port 8787",
+        command: "python3 -c '... HTTPServer((\"127.0.0.1\", 8787), H).serve_forever()'",
+        result:
+          "Prints every POST's headers, SHA-256, and body to stdout locally on 127.0.0.1:8787.",
+      },
+      {
+        title: "Verifying a webhook signature offline in the browser",
+        inputs: "JSON payload + test signing secret + sha256 header",
+        command: "Web Crypto HMAC-SHA256 computes expected sha256=<hex> locally",
+        result:
+          "Confirms whether your signature matches raw body bytes without exposing your secret to a remote server.",
+      },
+    ],
+  },
+  {
+    slug: "agent-preflight",
+    name: "Agent Environment Preflight Check",
+    h1: "Agent environment preflight check",
+    subhead: "Run one read-only bash preflight script (/preflight.sh) to check RAM, disk, tmux, CLIs, and TLS for Claude Code and Codex, then decode fixes here.",
+    metaTitle: "Agent Environment Preflight Check (/preflight.sh)",
+    browserTitle: "Agent Environment Preflight Check | Hivra",
+    metaDescription: "Run one read-only bash preflight script (/preflight.sh) to check RAM, disk, tmux, CLIs, and TLS for Claude Code and Codex, then decode fixes here.",
+    intro: {
+      lede: "Before handing a fresh laptop, VPS, or container to Claude Code or Codex, verify RAM, disk, `tmux`, git identity, CLIs, and outbound TLS in one read-only command.",
+      body: [
+        "Run `curl -fsSL https://hivra.cloud/preflight.sh | bash` (or download and inspect it first). It prints a clean JSON or `--markdown` readiness report without ever reading `.env` contents, SSH keys, or credentials.",
+        "Paste the JSON output below to get a 0 to 100 readiness score and exact fix commands for every blocker.",
+      ],
+      note: "/preflight.sh is strictly read-only. For .env files it checks filesystem permission bits only via stat and never reads file contents.",
+    },
+    faqs: [
+      {
+        q: "Does /preflight.sh read my .env file, SSH keys, or API tokens?",
+        a: "No. The script is plain readable bash and never opens .env, ~/.ssh, or credential files. It only checks whether .env has world-readable permission bits via stat.",
+      },
+      {
+        q: "Can an AI coding agent run /preflight.sh itself and parse the output?",
+        a: "Yes. By default /preflight.sh prints clean JSON to stdout (or pass --markdown for a bullet summary), so an agent can audit a new host in a single command instead of running ten ad-hoc checks.",
+      },
+      {
+        q: "Why does the preflight check flag 1 GB RAM machines as a blocker?",
+        a: "Node.js builds, TypeScript typechecks, and parallel test runners routinely exceed 1 GB RAM and trigger the Linux OOM killer mid-task. At least 4 GB RAM is recommended for unattended coding agents.",
+      },
+      {
+        q: "Why is tmux required for unattended runs?",
+        a: "Without tmux, closing your terminal or losing SSH drops SIGHUP onto the running Claude Code or Codex process and kills the session.",
+      },
+      {
+        q: "Should I inspect /preflight.sh before piping it to bash?",
+        a: "Yes. The page includes a copyable inspect-first command (curl -fsSLO https://hivra.cloud/preflight.sh && less preflight.sh && bash preflight.sh) so you can read every line first.",
+      },
+      {
+        q: "What if my laptop or low-RAM VPS fails multiple preflight checks?",
+        a: "You can apply the fix commands listed in the report, or run your agent on a Hivra Linux computer starting at $9.99 a month for 2 vCPU and 4 GB, not paused for inactivity.",
+      },
+    ],
+    faqCode: ["/preflight.sh", "--markdown", "tmux", "stat", "~/.ssh"],
+    relatedLinks: [
+      { href: "/tools/agent-survival-check", label: "Agent Survival Check" },
+      { href: "/tools/headless-agent-daemon-builder", label: "Headless Agent Daemon Builder" },
+      { href: "/tools/tmux-cheat-sheet", label: "tmux Cheat Sheet for AI Agents" },
+      { href: "/blog/ai-agent-hosting-guide", label: "AI agent hosting guide" },
+    ],
+    componentKey: "agent-preflight",
+    primaryKeyword: "ai coding agent environment preflight check",
+    vendors: ["Anthropic", "OpenAI"],
+    method: {
+      heading: "How this agent preflight script and decoder work",
+      lastVerified: PREFLIGHT_FACTS.lastVerified,
+      paragraphs: [
+        {
+          text: "CLI binary checks (`claude`, `codex`), git author checks, and session survival requirements follow Anthropic's Claude Code setup docs, OpenAI's Codex CLI docs, and the Linux tmux manual.",
+          sources: [PREFLIGHT_FACTS.sources[0], PREFLIGHT_FACTS.sources[1], PREFLIGHT_FACTS.sources[2]],
+        },
+        {
+          text: "The hosted `/preflight.sh` route serves a transparent, read-only bash script that probes OS/arch, RAM, free disk, tool presence, outbound TLS reachability to `api.anthropic.com` and `api.openai.com`, and `.env` permission bits via `stat`.",
+        },
+        {
+          text: "The browser decoder scores reports out of 100, subtracting 25 points per hard blocker (under 2 GB RAM, under 5 GB free disk, missing tmux on unattended runs, missing target CLI, world-readable `.env`) and 10 points per warning.",
+        },
+        {
+          text: "Report decoding happens entirely in your browser; nothing you paste is sent to a server or added to shared links.",
+        },
+      ],
+    },
+    examples: [
+      {
+        title: "Fresh 4 GB Linux VPS missing tmux and git identity",
+        inputs: "vps-missing-tmux sample, both CLIs, unattended mode",
+        command: "Readiness score: 65/100 (1 blocker: install tmux; 1 warning: set git user.name/email)",
+        result:
+          "Flags the exact two commands needed before leaving an agent running overnight on a fresh VPS.",
+      },
+      {
+        title: "1 GB container with world-readable .env and missing claude CLI",
+        inputs: "low-ram-container sample, both CLIs, unattended mode",
+        command: "Readiness score: 0/100 (5 blockers: 1 GB RAM, 3 GB disk, no tmux, no claude, chmod 600 .env)",
+        result:
+          "Catches OOM risk and exposed .env permissions before an agent touches the environment.",
+      },
+      {
+        title: "16 GB macOS laptop for interactive daytime coding",
+        inputs: "laptop-ready sample, both CLIs, interactive mode",
+        command: "Readiness score: 100/100 (0 blockers, 0 warnings)",
+        result:
+          "Confirms the machine is ready for interactive sessions without unnecessary cloud spend.",
       },
     ],
   },

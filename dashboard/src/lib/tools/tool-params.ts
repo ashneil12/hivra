@@ -23,6 +23,41 @@ import {
   type AgentsMdInput,
 } from "./agents-md-generator";
 import {
+  PREFLIGHT_DEFAULTS,
+  PREFLIGHT_SAMPLES,
+  PREFLIGHT_TARGETS,
+  PREFLIGHT_WORKLOADS,
+  type PreflightInput,
+} from "./agent-preflight";
+import {
+  DAEMON_AGENTS,
+  DAEMON_CADENCES,
+  DAEMON_SAFETIES,
+  DAEMON_SCHEDULERS,
+  HEADLESS_DAEMON_DEFAULTS,
+  clampMaxTurns,
+  type HeadlessDaemonInput,
+} from "./headless-daemon";
+import {
+  CACHE_AUDIT_MODELS,
+  CACHE_AUDIT_PRESETS,
+  PROMPT_CACHE_DEFAULTS,
+  type PromptCacheInput,
+} from "./prompt-cache-audit";
+import {
+  SUBAGENT_COST_DEFAULTS,
+  SUBAGENT_MODELS,
+  SUBAGENT_TIERS,
+  type SubagentCostInput,
+} from "./subagent-cost";
+import {
+  CATCHER_RUNTIMES,
+  WEBHOOK_DEBUGGER_DEFAULTS,
+  WEBHOOK_PRESETS,
+  clampPort,
+  type WebhookDebuggerInput,
+} from "./webhook-debugger";
+import {
   PLAN_DEFAULTS,
   PRO_HIT_OPTIONS,
   PRO_WEEKLY_OPTIONS,
@@ -80,6 +115,11 @@ export const CODEX_PLAN_PARAM_KEYS = ["surface", "cadence", "plus", "speed"] as 
 export const PERMISSIONS_PARAM_KEYS = ["agent", "mode", "host", "repo", "creds"] as const;
 export const MAC_MINI_PARAM_KEYS = ["model", "months", "cloud", "kwh", "ups", "remote"] as const;
 export const AGENTS_MD_PARAM_KEYS = ["format", "stack", "mode", "guardrails"] as const;
+export const HEADLESS_DAEMON_PARAM_KEYS = ["agent", "scheduler", "cadence", "safety", "turns", "flock"] as const;
+export const SUBAGENT_COST_PARAM_KEYS = ["model", "subagents", "turns", "mcp", "cache", "tier"] as const;
+export const PROMPT_CACHE_PARAM_KEYS = ["preset", "model", "turns", "sessions"] as const;
+export const WEBHOOK_DEBUGGER_PARAM_KEYS = ["preset", "runtime", "port"] as const;
+export const PREFLIGHT_PARAM_KEYS = ["target", "workload", "sample"] as const;
 export const PLAN_CALC_PARAM_KEYS = ["days", "hours", "opus", "heavy", "pro", "weekly"] as const;
 export const SURVIVAL_PARAM_KEYS = ["runs", "mux", "sleep", "ssh", "restart", "reboots", "ram", "net", "checkin"] as const;
 export const HOSTING_COST_PARAM_KEYS = ["vps", "rate", "setup", "maint", "inc", "backups", "extras", "free"] as const;
@@ -520,6 +560,119 @@ export function serializeAgentsMdParams(input: AgentsMdInput): string {
   if (norm.join(",") !== defNorm.join(",")) {
     params.set("guardrails", norm.length === 0 ? "none" : norm.join(","));
   }
+  return params.toString();
+}
+
+// ---- Headless agent daemon builder ----------------------------------------
+
+export function parseHeadlessDaemonParams(search: string): HeadlessDaemonInput {
+  const params = new URLSearchParams(search);
+  const rawTurns = Number.parseInt(params.get("turns") ?? "", 10);
+  return {
+    agent: pickOne(params.get("agent"), DAEMON_AGENTS, HEADLESS_DAEMON_DEFAULTS.agent),
+    scheduler: pickOne(params.get("scheduler"), DAEMON_SCHEDULERS, HEADLESS_DAEMON_DEFAULTS.scheduler),
+    cadence: pickOne(params.get("cadence"), DAEMON_CADENCES, HEADLESS_DAEMON_DEFAULTS.cadence),
+    safety: pickOne(params.get("safety"), DAEMON_SAFETIES, HEADLESS_DAEMON_DEFAULTS.safety),
+    maxTurns: Number.isFinite(rawTurns) ? clampMaxTurns(rawTurns) : HEADLESS_DAEMON_DEFAULTS.maxTurns,
+    useFlock: params.get("flock") === "0" ? false : HEADLESS_DAEMON_DEFAULTS.useFlock,
+  };
+}
+
+export function serializeHeadlessDaemonParams(input: HeadlessDaemonInput): string {
+  const params = new URLSearchParams();
+  if (input.agent !== HEADLESS_DAEMON_DEFAULTS.agent) params.set("agent", input.agent);
+  if (input.scheduler !== HEADLESS_DAEMON_DEFAULTS.scheduler) params.set("scheduler", input.scheduler);
+  if (input.cadence !== HEADLESS_DAEMON_DEFAULTS.cadence) params.set("cadence", input.cadence);
+  if (input.safety !== HEADLESS_DAEMON_DEFAULTS.safety) params.set("safety", input.safety);
+  const turns = clampMaxTurns(input.maxTurns);
+  if (turns !== HEADLESS_DAEMON_DEFAULTS.maxTurns) params.set("turns", String(turns));
+  if (input.useFlock !== HEADLESS_DAEMON_DEFAULTS.useFlock) params.set("flock", input.useFlock ? "1" : "0");
+  return params.toString();
+}
+
+// ---- Subagent cost simulator ----------------------------------------------
+
+export function parseSubagentCostParams(search: string): SubagentCostInput {
+  const params = new URLSearchParams(search);
+  return {
+    model: pickOne(params.get("model"), SUBAGENT_MODELS, SUBAGENT_COST_DEFAULTS.model),
+    subagents: clampInt(params.get("subagents"), 0, 12, SUBAGENT_COST_DEFAULTS.subagents),
+    turnsPerAgent: clampInt(params.get("turns"), 5, 80, SUBAGENT_COST_DEFAULTS.turnsPerAgent),
+    mcpServers: clampInt(params.get("mcp"), 0, 15, SUBAGENT_COST_DEFAULTS.mcpServers),
+    cacheHitPct: clampInt(params.get("cache"), 0, 95, SUBAGENT_COST_DEFAULTS.cacheHitPct),
+    subagentTier: pickOne(params.get("tier"), SUBAGENT_TIERS, SUBAGENT_COST_DEFAULTS.subagentTier),
+  };
+}
+
+export function serializeSubagentCostParams(input: SubagentCostInput): string {
+  const params = new URLSearchParams();
+  if (input.model !== SUBAGENT_COST_DEFAULTS.model) params.set("model", input.model);
+  if (input.subagents !== SUBAGENT_COST_DEFAULTS.subagents) params.set("subagents", String(input.subagents));
+  if (input.turnsPerAgent !== SUBAGENT_COST_DEFAULTS.turnsPerAgent) params.set("turns", String(input.turnsPerAgent));
+  if (input.mcpServers !== SUBAGENT_COST_DEFAULTS.mcpServers) params.set("mcp", String(input.mcpServers));
+  if (input.cacheHitPct !== SUBAGENT_COST_DEFAULTS.cacheHitPct) params.set("cache", String(input.cacheHitPct));
+  if (input.subagentTier !== SUBAGENT_COST_DEFAULTS.subagentTier) params.set("tier", input.subagentTier);
+  return params.toString();
+}
+
+// ---- Prompt-cache prefix auditor ------------------------------------------
+
+export function parsePromptCacheParams(search: string): PromptCacheInput {
+  const params = new URLSearchParams(search);
+  return {
+    preset: pickOne(params.get("preset"), CACHE_AUDIT_PRESETS, PROMPT_CACHE_DEFAULTS.preset),
+    model: pickOne(params.get("model"), CACHE_AUDIT_MODELS, PROMPT_CACHE_DEFAULTS.model),
+    turnsPerSession: clampInt(params.get("turns"), 5, 100, PROMPT_CACHE_DEFAULTS.turnsPerSession),
+    sessionsPerMonth: clampInt(params.get("sessions"), 5, 300, PROMPT_CACHE_DEFAULTS.sessionsPerMonth),
+  };
+}
+
+export function serializePromptCacheParams(input: PromptCacheInput): string {
+  const params = new URLSearchParams();
+  if (input.preset !== PROMPT_CACHE_DEFAULTS.preset) params.set("preset", input.preset);
+  if (input.model !== PROMPT_CACHE_DEFAULTS.model) params.set("model", input.model);
+  if (input.turnsPerSession !== PROMPT_CACHE_DEFAULTS.turnsPerSession) params.set("turns", String(input.turnsPerSession));
+  if (input.sessionsPerMonth !== PROMPT_CACHE_DEFAULTS.sessionsPerMonth) params.set("sessions", String(input.sessionsPerMonth));
+  return params.toString();
+}
+
+// ---- Agent webhook debugger -----------------------------------------------
+
+export function parseWebhookDebuggerParams(search: string): WebhookDebuggerInput {
+  const params = new URLSearchParams(search);
+  const rawPort = Number.parseInt(params.get("port") ?? "", 10);
+  return {
+    preset: pickOne(params.get("preset"), WEBHOOK_PRESETS, WEBHOOK_DEBUGGER_DEFAULTS.preset),
+    runtime: pickOne(params.get("runtime"), CATCHER_RUNTIMES, WEBHOOK_DEBUGGER_DEFAULTS.runtime),
+    port: Number.isFinite(rawPort) ? clampPort(rawPort) : WEBHOOK_DEBUGGER_DEFAULTS.port,
+  };
+}
+
+export function serializeWebhookDebuggerParams(input: WebhookDebuggerInput): string {
+  const params = new URLSearchParams();
+  if (input.preset !== WEBHOOK_DEBUGGER_DEFAULTS.preset) params.set("preset", input.preset);
+  if (input.runtime !== WEBHOOK_DEBUGGER_DEFAULTS.runtime) params.set("runtime", input.runtime);
+  const port = clampPort(input.port);
+  if (port !== WEBHOOK_DEBUGGER_DEFAULTS.port) params.set("port", String(port));
+  return params.toString();
+}
+
+// ---- Agent environment preflight ------------------------------------------
+
+export function parsePreflightParams(search: string): PreflightInput {
+  const params = new URLSearchParams(search);
+  return {
+    target: pickOne(params.get("target"), PREFLIGHT_TARGETS, PREFLIGHT_DEFAULTS.target),
+    workload: pickOne(params.get("workload"), PREFLIGHT_WORKLOADS, PREFLIGHT_DEFAULTS.workload),
+    sample: pickOne(params.get("sample"), PREFLIGHT_SAMPLES, PREFLIGHT_DEFAULTS.sample),
+  };
+}
+
+export function serializePreflightParams(input: PreflightInput): string {
+  const params = new URLSearchParams();
+  if (input.target !== PREFLIGHT_DEFAULTS.target) params.set("target", input.target);
+  if (input.workload !== PREFLIGHT_DEFAULTS.workload) params.set("workload", input.workload);
+  if (input.sample !== PREFLIGHT_DEFAULTS.sample) params.set("sample", input.sample);
   return params.toString();
 }
 

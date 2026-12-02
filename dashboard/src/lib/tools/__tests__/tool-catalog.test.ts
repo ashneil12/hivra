@@ -34,6 +34,11 @@ const COMPONENT_FILES: Record<ToolComponentKey, string> = {
   "claude-code-permissions-check": "PermissionsCheckTool.tsx",
   "mac-mini-vs-cloud-cost": "MacMiniCostCalculatorTool.tsx",
   "agents-md-generator": "AgentsMdGeneratorTool.tsx",
+  "headless-agent-daemon-builder": "HeadlessDaemonBuilderTool.tsx",
+  "subagent-cost-simulator": "SubagentCostSimulatorTool.tsx",
+  "prompt-cache-auditor": "PromptCacheAuditorTool.tsx",
+  "agent-webhook-debugger": "WebhookDebuggerTool.tsx",
+  "agent-preflight": "AgentPreflightTool.tsx",
   "agent-picker": "AgentPickerTool.tsx",
   "agent-running-cost": "AgentRunningCostTool.tsx",
   "agent-model-finder": "AgentModelFinderTool.tsx",
@@ -92,7 +97,7 @@ function collectStrings(value: unknown, out: string[] = []): string[] {
 }
 
 describe("tools catalog", () => {
-  it("has ten base entries with unique slugs", () => {
+  it("has fifteen base entries with unique slugs", () => {
     expect(TOOL_ENTRIES.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
       "claude-code-plan-calculator",
       "agent-survival-check",
@@ -104,6 +109,11 @@ describe("tools catalog", () => {
       "claude-code-permissions-check",
       "mac-mini-vs-cloud-cost",
       "agents-md-generator",
+      "headless-agent-daemon-builder",
+      "subagent-cost-simulator",
+      "prompt-cache-auditor",
+      "agent-webhook-debugger",
+      "agent-preflight",
     ]);
   });
 
@@ -270,7 +280,7 @@ describe("tools catalog", () => {
   describe("method section and worked examples", () => {
     const WITH_METHOD = TOOL_ENTRIES.filter((entry) => entry.method);
 
-    it("is carried by all ten base tools", () => {
+    it("is carried by all fifteen base tools", () => {
       expect(WITH_METHOD.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
         "claude-code-plan-calculator",
         "agent-survival-check",
@@ -282,6 +292,11 @@ describe("tools catalog", () => {
         "claude-code-permissions-check",
         "mac-mini-vs-cloud-cost",
         "agents-md-generator",
+        "headless-agent-daemon-builder",
+        "subagent-cost-simulator",
+        "prompt-cache-auditor",
+        "agent-webhook-debugger",
+        "agent-preflight",
       ]);
     });
 
