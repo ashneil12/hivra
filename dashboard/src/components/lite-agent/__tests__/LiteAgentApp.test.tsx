@@ -247,4 +247,67 @@ describe("LiteAgentApp", () => {
     expect(emptyView.container.textContent).not.toMatch(/starter replies left today/i);
     emptyView.unmount();
   });
+
+  it("shows Hivra credits ready and updates live for paid non-holder accounts without starter allowance", async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: {
+            tier: "paid",
+            maxAgents: 5,
+            dailyCronQuota: 20,
+            veniceBoostActive: false,
+            managedVeniceAvailableMicroUsd: 282_190,
+            starterAllowance: { claimed: false, remainingMicroUsd: 0, remainingDailyMicroUsd: 0 },
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: false,
+            sharedMemoryBackend: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        return jsonResponse({
+          reply: { id: 10, role: "assistant", content: "Done.", bubbles: ["Done."], createdAt: "2026-12-02T00:01:00Z" },
+          allowance: null,
+          billing: {
+            source: "managed_venice",
+            walletType: "card",
+            costMicroUsd: 11_909,
+            managedVeniceAvailableMicroUsd: 270_281,
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("Hivra credits ready ($0.28)")).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Pip/i), { target: { value: "Ping" } });
+    fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
+
+    await waitFor(() => expect(screen.getByText("Hivra credits ready ($0.27)")).toBeInTheDocument());
+  });
 });
