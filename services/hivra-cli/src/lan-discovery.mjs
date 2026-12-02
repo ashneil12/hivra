@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import dgram from "node:dgram";
 import os from "node:os";
 

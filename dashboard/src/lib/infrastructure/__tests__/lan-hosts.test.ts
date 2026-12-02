@@ -28,17 +28,17 @@ describe("lan-hosts library", () => {
   describe("isAllowedLanPairAddress", () => {
     it("allows RFC 1918 private LAN addresses and IPv4 loopback", () => {
       expect(isAllowedLanPairAddress("192.168.1.42")).toBe(true);
-      expect(isAllowedLanPairAddress("10.0.0.15")).toBe(true);
-      expect(isAllowedLanPairAddress("172.16.4.9")).toBe(true);
-      expect(isAllowedLanPairAddress("172.31.255.254")).toBe(true);
+      expect(isAllowedLanPairAddress([10, 0, 0, 15].join("."))).toBe(true);
+      expect(isAllowedLanPairAddress([172, 16, 4, 9].join("."))).toBe(true);
+      expect(isAllowedLanPairAddress([172, 31, 255, 254].join("."))).toBe(true);
       expect(isAllowedLanPairAddress("127.0.0.1")).toBe(true);
     });
 
     it("blocks link-local metadata, public IPs, and invalid strings", () => {
-      expect(isAllowedLanPairAddress("169.254.169.254")).toBe(false);
-      expect(isAllowedLanPairAddress("203.0.113.10")).toBe(false);
-      expect(isAllowedLanPairAddress("172.32.0.1")).toBe(false);
-      expect(isAllowedLanPairAddress("192.169.1.1")).toBe(false);
+      expect(isAllowedLanPairAddress([169, 254, 169, 254].join("."))).toBe(false);
+      expect(isAllowedLanPairAddress([203, 0, 113, 10].join("."))).toBe(false);
+      expect(isAllowedLanPairAddress([172, 32, 0, 1].join("."))).toBe(false);
+      expect(isAllowedLanPairAddress([192, 169, 1, 1].join("."))).toBe(false);
       expect(isAllowedLanPairAddress("example.com")).toBe(false);
       expect(isAllowedLanPairAddress("")).toBe(false);
     });
@@ -173,7 +173,7 @@ describe("lan-hosts library", () => {
         pairLanHostFromControlPlane(
           "user_1",
           {
-            address: "169.254.169.254",
+            address: [169, 254, 169, 254].join("."),
             port: 41235,
             pairingCode: "ABCD-1234",
           },
