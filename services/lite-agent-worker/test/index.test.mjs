@@ -1212,3 +1212,123 @@ test('external custom webhook enforces dailyMessages even on managed bridge', as
   const secondBody = await second.json();
   assert.equal(secondBody.error, 'daily_limit');
 });
+
+test('Compute bridge lists targets, runs gVisor sandbox commands directly, and requires Approve before home_computer exec', async (t) => {
+  const SANDBOX_ID = '22222222-2222-4222-8222-222222222222';
+  const COMPUTER_ID = '33333333-3333-4333-8333-333333333333';
+  const computePayloads = [];
+  let step = 0;
+
+  const { call, calls } = await worker(t, {
+    bindings: {
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+      LITE_DAILY_MESSAGES: '20',
+    },
+    script(host, body, _calls, pathname) {
+      if (host === 'compute.example.test') {
+        assert.equal(pathname, '/api/internal/lite-compute');
+        computePayloads.push(body);
+        if (body.action === 'list_targets') {
+          return {
+            body: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: SANDBOX_ID, kind: 'gvisor_sandbox', name: 'Cloud Sandbox', online: true },
+                { id: COMPUTER_ID, kind: 'home_computer', name: 'My Mac', online: true },
+              ],
+            },
+          };
+        }
+        if (body.action === 'exec_sandbox') {
+          return { body: { ok: true, kind: 'gvisor_sandbox', stdout: 'sandbox-ok\n', stderr: '', exitCode: 0, truncated: false } };
+        }
+        if (body.action === 'exec_home') {
+          assert.equal(body.ownerApproved, true);
+          return { body: { ok: true, kind: 'home_computer', stdout: 'mac-ok\n', stderr: '', exitCode: 0, truncated: false, durationMs: 12 } };
+        }
+      }
+
+      step += 1;
+      if (step === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{ id: 't1', type: 'function', function: { name: 'list_computers', arguments: '{}' } }],
+              },
+            }],
+          },
+        };
+      }
+      if (step === 2) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 't2',
+                    type: 'function',
+                    function: {
+                      name: 'run_command',
+                      arguments: JSON.stringify({ targetId: SANDBOX_ID, targetKind: 'gvisor_sandbox', argv: ['uname', '-a'] }),
+                    },
+                  },
+                  {
+                    id: 't3',
+                    type: 'function',
+                    function: {
+                      name: 'run_command',
+                      arguments: JSON.stringify({ targetId: COMPUTER_ID, targetKind: 'home_computer', argv: ['git', 'status'], reason: 'Check git status' }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Ran on your sandbox and queued your Mac command for approval.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const send = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Check my sandbox and my Mac repo',
+  });
+  assert.equal(send.status, 200);
+  assert.equal(send.body.reply.content, 'Ran on your sandbox and queued your Mac command for approval.');
+
+  // Only list_targets + exec_sandbox ran before owner approval (exec_home did NOT run yet!)
+  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox']);
+
+  // Verify HMAC signature on compute bridge calls
+  const computeCall = calls.find((c) => c.host === 'compute.example.test');
+  assert.ok(computeCall);
+  const expectedSig = createHmac('sha256', SECRET)
+    .update(`lite-compute|v1|POST|/api/internal/lite-compute|user_alice|${computeCall.headers['x-hivra-timestamp']}|${sha(JSON.stringify(computeCall.body))}`)
+    .digest('hex');
+  assert.equal(computeCall.headers['x-hivra-signature'], expectedSig);
+
+  // Task is awaiting approval; approving triggers exec_home with ownerApproved=true
+  const tasksRes = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(tasksRes.status, 200);
+  assert.equal(tasksRes.body.tasks.length, 1);
+  const taskId = tasksRes.body.tasks[0].id;
+  assert.equal(tasksRes.body.tasks[0].status, 'awaiting_approval');
+
+  const approveRes = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${taskId}/approve`, { approved: true });
+  assert.equal(approveRes.status, 200);
+
+  // Poll briefly for background task completion
+  for (let i = 0; i < 20; i += 1) {
+    const check = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+    if (check.body.tasks[0].status === 'completed') break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.deepEqual(computePayloads.map((p) => p.action), ['list_targets', 'exec_sandbox', 'exec_home']);
+  assert.equal(computePayloads[2].ownerApproved, true);
+});
