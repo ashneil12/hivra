@@ -178,6 +178,12 @@ import {
   type LaunchTemplate,
   type LaunchTemplateLookup,
 } from "@/lib/launch/launch-template";
+import {
+  loadLiteLaunchHandoff,
+  profileCarriesLiteContext,
+  safeLiteAgentRef,
+  type LiteHandoffLookup,
+} from "@/lib/launch/lite-handoff";
 import { PLANS } from "@/lib/subscription/plans";
 
 import styles from "./LaunchJourney.module.css";
@@ -900,6 +906,24 @@ export function LaunchJourney(
   const templateResult = templateParam && templateLookup?.ref === templateParam ? templateLookup.result : null;
   const linkedTemplate: LaunchTemplate | null = templateResult?.status === "found" ? templateResult.template : null;
   const templateProblem = templateResult && templateResult.status !== "found" ? templateResult : null;
+  const fromLiteParam = safeLiteAgentRef(searchParams?.get("fromLite"));
+  const [liteHandoffLookup, setLiteHandoffLookup] = useState<{ ref: string; result: LiteHandoffLookup | null } | null>(null);
+  const [liteHandoffRevision, setLiteHandoffRevision] = useState(0);
+  useEffect(() => {
+    if (!fromLiteParam) {
+      setLiteHandoffLookup(null);
+      return;
+    }
+    let active = true;
+    setLiteHandoffLookup({ ref: fromLiteParam, result: null });
+    void loadLiteLaunchHandoff(fromLiteParam).then((result) => {
+      if (active) setLiteHandoffLookup({ ref: fromLiteParam, result });
+    });
+    return () => { active = false; };
+  }, [fromLiteParam, liteHandoffRevision]);
+  const liteHandoffResult = fromLiteParam && liteHandoffLookup?.ref === fromLiteParam ? liteHandoffLookup.result : null;
+  const linkedLiteHandoff = liteHandoffResult?.status === "found" ? liteHandoffResult.handoff : null;
+  const liteHandoffProblem = liteHandoffResult && liteHandoffResult.status !== "found" ? liteHandoffResult : null;
   // Read on arrival and kept: the journey's own history writes drop these
   // params, and the draft and notice they describe must not change with them.
   const [arrival, setArrival] = useState<LaunchArrival | null>(() => parseLaunchArrival(draftParam, upgradedParam));
@@ -1074,8 +1098,8 @@ export function LaunchJourney(
   // for the signed-in owner, whose drafts are the only ones it may read.
   useEffect(() => {
     if (ownerId === undefined) return;
-    // A template link decides once the template has been read.
     if (templateParam && !templateResult) return;
+    if (fromLiteParam && !liteHandoffResult) return;
     const hermesProfile = legacyHermesLane ? "hermes" : HERMES_LAUNCH_PROFILE;
     const saved = readLaunchDraft(ownerId);
     const stored = saved ? withHermesLane(saved, hermesProfile) : null;
@@ -1092,8 +1116,12 @@ export function LaunchJourney(
       const next = createLaunchDraft();
       if (!requestedProfile) return next;
       const details = PROFILE_DETAILS[requestedProfile];
-      const name = linkedTemplate?.name ?? defaultLaunchName(requestedProfile, []);
-      if (!linkedTemplate?.name) autoNameRef.current = { launchRequestId: next.launchRequestId, name };
+      const nameLimit = requestedProfile === "hermes" ? HERMES_NAME_MAX_LENGTH : LAUNCH_NAME_MAX_LENGTH;
+      const handoffName = details.resourceKind === "agent" && linkedLiteHandoff
+        ? linkedLiteHandoff.name.slice(0, nameLimit).trimEnd() || null
+        : null;
+      const name = linkedTemplate?.name ?? handoffName ?? defaultLaunchName(requestedProfile, []);
+      if (!linkedTemplate?.name && !handoffName) autoNameRef.current = { launchRequestId: next.launchRequestId, name };
       return withVeniceInference({
         ...next,
         stage: "review",
@@ -1102,6 +1130,7 @@ export function LaunchJourney(
         name,
         resources: { ...details.recommended },
         template: linkedTemplate ? { id: linkedTemplate.id, name: linkedTemplate.name } : null,
+        liteHandoff: linkedLiteHandoff ?? null,
       }, inferenceParam);
     };
     // A URL already carrying our stage is a return to the journey, not a new preset.
@@ -1118,6 +1147,7 @@ export function LaunchJourney(
         const linkedAccess = withVeniceInference(stored, inferenceParam).modelAccess;
         if (startParam !== "1" && stored.profileId === requestedProfile
           && (stored.template?.id ?? null) === (linkedTemplate?.id ?? null)
+          && (stored.liteHandoff?.liteAgentId ?? null) === (linkedLiteHandoff?.liteAgentId ?? null)
           && (insideJourney || (stored.modelAccess.mode === linkedAccess.mode && stored.modelAccess.provider === linkedAccess.provider))) {
           initial = stored;
         } else {
@@ -1127,6 +1157,25 @@ export function LaunchJourney(
         }
       } else {
         initial = freshFromIntent();
+      }
+    } else if (linkedLiteHandoff) {
+      if (insideJourney && stored && stored.liteHandoff?.liteAgentId === linkedLiteHandoff.liteAgentId) {
+        initial = stored;
+      } else if (isUnfinishedLaunchDraft(stored) && stored.liteHandoff?.liteAgentId !== linkedLiteHandoff.liteAgentId) {
+        setDraft(null);
+        setResumeChoice({
+          stored,
+          fresh: {
+            ...createLaunchDraft(),
+            liteHandoff: linkedLiteHandoff,
+          },
+        });
+        return;
+      } else {
+        initial = {
+          ...createLaunchDraft(),
+          liteHandoff: linkedLiteHandoff,
+        };
       }
     } else {
       // A plain Launch link names nothing, so it opens Choose with nothing
@@ -1142,7 +1191,7 @@ export function LaunchJourney(
     // an unpatched replaceState would drop the router's own entry state.
     const timer = window.setTimeout(() => writeStageHistory(initial.stage, "replace"), 0);
     return () => window.clearTimeout(timer);
-  }, [catalogCertifier, legacyHermesLane, linkedTemplate, ownerId, preparedCanaryAvailable, requestedProfileParam, inferenceParam, returningDraftId, selfHosted, startParam, targetValuesKey, templateParam, templateResult]);
+  }, [catalogCertifier, fromLiteParam, legacyHermesLane, linkedLiteHandoff, linkedTemplate, liteHandoffResult, ownerId, preparedCanaryAvailable, requestedProfileParam, inferenceParam, returningDraftId, selfHosted, startParam, targetValuesKey, templateParam, templateResult]);
 
   // Following a plain Launch link while already inside the journey drops the
   // stage from the URL; that is a new start, so Choose opens with nothing picked.
@@ -1152,12 +1201,12 @@ export function LaunchJourney(
     const previous = previousStageParam.current;
     previousStageParam.current = stageParam;
     if (previous === null || stageParam !== null) return;
-    if (requestedProfileParam || startParam === "1" || returningDraftId) return;
+    if (requestedProfileParam || startParam === "1" || returningDraftId || fromLiteParam) return;
     setDraft(current => {
       if (!current || current.stage === "launch" || current.stage === "choose") return current;
       return createLaunchDraft();
     });
-  }, [stageParam, requestedProfileParam, startParam, returningDraftId]);
+  }, [stageParam, requestedProfileParam, startParam, returningDraftId, fromLiteParam]);
 
   useEffect(() => {
     let active = true;
@@ -1828,8 +1877,13 @@ export function LaunchJourney(
     const mode = runsOnHivraCloudOnly(profileId) ? "hivra-managed" as const : destination.mode;
     const browser = profileHasBrowser(profileId)
       && (recommendedBrowser(profileId, mode, destination.selectedTarget, plan) ?? false);
-    const name = defaultLaunchName(profileId, existingNames ?? []);
-    autoNameRef.current = existingNames ? null : { launchRequestId: fresh.launchRequestId, name };
+    const carriedHandoff = draft.liteHandoff ?? null;
+    const nameLimit = profileId === "hermes" ? HERMES_NAME_MAX_LENGTH : LAUNCH_NAME_MAX_LENGTH;
+    const handoffName = details.resourceKind === "agent" && carriedHandoff
+      ? carriedHandoff.name.slice(0, nameLimit).trimEnd() || null
+      : null;
+    const name = handoffName ?? defaultLaunchName(profileId, existingNames ?? []);
+    autoNameRef.current = handoffName || existingNames ? null : { launchRequestId: fresh.launchRequestId, name };
     setWhereExpanded(false);
     setCustomizeOpen(false);
     setSharedMemoryEnabled(true);
@@ -1847,6 +1901,7 @@ export function LaunchJourney(
       resourceKind: details.resourceKind,
       profileId,
       name,
+      liteHandoff: carriedHandoff,
       browser,
       browserSource: "recommended",
       resources: profileHasBrowser(profileId)
@@ -2658,6 +2713,45 @@ export function LaunchJourney(
               </span>
             </div>
           ) : null}
+          {liteHandoffProblem ? (
+            <div className={styles.blocker} role="alert">
+              <AlertTriangle size={16} aria-hidden />
+              <span><strong>{liteHandoffProblem.message}</strong>
+                {liteHandoffProblem.status === "failed" ? (
+                  <span className={styles.blockerActions}>
+                    <button type="button" onClick={() => setLiteHandoffRevision(value => value + 1)}>Try again</button>
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          ) : null}
+          {draft.liteHandoff ? (
+            <div className={styles.notice} role="status" data-testid="lite-handoff-notice">
+              <Check size={16} aria-hidden />
+              <span className={styles.noticeBody}>
+                <span>
+                  {`Upgrading personal agent "${draft.liteHandoff.name}". Pick an agent below to carry over its name${draft.liteHandoff.context ? ", instructions" : ""}${draft.liteHandoff.noteCount > 0 ? ` and ${draft.liteHandoff.noteCount} saved ${draft.liteHandoff.noteCount === 1 ? "note" : "notes"}` : ""}${draft.liteHandoff.sharedMemoryConnected ? " (Shared Memory stays connected)" : ""}.`}
+                </span>
+                <span className={styles.noticeActions}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== "undefined") {
+                        const url = new URL(window.location.href);
+                        if (url.searchParams.has("fromLite")) {
+                          url.searchParams.delete("fromLite");
+                          window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+                        }
+                      }
+                      updateDraft({ liteHandoff: null });
+                    }}
+                  >
+                    Start fresh
+                  </button>
+                </span>
+              </span>
+            </div>
+          ) : null}
           {planHold ? (
             <div className={styles.blocker} role="alert">
               <AlertTriangle size={16} aria-hidden />
@@ -2730,6 +2824,26 @@ export function LaunchJourney(
               <span>{`Starting from the template “${draft.template.name ?? currentProfile.name}”. Its focus, personality and skills come with it.`}</span>
             </div>
           ) : null}
+          {draft.liteHandoff && draft.resourceKind === "agent" ? (() => {
+            const carriesContext = !digitalOceanLane && profileCarriesLiteContext(draft.profileId);
+            const carriesShared =
+              !digitalOceanLane &&
+              draft.liteHandoff.sharedMemoryConnected &&
+              isSharedMemoryCompatibleType(draft.profileId) &&
+              sharedMemoryEnabled;
+            return (
+              <div className={styles.notice} role="status" data-testid="lite-handoff-review-notice">
+                <Check size={16} aria-hidden />
+                <span>
+                  {digitalOceanLane
+                    ? `Upgrading personal agent "${draft.liteHandoff.name}". Its name carries over; DigitalOcean starts from its own setup.`
+                    : carriesContext
+                      ? `Upgrading personal agent "${draft.liteHandoff.name}". Its name${draft.liteHandoff.context ? ", instructions" : ""}${draft.liteHandoff.noteCount > 0 ? ` and ${draft.liteHandoff.noteCount} ${draft.liteHandoff.noteCount === 1 ? "note" : "notes"}` : ""}${carriesShared ? ", plus Shared Memory," : ""} carry over onto this computer.`
+                      : `Upgrading personal agent "${draft.liteHandoff.name}". Its name${carriesShared ? " and Shared Memory" : ""} carry over onto this computer.`}
+                </span>
+              </div>
+            );
+          })() : null}
           <div className={styles.planCard} role="group" aria-label="Name">
             <label className={`${styles.planRow} ${styles.nameField}`}>
               <span className={styles.planLabel}>{draft.resourceKind === "computer" ? "Computer name" : "Agent name"}</span>
@@ -3103,6 +3217,40 @@ export function LaunchJourney(
               {draft.template ? <div><dt>Template</dt><dd>{draft.template.name ?? "Saved template"}<small>{digitalOceanLane
                 ? "Not applied on DigitalOcean: its sandbox starts from DigitalOcean's own setup."
                 : "Its focus, personality and skills are applied when it launches."}</small></dd></div> : null}
+              {draft.liteHandoff && draft.resourceKind === "agent" ? (() => {
+                const carriesContext = !digitalOceanLane && profileCarriesLiteContext(draft.profileId);
+                const carriesShared =
+                  !digitalOceanLane &&
+                  draft.liteHandoff.sharedMemoryConnected &&
+                  isSharedMemoryCompatibleType(draft.profileId) &&
+                  sharedMemoryEnabled;
+                const detail = digitalOceanLane
+                  ? "Name carried over; DigitalOcean starts from its own setup."
+                  : carriesContext
+                    ? draft.liteHandoff.context
+                      ? carriesShared
+                        ? draft.liteHandoff.noteCount > 0
+                          ? "Name, instructions, saved notes, and Shared Memory carry over at launch."
+                          : "Name, instructions, and Shared Memory carry over at launch."
+                        : draft.liteHandoff.noteCount > 0
+                          ? "Name, instructions, and saved notes carry over at launch."
+                          : "Name and instructions carry over at launch."
+                      : carriesShared
+                        ? "Name and Shared Memory carry over at launch."
+                        : "Name carries over at launch."
+                    : carriesShared
+                      ? "Name and Shared Memory carry over at launch."
+                      : "Name carries over at launch.";
+                return (
+                  <div>
+                    <dt>Upgraded from</dt>
+                    <dd>
+                      {draft.liteHandoff.name}
+                      <small>{detail}</small>
+                    </dd>
+                  </div>
+                );
+              })() : null}
               {digitalOceanLane && draft.digitalOcean.firstTask.trim()
                 ? <div><dt>First task</dt><dd>{draft.digitalOcean.firstTask.trim()}<small>Sent right after Hivra&apos;s setup note.</small></dd></div>
                 : null}

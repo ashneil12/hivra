@@ -212,6 +212,22 @@
     },
     {
       "family": "launch",
+      "input": "/dashboard/launch?fromLite=00000000-0000-4111-8111-11111111111A",
+      "expect": "/dashboard/launch?fromLite=00000000-0000-4111-8111-11111111111a"
+    },
+    {
+      "family": "launch",
+      "input": "/dashboard/launch?stage=choose&fromLite=00000000-0000-4111-8111-11111111111a",
+      "expect": "/dashboard/launch?fromLite=00000000-0000-4111-8111-11111111111a&stage=choose"
+    },
+    {
+      "family": "launch",
+      "input": "/dashboard/launch?fromLite=not-a-uuid",
+      "expect": null,
+      "note": "Personal agent handoff ids must be UUIDs."
+    },
+    {
+      "family": "launch",
       "input": "/dashboard/launch?upgraded=operator&draft=00000000-0000-41d2-883f-0016d3cca427&stage=plan",
       "expect": "/dashboard/launch?draft=00000000-0000-41d2-883f-0016d3cca427&upgraded=operator&stage=plan"
     },

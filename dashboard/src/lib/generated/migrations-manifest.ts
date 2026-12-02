@@ -586,5 +586,6 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261202010000", name: "lan_host_nodes" },
   { version: "20261202020000", name: "shared_memory_local_cli_summarizer" },
   { version: "20261202030000", name: "shared_memory_local_cli_default_and_embeddings" },
+  { version: "20261202031500", name: "cloud_starter_allowance_refund" },
   { version: "20261202120000", name: "web_push_subscriptions" },
 ];

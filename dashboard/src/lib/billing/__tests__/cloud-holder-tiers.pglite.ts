@@ -11,6 +11,10 @@ const MIGRATION_FILE = path.resolve(
   __dirname,
   "../../../../supabase/migrations/20261201164000_cloud_holder_tiers.sql"
 );
+const REFUND_MIGRATION_FILE = path.resolve(
+  __dirname,
+  "../../../../supabase/migrations/20261202031500_cloud_starter_allowance_refund.sql"
+);
 
 let pg: PGlite;
 jest.setTimeout(60_000);
@@ -23,6 +27,7 @@ beforeAll(async () => {
     create role service_role bypassrls;
   `);
   await pg.exec(fs.readFileSync(MIGRATION_FILE, "utf8"));
+  await pg.exec(fs.readFileSync(REFUND_MIGRATION_FILE, "utf8"));
 });
 
 afterAll(async () => {
@@ -135,6 +140,29 @@ describe("20261201164000_cloud_holder_tiers.sql", () => {
       ok: false,
       reason: "exhausted",
       remainingMicroUsd: 0,
+    });
+  });
+
+  it("refunds pre-debited Starter holds atomically on failure or lower actual cost", async () => {
+    await pg.query(
+      `insert into public.cloud_starter_allowance_claims (user_id, wallet_address, daily_day_utc)
+       values ('u1', '0x1111111111111111111111111111111111111111', '2026-12-02')`
+    );
+    expect(await consume("u1", 50_000, "2026-12-02T10:00:00Z")).toMatchObject({
+      ok: true,
+      remainingMicroUsd: 950_000,
+      remainingDailyMicroUsd: 200_000,
+    });
+
+    const { rows } = await pg.query<{ r: Record<string, unknown> }>(
+      "select public.refund_cloud_starter_allowance($1, $2, $3::date, $4::timestamptz) as r",
+      ["u1", 40_000, "2026-12-02", "2026-12-02T10:00:05Z"],
+    );
+    expect(rows[0].r).toMatchObject({
+      ok: true,
+      reason: "refunded",
+      remainingMicroUsd: 990_000,
+      remainingDailyMicroUsd: 240_000,
     });
   });
 });
