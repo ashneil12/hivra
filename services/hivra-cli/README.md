@@ -21,7 +21,7 @@ node services/hivra-cli/bin/hivra.mjs host enable --lid-closed --isolation docke
 
 # 4. Run commands, transfer files, manage background jobs & discover local AI/dev services
 node services/hivra-cli/bin/hivra.mjs exec "Spare Laptop" "uname -a"
-node services/hivra-cli/bin/hivra.mjs files write "Spare Laptop" hello.txt "ok"
+node services/hivra-cli/bin/hivra.mjs files write "Spare Laptop" ./hello.txt app/hello.txt
 node services/hivra-cli/bin/hivra.mjs jobs start "Spare Laptop" "npm run build"
 node services/hivra-cli/bin/hivra.mjs services "Spare Laptop"
 node services/hivra-cli/bin/hivra.mjs auth keys

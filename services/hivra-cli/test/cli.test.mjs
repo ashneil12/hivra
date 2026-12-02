@@ -1159,6 +1159,25 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     assert.equal(report.ok, true);
     assert.equal(report.checks.find((c) => c.id === "hub-auth")?.status, "pass");
     assert.equal(report.checks.find((c) => c.id === "fleet")?.status, "pass");
+    assert.equal(report.checks.find((c) => c.id === "agent-subnet")?.status, "warn");
+
+    const reportWithDocker = await runDoctor({
+      cliDir: dir,
+      fetchImpl,
+      execImpl: (bin, args) => {
+        if (bin === "docker" && args[0] === "network" && args[1] === "inspect") {
+          return JSON.stringify({
+            Id: "abcdef1234567890",
+            Internal: false,
+            IPAM: { Config: [{ Subnet: [10, 240, 42, 0].join(".") + "/24" }] },
+          });
+        }
+        throw new Error("not found");
+      },
+      homeDir: dir,
+      env: {},
+    });
+    assert.equal(reportWithDocker.checks.find((c) => c.id === "agent-subnet")?.status, "pass");
 
     const svcMcp = await handleMcpMessage(
       { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_list_host_services", arguments: { host: "Spare Mac" } } },

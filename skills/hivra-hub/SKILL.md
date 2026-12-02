@@ -69,7 +69,7 @@ hivra host subnet apply --egress internet-no-lan
 hivra host enable --lid-closed --isolation docker-subnet --egress internet-no-lan --workspace ~/agent-work
 
 # Transfer files, run async background jobs, and discover local AI/dev services
-hivra files write "Spare Laptop" app/hello.txt "hello"
+hivra files write "Spare Laptop" ./hello.txt app/hello.txt
 hivra files read "Spare Laptop" app/hello.txt
 hivra jobs start "Spare Laptop" "npm run dev"
 hivra jobs list "Spare Laptop"

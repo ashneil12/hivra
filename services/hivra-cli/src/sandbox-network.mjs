@@ -164,15 +164,30 @@ export function inspectAgentSubnet({
     const parsed = JSON.parse(raw);
     const subnet = parsed?.IPAM?.Config?.[0]?.Subnet || null;
     return {
+      dockerAvailable: true,
       exists: true,
+      networkExists: true,
       networkName,
       id: parsed?.Id ? String(parsed.Id).slice(0, 12) : null,
       internal: Boolean(parsed?.Internal),
       subnet,
     };
   } catch {
+    let dockerAvailable = false;
+    try {
+      execImpl("docker", ["info", "--format", "{{.ServerVersion}}"], {
+        encoding: "utf8",
+        timeout: 3_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      dockerAvailable = true;
+    } catch {
+      dockerAvailable = false;
+    }
     return {
+      dockerAvailable,
       exists: false,
+      networkExists: false,
       networkName,
       id: null,
       internal: false,
