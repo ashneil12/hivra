@@ -11,6 +11,9 @@ interface LanHostCapabilities {
   sunshineAvailable?: boolean;
   sunshinePort?: number;
   screenCaptureAvailable?: boolean;
+  installedTools?: string[];
+  gpu?: { vendor: string; name: string; vramGb?: number | null };
+  localLlmRuntimes?: Array<{ name: string; port: number; models: string[] }>;
 }
 
 interface LanHostSettings {
@@ -1080,6 +1083,13 @@ export function LanHostsSection() {
                         {host.capabilities.memoryGb ? ` · ${host.capabilities.memoryGb} GB RAM` : ""}
                         {host.capabilities.dockerAvailable ? " · Docker" : ""}
                         {host.capabilities.lidClosedAwake ? " · Lid-closed awake" : ""}
+                      {host.capabilities.gpu ? ` · ${host.capabilities.gpu.name}${host.capabilities.gpu.vramGb ? ` (${host.capabilities.gpu.vramGb} GB)` : ""}` : ""}
+                      {host.capabilities.localLlmRuntimes && host.capabilities.localLlmRuntimes.length > 0
+                        ? ` · Local AI: ${host.capabilities.localLlmRuntimes.map((r) => `${r.name}${r.models.length ? ` (${r.models.length} models)` : ""}`).join(", ")}`
+                        : ""}
+                      {host.capabilities.installedTools && host.capabilities.installedTools.length > 0
+                        ? ` · Tools: ${host.capabilities.installedTools.slice(0, 6).join(", ")}`
+                        : ""}
                         {host.lanAddresses[0] ? ` · ${host.lanAddresses[0]}` : ""}
                       </div>
                     </div>

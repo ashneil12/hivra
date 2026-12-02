@@ -11,11 +11,9 @@ import {
   listLanHostCommands,
   queueLanHostCommand,
 } from "@/lib/infrastructure/lan-hosts";
-import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
-  MAX_CAPACITY_REQUEST_BODY_BYTES,
   readBoundedJson,
 } from "../../../connections/request-security";
 
@@ -56,11 +54,7 @@ export async function POST(
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
-    if (
-      !isDirectCliTokenRequest(request, resolved) &&
-      !readBearerToken(request.headers.get("authorization")) &&
-      !isSameOriginMutationRequest(request)
-    ) {
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
     if (!hasStrictJsonContentType(request)) {
@@ -68,12 +62,20 @@ export async function POST(
     }
 
     const { id } = await context.params;
-    const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
+    const parsed = await readBoundedJson(request, 512 * 1024);
     if (!parsed.ok) return noStore(apiError("Invalid command payload.", 400));
 
     const validated = LanHostCommandCreateSchema.safeParse(parsed.body);
     if (!validated.success) {
-      return noStore(apiError("Invalid command fields.", 400));
+      return noStore(apiError(validated.error.issues[0]?.message || "Invalid command fields.", 400));
+    }
+
+    const kind = validated.data.kind;
+    if ((kind === "file_read" || kind === "file_write") && !hasCliScope(resolved, "hosts:files")) {
+      return noStore(apiError("Token lacks hosts:files scope.", 403));
+    }
+    if ((kind === "job_start" || kind === "job_status" || kind === "job_logs" || kind === "job_kill") && !hasCliScope(resolved, "hosts:jobs")) {
+      return noStore(apiError("Token lacks hosts:jobs scope.", 403));
     }
 
     const command = await queueLanHostCommand(userId, id, validated.data, {
@@ -84,6 +86,7 @@ export async function POST(
     const message = error instanceof Error ? error.message : "Failed to queue host command.";
     const status =
       message.includes("not found") ? 404 :
+      message.includes("paused") ? 403 :
       message.includes("disabled") || message.includes("empty") ? 400 :
       500;
     return noStore(apiError(message, status));

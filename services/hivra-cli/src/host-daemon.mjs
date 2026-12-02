@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import dgram from "node:dgram";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -281,6 +281,82 @@ export async function startHostDaemon({
     });
   }
 
+  const MAX_HOST_FILE_BYTES = 256 * 1024;
+
+  function executeHostFileRead(rawPayload) {
+    try {
+      const payload = typeof rawPayload === "string" && rawPayload.trim().startsWith("{")
+        ? JSON.parse(rawPayload)
+        : { path: String(rawPayload || "").trim() };
+      const requestedPath = String(payload?.path || "").trim();
+      if (!requestedPath) throw new Error("File path is required.");
+      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      const st = statSync(resolvedPath);
+      if (!st.isFile()) throw new Error("Target path is not a regular file.");
+      if (st.size > MAX_HOST_FILE_BYTES) {
+        throw new Error(`File size (${st.size} bytes) exceeds 256 KB transfer limit.`);
+      }
+      const buf = readFileSync(resolvedPath);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      return {
+        status: "completed",
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        resultJson: {
+          path: resolvedPath,
+          bytes: buf.length,
+          sha256,
+          contentBase64: buf.toString("base64"),
+        },
+      };
+    } catch (err) {
+      return {
+        status: "failed",
+        exitCode: 1,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  function executeHostFileWrite(rawPayload) {
+    try {
+      const payload = JSON.parse(String(rawPayload || "{}"));
+      const requestedPath = String(payload?.path || "").trim();
+      const contentBase64 = typeof payload?.contentBase64 === "string" ? payload.contentBase64 : "";
+      if (!requestedPath) throw new Error("File path is required.");
+      const buf = Buffer.from(contentBase64, "base64");
+      if (buf.length > MAX_HOST_FILE_BYTES) {
+        throw new Error(`File size (${buf.length} bytes) exceeds 256 KB transfer limit.`);
+      }
+      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      const tmpTarget = `${resolvedPath}.hivra-tmp-${randomUUID()}`;
+      writeFileSync(tmpTarget, buf);
+      renameSync(tmpTarget, resolvedPath);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      return {
+        status: "completed",
+        exitCode: 0,
+        stdout: `Wrote ${buf.length} bytes to ${resolvedPath}`,
+        stderr: "",
+        resultJson: {
+          path: resolvedPath,
+          bytes: buf.length,
+          sha256,
+        },
+      };
+    } catch (err) {
+      return {
+        status: "failed",
+        exitCode: 1,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
   function captureScreenJpeg() {
     return new Promise((resolve) => {
       const tmpPath = path.join(os.tmpdir(), `hivra-screen-${randomUUID()}.jpg`);
@@ -365,6 +441,14 @@ export async function startHostDaemon({
           result = hostSettings.allowScreenStream
             ? await captureScreenJpeg()
             : { status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture disabled in host Customize settings." };
+        } else if (cmd.kind === "file_read") {
+          result = hostSettings.allowRemoteCommands
+            ? executeHostFileRead(cmd.command)
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands/files disabled in host settings." };
+        } else if (cmd.kind === "file_write") {
+          result = hostSettings.allowRemoteCommands
+            ? executeHostFileWrite(cmd.command)
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands/files disabled in host settings." };
         } else if (cmd.kind === "desktop_stream_info") {
           result = {
             status: "completed",

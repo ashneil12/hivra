@@ -23,6 +23,17 @@ export const LanHostCapabilitiesSchema = z
     sunshineAvailable: z.boolean().optional(),
     sunshinePort: z.number().int().min(1).max(65535).optional(),
     screenCaptureAvailable: z.boolean().optional(),
+    installedTools: z.array(z.string().trim().min(1).max(40)).max(32).optional(),
+    gpu: z.object({
+      vendor: z.string().trim().min(1).max(32),
+      name: z.string().trim().min(1).max(120),
+      vramGb: z.number().min(0).max(4096).nullable().optional(),
+    }).strict().optional(),
+    localLlmRuntimes: z.array(z.object({
+      name: z.string().trim().min(1).max(32),
+      port: z.number().int().min(1).max(65535),
+      models: z.array(z.string().trim().min(1).max(120)).max(25).default([]),
+    }).strict()).max(8).optional(),
   })
   .strict();
 
@@ -68,6 +79,13 @@ export const LanHostCommandKindSchema = z.enum([
   "input",
   "desktop_stream_info",
   "power",
+  "file_read",
+  "file_write",
+  "job_start",
+  "job_status",
+  "job_logs",
+  "job_kill",
+  "service_list",
 ]);
 
 export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
@@ -75,11 +93,15 @@ export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
 export const LanHostCommandCreateSchema = z
   .object({
     kind: LanHostCommandKindSchema.default("shell"),
-    command: z.string().max(4096).default(""),
+    command: z.string().max(393_216).default(""),
     cwd: z.string().trim().max(512).optional(),
     timeoutSeconds: z.number().int().min(5).max(300).default(60),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) => v.kind === "file_write" || v.command.length <= 16_384,
+    "Command payload exceeds 16 KB limit (only file_write allows up to 384 KB).",
+  );
 
 export const LanHostCommandResultSchema = z
   .object({

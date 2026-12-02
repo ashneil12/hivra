@@ -20,6 +20,7 @@ import { loadCliConfig, saveCliConfig } from "../src/config.mjs";
 import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
+import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
 import {
   assertWithinWorkspace,
@@ -824,6 +825,138 @@ test("host daemon honors lanDiscoverable=false, rejects unsupported input kind h
     const planJson = JSON.parse(planCall.result.content[0].text);
     assert.equal(planJson.egressPolicy, "internet-no-lan");
     assert.ok(planJson.commands.length >= 2);
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("local-runtimes detects Ollama/LM Studio models, NVIDIA GPU VRAM, and installed dev CLIs", async () => {
+  const runtimes = await probeLocalLlmRuntimes({
+    fetchImpl: async (url) => {
+      if (String(url).includes(":11434/api/tags")) {
+        return new Response(JSON.stringify({ models: [{ name: "qwen2.5-coder:32b" }, { name: "llama3.3:70b" }] }), { status: 200 });
+      }
+      if (String(url).includes(":1234/v1/models")) {
+        return new Response(JSON.stringify({ data: [{ id: "deepseek-r1-distill" }] }), { status: 200 });
+      }
+      throw new Error("connection refused");
+    },
+  });
+  assert.equal(runtimes.length, 2);
+  assert.equal(runtimes.find((r) => r.name === "ollama")?.models.length, 2);
+  assert.equal(runtimes.find((r) => r.name === "lm-studio")?.models[0], "deepseek-r1-distill");
+
+  const gpu = detectGpuInfo({
+    platform: "linux",
+    arch: "x64",
+    execImpl: (cmd) => {
+      if (cmd === "nvidia-smi") return "NVIDIA RTX 4090, 24564\n";
+      throw new Error("not found");
+    },
+  });
+  assert.deepEqual(gpu, { vendor: "nvidia", name: "NVIDIA RTX 4090", vramGb: 24 });
+
+  const tools = detectInstalledTools({
+    execImpl: (_probe, args) => {
+      if (["claude", "git", "node"].includes(args[0])) return "/usr/bin/" + args[0];
+      throw new Error("missing");
+    },
+  });
+  assert.deepEqual(tools, ["claude", "git", "node"]);
+});
+
+test("sandbox-network puts intra-subnet ACCEPT last (rule #1) and adds --read-only & non-root --user", () => {
+  const cidr = [10, 240, 44, 0].join(".") + "/24";
+  const plan = planAgentSubnet({ subnetCidr: cidr, egressPolicy: "internet-no-lan", platform: "linux", lanAddresses: [] });
+  const iptCmds = plan.commands.filter((c) => c[0] === "iptables");
+  assert.equal(iptCmds[iptCmds.length - 1][iptCmds[iptCmds.length - 1].length - 1], "ACCEPT");
+  assert.equal(iptCmds[0][iptCmds[0].length - 1], "DROP");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-ro-test-"));
+  try {
+    const args = buildIsolatedDockerExecArgs({ workspaceRoot: dir, command: "ls" });
+    assert.ok(args.includes("--read-only"));
+    assert.ok(args.includes("--user"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("host daemon executes workspace-jailed file_write & file_read atomically and blocks path escape", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-file-daemon-"));
+  const wsDir = path.join(dir, "workspace");
+  mkdirSync(wsDir, { recursive: true });
+  const results = [];
+  const queue = [
+    {
+      id: "00000000-0000-4000-8000-000000000081",
+      kind: "file_write",
+      command: JSON.stringify({ path: "sub/hello.txt", contentBase64: Buffer.from("HIVRA_FILE_OK").toString("base64") }),
+      timeoutSeconds: 20,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000082",
+      kind: "file_read",
+      command: JSON.stringify({ path: "sub/hello.txt" }),
+      timeoutSeconds: 20,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000083",
+      kind: "file_read",
+      command: JSON.stringify({ path: "../escape.txt" }),
+      timeoutSeconds: 20,
+    },
+  ];
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/infrastructure/lan-hosts/claim")) {
+      return new Response(
+        JSON.stringify({ success: true, data: { host: { id: "00000000-0000-4000-8000-000000000080" }, heartbeatToken: "hvn_file_test_token" } }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/poll")) {
+      const next = queue.shift() || null;
+      return new Response(
+        JSON.stringify({ success: true, data: { ok: true, command: next } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.includes("/commands/") && target.endsWith("/result")) {
+      results.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "File-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    workspaceRoot: wsDir,
+    hubUrl: "http://127.0.0.1:3000",
+    claimToken: "hvc_file_test_claim",
+    fetchImpl,
+  });
+
+  try {
+    const deadline = Date.now() + 2500;
+    while (results.length < 3 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(results.length, 3);
+    assert.equal(results[0].status, "completed");
+    assert.equal(results[1].status, "completed");
+    assert.equal(Buffer.from(results[1].resultJson.contentBase64, "base64").toString("utf8"), "HIVRA_FILE_OK");
+    assert.equal(results[2].status, "failed");
+    assert.match(results[2].stderr, /escapes/);
   } finally {
     await daemon.stop();
     rmSync(dir, { recursive: true, force: true });

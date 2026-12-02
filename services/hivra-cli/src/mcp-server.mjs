@@ -144,6 +144,36 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_read_host_file",
+    description:
+      "Read a file (up to 256 KB, binary-safe base64) from a paired home laptop Hivra Host respecting its workspace root jail.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "path"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        path: { type: "string", description: "File path relative to workspaceRoot (or absolute when unjailed)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_write_host_file",
+    description:
+      "Write a file atomically (up to 256 KB, UTF-8 text or base64) to a paired home laptop Hivra Host respecting its workspace root jail.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "path"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        path: { type: "string", description: "Destination path on the host." },
+        content: { type: "string", description: "UTF-8 file content (alternative to contentBase64)." },
+        contentBase64: { type: "string", description: "Base64-encoded binary content (alternative to content)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_capture_host_screen",
     description:
       "Capture a live desktop screen frame or inspect desktop streaming availability on a paired Hivra Host.",
@@ -339,6 +369,19 @@ export async function callHubTool(
         }
         const res = await client.execOnCloudComputer(computer, { argv, command });
         return toolResult(res, res.result?.exitCode !== undefined && res.result.exitCode !== 0);
+      }
+
+      case "hivra_read_host_file": {
+        const res = await client.readHostFile(String(args?.host || ""), String(args?.path || ""));
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_write_host_file": {
+        const b64 = typeof args?.contentBase64 === "string"
+          ? args.contentBase64
+          : Buffer.from(String(args?.content ?? ""), "utf8").toString("base64");
+        const res = await client.writeHostFile(String(args?.host || ""), String(args?.path || ""), b64);
+        return toolResult(res, res.command?.status === "failed");
       }
 
       case "hivra_capture_host_screen": {

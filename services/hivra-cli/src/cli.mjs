@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
@@ -83,6 +84,8 @@ function helpText() {
     "  hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]",
     "  hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]",
     "  hivra screen <host-name-or-id> [--json]",
+    "  hivra files read <host-name-or-id> <remote-path> [--out <local-file>] [--json]",
+    "  hivra files write <host-name-or-id> <local-file> <remote-path> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
     "  hivra computers list [--json]",
@@ -337,6 +340,11 @@ export async function runCli(
       applyPower: flags["no-power"] !== true,
       allowRemoteCommands: flags["no-commands"] !== true,
       allowScreenStream: flags["no-screen"] !== true,
+      lanDiscoverable: flags["lan"] !== "false",
+      agentIsolationMode: flags.isolation === "docker-subnet" ? "docker-subnet" : "host",
+      ...(typeof flags.subnet === "string" ? { agentSubnetCidr: flags.subnet } : {}),
+      ...(typeof flags.egress === "string" ? { agentEgressPolicy: flags.egress } : {}),
+      ...(typeof flags.workspace === "string" ? { workspaceRoot: flags.workspace } : {}),
       hubUrl,
       claimToken,
     });
@@ -488,6 +496,43 @@ export async function runCli(
       if (res.command?.stderr) stderr.write(res.command.stderr);
     }
     return res.command?.exitCode === 0 ? 0 : 1;
+  }
+
+  if (cmd === "files") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (sub === "read") {
+      const targetHost = positionals[2];
+      const remotePath = positionals[3];
+      if (!targetHost || !remotePath) {
+        throw new Error("Usage: hivra files read <host-name-or-id> <remote-path> [--out <local-file>] [--json]");
+      }
+      const res = await client.readHostFile(targetHost, remotePath);
+      const b64 = res.command?.resultJson?.contentBase64;
+      if (typeof flags.out === "string" && typeof b64 === "string") {
+        fs.writeFileSync(flags.out, Buffer.from(b64, "base64"));
+      }
+      if (json) {
+        emit(res, { json: true, stdout });
+      } else if (typeof b64 === "string" && typeof flags.out !== "string") {
+        stdout.write(Buffer.from(b64, "base64").toString("utf8"));
+      } else if (res.command?.stderr) {
+        stderr.write(`${res.command.stderr}\n`);
+      }
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "write") {
+      const targetHost = positionals[2];
+      const localPath = positionals[3];
+      const remotePath = positionals[4];
+      if (!targetHost || !localPath || !remotePath) {
+        throw new Error("Usage: hivra files write <host-name-or-id> <local-file> <remote-path> [--json]");
+      }
+      const buf = fs.readFileSync(localPath);
+      const res = await client.writeHostFile(targetHost, remotePath, buf);
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    throw new Error("Usage: hivra files <read|write> ...");
   }
 
   if (cmd === "screen") {

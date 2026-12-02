@@ -124,12 +124,12 @@ export function planAgentSubnet({
     ]);
     if (policy === "internet-no-lan") {
       if (platform === "linux") {
-        // Allow intra-subnet communication, block all other RFC1918 + link-local/cloud metadata from agent subnet.
-        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", validatedCidr, "-j", "ACCEPT"]);
-        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "169.254.0.0/16", "-j", "DROP"]);
-        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "192.168.0.0/16", "-j", "DROP"]);
-        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "172.16.0.0/12", "-j", "DROP"]);
+        // iptables -I inserts at index 1, so insert DROP rules first and ACCEPT last so intra-subnet ACCEPT sits above all DROPs.
         commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "10.0.0.0/8", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "172.16.0.0/12", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "192.168.0.0/16", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "169.254.0.0/16", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", validatedCidr, "-j", "ACCEPT"]);
         notes.push("Linux DOCKER-USER iptables rules block home LAN (RFC1918) and link-local/metadata (169.254.0.0/16) while keeping public internet egress.");
       } else {
         notes.push("On macOS/Windows Docker Desktop, the dedicated Docker bridge isolates container networking; use egressPolicy='offline' (--network=none) for strict zero-LAN enforcement without a Linux host firewall.");
@@ -292,6 +292,9 @@ export function buildIsolatedDockerExecArgs({
     "--init",
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
+    "--read-only",
+    "--user",
+    "65534:65534",
     "--pids-limit=256",
     "--tmpfs",
     "/tmp:rw,noexec,nosuid,size=256m",

@@ -462,6 +462,27 @@ export class HubClient {
     return res?.data?.commands ?? res?.commands ?? [];
   }
 
+  async readHostFile(hostNameOrId, remotePath, { waitMs = 30_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "file_read",
+      command: JSON.stringify({ path: String(remotePath || "").trim() }),
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async writeHostFile(hostNameOrId, remotePath, contentBufferOrBase64, { waitMs = 30_000 } = {}) {
+    const contentBase64 = Buffer.isBuffer(contentBufferOrBase64)
+      ? contentBufferOrBase64.toString("base64")
+      : String(contentBufferOrBase64 || "");
+    return this.execOnHost(hostNameOrId, {
+      kind: "file_write",
+      command: JSON.stringify({ path: String(remotePath || "").trim(), contentBase64 }),
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
   async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, waitMs = 30_000 } = {}) {
     const host = await this.resolveHostId(hostNameOrId);
     const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds });
