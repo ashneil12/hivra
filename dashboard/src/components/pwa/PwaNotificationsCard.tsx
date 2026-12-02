@@ -41,8 +41,8 @@ export function PwaNotificationsCard() {
       data-testid="pwa-notifications-card"
       className="border border-[var(--etched-border)] bg-[var(--bg-surface)] p-4"
     >
-      <div className="mb-3 flex items-start justify-between gap-4">
-        <div>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <p
             className="mono"
             style={{
@@ -60,7 +60,7 @@ export function PwaNotificationsCard() {
           </h3>
         </div>
         <span
-          className="mono inline-flex items-center gap-1.5 border px-2.5 py-1 text-[11px] font-semibold uppercase"
+          className="mono inline-flex shrink-0 items-center gap-1.5 border px-2.5 py-1 text-[11px] font-semibold uppercase"
           style={{
             borderColor: statusPill.accent ? "var(--hivra-red-line)" : "var(--etched-border)",
             color: statusPill.accent ? "var(--hivra-red)" : "var(--text-secondary)",

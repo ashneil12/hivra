@@ -84,6 +84,15 @@ export function ClientLayoutWrapper({
   // Runtime pages carry identity and back in their own resource bar.
   const showMobileHeader = !nativeWorkspace && !workspaceModalOpen && !pathname?.includes('/chat') && !pathname?.includes('/console') && !isInstancePage && !isWorkspacePage;
   const showPwaBottomNavigation = !nativeWorkspace && shouldShowPwaBottomNavigation(pathname) && !workspaceModalOpen && !keyboardOpen;
+  const suppressPwaNudge =
+    !showPwaBottomNavigation ||
+    keyboardOpen ||
+    workspaceModalOpen ||
+    Boolean(isInstancePage) ||
+    Boolean(isWorkspacePage) ||
+    Boolean(pathname?.includes('/chat')) ||
+    Boolean(pathname?.includes('/console')) ||
+    pathname === '/dashboard/settings/applications';
   // The canvas loop runs behind opaque runtime surfaces for no visible gain.
   const showInteractiveBackground = !pathname?.includes('/chat') && !isWorkspacePage && !isInstancePage;
   const deployEnv = process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV?.trim();
@@ -168,7 +177,7 @@ export function ClientLayoutWrapper({
         </main>
 
         {!nativeWorkspace && (
-          <PwaAppExperience attentionCount={attentionCount} />
+          <PwaAppExperience attentionCount={attentionCount} suppressNudge={suppressPwaNudge} />
         )}
 
         {showPwaBottomNavigation && (

@@ -1461,6 +1461,15 @@ select,
     }
 }
 
+/* Prevent horizontal visual bleed on mobile viewports while preserving position: sticky */
+@media (max-width: 767px) {
+    html,
+    body {
+        overflow-x: clip;
+        background-color: var(--vellum-bg);
+    }
+}
+
 /* Native-app feel when launched as an installed standalone PWA on iOS/Android */
 @media (display-mode: standalone) {
     html,
