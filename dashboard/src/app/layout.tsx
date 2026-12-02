@@ -73,6 +73,7 @@ export const metadata: Metadata = {
     email: false,
   },
   appleWebApp: {
+    capable: true,
     title: "Hivra",
     // Opaque bar with theme-appropriate glyphs. black-translucent drew white
     // glyphs over the light header, unreadable in the installed app.

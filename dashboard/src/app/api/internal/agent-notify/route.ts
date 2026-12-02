@@ -24,11 +24,12 @@ export const dynamic = "force-dynamic";
  */
 
 import crypto from "node:crypto";
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import { z } from "zod";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { decryptApiKey } from "@/lib/crypto";
+import { sendMobilePushToUser } from "@/lib/push/expo-push";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -77,6 +78,7 @@ function safeEqual(a: string, b: string): boolean {
 interface InstanceAuthRow {
   id: string;
   user_id: string;
+  name?: string | null;
   api_server_key_encrypted: string | null;
 }
 
@@ -128,7 +130,7 @@ export async function POST(request: NextRequest) {
 
     const { data: instance, error: instanceError } = await supabaseAdmin
       .from("hermes_instances")
-      .select("id, user_id, api_server_key_encrypted")
+      .select("id, user_id, name, api_server_key_encrypted")
       .eq("id", payload.instance_id)
       .neq("status", "deleted")
       .maybeSingle<InstanceAuthRow>();
@@ -261,6 +263,34 @@ export async function POST(request: NextRequest) {
     // synthetic.* in JS afterward — a busy agent's approval rows could consume
     // that budget and evict a genuine failure alert, hiding a real failure
     // badge. Operators read instance_pending_prompts directly instead.
+
+    // Best-effort mobile push so the user gets tapped on their iPhone when an
+    // agent blocks on an approval or clarification. Deferred via after() and
+    // wrapped in try/catch so non-request test contexts never fail.
+    try {
+      const agentName = instance.name?.trim() || "Your specialist";
+      const title =
+        payload.kind === "clarify"
+          ? `${agentName} has a question`
+          : `${agentName} needs your OK`;
+      const body =
+        payload.summary?.trim() || "Open Hivra to review and respond.";
+      after(() =>
+        sendMobilePushToUser({
+          userId: instance.user_id,
+          title,
+          body,
+          url: `hivra://approval/${payload.instance_id}`,
+          data: {
+            kind: "approval_pending",
+            instanceId: payload.instance_id,
+            promptId: payload.prompt_id,
+          },
+        })
+      );
+    } catch {
+      // after() is unavailable outside a Next.js request lifecycle (e.g. unit tests).
+    }
 
     return apiSuccess({ event: "prompt.pending", promptId: payload.prompt_id });
   } catch (err) {

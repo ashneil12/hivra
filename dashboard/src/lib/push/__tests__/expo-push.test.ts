@@ -221,4 +221,56 @@ describe("sendMobilePushToUser", () => {
     expect(summary.skippedNoTokens).toBe(true);
     expect(transport.sendPushNotificationsAsync).not.toHaveBeenCalled();
   });
+
+  it("fans out across both Expo and native APNs tokens and prunes dead APNs tokens", async () => {
+    const hex = "e".repeat(64);
+    const deadHex = "f".repeat(64);
+    const storedLive = `apns:sandbox:${hex}`;
+    const storedDead = `apns:production:${deadHex}`;
+    const pruneIn = jest.fn().mockResolvedValue({ error: null });
+    const pruneUpdate = jest.fn().mockReturnValue({ in: pruneIn });
+    mockedFrom.mockImplementation(() => ({
+      select: jest.fn().mockReturnValue({
+        eq: jest.fn().mockReturnValue({
+          eq: jest.fn().mockResolvedValue({
+            data: [
+              { expo_push_token: "ExponentPushToken[aaa]", push_provider: "expo", apns_environment: null },
+              { expo_push_token: storedLive, push_provider: "apns", apns_environment: "sandbox" },
+              { expo_push_token: storedDead, push_provider: "apns", apns_environment: "production" },
+            ],
+            error: null,
+          }),
+        }),
+      }),
+      update: pruneUpdate,
+    }));
+
+    const crypto = await import("node:crypto");
+    const { privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const apnsTransport = {
+      send: jest
+        .fn()
+        .mockResolvedValueOnce({ status: 200 })
+        .mockResolvedValueOnce({ status: 410, reason: "Unregistered" }),
+    };
+
+    const summary = await sendMobilePushToUser(
+      { userId: "user_1", title: "Bea is ready", url: "hivra://chat/inst-1" },
+      {
+        transport: fakeTransport(),
+        apnsTransport,
+        apnsConfig: { keyId: "K1", teamId: "9SB4XNH8C5", privateKeyPem: pem, bundleId: "cloud.hivra.app" },
+      }
+    );
+
+    expect(summary).toEqual({
+      attempted: 3,
+      sent: 2,
+      failed: 1,
+      pruned: 1,
+      skippedNoTokens: false,
+    });
+    expect(pruneIn).toHaveBeenCalledWith("expo_push_token", [storedDead]);
+  });
 });

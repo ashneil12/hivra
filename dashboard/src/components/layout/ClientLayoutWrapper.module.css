@@ -4,7 +4,7 @@
 @media (max-width: 767px) {
   /* Pages read --dashboard-page-safe-top: the header already clears the inset. */
   .withMobileHeader { padding-top: calc(56px + env(safe-area-inset-top, 0px)); --dashboard-mobile-header-height: calc(56px + env(safe-area-inset-top, 0px)); --dashboard-page-safe-top: 0px; }
-  .mobileHeader { position: absolute; inset: 0 0 auto; z-index: 60; display: flex; align-items: center; justify-content: space-between; height: calc(56px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(18px, env(safe-area-inset-left, 0px)); background: var(--hg-glass); -webkit-backdrop-filter: blur(var(--hg-glass-blur)) saturate(1.3); backdrop-filter: blur(var(--hg-glass-blur)) saturate(1.3); border-bottom: 1px solid var(--hg-stroke); }
+  .mobileHeader { position: absolute; inset: 0 0 auto; z-index: 60; display: flex; align-items: center; justify-content: space-between; height: calc(56px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(18px, env(safe-area-inset-left, 0px)); background: var(--hg-glass); -webkit-backdrop-filter: blur(var(--hg-glass-blur)) saturate(1.3); backdrop-filter: blur(var(--hg-glass-blur)) saturate(1.3); border-bottom: 1px solid var(--hg-stroke); user-select: none; -webkit-user-select: none; }
   .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink-black); text-decoration: none; }
   .brandMark { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -1.5px; }
   .brandName { font-family: var(--font-sans); font-size: 13px; font-weight: 600; letter-spacing: normal; text-transform: none; }
