@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "../src/playwright/session-manager.js";
@@ -65,5 +65,25 @@ describe("SessionManager — concurrent starts", () => {
     await mgr.start("vex");
     expect(launches.routes).toEqual(["route **/*", "routeWebSocket"]);
     expect(launches.pageEvents).toEqual(expect.arrayContaining(["framenavigated", "response"]));
+  });
+
+  it("rejects path-traversal identities in resetIdentity without deleting sibling directories", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "session-manager-parent-"));
+    const profilesDir = join(parent, "profiles");
+    const victimDir = join(parent, "victim");
+    mkdirSync(profilesDir, { recursive: true });
+    mkdirSync(victimDir, { recursive: true });
+    try {
+      const config = fakeConfig({
+        PROFILES_DIR: profilesDir,
+        DEFAULT_NAVIGATION_TIMEOUT_MS: 1000,
+        DEFAULT_ACTION_TIMEOUT_MS: 1000,
+      }) as never;
+      const mgr = new SessionManager(config, silentLogger() as never);
+      await expect(mgr.resetIdentity("../victim")).rejects.toThrow(/identity must match/);
+      expect(existsSync(victimDir)).toBe(true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });

@@ -221,12 +221,12 @@ export const PortableHivraRuntimeCompatibilitySchema = z
   })
   .strict();
 
-const ProvisionerDirectorySchema = z
+export const ProvisionerDirectorySchema = z
   .string()
   .trim()
   .min(2)
   .max(256)
-  .regex(/^\/(?:[A-Za-z0-9._-]+\/?)+$/, "Use an absolute directory without spaces")
+  .regex(/^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?$/, "Use an absolute directory without spaces")
   .refine(
     (value) => value.split("/").every((segment) => segment !== "." && segment !== ".."),
     "Provisioner directory cannot traverse parent directories",

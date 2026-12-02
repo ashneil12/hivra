@@ -138,7 +138,7 @@ export function configuredModels(env: Env): ModelProvider[] {
     if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl) || typeof model !== "string" || !model) continue;
     const apiKey = typeof keySecret === "string" ? env[keySecret] : undefined;
     if (typeof apiKey !== "string" || !apiKey) continue;
-    out.push({ id: typeof id === "string" && id ? id : model, baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey });
+    out.push({ id: typeof id === "string" && id ? id : model, baseUrl: trimTrailingSlashes(baseUrl), model, apiKey });
   }
   return out;
 }
@@ -587,6 +587,14 @@ export function signedMessage(method: string, path: string, account: string, tim
   return `lite|v1|${method.toUpperCase()}|${path}|${account}|${timestamp}|${bodySha256}`;
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function parseOwnKey(value: unknown): OwnKey | null {
   if (value === null) return null;
   if (!value || typeof value !== "object") throw new HttpError(400, "own_key_invalid");
@@ -594,7 +602,7 @@ function parseOwnKey(value: unknown): OwnKey | null {
   if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl)) throw new HttpError(400, "own_key_base_url_invalid");
   if (typeof model !== "string" || !model.trim() || model.length > 200) throw new HttpError(400, "own_key_model_invalid");
   if (typeof apiKey !== "string" || !apiKey.trim() || apiKey.length > 500) throw new HttpError(400, "own_key_api_key_invalid");
-  return { baseUrl: baseUrl.replace(/\/+$/, ""), model: model.trim(), apiKey: apiKey.trim() };
+  return { baseUrl: trimTrailingSlashes(baseUrl), model: model.trim(), apiKey: apiKey.trim() };
 }
 
 async function route(request: Request, env: Env): Promise<Response> {

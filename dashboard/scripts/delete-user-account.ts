@@ -194,7 +194,7 @@ async function loadStripeCustomerIds(
   }
 
   if (stripe) {
-    const escapedUserId = userId.replace(/'/g, "\\'");
+    const escapedUserId = userId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const byMetadata = await stripe.customers.search({
       query: `metadata['clerk_user_id']:'${escapedUserId}'`,
       limit: 10,

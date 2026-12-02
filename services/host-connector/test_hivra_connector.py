@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import socket
+import ssl
 import struct
 import subprocess
 import tempfile
@@ -249,6 +250,10 @@ class ControlSessionTests(unittest.TestCase):
             server_sock.close()
         self.assertEqual(outcome, "revoked")
         self.assertEqual(opened, ["stream0000000000000001"])
+
+    def test_tls_context_enforces_tls_1_2_minimum(self):
+        ctx = hc.create_tls_context()
+        self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
 
 
 class InstallerIsolationTests(unittest.TestCase):
