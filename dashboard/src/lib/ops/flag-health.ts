@@ -221,7 +221,8 @@ export function evaluateFlagHealth(env: EnvLike = process.env): FlagHealthReport
   const channelWakeServer = parseChannelWakeMode(env.HIVRA_CHANNEL_WAKE) !== "off";
   const rawChannelUi = env.NEXT_PUBLIC_HIVRA_CHANNEL_WAKE?.trim().toLowerCase();
   const channelWakeUi = sleepUi && (rawChannelUi ? rawChannelUi === "1" || rawChannelUi === "true" : environment === "canary");
-  const fastWakeServer = parseFastWakeFlags(env.HIVRA_FAST_WAKE).size > 0;
+  const rawFastServer = env.HIVRA_FAST_WAKE?.trim();
+  const fastWakeServer = rawFastServer ? parseFastWakeFlags(rawFastServer).size > 0 : environment === "canary";
   const rawFastUi = env.NEXT_PUBLIC_HIVRA_FAST_WAKE?.trim();
   const fastWakeUi = sleepUi && (rawFastUi ? parseFastWakeFlags(rawFastUi).size > 0 : environment === "canary");
   const telegramWakeServer = parseTelegramWakeMode(env.HIVRA_TELEGRAM_WAKE) !== "off";

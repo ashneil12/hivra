@@ -51,8 +51,10 @@ export type SurfaceAccessStatus =
 type ProbeStatus = "starting" | "ready" | "upgrade-required" | "unavailable";
 
 export const SURFACE_RECHECK_INTERVAL_MS = 30_000;
-/** Delays between probes while waiting for a runtime or after a failed probe. */
+/** Delays between probes after a failed probe. */
 export const SURFACE_RETRY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
+/** Faster delays while a verified gateway reports its embedded app is still starting. */
+export const SURFACE_STARTING_BACKOFF_MS = [500, 1_000, 1_500, 2_000, 3_000] as const;
 /**
  * How long a native interface may take to start before the wait is reported as
  * failed. DeepSeek gives its own start 90 s (deepseek-harness/runtime-process.cjs)
@@ -183,6 +185,95 @@ function classifyMetadata(result: SurfaceMetadata, pathname: string): RuntimePro
   return result.failure !== null || result.metadata === null
     ? unavailableProbe(result.failure)
     : classifyRuntime(result.metadata, pathname);
+}
+
+const GATEWAY_ENTRY_PATHS = new Set(["/app", "/app/", "/openbot", "/openbot/", "/nuphos", "/nuphos/"]);
+const OPENBOT_SETUP_ACTION = 'action="/openbot/setup"';
+
+function entryProbePathFor(pathname: string, agentKind: string | null, surface: string): string | null {
+  if (GATEWAY_ENTRY_PATHS.has(pathname)) return pathname;
+  // Universal catalog apps (e.g. Chroma with dashboardPath="/docs/") still expose
+  // bux-hivra-chat's gateway-owned /app/ readiness entry.
+  if (surface === "agent-runtime" && agentKind === "catalog-app") return "/app/";
+  return null;
+}
+
+/**
+ * Probes a gateway-owned entry path (/app/, /openbot/, /nuphos/) AFTER
+ * /api/meta has already verified `surfaceAuth: "post-cookie-v1"`.
+ *
+ * Only these three paths are probed from the browser because bux-hivra-chat
+ * owns them directly and always sets managementCors(res). Proxied app paths
+ * (/openclaw/, /aeon/, /hermes/, /agent-zero/) are gated server-side instead.
+ */
+async function probeEntryReadiness(
+  origin: string,
+  pathname: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<{ status: "ready" | "starting" | "unavailable"; failure: string | null }> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort);
+  const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${origin}${pathname}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
+      credentials: "omit",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      return { status: "ready", failure: null };
+    }
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      return { status: "starting", failure: null };
+    }
+    if (response.status === 200) {
+      if (pathname === "/openbot" || pathname === "/openbot/") {
+        const body = typeof response.text === "function" ? await response.text().catch(() => "") : "";
+        if (signal?.aborted) return { status: "unavailable", failure: null };
+        if (timedOut) return { status: "unavailable", failure: `entry check timed out after ${PROBE_TIMEOUT_MS / 1_000} s` };
+        if (body.includes(OPENBOT_SETUP_ACTION)) {
+          return { status: "ready", failure: null };
+        }
+      } else {
+        await response.body?.cancel?.().catch(() => undefined);
+      }
+      return { status: "starting", failure: null };
+    }
+    if (response.status === 404) {
+      return { status: "ready", failure: null };
+    }
+    return { status: "unavailable", failure: `entry check answered HTTP ${response.status}` };
+  } catch (error) {
+    if (signal?.aborted) return { status: "unavailable", failure: null };
+    if (timedOut) return { status: "unavailable", failure: `entry check timed out after ${PROBE_TIMEOUT_MS / 1_000} s` };
+    return { status: "unavailable", failure: `entry check failed: ${error instanceof Error ? error.message : String(error)}` };
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+async function refineEntryProbe(
+  probe: RuntimeProbe,
+  origin: string,
+  entryPath: string | null,
+  token: string,
+  signal?: AbortSignal,
+): Promise<RuntimeProbe> {
+  if (probe.status !== "ready" || !entryPath) return probe;
+  const entry = await probeEntryReadiness(origin, entryPath, token, signal);
+  if (entry.status === "ready") return probe;
+  return {
+    ...probe,
+    status: entry.status,
+    failure: entry.failure,
+  };
 }
 
 async function probeRuntime(metadataUrl: string, pathname: string, signal: AbortSignal): Promise<RuntimeProbe> {
@@ -324,9 +415,22 @@ function advance(previous: SurfaceAccess, probe: RuntimeProbe, now: number): Sur
   }
 }
 
+const AGENT_KIND_START_NAMES: Readonly<Record<string, string>> = {
+  "deepseek-harness": "DeepSeek",
+  openbot: "OpenBot",
+  nuphos: "Nuphos",
+  openclaw: "OpenClaw",
+  "agent-zero": "Agent Zero",
+  aeon: "Aeon",
+  hermes: "Hermes",
+};
+
 /** Status copy while a runtime starts its own interface, and once it has not. */
-export function nativeStartCopy(agentKind: string | null) {
-  const name = agentKind === "deepseek-harness" ? "DeepSeek" : null;
+export function nativeStartCopy(agentKind: string | null, displayName?: string | null) {
+  const trimmedDisplay = typeof displayName === "string" ? displayName.trim() : "";
+  const name = agentKind === "deepseek-harness"
+    ? "DeepSeek"
+    : trimmedDisplay || (agentKind ? AGENT_KIND_START_NAMES[agentKind] ?? null : null);
   return {
     starting: {
       title: `Starting ${name ?? "the agent"}…`,
@@ -367,6 +471,11 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
   const current = access?.key === probeKey && access.token === token ? access : null;
   const status: SurfaceAccessStatus = !metadataUrl || !token ? "unavailable" : current?.status ?? "checking";
   const generation = current?.generation ?? 0;
+  const currentBootId = current?.bootId ?? null;
+  const bootIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    bootIdRef.current = currentBootId;
+  }, [currentBootId]);
 
   // First check for this surface, token and explicit retry. The page's shared
   // check answers it when there is one; "Try again" (probeVersion) asks afresh.
@@ -376,10 +485,15 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
     const answer = metadataCache
       ? metadataCache.read(metadataUrl, token, probeVersion > 0)
       : fetchMetadata(metadataUrl, controller.signal);
-    void answer.then((result) => {
+    void answer.then(async (result) => {
       if (controller.signal.aborted) return;
-      const probe = classifyMetadata(result, pathname);
-      lastProbeAt.current = result.fetchedAt;
+      let probe = classifyMetadata(result, pathname);
+      const entryPath = entryProbePathFor(pathname, probe.agentKind, surface);
+      if (probe.status === "ready" && entryPath) {
+        probe = await refineEntryProbe(probe, origin, entryPath, token, controller.signal);
+        if (controller.signal.aborted) return;
+      }
+      lastProbeAt.current = Date.now();
       reportProbe(probe, origin, surface, expected, lastFailure);
       setAccess(firstAccess(probeKey, token, probe, Date.now()));
     });
@@ -393,9 +507,16 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
     formRef.current?.requestSubmit();
   }, [status, generation, bootstrapUrl, destination, token]);
 
+  const currentAgentKind = current?.agentKind ?? null;
+
   // Background re-checks while mounted and active.
   useEffect(() => {
     if (!metadataUrl || !token || !active || status === "checking") return;
+    // Once an entry-gated surface (/app/, /openbot/, /nuphos/) has stalled past
+    // the start limit, stop background polling: hitting the entry path every 30 s
+    // would bump agentAppLastUsedAt and block idle sleep, and /api/meta alone
+    // cannot prove the app started. The user's "Try again" button re-checks both.
+    if (status === "stalled" && entryProbePathFor(pathname, currentAgentKind, surface) !== null) return;
     let disposed = false;
     let inFlight: AbortController | null = null;
     let again = false;
@@ -411,7 +532,19 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
       window.clearTimeout(retry);
       const controller = new AbortController();
       inFlight = controller;
-      void probeRuntime(metadataUrl, pathname, controller.signal).then((result) => {
+      void probeRuntime(metadataUrl, pathname, controller.signal).then(async (metaProbe) => {
+        if (disposed) return;
+        // Never touch /app/, /openbot/, or /nuphos/ on routine 30 s checks of an
+        // already-loaded frame: server.js counts entry hits as user activity,
+        // which would prevent idle sleep. Only verify entry readiness while
+        // unsettled or when bootId changed and a re-sign-in is about to happen.
+        const entryPath = entryProbePathFor(pathname, metaProbe.agentKind, surface);
+        const shouldCheckEntry = metaProbe.status === "ready"
+          && entryPath !== null
+          && (status === "starting" || status === "unavailable" || (status === "ready" && metaProbe.bootId !== bootIdRef.current));
+        const result = shouldCheckEntry
+          ? await refineEntryProbe(metaProbe, origin, entryPath, token, controller.signal)
+          : metaProbe;
         if (disposed) return;
         const now = Date.now();
         lastProbeAt.current = now;
@@ -421,7 +554,10 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
         // A failed probe on a loaded frame is often a gateway mid-restart:
         // look again soon so a changed bootId is seen in seconds, not 30 s.
         if (unsettled || result.status === "unavailable") {
-          const delay = SURFACE_RETRY_BACKOFF_MS[Math.min(attempt, SURFACE_RETRY_BACKOFF_MS.length - 1)];
+          const backoff = status === "starting" || result.status === "starting"
+            ? SURFACE_STARTING_BACKOFF_MS
+            : SURFACE_RETRY_BACKOFF_MS;
+          const delay = backoff[Math.min(attempt, backoff.length - 1)];
           attempt += 1;
           retry = window.setTimeout(() => { if (document.visibilityState !== "hidden") probe(); }, delay);
         } else {
@@ -435,7 +571,11 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
     const probeUnlessRecent = () => {
       if (Date.now() - lastProbeAt.current >= EVENT_PROBE_THROTTLE_MS) probe();
     };
-    const onVisibility = () => { if (document.visibilityState === "visible") probeUnlessRecent(); };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      if (unsettled) probe();
+      else probeUnlessRecent();
+    };
     window.addEventListener("focus", probeUnlessRecent);
     // Not throttled: the probe just before going offline may have failed.
     window.addEventListener("online", probe);
@@ -448,7 +588,8 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
     // this surface, an unsettled one just starts its backoff instead.
     if (Date.now() - lastProbeAt.current >= EVENT_PROBE_THROTTLE_MS) probe();
     else if (unsettled) {
-      retry = window.setTimeout(() => { if (document.visibilityState !== "hidden") probe(); }, SURFACE_RETRY_BACKOFF_MS[0]);
+      const initialBackoff = status === "starting" ? SURFACE_STARTING_BACKOFF_MS : SURFACE_RETRY_BACKOFF_MS;
+      retry = window.setTimeout(() => { if (document.visibilityState !== "hidden") probe(); }, initialBackoff[0]);
       attempt = 1;
     }
     return () => {
@@ -461,11 +602,13 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
       inFlight?.abort();
     };
     // recheck is a trigger: re-running this effect probes at once (above).
-  }, [active, expected, metadataUrl, origin, pathname, probeKey, recheck, status, surface, token]);
+  }, [active, currentAgentKind, expected, metadataUrl, origin, pathname, probeKey, recheck, status, surface, token]);
 
-  const copy = nativeStartCopy(current?.agentKind ?? null);
+  const agentKind = current?.agentKind ?? null;
+  const copy = nativeStartCopy(agentKind);
   return {
     status,
+    agentKind,
     /** Key for the surface's iframe: a new frame for every sign-in. */
     generation,
     starting: copy.starting,

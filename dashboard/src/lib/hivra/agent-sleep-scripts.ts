@@ -1659,12 +1659,18 @@ ${scopedSlot ? `    [ -n "$(find "$WAKE_SLOT" -maxdepth 0 -type f -mmin -2 -prin
     fi
     mark start "$START"
     # The lock stays held until the computer is counted as running.
-    for _ in $(seq 1 30); do
+    for _ in $(seq 1 25); do
       if qmp_fast && [ "$QMP" = running ]; then OBS=awake; break; fi
-      observe
-      [ "$OBS" = awake ] && break
-      sleep 1
+      sleep 0.2
     done
+    if [ "$OBS" != awake ]; then
+      for _ in $(seq 1 25); do
+        if qmp_fast && [ "$QMP" = running ]; then OBS=awake; break; fi
+        observe
+        [ "$OBS" = awake ] && break
+        sleep 1
+      done
+    fi
     phase_mark start_running "$START"
     [ "$OBS" = awake ] || finish false ${overcommit ? "pilot_start_unconfirmed" : "start_unconfirmed"} "$OBS"
 ${overcommit ? `    require_binding

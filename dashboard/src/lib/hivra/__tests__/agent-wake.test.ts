@@ -31,8 +31,15 @@ jest.mock("../agent-lifecycle-host", () => ({
 }));
 
 const mockRunScript = jest.fn();
+const mockCreateSession = jest.fn();
 jest.mock("@/lib/services/proxmox-instance-service", () => ({
   runProxmoxHostScript: (...a: unknown[]) => mockRunScript(...a),
+  createManagedProxmoxHostScriptSession: (...a: unknown[]) => mockCreateSession(...a),
+}));
+
+const mockScheduleAutoEnroll = jest.fn();
+jest.mock("../ingress/auto-enroll", () => ({
+  scheduleAutoHostIngressEnrollment: (...a: unknown[]) => mockScheduleAutoEnroll(...a),
 }));
 
 const mockAcquire = jest.fn();
@@ -120,6 +127,10 @@ describe("ensureHivraAgentAwake", () => {
     mockResolveTarget.mockResolvedValue({ ok: true, target });
     mockRunScript.mockReset();
     mockRunScript.mockResolvedValue({ ok: true, stdout: wakeReceipt(), stderr: "" });
+    mockCreateSession.mockReset();
+    mockCreateSession.mockReturnValue(null);
+    mockScheduleAutoEnroll.mockReset();
+    mockScheduleAutoEnroll.mockReturnValue(false);
     mockAcquire.mockReset();
     mockMakeRoom.mockReset();
     mockRoomEnabled.mockReset();
@@ -830,6 +841,69 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
     // Only the wake itself was handed on; its event was written inside it.
     expect(background).toHaveBeenCalledTimes(1);
     expect(mockLogEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses managed SSH session on Canary for holder hibernated restores", async () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      VERCEL: "1",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12",
+      VERCEL_GIT_REPO_SLUG: "hivra",
+    });
+    const canaryTarget = {
+      ...target,
+      executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
+    };
+    const fakeSession = {
+      run: jest.fn(async () => ({ ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored" }), stderr: "", sshSessionReused: true })),
+      close: jest.fn(async () => undefined),
+    };
+    mockResolveTarget.mockResolvedValue({ ok: true, target: canaryTarget });
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockCreateSession.mockReturnValue(fakeSession);
+    try {
+      for (const [seat_funding, sleep_state] of [["holder", "hibernated"], ["paid", "hibernated"]] as const) {
+        mockCreateSession.mockClear();
+        mockReadRow.mockReset();
+        mockReadRow.mockResolvedValue({
+          data: row({ seat_funding, sleep_state, computer_substrate: "proxmox-kvm" }),
+          error: null,
+        });
+        await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", ...fast })).resolves.toMatchObject({ state: "awake" });
+        expect(mockCreateSession).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("schedules non-blocking host-ingress backfill after a successful guest-ingress wake", async () => {
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockReadRow.mockReset();
+    mockReadRow.mockResolvedValue({
+      data: row({
+        sleep_state: "hibernated",
+        deployment_mode: "hivra-managed",
+        computer_substrate: "proxmox-kvm",
+        seat_funding: "paid",
+        cf_tunnel_id: "tunnel-123",
+        ip: "192.0.2.15",
+      }),
+      error: null,
+    });
+    mockRunScript.mockResolvedValue({
+      ok: true,
+      stdout: wakeReceipt({ from: "hibernated", reason: "restored" }),
+      stderr: "",
+    });
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", ...fast })).resolves.toMatchObject({ state: "awake" });
+    expect(mockScheduleAutoEnroll).toHaveBeenCalledTimes(1);
+    expect(mockScheduleAutoEnroll.mock.calls[0][1]).toMatchObject({ trigger: "recovery" });
   });
 });
 

@@ -110,4 +110,20 @@ describe("evaluateFlagHealth", () => {
     ]);
     expect(JSON.stringify(report)).not.toContain(secretSentinel);
   });
+
+  it("treats unset HIVRA_FAST_WAKE on Canary as enabled to match server-fast-wake defaults", () => {
+    const report = evaluateFlagHealth({
+      VERCEL: "1",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12",
+      VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_SLEEP_MODE: "canary",
+      NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+    });
+    expect(report.groups.sleepAndWake.fastWakeServer).toBe(true);
+    expect(report.groups.sleepAndWake.fastWakeUi).toBe(true);
+    expect(report.anomalies.map((a) => a.code)).not.toContain("fast_wake_ui_mismatch");
+  });
 });

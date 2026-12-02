@@ -23,7 +23,12 @@ import {
   type AgentSleepEventTrigger,
 } from "./agent-sleep-store";
 import { buildWakeHostScript, parseWakeReceipt, WAKE_RESULT_PREFIX, type WakeAdmission, type WakeReceipt } from "./agent-sleep-scripts";
-import { isFastWakeEnabled } from "./fast-wake-flags";
+import { validateHivraChatOrigin } from "./agent-host-result";
+import {
+  needsDashboardAppPublicReadiness,
+  waitForDashboardAppPublicRuntime,
+} from "./catalog-app-readiness";
+import { isServerFastWakeEnabled } from "./server-fast-wake";
 import { isAgentStored, requestAgentUnstore } from "./sleep-storage-state";
 import { runAfterResponse } from "./after-response";
 import { isWakeMakesRoomEnabled, makeRoomForWake } from "./sleep/wake-make-room";
@@ -33,6 +38,7 @@ import {
   settleChannelsAfterWake,
   type ChannelDisarms,
 } from "./channel-wake/lifecycle";
+import { scheduleAutoHostIngressEnrollment } from "./ingress/auto-enroll";
 import { loadAgentIngressState, wakeViaIngress, type LoadedIngressState } from "./ingress/wake-client";
 import { waitForPublicChatGateway } from "./public-chat-wake";
 
@@ -69,6 +75,9 @@ const RESTORE_SCRIPT_TIMEOUT_MS = 120_000;
 /** A computer booted from its disk (its saved memory was dropped): the script may wait longer for the guest, and so does the health check. */
 const COLD_START_SCRIPT_TIMEOUT_MS = 170_000;
 export const COLD_START_HEALTHZ_BUDGET_MS = 120_000;
+/** Bounded budget for a dashboard app behind bux-hivra-chat to answer after wake. */
+export const DASHBOARD_APP_WAKE_BUDGET_MS = 45_000;
+export const COLD_START_DASHBOARD_APP_WAKE_BUDGET_MS = 90_000;
 const DEFAULT_POLL_MS = 1_000;
 
 /** States an operation is still moving through. The row settles by itself. */
@@ -322,7 +331,7 @@ export async function runWakeHostScript(
       if (!helper) throw new Error("Canary admission helper is not sealed.");
       admission.overcommit = { grant, helperSha256: helper.sha256 };
     }
-    const fastQm = isFastWakeEnabled("fast_qm");
+    const fastQm = isServerFastWakeEnabled("fast_qm");
     const batchQemuAdmission = !grant && fastQm && options.restore && row.sleep_state === "hibernated"
       && context.kind === "managed" && context.provisionerChannel === "canary"
       && isCanonicalGitCanaryDeployment();
@@ -350,8 +359,8 @@ export async function runWakeHostScript(
       timeoutMs,
       // The receipt is the script's last word, so the answer can come back as
       // soon as its line is complete, without waiting for the session to close.
-      ...(isFastWakeEnabled("early_finish") ? { earlyFinishMarker: WAKE_RESULT_PREFIX.trim(), earlyFinishOnLine: true } : {}),
-      ...(options.session || isFastWakeEnabled("timing") ? { reportTimings: true } : {}),
+      ...(isServerFastWakeEnabled("early_finish") ? { earlyFinishMarker: WAKE_RESULT_PREFIX.trim(), earlyFinishOnLine: true } : {}),
+      ...(options.session || isServerFastWakeEnabled("timing") ? { reportTimings: true } : {}),
     }, options.deadlineMs === undefined ? undefined : performance.now() + remaining, options.session);
     // The receipt is read even when the run reports an error: a script that
     // finished its work and then lost its connection still told us the answer.
@@ -431,6 +440,10 @@ export interface WakeReadinessResult {
   chatGatewayReady: boolean;
   chatGatewayMs?: number;
   healthShortCircuitedByChatGateway?: boolean;
+  appChecked?: boolean;
+  appReady?: boolean;
+  appMs?: number;
+  healthShortCircuitedByApp?: boolean;
 }
 
 function matchesExpectedChatGateway(row: AgentRow, expected: WakeChatGatewayCheck["expected"]): boolean {
@@ -461,10 +474,13 @@ export async function waitForWakeReadiness(input: {
   chatGateway?: WakeChatGatewayCheck;
   pollHealthzImpl?: typeof pollPublicHealthz;
   waitChatGatewayImpl?: typeof waitForPublicChatGateway;
+  waitDashboardAppImpl?: typeof waitForDashboardAppPublicRuntime;
+  appBudgetMs?: number;
 }): Promise<WakeReadinessResult> {
   const pollHealthz = input.pollHealthzImpl ?? pollPublicHealthz;
   const waitChatGateway = input.waitChatGatewayImpl ?? waitForPublicChatGateway;
-  const fastStart = input.fastStart ?? (input.hostIngress || isFastWakeEnabled("fast_healthz"));
+  const waitDashboardApp = input.waitDashboardAppImpl ?? waitForDashboardAppPublicRuntime;
+  const fastStart = input.fastStart ?? (input.hostIngress || isServerFastWakeEnabled("fast_healthz"));
 
   const shouldOverlapChat = input.hostIngress
     && !input.coldStarted
@@ -473,13 +489,105 @@ export async function waitForWakeReadiness(input: {
     && Date.now() < input.chatGateway!.deadlineMs
     && matchesExpectedChatGateway(input.row, input.chatGateway!.expected);
 
-  if (!shouldOverlapChat) {
+  const agentType = typeof input.row.type === "string" ? input.row.type : null;
+  const hostname = typeof input.row.cf_hostname === "string" ? input.row.cf_hostname.trim() : null;
+  const pinnedChatUrl = hostname ? validateHivraChatOrigin(input.row.chat_url, hostname) : null;
+  const apiToken = typeof input.row.api_token === "string" ? input.row.api_token : "";
+  const shouldOverlapDashboardApp = !shouldOverlapChat
+    && needsDashboardAppPublicReadiness(agentType)
+    && Boolean(pinnedChatUrl)
+    && Boolean(apiToken);
+
+  if (!shouldOverlapChat && !shouldOverlapDashboardApp) {
     const health = await pollHealthz(input.row.cf_hostname, {
       ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
       ...(fastStart ? { fastStart: true } : {}),
       budgetMs: input.budgetMs,
     });
     return { health, chatGatewayOverlapped: false, chatGatewayReady: false };
+  }
+
+  if (shouldOverlapDashboardApp) {
+    const healthAbort = new AbortController();
+    const appAbort = new AbortController();
+    const appBudget = input.appBudgetMs ?? (
+      input.coldStarted ? COLD_START_DASHBOARD_APP_WAKE_BUDGET_MS : DASHBOARD_APP_WAKE_BUDGET_MS
+    );
+    const appDeadlineMs = input.deadlineMs !== undefined
+      ? Math.min(input.deadlineMs, Date.now() + appBudget)
+      : Date.now() + appBudget;
+
+    const healthPromise = pollHealthz(input.row.cf_hostname, {
+      ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
+      ...(fastStart ? { fastStart: true } : {}),
+      budgetMs: input.budgetMs,
+      signal: healthAbort.signal,
+    });
+
+    const appPromise = waitDashboardApp({
+      agentType,
+      chatUrl: pinnedChatUrl!,
+      apiToken,
+      deadlineMs: appDeadlineMs,
+      signal: appAbort.signal,
+      fastStart,
+    })
+      .catch(() => ({ ok: false, ms: 0, attempts: 0 }))
+      .then((app) => {
+        if (app.ok) healthAbort.abort();
+        return app;
+      });
+
+    const first = await Promise.race([
+      healthPromise.then((health) => ({ kind: "health" as const, health })),
+      appPromise.then((app) => ({ kind: "app" as const, app })),
+    ]);
+
+    if (first.kind === "app") {
+      if (first.app.ok) {
+        await healthPromise.catch(() => undefined);
+        return {
+          health: { up: true, ms: first.app.ms, attempts: Math.max(1, first.app.attempts) },
+          chatGatewayOverlapped: false,
+          chatGatewayReady: false,
+          appChecked: true,
+          appReady: true,
+          appMs: first.app.ms,
+          healthShortCircuitedByApp: true,
+        };
+      }
+      const health = await healthPromise;
+      return {
+        health,
+        chatGatewayOverlapped: false,
+        chatGatewayReady: false,
+        appChecked: true,
+        appReady: false,
+        appMs: first.app.ms,
+      };
+    }
+
+    if (!first.health.up) {
+      appAbort.abort();
+      await appPromise.catch(() => undefined);
+      return {
+        health: first.health,
+        chatGatewayOverlapped: false,
+        chatGatewayReady: false,
+        appChecked: true,
+        appReady: false,
+      };
+    }
+
+    const app = await appPromise;
+    return {
+      health: first.health,
+      chatGatewayOverlapped: false,
+      chatGatewayReady: false,
+      appChecked: true,
+      appReady: app.ok,
+      appMs: app.ms,
+    };
   }
 
   const chatCheck = input.chatGateway!;
@@ -660,7 +768,10 @@ async function performWakeSteps(
           || (ingress.kind === "row" && !ingress.state.interrupted && ingress.state.row.agent_id === agentId
             && ingress.state.row.lease_id === null && ingress.state.row.last_error === null
             && (!ingress.state.hostIngress || (ingress.state.acts && ingress.state.row.generation > 0)));
-        const paidCanaryHibernate = paidCanaryKvm && fromState === "hibernated" && routeClean;
+        const canaryKvmRestore = (row.seat_funding === "paid" || row.seat_funding === "holder")
+          && row.computer_substrate === "proxmox-kvm"
+          && routeClean
+          && fromState === "hibernated";
         const scoped = exactRoute && route.wake_ssh_session_generation === route.generation
           && sshSessionExpiresAt > now && sshSessionExpiresAt - now <= 60 * 60_000;
         if (fromState === "hibernated" && (hostIngress || paidCanaryKvm)) {
@@ -674,7 +785,7 @@ async function performWakeSteps(
             detail.host_slot_release_requested = true;
           }
         }
-        if (paidCanaryHibernate || scoped || isFastWakeEnabled("ssh_session")) {
+        if (canaryKvmRestore || scoped || isServerFastWakeEnabled("ssh_session")) {
           session = createManagedProxmoxHostScriptSession(target.env, workDeadlineMs, { allowUnpinnedManaged: true });
           detail.ssh_session_requested = true;
           if (!session) detail.ssh_session_unavailable = true;
@@ -745,7 +856,7 @@ async function performWakeSteps(
     // resumed by the proxy itself, which answers once the guest is healthy, so
     // neither SSH nor the public health check is needed. Anything but a good
     // receipt falls back to the SSH wake below. The channel arms are down first.
-    if (!restore && ingress.kind === "row" && ingress.state.acts && isFastWakeEnabled("ingress_ticket")) {
+    if (!restore && ingress.kind === "row" && ingress.state.acts && isServerFastWakeEnabled("ingress_ticket")) {
       const ticket = await wakeViaIngress({
         agentId,
         vmid: target.vmid,
@@ -813,7 +924,7 @@ async function performWakeSteps(
     detail.fixup_via = run.receipt.via;
     detail.fixup_tries = run.receipt.tries;
     // The host's own time, so the rest of script_ms reads as transport.
-    if (isFastWakeEnabled("timing")) detail.host_ms = run.receipt.ms;
+    if (isServerFastWakeEnabled("timing")) detail.host_ms = run.receipt.ms;
 
     if (run.receipt.reason === "stored") {
       // Its disks are in the storage box (the record had not caught up). Ask for it back; the sweep wakes it then.
@@ -833,12 +944,16 @@ async function performWakeSteps(
     if (slotTarget && (!slotOperationId || detail.host_slot_release_confirmed !== true)) slotRelease = releaseSlot(slotTarget);
     const coldStarted = run.receipt.reason === "cold_started";
     const healthBudgetMs = coldStarted ? COLD_START_HEALTHZ_BUDGET_MS : WAKE_HEALTHZ_BUDGET_MS;
+    const appBudgetMs = coldStarted ? COLD_START_DASHBOARD_APP_WAKE_BUDGET_MS : DASHBOARD_APP_WAKE_BUDGET_MS;
+    const boundedReadinessBudgetMs = needsDashboardAppPublicReadiness(typeof row.type === "string" ? row.type : null)
+      ? Math.max(healthBudgetMs, appBudgetMs)
+      : healthBudgetMs;
     const readiness = await waitForWakeReadiness({
       row,
       hostIngress,
       coldStarted,
       budgetMs: healthBudgetMs,
-      ...(boundedRestore ? { deadlineMs: Math.min(workDeadlineMs - WAKE_SETTLE_HEADROOM_MS, Date.now() + healthBudgetMs) } : {}),
+      ...(boundedRestore ? { deadlineMs: Math.min(workDeadlineMs - WAKE_SETTLE_HEADROOM_MS, Date.now() + boundedReadinessBudgetMs) } : {}),
       ...(chatGateway ? { chatGateway } : {}),
     });
     detail.healthz_ms = readiness.health.ms;
@@ -848,6 +963,12 @@ async function performWakeSteps(
       detail.chat_gateway_ready = readiness.chatGatewayReady;
       if (readiness.chatGatewayMs !== undefined) detail.chat_gateway_ms = readiness.chatGatewayMs;
       if (readiness.healthShortCircuitedByChatGateway) detail.healthz_short_circuited = true;
+    }
+    if (readiness.appChecked) {
+      detail.app_checked = true;
+      detail.app_ready = Boolean(readiness.appReady);
+      if (readiness.appMs !== undefined) detail.app_ms = readiness.appMs;
+      if (readiness.healthShortCircuitedByApp) detail.healthz_short_circuited_by_app = true;
     }
     if (!readiness.health.up) return failed("public_healthz_timeout");
     return {
@@ -911,6 +1032,7 @@ async function wakeUnderLease(
   workDeadlineMs: number,
   deferWork?: DeferWork,
   chatGateway?: WakeChatGatewayCheck,
+  retainPostWakeWork?: (task: () => Promise<unknown>) => Promise<void> | void,
 ): Promise<EnsureAwakeResult> {
   const startedAt = Date.now();
   const fromState = String(row.sleep_state);
@@ -944,6 +1066,28 @@ async function wakeUnderLease(
   }
   if (outcome.result === "wake_failed") return { state: "failed", reason: outcome.reason };
   if (outcome.cold) return { state: "cold", reason: "cold" };
+  if (outcome.detail.host_ingress !== true) {
+    const postWakeRow = after ?? {
+      ...row,
+      sleep_state: "awake",
+      operation_id: null,
+      operation_kind: null,
+      operation_started_at: null,
+    };
+    let pendingBackfill: Promise<void> | undefined;
+    scheduleAutoHostIngressEnrollment(postWakeRow, {
+      trigger: "recovery",
+      ...(retainPostWakeWork
+        ? {
+            schedule: (task) => {
+              const maybePromise = retainPostWakeWork(task);
+              if (maybePromise) pendingBackfill = maybePromise;
+            },
+          }
+        : {}),
+    });
+    if (pendingBackfill) await pendingBackfill;
+  }
   return { state: "awake", wakeMs, reason: outcome.reason, ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}) };
 }
 
@@ -1049,14 +1193,28 @@ export async function ensureHivraAgentAwake(
   // wake already runs there, and it simply awaits its own event.
   let answered = false;
   const onBackground = options.onBackground;
-  const deferWork: DeferWork | undefined = onBackground && isFastWakeEnabled("deferred_log")
+  const deferWork: DeferWork | undefined = onBackground && isServerFastWakeEnabled("deferred_log")
     ? (task) => {
         if (answered) return false;
         onBackground(task);
         return true;
       }
     : undefined;
-  const work = wakeUnderLease(row, agentId, operationId, options.trigger, workDeadlineMs, deferWork, options.chatGateway).catch((error): EnsureAwakeResult => {
+  const retainPostWakeWork = onBackground
+    ? (task: () => Promise<unknown>): Promise<void> | void => {
+        if (!answered) {
+          onBackground(task().catch(() => undefined));
+          return;
+        }
+        // Already running inside onBackground/after(): await directly while
+        // enough work budget remains so the cutover is never an untracked
+        // floating promise killed when work resolves.
+        if (Date.now() + 15_000 < workDeadlineMs) {
+          return task().then(() => undefined, () => undefined);
+        }
+      }
+    : undefined;
+  const work = wakeUnderLease(row, agentId, operationId, options.trigger, workDeadlineMs, deferWork, options.chatGateway, retainPostWakeWork).catch((error): EnsureAwakeResult => {
     log.error("agent wake threw after its lease was taken", error instanceof Error ? error : new Error(String(error)), {
       source: LOG_SOURCE,
       failureType: "agent_wake_lease_error",

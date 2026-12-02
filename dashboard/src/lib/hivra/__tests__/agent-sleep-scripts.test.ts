@@ -53,7 +53,16 @@ describe("script construction", () => {
     expect(digest(withoutProbe(buildSleepHostScript({ ...target, tier: "hibernate", manual: false }))))
       .toBe("6afca6eae86892fd2115fe862baa9f475e1dc777f6cc2d699bc5aa4b3b87314e");
     expect(digest(buildWakeHostScript({ ...target, admission })))
-      .toBe("8ec80fd373f88f038fc366471b5b84ae486d51391b759fdb4f486abecf179524");
+      .toBe("423a1fe96bc554fafe87a00905fb4d37f319b0fefc6e3adb55a97f8227dec202");
+  });
+
+  it("polls qmp_fast at 0.2s resolution right after qm start before falling back to observe", () => {
+    const script = buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION("/opt/hivra") });
+    const fastIdx = script.indexOf("sleep 0.2");
+    const fallbackIdx = script.indexOf('if [ "$OBS" != awake ]; then');
+    expect(fastIdx).toBeGreaterThan(-1);
+    expect(fallbackIdx).toBeGreaterThan(fastIdx);
+    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
   });
 
   it("trims memory only when asked, and only for a computer that is running", () => {

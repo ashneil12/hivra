@@ -227,9 +227,16 @@ describe("AgentPage", () => {
     // A page with no Hivra chat starts with the sidebar hidden; these tests reach surfaces through its rows.
     window.localStorage.setItem("hivra:agent-sidebar-collapsed:no-chat", "false");
     window.localStorage.setItem("hivra:agent-pill-intro-seen", "1");
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ success: true, agentKind: "claude", surfaceAuth: "post-cookie-v1" }),
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/app/") || url.endsWith("/openbot/") || url.endsWith("/nuphos/")) {
+        return { ok: false, status: 0, type: "opaqueredirect" };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, agentKind: "claude", surfaceAuth: "post-cookie-v1" }),
+      };
     }) as unknown as typeof fetch;
     mockGetAgent.mockResolvedValue({
       id: "agent_123",
@@ -3051,6 +3058,48 @@ describe("AgentPage", () => {
       expect(await screen.findByText("Chat panel")).toBeInTheDocument();
       expect(screen.queryByText("Waking up your agent")).not.toBeInTheDocument();
       expect(mockWakeAgent).not.toHaveBeenCalled();
+    });
+
+    it("holds a booting /app/ surface on Hivra's styled starting screen and shows Starting on the pill until 303 ready", async () => {
+      let appReady = false;
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/meta")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ agentKind: "catalog-app", surfaceAuth: "post-cookie-v1", bootId: "boot_12345678" }),
+          };
+        }
+        if (url.endsWith("/app/")) {
+          return appReady
+            ? { ok: false, status: 0, type: "opaqueredirect" }
+            : { ok: true, status: 200, text: async () => "<h1>Starting openbot…</h1>" };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      }) as unknown as typeof fetch;
+      mockGetAgent.mockResolvedValue({
+        id: "agent_123",
+        type: "dufs",
+        name: "openbot",
+        status: "running",
+        cpu: 2,
+        ram: 4,
+        chat_url: "https://box.example.com",
+        api_token: "box-token",
+      });
+
+      render(<AgentPage />);
+      expect(await screen.findByText("Starting openbot…")).toBeVisible();
+      // Never mounts the raw box hold iframe while starting.
+      expect(screen.queryByTitle("Dufs · dashboard")).not.toBeInTheDocument();
+      // Pill reflects Starting instead of a false-ready green dot.
+      expect(await screen.findByRole("button", { name: "openbot, Starting. Show controls" })).toBeInTheDocument();
+
+      appReady = true;
+      const frame = await screen.findByTitle("Dufs · dashboard", {}, { timeout: 4_000 });
+      expect(frame).toBeInTheDocument();
+      expect(screen.queryByText("Starting openbot…")).not.toBeInTheDocument();
     });
   });
 });
