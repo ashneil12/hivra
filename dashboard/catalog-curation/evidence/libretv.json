@@ -1,0 +1,136 @@
+{
+  "slug": "libretv",
+  "checkedAt": "2026-12-02T21:09:33.905Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "LibreSpark/LibreTV is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "LibreSpark/LibreTV",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/librespark/libretv:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/librespark/libretv:latest",
+        "digest": "sha256:ae76f417927bc1b865316066ddf6a9ae9e04516a32475d9e81dfc5ee03ca8e1f",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-libretv-xouh23",
+        "hostPort": 3854,
+        "image": "ghcr.io/librespark/libretv:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-libretv-xouh23",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3854:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-libretv-xouh23-data:/data",
+          "ghcr.io/librespark/libretv:latest"
+        ],
+        "pullStdout": " complete\na28261884c22: Pull complete\n4a194df3fb91: Verifying Checksum\n4a194df3fb91: Download complete\ne6c031e0bda6: Verifying Checksum\ne6c031e0bda6: Download complete\ncc350fb63af2: Verifying Checksum\ncc350fb63af2: Download complete\ne6c031e0bda6: Pull complete\n4a194df3fb91: Pull complete\ncc350fb63af2: Pull complete\nDigest: sha256:ae76f417927bc1b865316066ddf6a9ae9e04516a32475d9e81dfc5ee03ca8e1f\nStatus: Downloaded newer image for ghcr.io/librespark/libretv:latest\nghcr.io/librespark/libretv:latest\n",
+        "runStdout": "51031c2c5bf53b6d09cbdbf7751e49ffae4d3ec70ba83a8807178c6827eca65c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "110MiB / 7.747GiB",
+        "memBytes": 115343360
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-libretv-xouh23",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60332,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--_XzyEeOxm6nc9RN_p_ECX--><html lang=\"zh-CN\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/c7c09dd398e6beb6.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-9ca0af1909c8f73d.js\"/><script src=\"/_next/static/chunks/4bd1",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-21f374d1156f834a.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><!--_XzyEeOxm6nc9RN_p_ECX--><html lang=\"zh-CN\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/c7c09dd398e6beb6.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 110.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 115343360,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

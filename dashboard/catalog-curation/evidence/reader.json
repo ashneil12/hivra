@@ -1,0 +1,132 @@
+{
+  "slug": "reader",
+  "checkedAt": "2026-12-02T21:17:11.592Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jina-ai/reader is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "jina-ai/reader",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jina-ai/reader:oss linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jina-ai/reader:oss",
+        "digest": "sha256:9d045800ffa1bc95021cd4836899bd08cb2dcf343f65e60734ff2f274bd77f3e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 12.3s",
+      "evidence": {
+        "container": "hivra-verify-reader-7ucggw",
+        "hostPort": 3882,
+        "image": "ghcr.io/jina-ai/reader:oss",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-reader-7ucggw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3882:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-reader-7ucggw-data:/data",
+          "ghcr.io/jina-ai/reader:oss"
+        ],
+        "pullStdout": "1793aaf: Pull complete\nb98a53af8f03: Pull complete\n6114b4f6a935: Pull complete\n8a25cfd8a53e: Pull complete\n63bebfbceb0f: Pull complete\n0de7ce110e7b: Pull complete\n482e7ef4a1e6: Pull complete\n876b3144f269: Pull complete\nab04602c47c8: Pull complete\nf9d7c73270ef: Pull complete\nf2b1502cdad6: Pull complete\nab2744cc4be0: Pull complete\nDigest: sha256:9d045800ffa1bc95021cd4836899bd08cb2dcf343f65e60734ff2f274bd77f3e\nStatus: Downloaded newer image for ghcr.io/jina-ai/reader:oss\nghcr.io/jina-ai/reader:oss\n",
+        "runStdout": "30a9f082197c3ba09e81f6d8db06f269a9306306a7b96ba9ab06593f9f2138d2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 12.3,
+          "attempts": 7
+        },
+        "memUsage": "690MiB / 7.747GiB",
+        "memBytes": 723517440
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-reader-7ucggw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49777,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "[Usage 1] https://r.jina.ai/YOUR_URL\n[Usage 2] https://s.jina.ai/YOUR_SEARCH_QUERY\n[Homepage] https://jina.ai/reader\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "{\"data\":null,\"path\":\"url\",\"code\":400,\"name\":\"ParamValidationError\",\"status\":40001,\"message\":\"Domain 'login' could not be resolved\",\"readableMessage\":\"ParamValidationError(url): Domain 'login' could not be resolved\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 690.0MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 723517440,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
