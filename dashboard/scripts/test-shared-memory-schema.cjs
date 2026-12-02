@@ -37,6 +37,10 @@ const FIX_EXTERNAL_CLIENT_MIGRATION = path.resolve(
   __dirname,
   "../supabase/migrations/20261201180000_fix_external_client_event_id_bigint.sql"
 );
+const SUMMARIZER_MIGRATION = path.resolve(
+  __dirname,
+  "../supabase/migrations/20261202000000_shared_memory_summarizer_config.sql"
+);
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const KEY = (n) => String(n).padStart(43, "B");
@@ -57,6 +61,7 @@ async function main() {
     const workflowsSql = fs.readFileSync(WORKFLOWS_MIGRATION, "utf8");
     const wave4Sql = fs.readFileSync(WAVE4_MIGRATION, "utf8");
     const fixExternalClientSql = fs.readFileSync(FIX_EXTERNAL_CLIENT_MIGRATION, "utf8");
+    const summarizerSql = fs.readFileSync(SUMMARIZER_MIGRATION, "utf8");
 
     await db.exec(b1Sql);
     await db.exec(tierASql);
@@ -67,6 +72,8 @@ async function main() {
     await db.exec(wave4Sql); // 100% idempotent on re-run
     await db.exec(fixExternalClientSql);
     await db.exec(fixExternalClientSql); // 100% idempotent on re-run
+    await db.exec(summarizerSql);
+    await db.exec(summarizerSql); // 100% idempotent on re-run
 
     const one = async (q, args = []) => (await db.query(q, args)).rows[0];
     const rows = async (q, args = []) => (await db.query(q, args)).rows;
@@ -175,8 +182,10 @@ async function main() {
       "hivra_brain_create_proposal",
       "hivra_brain_list_proposals",
       "hivra_brain_resolve_proposal",
+      "hivra_brain_set_summarizer_config",
+      "hivra_brain_update_episode_summary",
     ]);
-    assert.equal(exposedFns.size, 26);
+    assert.equal(exposedFns.size, 28);
     assert.ok(brainFns.length >= 30, `expected >=30 hivra_brain_* functions, got ${brainFns.length}`);
     // Ensure there is only ONE hivra_brain_put_page overload (no ambiguous 12-arg leftover)
     const putOverloads = brainFns.filter((f) => f.proname === "hivra_brain_put_page");
@@ -613,6 +622,39 @@ async function main() {
     assert.equal(zoomL1.children.length, 2);
     assert.equal(zoomL1.children[0].raw_content, "Raw episode content number 1");
     assert.equal(zoomL1.children[1].raw_content, "Raw episode content number 2");
+
+    // Summarizer config RPC: save -> preserve encrypted key -> clear key
+    const sumSave = await callRow(
+      "public.hivra_brain_set_summarizer_config($1,'openrouter','google/gemini-2.5-flash-lite',null,'enc:k1',false,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(sumSave.summarizer_provider, "openrouter");
+    assert.equal(sumSave.summarizer_api_key_encrypted, "enc:k1");
+    const sumPreserve = await callRow(
+      "public.hivra_brain_set_summarizer_config($1,'openrouter','openai/gpt-4o-mini',null,null,false,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(sumPreserve.summarizer_api_key_encrypted, "enc:k1");
+    assert.equal(sumPreserve.summarizer_model, "openai/gpt-4o-mini");
+    const sumClear = await callRow(
+      "public.hivra_brain_set_summarizer_config($1,'off',null,null,null,true,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(sumClear.summarizer_provider, "off");
+    assert.equal(sumClear.summarizer_api_key_encrypted, null);
+
+    // Update parent episode summary (level >= 1 succeeds; level = 0 raw leaf rejected with HN404)
+    const updatedParent = await callRow(
+      "public.hivra_brain_update_episode_summary($1,$2,'Concise LLM parent summary',$3::jsonb)",
+      [orgA, epView[0].id, JSON.stringify({ summarizedBy: "google/gemini-2.5-flash-lite" })]
+    );
+    assert.equal(updatedParent.summary_line, "Concise LLM parent summary");
+    assert.equal(updatedParent.metadata.summarizedBy, "google/gemini-2.5-flash-lite");
+    await rejects(
+      callRow("public.hivra_brain_update_episode_summary($1,$2,'Mutate raw leaf','{}'::jsonb)", [orgA, epLeaves[5].id]),
+      /HN404/,
+      "raw level=0 leaf remains strictly immutable"
+    );
 
     // Cross-org zoom denied with HN404
     await rejects(

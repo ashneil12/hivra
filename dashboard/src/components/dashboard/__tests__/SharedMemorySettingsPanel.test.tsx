@@ -1054,4 +1054,91 @@ describe("SharedMemorySettingsPanel", () => {
     fireEvent.click(within(zoomBranch).getByRole("button", { name: "Hide children" }));
     expect(within(rootNode).queryByTestId(`episode-zoom-${summaryNodeId}`)).not.toBeInTheDocument();
   });
+
+  it("supports configuring, testing, and upgrading with the optional small-LLM summarizer", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/account/shared-memory") {
+        return jsonResponse({ success: true, data: makeState() });
+      }
+      if (url.startsWith("/api/account/shared-memory/pages")) {
+        return jsonResponse({ success: true, data: { pages: [] } });
+      }
+      if (url.startsWith("/api/account/shared-memory/morning-brief")) {
+        return jsonResponse({ success: true, data: { brief: null } });
+      }
+      if (url.startsWith("/api/account/shared-memory/review")) {
+        return jsonResponse({ success: true, data: { proposals: [], counts: { pending: 0, approved: 0, rejected: 0, undone: 0 } } });
+      }
+      if (url.startsWith("/api/account/shared-memory/episodes")) {
+        return jsonResponse({ success: true, data: { principals: [] } });
+      }
+      if (url === "/api/account/shared-memory/summarizer") {
+        if (init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body || "{}"));
+          if (parsed.action === "save") {
+            return jsonResponse({
+              success: true,
+              data: {
+                action: "save",
+                summarizer: {
+                  provider: parsed.provider,
+                  model: parsed.model,
+                  baseUrl: parsed.baseUrl || null,
+                  hasApiKey: true,
+                  updatedAt: "2026-12-02T00:00:00Z",
+                },
+              },
+            });
+          }
+          if (parsed.action === "test") {
+            return jsonResponse({
+              success: true,
+              data: {
+                action: "test",
+                ok: true,
+                preview: "Fixed auth bypass and verified live MCP calls.",
+                latencyMs: 142,
+              },
+            });
+          }
+        }
+        return jsonResponse({
+          success: true,
+          data: {
+            summarizer: { provider: "off", model: null, baseUrl: null, hasApiKey: false, updatedAt: null },
+            presets: {
+              openrouter: [{ id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" }],
+            },
+            allowLoopback: false,
+          },
+        });
+      }
+      return jsonResponse({ success: true, data: {} });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<SharedMemorySettingsPanel />);
+    const heading = await screen.findByText("Episodic Summarizer (Optional Small LLM)");
+    expect(heading).toBeInTheDocument();
+
+    const providerSelect = screen.getByLabelText("Summarizer Provider");
+    fireEvent.change(providerSelect, { target: { value: "openrouter" } });
+
+    const modelInput = screen.getByLabelText(/Small Model ID/i) as HTMLInputElement;
+    expect(modelInput.value).toBe("google/gemini-2.5-flash-lite");
+
+    const keyInput = screen.getByLabelText(/API Key/i);
+    fireEvent.change(keyInput, { target: { value: "or-test-key" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Summarizer" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Saved small-LLM summarizer/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Test Model" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Fixed auth bypass and verified live MCP calls/i)).toBeInTheDocument();
+    });
+  });
 });

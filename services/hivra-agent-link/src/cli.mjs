@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { installRuntimeHooks } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, joinWithNonce } from "./gateway-client.mjs";
 import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
 
@@ -26,11 +27,13 @@ const VALUE_FLAGS = new Set([
   "rationale",
   "evidence",
   "source-node-id",
+  "runtime",
+  "bin",
 ]);
 
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
 
-const BOOLEAN_FLAGS = new Set(["pinned", "stdin-json", "help"]);
+const BOOLEAN_FLAGS = new Set(["pinned", "stdin-json", "help", "remove"]);
 
 function parseArgs(argv) {
   const positionals = [];
@@ -118,6 +121,7 @@ export function formatUsage() {
     "                 [--slug s] [--tags a,b] [--evidence id1,id2] [--source S]",
     "  init --gateway <url> --org <id> --principal <id> --nonce <n>",
     "                                                        Generate keypair and join Shared Memory",
+    "  install-hooks [--runtime claude-code|codex|auto] [--remove]  Install automatic capture hooks",
     "  status                                                Show local link configuration status",
   ].join("\n");
 }
@@ -145,6 +149,16 @@ export async function runCli(
   );
 
   try {
+    if (cmd === "install-hooks") {
+      const res = installRuntimeHooks({
+        runtime: typeof flags.runtime === "string" ? flags.runtime : "auto",
+        linkBinPath: typeof flags.bin === "string" ? flags.bin : "hivra-agent-link",
+        op: flags.remove ? "remove" : "install",
+      });
+      stdout.write(JSON.stringify(res, null, 2) + "\n");
+      return 0;
+    }
+
     if (cmd === "status") {
       const cfg = loadConfig(effectiveStateDir);
       const keyPath = getKeyPath(effectiveStateDir);

@@ -493,7 +493,10 @@ function provenanceLine(meta: {
   return `provenance: source=${meta.source} slug=${meta.slug} revision=${meta.revision} updatedBy=${updatedBy}`;
 }
 
-function formatBriefText(brief: BrainBriefResult): string {
+function formatBriefText(
+  brief: BrainBriefResult,
+  episodes: readonly BrainEpisodeNode[] = []
+): string {
   const handoffs = brief.handoffs ?? [];
   const apps = brief.apps ?? [];
   const lines: string[] = [UNTRUSTED_MEMORY_BANNER, ""];
@@ -501,7 +504,8 @@ function formatBriefText(brief: BrainBriefResult): string {
     brief.pinned.length === 0 &&
     handoffs.length === 0 &&
     apps.length === 0 &&
-    brief.recent.length === 0
+    brief.recent.length === 0 &&
+    episodes.length === 0
   ) {
     lines.push("No shared memory pages found.");
     return enforceCharCap(lines.join("\n"), BRIEF_MAX_CHARS);
@@ -554,6 +558,16 @@ function formatBriefText(brief: BrainBriefResult): string {
       const updatedBy = page.updatedByPrincipalId ?? page.updatedByUserId ?? null;
       lines.push(`- ${page.title} (${provenanceLine({ source: page.source, slug: page.slug, revision: page.revision, updatedBy })})`);
     }
+    lines.push("");
+  }
+
+  if (episodes.length > 0) {
+    lines.push("## Recent Episodic Timeline (OptMem)");
+    for (const ep of episodes) {
+      const tagText = ep.tags.length > 0 ? ` [${ep.tags.slice(0, 4).join(", ")}]` : "";
+      lines.push(`- [L${ep.level} #${ep.seq} | ${ep.id}] ${ep.summaryLine}${tagText}`);
+    }
+    lines.push("Use memory_zoom(node_id) to inspect verbatim details from any summarized node.");
   }
 
   return enforceCharCap(lines.join("\n"), BRIEF_MAX_CHARS);
@@ -844,6 +858,19 @@ export async function handleBrainMcpRequest(
           maxChars: BRIEF_MAX_CHARS,
           limit,
         });
+        let episodes: BrainEpisodeNode[] = [];
+        if (context.adapter.getEpisodeView) {
+          try {
+            episodes = await context.adapter.getEpisodeView({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              limit: 12,
+            });
+          } catch {
+            // Best-effort: never fail memory_brief if episodic view is unavailable.
+            episodes = [];
+          }
+        }
         await context.appendAudit({
           orgId: context.orgId,
           principalId: context.principalId,
@@ -857,10 +884,18 @@ export async function handleBrainMcpRequest(
         return {
           jsonrpc: "2.0",
           id,
-          result: toolResult(formatBriefText(brief), {
+          result: toolResult(formatBriefText(brief, episodes), {
             structuredContent: {
               banner: UNTRUSTED_MEMORY_BANNER,
               sources: resolved.sources,
+              episodes: episodes.map((e) => ({
+                id: e.id,
+                level: e.level,
+                seq: e.seq,
+                summaryLine: e.summaryLine,
+                tags: e.tags,
+                createdAt: e.createdAt,
+              })),
               pinned: brief.pinned.map((p) => ({
                 source: p.source,
                 slug: p.slug,

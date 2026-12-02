@@ -538,4 +538,62 @@ describe("brain-mcp", () => {
     expect(calls).toContain("remember:org/workflows/ship-migrations");
     expect(calls).toContain("claim:org/workflows/canary-qa@2->in_progress");
   });
+
+  it("auto-includes the agent OptMem episodic timeline in memory_brief without extra tool calls", async () => {
+    const { adapter } = makeMockAdapter();
+    adapter.getEpisodeView = async () => [
+      {
+        id: "ep-node-1",
+        orgId: ORG,
+        principalId: ALICE,
+        parentId: null,
+        level: 1,
+        seq: 1,
+        summaryLine: "Shipped proactive catalog classifier and verified live launch UI",
+        rawContent: null,
+        childCount: 2,
+        tags: ["auto-capture", "claude-code"],
+        metadata: {},
+        createdAt: "2026-12-01T20:00:00Z",
+      },
+    ];
+    const p = policy({
+      grants: [grant({ source: "org", mode: "read" })],
+    });
+    const ctx = {
+      orgId: ORG,
+      principalId: ALICE,
+      authzStore: makeAuthzStore(p, principal(ALICE)),
+      adapter,
+      appendAudit: () => {},
+      env: ENABLED_ENV,
+    };
+    const res = await handleBrainMcpRequest(
+      { jsonrpc: "2.0", id: 90, method: "tools/call", params: { name: "memory_brief", arguments: {} } },
+      ctx
+    );
+    const result = res.result as {
+      isError?: boolean;
+      content: Array<{ type: string; text: string }>;
+      structuredContent: { episodes: Array<{ id: string; level: number; summaryLine: string }> };
+    };
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0].text).toContain("## Recent Episodic Timeline (OptMem)");
+    expect(result.content[0].text).toContain("[L1 #1 | ep-node-1]");
+    expect(result.content[0].text).toContain("memory_zoom(node_id)");
+    expect(result.structuredContent.episodes).toHaveLength(1);
+    expect(result.structuredContent.episodes[0].id).toBe("ep-node-1");
+
+    // Degrades gracefully if getEpisodeView throws
+    adapter.getEpisodeView = async () => {
+      throw new Error("transient episode view error");
+    };
+    const degraded = await handleBrainMcpRequest(
+      { jsonrpc: "2.0", id: 91, method: "tools/call", params: { name: "memory_brief", arguments: {} } },
+      ctx
+    );
+    const degResult = degraded.result as { isError?: boolean; structuredContent: { episodes: unknown[] } };
+    expect(degResult.isError).toBeFalsy();
+    expect(degResult.structuredContent.episodes).toEqual([]);
+  });
 });

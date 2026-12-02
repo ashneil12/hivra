@@ -109,6 +109,13 @@ describe("brain-store mappers", () => {
       gbrainInstanceId: null,
       gbrainPoolProfile: {},
       maxPages: 2000,
+      summarizer: {
+        provider: "off",
+        model: null,
+        baseUrl: null,
+        hasApiKey: false,
+        updatedAt: null,
+      },
       updatedAt: NOW,
     });
   });

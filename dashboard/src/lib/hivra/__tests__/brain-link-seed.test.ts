@@ -308,4 +308,35 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
     expect(script).not.toContain("init --stdin-json");
     expect(script).toContain('rm -f "$TARGET_HOME/.hivra/brain-link/config.json"');
   });
+
+  it("installs and cleanly removes all 4 Claude Code lifecycle hooks and Codex notify hook", () => {
+    const home = tmpDir("brain-link-hooks-");
+    try {
+      runNodeProgram({ runtime: "claude-code", op: "install", homeDir: home, linkBinPath: "/usr/local/bin/hivra-agent-link" });
+      const settings = JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8"));
+      expect(settings.hooks.SessionStart).toHaveLength(1);
+      expect(settings.hooks.Stop).toHaveLength(1);
+      expect(settings.hooks.PreCompact).toHaveLength(1);
+      expect(settings.hooks.SessionEnd).toHaveLength(1);
+      assertZeroSecrets(JSON.stringify(settings));
+
+      runNodeProgram({ runtime: "claude-code", op: "remove", homeDir: home });
+      const afterClaude = JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8"));
+      expect(afterClaude.hooks.SessionStart).toBeUndefined();
+      expect(afterClaude.hooks.Stop).toBeUndefined();
+      expect(afterClaude.hooks.PreCompact).toBeUndefined();
+      expect(afterClaude.hooks.SessionEnd).toBeUndefined();
+
+      runNodeProgram({ runtime: "codex", op: "install", homeDir: home, linkBinPath: "/usr/local/bin/hivra-agent-link" });
+      const codexToml = fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
+      expect(codexToml).toContain('notify = ["/usr/local/bin/hivra-agent-link", "hook", "codex-notify"]');
+      assertZeroSecrets(codexToml);
+
+      runNodeProgram({ runtime: "codex", op: "remove", homeDir: home });
+      const afterCodex = fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
+      expect(afterCodex).not.toContain("codex-notify");
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
