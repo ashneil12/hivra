@@ -365,6 +365,24 @@ they are not automatic installation steps.
 - Hivra Cloud account linking from an independent local control plane is still a
   hosted integration boundary, not a local billing surface.
 
+## Spare-laptop Host Mode & Agent Hub (`hivra` CLI + MCP)
+
+Once your Hivra control plane is running, you can turn any spare Windows, macOS, or Linux laptop into a lid-closed low-power host and discover it automatically on your LAN:
+
+```bash
+# On the spare laptop: keep awake with lid closed on AC power + broadcast LAN beacon
+node services/hivra-cli/bin/hivra.mjs host enable --lid-closed
+
+# On your main machine: scan LAN and pair
+node services/hivra-cli/bin/hivra.mjs discover
+node services/hivra-cli/bin/hivra.mjs pair 192.168.1.42 --code ABCD-1234
+
+# Print MCP config for Claude Code / Codex / Cursor / Antigravity
+node services/hivra-cli/bin/hivra.mjs mcp-config
+```
+
+See [`services/hivra-cli/README.md`](../../services/hivra-cli/README.md) and [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full CLI, MCP tool list, and native macOS / Windows desktop Host Mode controls.
+
 Use [the active roadmap](../../ROADMAP.md) and
 [the canonical design](../superpowers/specs/2026-08-24-hivra-agent-computers-design.md)
 for the remaining release gates. Target behavior in those documents is not proof

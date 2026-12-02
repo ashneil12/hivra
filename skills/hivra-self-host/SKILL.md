@@ -89,3 +89,10 @@ docker compose -f ~/.hivra/docker-compose.yml --env-file ~/.hivra/.env up -d
 # Stop without deleting volumes
 docker compose -f ~/.hivra/docker-compose.yml --env-file ~/.hivra/.env down
 ```
+
+## Next: Pair spare laptops & wire coding agents
+
+Once the control plane is up, see `skills/hivra-hub/SKILL.md` to:
+- Enable lid-closed low-power **Host Mode** on a spare Windows, macOS, or Linux laptop (`hivra host enable --lid-closed`)
+- Auto-discover and pair LAN hosts (`hivra discover`, `hivra pair <ip> --code <CODE>`)
+- Expose Hivra as an MCP server for Claude Code, Codex, Cursor, or Antigravity (`hivra mcp-config`)

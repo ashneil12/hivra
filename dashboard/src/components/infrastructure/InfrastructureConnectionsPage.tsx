@@ -75,6 +75,7 @@ import {
 import { canPrepareFromPreflight } from "@/lib/infrastructure/preparation-eligibility";
 import { hasReadyEvidence, targetSupportsLaunchResource } from "@/lib/infrastructure/launch-on-server";
 import { getAgent } from "@/lib/hivra/agent-catalog";
+import { LanHostsSection } from "./LanHostsSection";
 import {
   buildLaunchSetupHref,
   parsePortableLaunchResourceId,
@@ -1229,6 +1230,7 @@ export function InfrastructureConnectionsPage({ embedded = null }: { embedded?: 
             )}
           </section>
         ) : null}
+        <LanHostsSection />
       </main>
 
       {/* WKWebView scrolls the dashboard's inner main element. Present setup as

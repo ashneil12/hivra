@@ -1,0 +1,237 @@
+import { NextRequest } from "next/server";
+
+import { GET, POST } from "../route";
+import { DELETE } from "../[id]/route";
+import { POST as heartbeatPOST } from "../heartbeat/route";
+import { POST as discoverPOST } from "../discover/route";
+import { POST as pairPOST } from "../pair/route";
+
+const mockAuth = jest.fn();
+const mockListLanHostNodes = jest.fn();
+const mockRegisterLanHostNode = jest.fn();
+const mockDeleteLanHostNode = jest.fn();
+const mockRecordLanHostHeartbeat = jest.fn();
+const mockProbeLanHostsFromControlPlane = jest.fn();
+const mockPairLanHostFromControlPlane = jest.fn();
+
+jest.mock("@clerk/nextjs/server", () => ({
+  auth: () => mockAuth(),
+}));
+
+jest.mock("@/lib/self-host/config", () => ({
+  isLocalAuthMode: () => true,
+}));
+
+jest.mock("@/lib/infrastructure/lan-hosts", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/lan-hosts");
+  return {
+    ...actual,
+    listLanHostNodes: (...args: unknown[]) => mockListLanHostNodes(...args),
+    registerLanHostNode: (...args: unknown[]) => mockRegisterLanHostNode(...args),
+    deleteLanHostNode: (...args: unknown[]) => mockDeleteLanHostNode(...args),
+    recordLanHostHeartbeat: (...args: unknown[]) => mockRecordLanHostHeartbeat(...args),
+    probeLanHostsFromControlPlane: (...args: unknown[]) =>
+      mockProbeLanHostsFromControlPlane(...args),
+    pairLanHostFromControlPlane: (...args: unknown[]) =>
+      mockPairLanHostFromControlPlane(...args),
+  };
+});
+
+describe("LAN hosts API routes", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("GET /api/infrastructure/lan-hosts rejects unauthenticated requests", async () => {
+    mockAuth.mockResolvedValue({ userId: null });
+    const res = await GET();
+    expect(res.status).toBe(401);
+  });
+
+  it("GET /api/infrastructure/lan-hosts returns paired hosts for authenticated user", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockListLanHostNodes.mockResolvedValue([
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        nodeId: "node-1",
+        name: "Spare Laptop",
+        hostname: "spare",
+        platform: "windows",
+        arch: "x64",
+        lanAddresses: ["192.168.1.42"],
+        daemonPort: 41235,
+        sshPort: 22,
+        capabilities: { lidClosedAwake: true },
+        status: "online",
+        lastSeenAt: "2026-12-02T00:00:00.000Z",
+        pairedAt: "2026-12-02T00:00:00.000Z",
+      },
+    ]);
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.data.hosts).toHaveLength(1);
+    expect(body.data.localDiscoverySupported).toBe(true);
+  });
+
+  it("POST /api/infrastructure/lan-hosts accepts CLI bearer auth without Origin header", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockRegisterLanHostNode.mockResolvedValue({
+      host: { id: "00000000-0000-4000-8000-000000000001", nodeId: "node-1" },
+      heartbeatToken: "hvn_test_token",
+    });
+
+    const req = new NextRequest("http://127.0.0.1:3000/api/infrastructure/lan-hosts", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer sh_session_token",
+      },
+      body: JSON.stringify({
+        nodeId: "node-1",
+        name: "Spare Laptop",
+        hostname: "spare",
+        platform: "windows",
+        arch: "x64",
+        lanAddresses: ["192.168.1.42"],
+        daemonPort: 41235,
+        sshPort: 22,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.data.heartbeatToken).toBe("hvn_test_token");
+  });
+
+  it("DELETE /api/infrastructure/lan-hosts/[id] revokes a host", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockDeleteLanHostNode.mockResolvedValue(true);
+
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000001",
+      {
+        method: "DELETE",
+        headers: {
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "sec-fetch-site": "same-origin",
+        },
+      },
+    );
+    const res = await DELETE(req, {
+      params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000001" }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("POST /api/infrastructure/lan-hosts/heartbeat requires a node bearer token", async () => {
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/heartbeat",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ nodeId: "node-1" }),
+      },
+    );
+    const res = await heartbeatPOST(req);
+    expect(res.status).toBe(401);
+  });
+
+  it("POST /api/infrastructure/lan-hosts/heartbeat updates an active host", async () => {
+    mockRecordLanHostHeartbeat.mockResolvedValue({
+      ok: true,
+      id: "00000000-0000-4000-8000-000000000001",
+    });
+
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/heartbeat",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer hvn_valid_token",
+        },
+        body: JSON.stringify({ nodeId: "node-1", lanAddresses: ["192.168.1.42"] }),
+      },
+    );
+    const res = await heartbeatPOST(req);
+    expect(res.status).toBe(200);
+  });
+
+  it("POST /api/infrastructure/lan-hosts/discover returns discovered hosts", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockProbeLanHostsFromControlPlane.mockResolvedValue({
+      supported: true,
+      hosts: [
+        {
+          nodeId: "node-lan-1",
+          name: "Spare Windows",
+          hostname: "spare-win",
+          platform: "windows",
+          arch: "x64",
+          address: "192.168.1.42",
+          daemonPort: 41235,
+          sshPort: 22,
+          pairingHint: "AB***34",
+          capabilities: { lidClosedAwake: true },
+        },
+      ],
+    });
+
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/discover",
+      {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "sec-fetch-site": "same-origin",
+        },
+      },
+    );
+    const res = await discoverPOST(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.data.hosts).toHaveLength(1);
+  });
+
+  it("POST /api/infrastructure/lan-hosts/pair pairs a discovered LAN host", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockPairLanHostFromControlPlane.mockResolvedValue({
+      host: {
+        id: "00000000-0000-4000-8000-000000000009",
+        nodeId: "node-lan-1",
+        name: "Spare Windows",
+      },
+    });
+
+    const req = new NextRequest(
+      "http://127.0.0.1:3000/api/infrastructure/lan-hosts/pair",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({
+          address: "192.168.1.42",
+          port: 41235,
+          pairingCode: "ABCD-1234",
+        }),
+      },
+    );
+    const res = await pairPOST(req);
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.data.host.nodeId).toBe("node-lan-1");
+  });
+});

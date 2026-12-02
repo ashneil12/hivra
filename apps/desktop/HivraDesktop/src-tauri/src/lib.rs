@@ -9,13 +9,14 @@
 //! The app's own pages (`ui/`) are the only ones that can call into the app.
 //! Hivra's web pages get no access to it (see capabilities/default.json).
 
+mod host_mode;
 mod sign_in;
 
 use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
@@ -478,6 +479,34 @@ fn check_for_updates(app: AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[tauri::command]
+fn host_mode_status(host: State<'_, host_mode::HostModeManager>) -> host_mode::HostModeStatus {
+    host.status()
+}
+
+#[tauri::command]
+fn host_mode_enable(
+    host: State<'_, host_mode::HostModeManager>,
+    name: Option<String>,
+    lid_closed: Option<bool>,
+) -> Result<host_mode::HostModeStatus, String> {
+    host.enable(name, lid_closed.unwrap_or(true))
+}
+
+#[tauri::command]
+fn host_mode_disable(host: State<'_, host_mode::HostModeManager>) -> host_mode::HostModeStatus {
+    host.disable()
+}
+
+#[tauri::command]
+fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
+    host_mode::discover_lan_hosts_on(
+        timeout_ms.unwrap_or(1500),
+        host_mode::DEFAULT_DISCOVERY_PORT,
+        &[host_mode::HIVRA_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"],
+    )
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default()
         // First, so a second launch (a hivra:// link) goes to the running app.
@@ -503,12 +532,17 @@ pub fn run() {
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
+        .manage(host_mode::HostModeManager::new())
         .invoke_handler(tauri::generate_handler![
             open_hivra,
             begin_sign_in,
             reopen_browser,
             cancel_sign_in,
-            use_embedded_sign_in
+            use_embedded_sign_in,
+            host_mode_status,
+            host_mode_enable,
+            host_mode_disable,
+            discover_lan_hosts
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
