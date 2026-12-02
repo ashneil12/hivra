@@ -62,8 +62,9 @@ interface Me {
 
 interface ComputeTarget {
   id: string;
-  kind: "home_computer" | "gvisor_sandbox";
+  kind: "home_computer" | "gvisor_sandbox" | "cloud_computer";
   name: string;
+  label?: string;
   online: boolean;
   status?: string;
 }
@@ -687,7 +688,7 @@ function SettingsDrawer({
               </span>
             </div>
             <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-              Let {agent.name} run commands on your own computer (with your OK) or in a Hivra Cloud gVisor sandbox, while keeping this same chat and memory.
+              Let {agent.name} run commands on your own computer (with your OK) or on a Hivra Cloud computer or sandbox, while keeping this same chat and memory.
             </p>
             {agent.compute?.targets && agent.compute.targets.length > 0 && (
               <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
@@ -707,7 +708,7 @@ function SettingsDrawer({
                     <span>
                       <strong>{t.name}</strong>{" "}
                       <span style={{ color: "var(--text-secondary)" }}>
-                        ({t.kind === "gvisor_sandbox" ? "gVisor sandbox" : "Home computer"})
+                        ({t.label || (t.kind === "gvisor_sandbox" ? "gVisor sandbox" : t.kind === "cloud_computer" ? "Cloud computer" : "Home computer")})
                       </span>
                     </span>
                     <span style={{ color: t.online ? "#22c55e" : "var(--text-secondary)" }}>
@@ -764,11 +765,11 @@ function SettingsDrawer({
                   href="/dashboard/launch?kind=computer&start=1"
                   style={{ ...BUTTON, minHeight: 30, fontSize: 12, textDecoration: "none" }}
                 >
-                  Launch gVisor sandbox
+                  Launch cloud computer
                 </Link>
               ) : !agent.compute?.canUseHomeComputer ? (
                 <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 }}>
-                  Unlock connecting your own computer on Builder ($25) or a cloud gVisor sandbox on Pro, Power, or Command.{" "}
+                  Unlock connecting your own computer on Builder ($25) or a Hivra Cloud computer on Pro, Power, or Command.{" "}
                   <Link href="/dashboard/billing" style={{ color: "var(--text-primary)", textDecoration: "underline" }}>
                     View plans
                   </Link>
@@ -778,7 +779,7 @@ function SettingsDrawer({
                   href="/dashboard/billing"
                   style={{ fontSize: 12, color: "var(--text-secondary)", textDecoration: "underline" }}
                 >
-                  Upgrade for Hivra Cloud gVisor sandboxes
+                  Upgrade for Hivra Cloud computers
                 </Link>
               )}
             </div>
@@ -1127,6 +1128,8 @@ function Chat({
   setAllowance,
   onBilling,
   onAgent,
+  onTasksChanged,
+  chatRefreshNonce,
   onOpenDrawer,
   explicitInference,
 }: {
@@ -1140,6 +1143,8 @@ function Chat({
     managedVeniceAvailableMicroUsd?: number;
   }) => void;
   onAgent: (agent: Agent) => void;
+  onTasksChanged: () => Promise<void> | void;
+  chatRefreshNonce: number;
   onOpenDrawer: (tab: DrawerTab) => void;
   explicitInference: boolean;
 }) {
@@ -1171,7 +1176,7 @@ function Chat({
     return () => {
       cancelled = true;
     };
-  }, [agent.id, sessionId]);
+  }, [agent.id, sessionId, chatRefreshNonce]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -1222,7 +1227,7 @@ function Chat({
       setMessages((list) => [...list, { ...result.reply, animate: true }]);
       if (result.allowance) setAllowance(result.allowance);
       if (result.billing && onBilling) onBilling(result.billing);
-      await refreshAgent();
+      await Promise.all([refreshAgent(), onTasksChanged()]);
     } catch (e) {
       const err = e as Error & {
         code?: string;
@@ -1425,6 +1430,17 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
+  const [chatRefreshNonce, setChatRefreshNonce] = useState(0);
+
+  const loadTasks = useCallback(async (agentId: string): Promise<BackgroundTask[]> => {
+    try {
+      const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
+      setTasks(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
 
   const loadSchedules = useCallback(async (agentId: string) => {
     try {
@@ -1442,13 +1458,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setAgent(full);
       setCreating(false);
       await Promise.all([
-        api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
-          .then(({ tasks: list }) => setTasks(list))
-          .catch(() => setTasks([])),
+        loadTasks(agentId),
         loadSchedules(agentId),
       ]);
     },
-    [loadSchedules],
+    [loadSchedules, loadTasks],
   );
 
   const load = useCallback(async () => {
@@ -1478,11 +1492,46 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       } else {
         await api("POST", `/agents/${agent.id}/tasks/${taskId}/approve`, { approved: action === "approve" });
       }
-      const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agent.id}/tasks`);
-      setTasks(list);
+      const list = await loadTasks(agent.id);
+      const updated = list.find((t) => t.id === taskId);
+      if (updated && (updated.status === "completed" || updated.status === "failed")) {
+        setChatRefreshNonce((n) => n + 1);
+      }
     },
-    [agent],
+    [agent, loadTasks],
   );
+
+  const runningTaskKey = tasks
+    .filter((t) => t.status === "queued" || t.status === "running")
+    .map((t) => t.id)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!agent || !runningTaskKey) return;
+    let cancelled = false;
+    const runningIds = new Set(runningTaskKey.split(","));
+    const poll = async () => {
+      try {
+        const { tasks: list } = await api<{ tasks: BackgroundTask[] }>("GET", `/agents/${agent.id}/tasks`);
+        if (cancelled) return;
+        setTasks(list);
+        const finished = list.some(
+          (t) => runningIds.has(t.id) && (t.status === "completed" || t.status === "failed"),
+        );
+        if (finished) {
+          setChatRefreshNonce((n) => n + 1);
+        }
+      } catch {
+        // Keep polling while running tasks remain.
+      }
+    };
+    const timer = setInterval(() => void poll(), 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [agent, runningTaskKey]);
 
   useEffect(() => {
     const timer = setTimeout(() => void load(), 0);
@@ -1681,6 +1730,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             });
           }}
           onAgent={setAgent}
+          onTasksChanged={() => loadTasks(agent.id).then(() => undefined)}
+          chatRefreshNonce={chatRefreshNonce}
           onOpenDrawer={setDrawerTab}
           explicitInference={explicitInference}
         />

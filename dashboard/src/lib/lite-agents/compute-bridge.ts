@@ -1,5 +1,7 @@
 import "server-only";
 
+import { execRefusalCopy, runLinkedCommand } from "@/lib/agent-links/exec";
+import { loadOwnedRow } from "@/lib/agent-links/store";
 import { decryptSecret } from "@/lib/crypto";
 import {
   executeGvisorComputerCommand,
@@ -31,7 +33,7 @@ const HOME_MAX_OUTPUT_BYTES = 65_536;
 export type LiteComputeExecResult =
   | {
       ok: true;
-      kind: "gvisor_sandbox" | "home_computer";
+      kind: "gvisor_sandbox" | "cloud_computer" | "home_computer";
       stdout: string;
       stderr: string;
       exitCode: number | null;
@@ -104,6 +106,55 @@ export async function execLiteGvisorSandbox(
       return { ok: false, status, error: error.message };
     }
     return { ok: false, status: 500, error: "sandbox_exec_failed" };
+  }
+}
+
+function shellQuote(arg: string): string {
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+export async function execLiteCloudComputer(
+  ownerId: string,
+  computerId: string,
+  rawArgv: unknown,
+): Promise<LiteComputeExecResult> {
+  if (!UUID_PATTERN.test(computerId)) {
+    return { ok: false, status: 400, error: "invalid_computer_id" };
+  }
+  const argv = validateArgv(rawArgv);
+  if (!argv) {
+    return { ok: false, status: 400, error: "invalid_argv" };
+  }
+
+  try {
+    const row = await loadOwnedRow(ownerId, computerId);
+    if (!row) {
+      return { ok: false, status: 404, error: "computer_not_found" };
+    }
+    const command = argv.map(shellQuote).join(" ");
+    const outcome = await runLinkedCommand(ownerId, row, { command, timeoutSeconds: 45 });
+    if (outcome.status === "refused") {
+      const status =
+        outcome.reason === "computer_not_running" || outcome.reason === "computer_asleep"
+          ? 409
+          : outcome.reason === "not_supported" || outcome.reason === "request_invalid"
+            ? 400
+            : 503;
+      return { ok: false, status, error: execRefusalCopy(outcome.reason) };
+    }
+    const out = truncateText(outcome.stdout.toString("utf8"));
+    const err = truncateText(outcome.stderr.toString("utf8"));
+    return {
+      ok: true,
+      kind: "cloud_computer",
+      stdout: out.value,
+      stderr: err.value,
+      exitCode: outcome.exitCode,
+      truncated: out.truncated || err.truncated || outcome.stdoutTruncated || outcome.stderrTruncated,
+      durationMs: outcome.durationMs,
+    };
+  } catch {
+    return { ok: false, status: 500, error: "cloud_computer_exec_failed" };
   }
 }
 
