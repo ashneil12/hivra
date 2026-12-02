@@ -56,7 +56,7 @@ function bodySchemaFor(hivraLive: boolean) {
   }).superRefine((body, ctx) => {
     if (body.token && !body.recipientAddress) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["recipientAddress"],
         message: "Recipient address is required for Base token withdrawals.",
       });

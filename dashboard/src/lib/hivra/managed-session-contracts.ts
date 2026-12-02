@@ -34,7 +34,7 @@ export const ManagedSessionModelSchema = z.discriminatedUnion("mode", [
 ]).superRefine((model, context) => {
   if (model.mode === "vendor" && (model.apiKey === undefined) === (model.vaultKeyId === undefined)) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: "Choose either a saved Vault key or a pasted key for this launch.",
     });
   }
@@ -48,7 +48,7 @@ export const ManagedSessionLaunchSchema = z.object({
   size: z.enum(DIGITALOCEAN_SANDBOX_SIZES),
   name: z.string().trim().min(1, "Name the agent").max(64, "Use 64 characters or fewer"),
   model: ManagedSessionModelSchema,
-  firstTask: z.string().trim().max(8_000).optional().transform((value) => value || undefined),
+  firstTask: z.string().trim().max(8_000).transform((value) => value || undefined).optional(),
 }).strict();
 
 export type ManagedSessionLaunchInput = z.infer<typeof ManagedSessionLaunchSchema>;

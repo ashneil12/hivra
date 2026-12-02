@@ -2010,7 +2010,7 @@ export const CreateInstanceSchema = z.object({
       enableRootAccess: z.boolean().optional().default(false),
       customLlmBaseUrl: z.string().optional(),
     })
-    .default({}),
+    .prefault({}),
   managedVenice: z
     .object({
       enabled: z.boolean().optional().default(false),

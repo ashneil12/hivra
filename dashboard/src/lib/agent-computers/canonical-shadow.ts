@@ -193,13 +193,13 @@ export const CanonicalResourceShadowSchema = z
     const compatibilityAlias = legacyComputerAlias(shadow.computer.source);
     if (related.some(Boolean) !== requiresAgent || related.some((value) => Boolean(value) !== requiresAgent)) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "Agent resources require one complete identity, installation, and primary binding",
       });
     }
     if (mappingIds.some(Boolean) !== requiresAgent || mappingIds.some((value) => Boolean(value) !== requiresAgent)) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "Source mapping relationship IDs must match the resource kind",
       });
     }
@@ -213,7 +213,7 @@ export const CanonicalResourceShadowSchema = z
       shadow.sourceMapping.compatibilityAlias !== compatibilityAlias ||
       shadow.computer.compatibilityAliases[0] !== compatibilityAlias
     ) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Computer source mapping does not match" });
+      context.addIssue({ code: "custom", message: "Computer source mapping does not match" });
     }
     if (
       shadow.agentIdentity &&
@@ -223,7 +223,7 @@ export const CanonicalResourceShadowSchema = z
         shadow.agentIdentity.source.id !== shadow.computer.source.id ||
         shadow.agentIdentity.sourceEventId !== shadow.computer.sourceEventId)
     ) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Agent identity mapping does not match" });
+      context.addIssue({ code: "custom", message: "Agent identity mapping does not match" });
     }
     if (
       shadow.runtimeInstallation &&
@@ -232,7 +232,7 @@ export const CanonicalResourceShadowSchema = z
         shadow.runtimeInstallation.ownerId !== shadow.computer.ownerId ||
         shadow.runtimeInstallation.sourceEventId !== shadow.computer.sourceEventId)
     ) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Runtime installation mapping does not match" });
+      context.addIssue({ code: "custom", message: "Runtime installation mapping does not match" });
     }
     if (
       shadow.primaryBinding &&
@@ -242,7 +242,7 @@ export const CanonicalResourceShadowSchema = z
         shadow.primaryBinding.ownerId !== shadow.computer.ownerId ||
         shadow.primaryBinding.sourceEventId !== shadow.computer.sourceEventId)
     ) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Primary binding mapping does not match" });
+      context.addIssue({ code: "custom", message: "Primary binding mapping does not match" });
     }
     if (
       shadow.agentIdentity &&
@@ -251,7 +251,7 @@ export const CanonicalResourceShadowSchema = z
         (shadow.runtimeInstallation?.status === "removed") !== shadow.computer.tombstoned)
     ) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "Agent relationship state must match the computer tombstone",
       });
     }
