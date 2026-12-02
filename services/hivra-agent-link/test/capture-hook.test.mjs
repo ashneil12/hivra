@@ -114,7 +114,7 @@ describe("capture-hook", () => {
         stateDir,
         stdinText: JSON.stringify({
           session_id: "sess-1",
-          cwd: "/Users/ash/Projects/hivra",
+          cwd: "/workspace/hivra",
           transcript_path: transcriptPath,
         }),
         fetchImpl,
@@ -138,7 +138,7 @@ describe("capture-hook", () => {
         stateDir,
         stdinText: JSON.stringify({
           session_id: "sess-1",
-          cwd: "/Users/ash/Projects/hivra",
+          cwd: "/workspace/hivra",
           transcript_path: transcriptPath,
         }),
         fetchImpl,
@@ -176,7 +176,7 @@ describe("capture-hook", () => {
         stateDir,
         payloadArg: JSON.stringify({
           "thread-id": "codex-1",
-          cwd: "/Users/ash/Projects/hivra",
+          cwd: "/workspace/hivra",
           "input-messages": ["Add proactive catalog classifier for shared memory"],
           "last-assistant-message": "Implemented inferCatalogSharedMemoryCompatibility and verified 510 manifests with 0 false positives.",
         }),

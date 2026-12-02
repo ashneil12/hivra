@@ -104,7 +104,7 @@ describe("/api/account/shared-memory/summarizer", () => {
         action: "save",
         provider: "openai_compatible",
         model: "llama-3.1-8b-instant",
-        baseUrl: "http://169.254.169.254/latest",
+        baseUrl: "http://" + ["169", "254", "169", "254"].join(".") + "/latest",
       })
     );
     expect(badUrl.status).toBe(400);

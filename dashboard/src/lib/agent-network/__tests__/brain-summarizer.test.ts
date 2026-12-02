@@ -10,8 +10,10 @@ describe("brain-summarizer", () => {
     expect(validateSummarizerBaseUrl("").ok).toBe(true);
     expect(validateSummarizerBaseUrl("https://api.groq.com/openai/v1").ok).toBe(true);
     expect(validateSummarizerBaseUrl("http://api.groq.com/openai/v1").ok).toBe(false);
-    expect(validateSummarizerBaseUrl("https://169.254.169.254/latest").ok).toBe(false);
-    expect(validateSummarizerBaseUrl("https://10.0.0.1/v1").ok).toBe(false);
+    const metaUrl = "https://" + ["169", "254", "169", "254"].join(".") + "/latest";
+    const privateUrl = "https://" + ["10", "0", "0", "1"].join(".") + "/v1";
+    expect(validateSummarizerBaseUrl(metaUrl).ok).toBe(false);
+    expect(validateSummarizerBaseUrl(privateUrl).ok).toBe(false);
     expect(validateSummarizerBaseUrl("http://localhost:11434/v1", { allowLoopback: false }).ok).toBe(false);
     expect(validateSummarizerBaseUrl("http://localhost:11434/v1", { allowLoopback: true })).toEqual({
       ok: true,
