@@ -367,7 +367,7 @@ export function LiteAgentSettingsDrawer({
                 </span>
               </div>
               <p className={styles.detailHint}>
-                Let {agent.name} run commands on your own computer (with your OK) or in a Hivra Cloud gVisor sandbox, while keeping this same chat and memory.
+                Let {agent.name} run commands on your own computer (with your OK) or on a Hivra Cloud computer or sandbox, while keeping this same chat and memory.
               </p>
               {agent.compute?.targets && agent.compute.targets.length > 0 && (
                 <ul className={styles.notesList}>
@@ -376,7 +376,7 @@ export function LiteAgentSettingsDrawer({
                       <span>
                         <strong>{t.name}</strong>{" "}
                         <span className={styles.detailHint}>
-                          ({t.kind === "gvisor_sandbox" ? "gVisor sandbox" : "Home computer"})
+                          ({t.label || (t.kind === "gvisor_sandbox" ? "gVisor sandbox" : t.kind === "cloud_computer" ? "Cloud computer" : "Home computer")})
                         </span>
                       </span>
                       <span style={{ color: t.online ? "var(--hg-ok, #16a34a)" : "var(--lite-sub)", fontWeight: 550 }}>
@@ -420,18 +420,18 @@ export function LiteAgentSettingsDrawer({
               <div className={styles.actionRow}>
                 {agent.compute?.canUseCloudSandbox ? (
                   <Link href="/dashboard/launch?kind=computer&start=1" className={styles.secondaryPill}>
-                    Launch gVisor sandbox
+                    Launch cloud computer
                   </Link>
                 ) : !agent.compute?.canUseHomeComputer ? (
                   <p className={styles.detailHint}>
-                    Unlock connecting your own computer on Builder ($25) or a cloud gVisor sandbox on Pro, Power, or Command.{" "}
+                    Unlock connecting your own computer on Builder ($25) or a Hivra Cloud computer on Pro, Power, or Command.{" "}
                     <Link href="/dashboard/billing" className={styles.inlineLink}>
                       View plans
                     </Link>
                   </p>
                 ) : (
                   <Link href="/dashboard/billing" className={styles.inlineLink}>
-                    Upgrade for Hivra Cloud gVisor sandboxes
+                    Upgrade for Hivra Cloud computers
                   </Link>
                 )}
               </div>

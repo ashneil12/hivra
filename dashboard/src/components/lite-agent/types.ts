@@ -27,8 +27,9 @@ export interface Me {
 
 export interface ComputeTarget {
   id: string;
-  kind: "home_computer" | "gvisor_sandbox";
+  kind: "home_computer" | "gvisor_sandbox" | "cloud_computer";
   name: string;
+  label?: string;
   online: boolean;
   status?: string;
 }

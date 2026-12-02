@@ -400,6 +400,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         const { tasks: list } = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
         if (activeContextRef.current.agentId === agentId) {
           setTasks(list);
+          const updated = list.find((t) => t.id === taskId);
+          const currentSession = activeContextRef.current.sessionId;
+          if (updated && (updated.status === "completed" || updated.status === "failed") && currentSession) {
+            localNewSessionsRef.current.delete(currentSession);
+            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
+              .then(({ messages: msgs }) => {
+                if (activeContextRef.current.sessionId === currentSession) setMessages(msgs);
+              })
+              .catch(() => {});
+          }
         }
       } catch (e) {
         setChatError((e as Error).message);
@@ -434,19 +444,27 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     }
   }, []);
 
-  const hasRunningTask = tasks.some((t) => t.status === "queued" || t.status === "running");
+  const runningTaskKey = tasks
+    .filter((t) => t.status === "queued" || t.status === "running")
+    .map((t) => t.id)
+    .sort()
+    .join(",");
 
   useEffect(() => {
-    if (!agentId || !hasRunningTask) return;
+    if (!agentId || !runningTaskKey) return;
     let cancelled = false;
+    const runningIds = new Set(runningTaskKey.split(","));
     const timer = window.setInterval(() => {
       void liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
         .then(({ tasks: next }) => {
           if (cancelled || activeContextRef.current.agentId !== agentId) return;
           setTasks(next);
-          const stillRunning = next.some((t) => t.status === "queued" || t.status === "running");
+          const finished = next.some(
+            (t) => runningIds.has(t.id) && (t.status === "completed" || t.status === "failed"),
+          );
           const currentSession = activeContextRef.current.sessionId;
-          if (!stillRunning && currentSession) {
+          if (finished && currentSession) {
+            localNewSessionsRef.current.delete(currentSession);
             void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
               .then(({ messages: list }) => {
                 if (!cancelled && activeContextRef.current.sessionId === currentSession) setMessages(list);
@@ -455,12 +473,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           }
         })
         .catch(() => {});
-    }, 3000);
+    }, 1500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [agentId, hasRunningTask]);
+  }, [agentId, runningTaskKey]);
 
   const newChat = async () => {
     if (!agentId) return;
