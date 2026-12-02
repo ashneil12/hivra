@@ -154,4 +154,27 @@ describe("/api/account/shared-memory/summarizer", () => {
     const upgJson = await upgRes.json();
     expect(upgJson.data.upgradedCount).toBe(3);
   });
+
+  it("POST save and test support local_cli subscription mode with zero API key", async () => {
+    mockSetCfg.mockResolvedValue({
+      provider: "local_cli",
+      model: "claude:haiku",
+      baseUrl: null,
+      hasApiKey: false,
+      updatedAt: "2026-12-02T01:00:00Z",
+    });
+
+    const saveRes = await POST(
+      makeReq({ action: "save", provider: "local_cli", model: "claude:haiku" })
+    );
+    expect(saveRes.status).toBe(200);
+    expect(mockEncrypt).not.toHaveBeenCalled();
+
+    const testRes = await POST(
+      makeReq({ action: "test", provider: "local_cli", model: "claude:haiku" })
+    );
+    expect(testRes.status).toBe(200);
+    const json = await testRes.json();
+    expect(json.data.preview).toContain("no API key required");
+  });
 });

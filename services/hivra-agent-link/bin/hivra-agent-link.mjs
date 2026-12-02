@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { installRuntimeHooks, runCaptureHook } from "../src/capture-hook.mjs";
+import { installRuntimeHooks, runCaptureHook, scrubSecretsFromText } from "../src/capture-hook.mjs";
+import { runSummarizeWorkerFile } from "../src/local-cli-summarizer.mjs";
 import { runCli } from "../src/cli.mjs";
 import { startMcpStdio } from "../src/mcp-stdio.mjs";
 import { runSessionStartHook } from "../src/session-hook.mjs";
@@ -47,6 +48,11 @@ async function main() {
     }
     const res = installRuntimeHooks({ runtime, linkBinPath, op });
     process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+    return 0;
+  }
+
+  if (sub === "summarize-worker" && argv[1]) {
+    await runSummarizeWorkerFile(argv[1], { scrubFn: scrubSecretsFromText });
     return 0;
   }
 

@@ -25,6 +25,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 const VALID_PROVIDERS = new Set<BrainSummarizerProvider>([
   "off",
+  "local_cli",
   "openrouter",
   "openai_compatible",
   "anthropic",
@@ -134,20 +135,21 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "save") {
-      if (provider !== "off" && !model) {
+      const effectiveModel = provider === "local_cli" ? (model || "auto") : model;
+      if (provider !== "off" && !effectiveModel) {
         return apiError("Choose or enter a model ID when enabling a summarizer.", 400);
       }
 
       const apiKeyEncrypted =
-        !clearApiKey && rawApiKey ? encryptSecret(rawApiKey) : null;
+        provider !== "local_cli" && !clearApiKey && rawApiKey ? encryptSecret(rawApiKey) : null;
 
       const saved = await setOrgBrainSummarizerConfig(supabaseAdmin, {
         orgId,
         provider,
-        model: provider === "off" ? null : model,
+        model: provider === "off" ? null : effectiveModel,
         baseUrl: provider === "openai_compatible" ? normalizedBaseUrl : null,
         apiKeyEncrypted,
-        clearApiKey,
+        clearApiKey: provider === "local_cli" ? clearApiKey : clearApiKey,
         actorUserId: userId,
       });
 
@@ -160,6 +162,20 @@ export async function POST(req: NextRequest) {
     if (action === "test") {
       if (provider === "off") {
         return apiError("Select a provider and model to test.", 400);
+      }
+      if (provider === "local_cli") {
+        const pref = model || "auto";
+        return apiSuccess({
+          action: "test",
+          ok: true,
+          provider,
+          model: pref,
+          preview:
+            "Local CLI Subscription mode ready (" +
+            pref +
+            "). Background compression runs directly on your connected Claude Code or Codex box using your existing login — no API key required.",
+          latencyMs: 0,
+        });
       }
       if (!model) {
         return apiError("Model ID is required to test.", 400);

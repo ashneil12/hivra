@@ -12,6 +12,6 @@
     "hivra-mem": "./bin/hivra-mem.mjs"
   },
   "scripts": {
-    "test": "node --test test/link.test.mjs test/capture-hook.test.mjs"
+    "test": "node --test test/link.test.mjs test/capture-hook.test.mjs test/local-cli-summarizer.test.mjs"
   }
 }

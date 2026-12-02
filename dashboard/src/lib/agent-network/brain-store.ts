@@ -939,6 +939,7 @@ export async function updateBrainEpisodeSummary(
     episodeId: string;
     summaryLine: string;
     metadataPatch?: Record<string, unknown>;
+    tags?: string[];
   }
 ): Promise<BrainEpisodeNode> {
   const row = await rpc<BrainEpisodeRow>(
@@ -949,6 +950,7 @@ export async function updateBrainEpisodeSummary(
       p_episode_id: input.episodeId,
       p_summary_line: input.summaryLine,
       p_metadata_patch: input.metadataPatch ?? {},
+      p_tags: input.tags && input.tags.length > 0 ? input.tags : null,
     },
     "update brain episode summary"
   );

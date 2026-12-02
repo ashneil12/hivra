@@ -430,6 +430,7 @@ const AGENT_LINK_RUNTIME_REL_PATHS: ReadonlyArray<{ relPath: string; executable?
   { relPath: "src/mcp-stdio.mjs" },
   { relPath: "src/session-hook.mjs" },
   { relPath: "src/capture-hook.mjs" },
+  { relPath: "src/local-cli-summarizer.mjs" },
   { relPath: "src/cli.mjs" },
 ];
 

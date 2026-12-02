@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { callTool } from "./gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "./key-store.mjs";
+import { RECURSION_GUARD_ENV, spawnDetachedSummarizeWorker } from "./local-cli-summarizer.mjs";
 
 export const DEFAULT_CAPTURE_HOOK_TIMEOUT_MS = 4000;
 const MAX_STDIN_BYTES = 1024 * 1024;
@@ -199,8 +200,12 @@ export async function runCaptureHook({
   payloadArg,
   timeoutMs = DEFAULT_CAPTURE_HOOK_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
+  spawnWorkerImpl = spawnDetachedSummarizeWorker,
 } = {}) {
   try {
+    if (process.env[RECURSION_GUARD_ENV] === "1") {
+      return { ok: true, captured: false, reason: "recursion_guard" };
+    }
     const dir = resolveStateDir(stateDir);
     const cfg = loadConfig(dir);
     if (!cfg) {
@@ -340,7 +345,20 @@ export async function runCaptureHook({
     };
     saveHookState(dir, hookState);
 
-    return { ok: true, captured: true, summary, tags };
+    const localCliHandoff = resp.result?.structuredContent?.localCliSummarizer;
+    let backgroundSummarizeSpawned = false;
+    if (
+      localCliHandoff &&
+      localCliHandoff.enabled === true &&
+      Array.isArray(localCliHandoff.pendingParents) &&
+      localCliHandoff.pendingParents.length > 0 &&
+      typeof spawnWorkerImpl === "function"
+    ) {
+      const spawned = spawnWorkerImpl({ stateDir: dir, job: localCliHandoff });
+      backgroundSummarizeSpawned = Boolean(spawned?.spawned);
+    }
+
+    return { ok: true, captured: true, summary, tags, backgroundSummarizeSpawned };
   } catch {
     return { ok: false, captured: false, reason: "exception" };
   }

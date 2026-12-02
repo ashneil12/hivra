@@ -39,7 +39,8 @@ export type BrainMcpToolName =
   | "memory_claim"
   | "memory_log_episode"
   | "memory_zoom"
-  | "memory_propose_lesson";
+  | "memory_propose_lesson"
+  | "memory_upgrade_episode_summary";
 
 export interface BrainMcpToolDefinition {
   name: BrainMcpToolName;
@@ -425,6 +426,35 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description: "Optional episode node UUIDs supporting this lesson.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_upgrade_episode_summary",
+    description:
+      "Upgrade the compressed summary line and semantic search tags on one of this agent's merged parent OptMem episode nodes (level >= 1). Raw level 0 leaves remain strictly immutable.",
+    inputSchema: {
+      type: "object",
+      required: ["episode_id", "summary"],
+      properties: {
+        episode_id: {
+          type: "string",
+          description: "UUID of the merged parent episode node (level >= 1).",
+        },
+        summary: {
+          type: "string",
+          description: "Crisp factual single-line summary (max 240 chars, never include secrets).",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional semantic concept/synonym tags to merge onto this parent node.",
+        },
+        summarized_by: {
+          type: "string",
+          description: "Optional model identifier (e.g. claude:haiku or codex:gpt-4o-mini).",
         },
       },
       additionalProperties: false,
@@ -1870,6 +1900,22 @@ export async function handleBrainMcpRequest(
           ...episodeDigest,
         });
 
+        let localCliSummarizer: Record<string, unknown> | undefined;
+        if (context.adapter.getPendingLocalCliSummaries) {
+          try {
+            const handoff = await context.adapter.getPendingLocalCliSummaries({
+              orgId: context.orgId,
+              principalId: context.principalId,
+              limit: 2,
+            });
+            if (handoff.enabled && handoff.pendingParents.length > 0) {
+              localCliSummarizer = handoff as unknown as Record<string, unknown>;
+            }
+          } catch {
+            // Best-effort only: never fail memory_log_episode.
+          }
+        }
+
         return {
           jsonrpc: "2.0",
           id,
@@ -1882,9 +1928,125 @@ export async function handleBrainMcpRequest(
                 seq: node.seq,
                 summaryLine: node.summaryLine,
                 tags: node.tags,
+                ...(localCliSummarizer ? { localCliSummarizer } : {}),
               },
             }
           ),
+        };
+      }
+
+      if (name === "memory_upgrade_episode_summary") {
+        const episodeId = typeof args.episode_id === "string" ? args.episode_id.trim() : "";
+        const summary = typeof args.summary === "string" ? args.summary.trim() : "";
+        const tags = Array.isArray(args.tags)
+          ? args.tags
+              .map((t) => String(t).trim().toLowerCase().slice(0, 48))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [];
+        const summarizedBy =
+          typeof args.summarized_by === "string" && args.summarized_by.trim()
+            ? args.summarized_by.trim().slice(0, 120)
+            : "local_cli";
+
+        if (!episodeId || !summary) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("episode_id and summary are required", { isError: true }),
+          };
+        }
+
+        const source = `agent/${context.principalId}`;
+        const upgradeDigest = payloadDigest(`${episodeId}\n${summary}\n${tags.join(",")}`);
+
+        const decision = await authorizeNetworkRequest(context.authzStore, {
+          orgId: context.orgId,
+          principalId: context.principalId,
+          action: "brain.write",
+          source,
+        });
+        if (!decision.allow) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            allowed: false,
+            reason: decision.reason,
+            ...upgradeDigest,
+          });
+          return { jsonrpc: "2.0", id, result: denyToolResult(decision) };
+        }
+
+        const sensitiveCheck = detectSensitiveMemoryContent(`${summary}\n${tags.join(" ")}`);
+        if (!sensitiveCheck.ok) {
+          await context.appendAudit({
+            orgId: context.orgId,
+            principalId: context.principalId,
+            tool: name,
+            action: "brain.write",
+            source,
+            allowed: false,
+            reason: `sensitive_content:${sensitiveCheck.kind}`,
+            ...upgradeDigest,
+          });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(sensitiveCheck.message, {
+              isError: true,
+              structuredContent: { blocked: true, kind: sensitiveCheck.kind },
+            }),
+          };
+        }
+
+        if (!context.adapter.upgradeEpisodeSummary) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult("Episode summary upgrades are not supported by this brain backend.", {
+              isError: true,
+            }),
+          };
+        }
+
+        const updated = await context.adapter.upgradeEpisodeSummary({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          episodeId,
+          summaryLine: summary.slice(0, 240),
+          tags,
+          metadataPatch: {
+            summarizedBy,
+            summarizerProvider: "local_cli",
+            summarizedAt: new Date().toISOString(),
+          },
+        });
+
+        await context.appendAudit({
+          orgId: context.orgId,
+          principalId: context.principalId,
+          tool: name,
+          action: "brain.write",
+          source,
+          allowed: true,
+          reason: "granted",
+          ...upgradeDigest,
+        });
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolResult(`Upgraded episode summary ${updated.id} (L${updated.level}): ${updated.summaryLine}`, {
+            structuredContent: {
+              id: updated.id,
+              level: updated.level,
+              summaryLine: updated.summaryLine,
+              tags: updated.tags,
+            },
+          }),
         };
       }
 

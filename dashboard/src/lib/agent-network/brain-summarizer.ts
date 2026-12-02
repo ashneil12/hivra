@@ -20,6 +20,11 @@ export const SUMMARIZER_MODEL_PRESETS: Record<
   Exclude<BrainSummarizerProvider, "off">,
   readonly { id: string; label: string }[]
 > = {
+  local_cli: [
+    { id: "auto", label: "Auto-detect (Claude Haiku / Codex)" },
+    { id: "claude:haiku", label: "Claude Code — Haiku" },
+    { id: "codex:gpt-4o-mini", label: "Codex — gpt-4o-mini" },
+  ],
   openrouter: [
     { id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (fastest, ultra-cheap)" },
     { id: "openai/gpt-4o-mini", label: "GPT-4o Mini" },
@@ -317,7 +322,7 @@ export async function summarizeMergedEpisodeWithLlm(
   },
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}
 ): Promise<string | null> {
-  if (config.provider === "off" || !config.model.trim()) return null;
+  if (config.provider === "off" || config.provider === "local_cli" || !config.model.trim()) return null;
 
   const system = [
     "You compress two sequential agent work episodes into ONE crisp, factual single-line summary (max 200 characters).",
@@ -350,7 +355,7 @@ export async function polishLessonDraftWithLlm(
   input: { title: string; bullets: string },
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}
 ): Promise<{ title: string; bodyMd: string } | null> {
-  if (config.provider === "off" || !config.model.trim()) return null;
+  if (config.provider === "off" || config.provider === "local_cli" || !config.model.trim()) return null;
 
   const system = [
     "Distill agent mistake notes into a crisp reusable engineering rule.",
@@ -384,7 +389,7 @@ export async function resolveOrgSummarizerRuntimeConfig(
   options: { allowLoopback?: boolean } = {}
 ): Promise<SummarizerRuntimeConfig | null> {
   const rec = await getOrgBrainSummarizerSecretConfig(db, orgId);
-  if (rec.provider === "off" || !rec.model) return null;
+  if (rec.provider === "off" || rec.provider === "local_cli" || !rec.model) return null;
 
   let apiKey: string | null = null;
   if (rec.apiKeyEncrypted) {

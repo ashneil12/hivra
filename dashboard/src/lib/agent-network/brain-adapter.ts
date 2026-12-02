@@ -4,6 +4,7 @@ import type { PlanKey } from "@/lib/subscription/plans";
 
 import { generateTextEmbedding } from "./brain-embeddings";
 import { upgradeUnsummarizedParentEpisodes } from "./brain-summarizer";
+import { AgentNetworkError } from "./store";
 import {
   exportBrainToMarkdownBundle,
   importMarkdownBundleToPages,
@@ -20,7 +21,10 @@ import {
   getBrainBrief,
   getBrainEpisodeView,
   getBrainPage,
+  getOrgBrainSummarizerSecretConfig,
   listBrainPages,
+  listUnsummarizedParentEpisodes,
+  updateBrainEpisodeSummary,
   putBrainPage,
   searchBrainPages,
   searchBrainPagesHybrid,
@@ -34,6 +38,8 @@ import type {
   BrainEpisodeZoomResult,
   BrainMigrationState,
   BrainPage,
+  LocalCliPendingParentEpisode,
+  LocalCliSummarizerHandoff,
   BrainReviewProposal,
   BrainSearchHit,
   WorkflowStatus,
@@ -156,6 +162,105 @@ export interface BrainBackendAdapter {
   getEpisodeView?(input: BrainAdapterGetEpisodeViewInput): Promise<BrainEpisodeNode[]>;
   zoomEpisode?(input: BrainAdapterZoomEpisodeInput): Promise<BrainEpisodeZoomResult>;
   proposeLesson?(input: BrainAdapterProposeLessonInput): Promise<BrainReviewProposal>;
+  getPendingLocalCliSummaries?(input: {
+    orgId: string;
+    principalId: string;
+    limit?: number;
+  }): Promise<LocalCliSummarizerHandoff>;
+  upgradeEpisodeSummary?(input: {
+    orgId: string;
+    principalId: string;
+    episodeId: string;
+    summaryLine: string;
+    tags?: string[];
+    metadataPatch?: Record<string, unknown>;
+  }): Promise<BrainEpisodeNode>;
+}
+
+function parseLocalCliPreference(rawModel: string | null | undefined): {
+  preferredCli: "auto" | "claude" | "codex";
+  model: string | null;
+} {
+  const trimmed = typeof rawModel === "string" ? rawModel.trim() : "";
+  if (!trimmed || trimmed.toLowerCase() === "auto") {
+    return { preferredCli: "auto", model: null };
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("claude:")) {
+    return { preferredCli: "claude", model: trimmed.slice("claude:".length).trim() || "haiku" };
+  }
+  if (lower === "claude") {
+    return { preferredCli: "claude", model: "haiku" };
+  }
+  if (lower.startsWith("codex:")) {
+    return { preferredCli: "codex", model: trimmed.slice("codex:".length).trim() || "gpt-4o-mini" };
+  }
+  if (lower === "codex") {
+    return { preferredCli: "codex", model: "gpt-4o-mini" };
+  }
+  return { preferredCli: "auto", model: trimmed };
+}
+
+async function resolvePendingLocalCliSummariesForDb(
+  db: SupabaseClient,
+  input: { orgId: string; principalId: string; limit?: number }
+): Promise<LocalCliSummarizerHandoff> {
+  const cfg = await getOrgBrainSummarizerSecretConfig(db, input.orgId);
+  if (cfg.provider !== "local_cli") {
+    return { enabled: false, preferredCli: "auto", model: null, pendingParents: [] };
+  }
+  const pref = parseLocalCliPreference(cfg.model);
+  const parents = await listUnsummarizedParentEpisodes(db, {
+    orgId: input.orgId,
+    principalId: input.principalId,
+    limit: input.limit ?? 2,
+  });
+  const pendingParents: LocalCliPendingParentEpisode[] = [];
+  for (const parent of parents) {
+    try {
+      const zoomed = await zoomBrainEpisode(db, { orgId: input.orgId, nodeId: parent.id });
+      if (zoomed.children.length < 2) continue;
+      pendingParents.push({
+        id: parent.id,
+        level: parent.level,
+        tags: parent.tags,
+        child1Summary: zoomed.children[0].summaryLine,
+        child2Summary: zoomed.children[1].summaryLine,
+      });
+    } catch {
+      // Best-effort skip if node cannot be zoomed.
+    }
+  }
+  return {
+    enabled: true,
+    preferredCli: pref.preferredCli,
+    model: pref.model,
+    pendingParents,
+  };
+}
+
+async function upgradeOwnedEpisodeSummaryForDb(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    principalId: string;
+    episodeId: string;
+    summaryLine: string;
+    tags?: string[];
+    metadataPatch?: Record<string, unknown>;
+  }
+): Promise<BrainEpisodeNode> {
+  const zoomed = await zoomBrainEpisode(db, { orgId: input.orgId, nodeId: input.episodeId });
+  if (zoomed.node.principalId !== input.principalId) {
+    throw new AgentNetworkError("Episode node does not belong to this principal", 403, "HN403");
+  }
+  return updateBrainEpisodeSummary(db, {
+    orgId: input.orgId,
+    episodeId: input.episodeId,
+    summaryLine: input.summaryLine,
+    tags: input.tags,
+    metadataPatch: input.metadataPatch,
+  });
 }
 
 /**
@@ -273,6 +378,14 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         orgId: input.orgId,
         nodeId: input.nodeId,
       });
+    },
+
+    async getPendingLocalCliSummaries(input) {
+      return resolvePendingLocalCliSummariesForDb(db, input);
+    },
+
+    async upgradeEpisodeSummary(input) {
+      return upgradeOwnedEpisodeSummaryForDb(db, input);
     },
 
     async proposeLesson(input) {
@@ -750,6 +863,12 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
               orgId: input.orgId,
               nodeId: input.nodeId,
             });
+          },
+          async getPendingLocalCliSummaries(input) {
+            return resolvePendingLocalCliSummariesForDb(config.overlayDb!, input);
+          },
+          async upgradeEpisodeSummary(input) {
+            return upgradeOwnedEpisodeSummaryForDb(config.overlayDb!, input);
           },
           async proposeLesson(input) {
             return createBrainProposal(config.overlayDb!, {

@@ -18,6 +18,9 @@ export async function runSessionStartHook({
   stdout = process.stdout,
 } = {}) {
   try {
+    if (process.env.HIVRA_CAPTURE_HOOK_SKIP === "1") {
+      return { ok: true, emitted: false };
+    }
     const dir = resolveStateDir(stateDir);
     const cfg = loadConfig(dir);
     if (!cfg) {

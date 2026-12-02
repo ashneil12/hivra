@@ -41,6 +41,10 @@ const SUMMARIZER_MIGRATION = path.resolve(
   __dirname,
   "../supabase/migrations/20261202000000_shared_memory_summarizer_config.sql"
 );
+const LOCAL_CLI_SUMMARIZER_MIGRATION = path.resolve(
+  __dirname,
+  "../supabase/migrations/20261202020000_shared_memory_local_cli_summarizer.sql"
+);
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const KEY = (n) => String(n).padStart(43, "B");
@@ -62,6 +66,7 @@ async function main() {
     const wave4Sql = fs.readFileSync(WAVE4_MIGRATION, "utf8");
     const fixExternalClientSql = fs.readFileSync(FIX_EXTERNAL_CLIENT_MIGRATION, "utf8");
     const summarizerSql = fs.readFileSync(SUMMARIZER_MIGRATION, "utf8");
+    const localCliSummarizerSql = fs.readFileSync(LOCAL_CLI_SUMMARIZER_MIGRATION, "utf8");
 
     await db.exec(b1Sql);
     await db.exec(tierASql);
@@ -74,6 +79,8 @@ async function main() {
     await db.exec(fixExternalClientSql); // 100% idempotent on re-run
     await db.exec(summarizerSql);
     await db.exec(summarizerSql); // 100% idempotent on re-run
+    await db.exec(localCliSummarizerSql);
+    await db.exec(localCliSummarizerSql); // 100% idempotent on re-run
 
     const one = async (q, args = []) => (await db.query(q, args)).rows[0];
     const rows = async (q, args = []) => (await db.query(q, args)).rows;
@@ -643,15 +650,25 @@ async function main() {
     assert.equal(sumClear.summarizer_provider, "off");
     assert.equal(sumClear.summarizer_api_key_encrypted, null);
 
-    // Update parent episode summary (level >= 1 succeeds; level = 0 raw leaf rejected with HN404)
+    // Local CLI subscription mode saves cleanly with zero API key
+    const sumLocalCli = await callRow(
+      "public.hivra_brain_set_summarizer_config($1,'local_cli','claude:haiku',null,null,true,$2)",
+      [orgA, OWNER]
+    );
+    assert.equal(sumLocalCli.summarizer_provider, "local_cli");
+    assert.equal(sumLocalCli.summarizer_model, "claude:haiku");
+
+    // Update parent episode summary + merge semantic concept tags (level >= 1 succeeds; level = 0 raw leaf rejected with HN404)
     const updatedParent = await callRow(
-      "public.hivra_brain_update_episode_summary($1,$2,'Concise LLM parent summary',$3::jsonb)",
-      [orgA, epView[0].id, JSON.stringify({ summarizedBy: "google/gemini-2.5-flash-lite" })]
+      "public.hivra_brain_update_episode_summary($1,$2,'Concise LLM parent summary',$3::jsonb,$4::text[])",
+      [orgA, epView[0].id, JSON.stringify({ summarizedBy: "claude:haiku" }), ["auth", "jwt", "middleware"]]
     );
     assert.equal(updatedParent.summary_line, "Concise LLM parent summary");
-    assert.equal(updatedParent.metadata.summarizedBy, "google/gemini-2.5-flash-lite");
+    assert.equal(updatedParent.metadata.summarizedBy, "claude:haiku");
+    assert.ok(updatedParent.tags.includes("auth"), "semantic concept tags merged onto parent node");
+    assert.ok(updatedParent.tags.includes("jwt"));
     await rejects(
-      callRow("public.hivra_brain_update_episode_summary($1,$2,'Mutate raw leaf','{}'::jsonb)", [orgA, epLeaves[5].id]),
+      callRow("public.hivra_brain_update_episode_summary($1,$2,'Mutate raw leaf','{}'::jsonb,null)", [orgA, epLeaves[5].id]),
       /HN404/,
       "raw level=0 leaf remains strictly immutable"
     );
