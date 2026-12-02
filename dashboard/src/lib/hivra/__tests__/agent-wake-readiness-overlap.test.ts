@@ -235,4 +235,132 @@ describe("pollPublicHealthz cancellation", () => {
       jest.useRealTimers();
     }
   });
+
+  it("overlaps dashboard app readiness and short-circuits /healthz when the app answers first", async () => {
+    let healthAborted = false;
+    const pollHealthzImpl = jest.fn(async (_host, opts) => new Promise<{ up: boolean; ms: number; attempts: number }>((resolve) => {
+      opts?.signal?.addEventListener("abort", () => {
+        healthAborted = true;
+        resolve({ up: false, ms: 10, attempts: 1 });
+      }, { once: true });
+    }));
+    const waitDashboardAppImpl = jest.fn(async () => ({ ok: true, ms: 90, attempts: 1 }));
+
+    const result = await waitForWakeReadiness({
+      row: { ...ROW, type: "openbot" },
+      hostIngress: true,
+      coldStarted: false,
+      budgetMs: 30_000,
+      pollHealthzImpl,
+      waitDashboardAppImpl,
+    });
+
+    expect(healthAborted).toBe(true);
+    expect(result).toMatchObject({
+      health: { up: true, ms: 90, attempts: 1 },
+      appChecked: true,
+      appReady: true,
+      appMs: 90,
+      healthShortCircuitedByApp: true,
+    });
+  });
+
+  it("waits for a booting dashboard app after /healthz answers 200 before resolving wake readiness", async () => {
+    let resolveApp!: (v: { ok: boolean; ms: number; attempts: number }) => void;
+    const pollHealthzImpl = jest.fn(async () => ({ up: true, ms: 60, attempts: 1 }));
+    const waitDashboardAppImpl = jest.fn(() => new Promise<{ ok: boolean; ms: number; attempts: number }>((resolve) => {
+      resolveApp = resolve;
+    }));
+
+    let settled = false;
+    const pending = waitForWakeReadiness({
+      row: { ...ROW, type: "github-app" },
+      hostIngress: false,
+      coldStarted: false,
+      budgetMs: 30_000,
+      pollHealthzImpl,
+      waitDashboardAppImpl,
+    }).then((r) => { settled = true; return r; });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    resolveApp({ ok: true, ms: 4_200, attempts: 6 });
+    const result = await pending;
+    expect(result).toMatchObject({
+      health: { up: true, ms: 60, attempts: 1 },
+      appChecked: true,
+      appReady: true,
+      appMs: 4_200,
+    });
+  });
+
+  it("fails open to awake with appReady=false if /healthz is up when the bounded app budget expires", async () => {
+    const pollHealthzImpl = jest.fn(async () => ({ up: true, ms: 50, attempts: 1 }));
+    const waitDashboardAppImpl = jest.fn(async () => ({
+      ok: false, ms: 45_000, attempts: 45, lastFailureCode: "app_starting" as const,
+    }));
+
+    const result = await waitForWakeReadiness({
+      row: { ...ROW, type: "openclaw" },
+      hostIngress: true,
+      coldStarted: false,
+      budgetMs: 30_000,
+      pollHealthzImpl,
+      waitDashboardAppImpl,
+    });
+
+    expect(result).toMatchObject({
+      health: { up: true, ms: 50, attempts: 1 },
+      appChecked: true,
+      appReady: false,
+      appMs: 45_000,
+    });
+  });
+
+  it("aborts the dashboard app readiness probe when /healthz times out", async () => {
+    let appAborted = false;
+    const pollHealthzImpl = jest.fn(async () => ({ up: false, ms: 30_000, attempts: 20 }));
+    const waitDashboardAppImpl = jest.fn(async ({ signal }) => new Promise<{ ok: boolean; ms: number; attempts: number }>((resolve) => {
+      signal?.addEventListener("abort", () => {
+        appAborted = true;
+        resolve({ ok: false, ms: 30_000, attempts: 10 });
+      }, { once: true });
+    }));
+
+    const result = await waitForWakeReadiness({
+      row: { ...ROW, type: "openbot" },
+      hostIngress: true,
+      coldStarted: false,
+      budgetMs: 30_000,
+      pollHealthzImpl,
+      waitDashboardAppImpl,
+    });
+
+    expect(appAborted).toBe(true);
+    expect(result).toMatchObject({
+      health: { up: false, ms: 30_000, attempts: 20 },
+      appChecked: true,
+      appReady: false,
+    });
+  });
+
+  it("skips dashboard app probe when chat_url does not match cf_hostname", async () => {
+    const pollHealthzImpl = jest.fn(async () => ({ up: true, ms: 50, attempts: 1 }));
+    const waitDashboardAppImpl = jest.fn(async () => ({ ok: true, ms: 50, attempts: 1 }));
+
+    const result = await waitForWakeReadiness({
+      row: { ...ROW, type: "openbot", chat_url: "https://other-box.example.com" },
+      hostIngress: true,
+      coldStarted: false,
+      budgetMs: 30_000,
+      pollHealthzImpl,
+      waitDashboardAppImpl,
+    });
+
+    expect(waitDashboardAppImpl).not.toHaveBeenCalled();
+    expect(result.appChecked).toBeUndefined();
+    expect(result.health.up).toBe(true);
+  });
 });

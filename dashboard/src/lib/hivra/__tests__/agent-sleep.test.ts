@@ -337,6 +337,28 @@ describe("sleepHivraAgent", () => {
     });
     await expect(run(options)).resolves.toMatchObject({ outcome: "slept", state: "hibernated" });
     expect(mockClaim).toHaveBeenCalledWith(expect.objectContaining({ tier: "hibernate", manual: false }));
+    const sleepScript = String(mockRunScript.mock.calls.at(-1)?.[0]);
+    expect(sleepScript).toContain("drop_caches");
+    expect(sleepScript).toContain("hivra_fast_qm");
+
+    // Explicit HIVRA_SLEEP_TRIM_MEMORY=0 disables the Canary default.
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "hibernate", to: "hibernated", reason: "hibernated" }),
+    });
+    await expect(run({ ...options, env: { ...env, HIVRA_SLEEP_TRIM_MEMORY: "0" } })).resolves.toMatchObject({
+      outcome: "slept", state: "hibernated",
+    });
+    expect(String(mockRunScript.mock.calls.at(-1)?.[0])).not.toContain("drop_caches");
+
+    // Canary nap does not default-enable trimMemory (avoiding 6s lock stall on RAM pause).
+    mockReadRow.mockResolvedValue({ data: eligibleRow({ seat_funding: "paid", sleep_policy: "full" }), error: null });
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "nap", to: "napping", reason: "napped" }),
+    });
+    await expect(run({ tier: "nap", trigger: "sweep", env })).resolves.toMatchObject({ outcome: "slept", state: "napping" });
+    expect(String(mockRunScript.mock.calls.at(-1)?.[0])).not.toContain("drop_caches");
   });
 
   it("skips when the probe is refused or unreadable", async () => {

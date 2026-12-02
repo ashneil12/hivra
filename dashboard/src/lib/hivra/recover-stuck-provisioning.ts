@@ -39,8 +39,8 @@ import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane"
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import {
-  needsCatalogAppPublicReadiness,
-  verifyCatalogAppPublicRuntime,
+  needsDashboardAppPublicReadiness,
+  verifyDashboardAppPublicRuntime,
 } from "@/lib/hivra/catalog-app-readiness";
 import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
 import {
@@ -646,8 +646,9 @@ async function flipToRunning(
   ) ? row.operation_kind as "provision" | "start" | "restart" | "resize" : null;
   if (!row.operation_id || !operationKind || row.desired_state !== "running") return false;
   const isFirstProvision = operationKind === "provision" && !row.provisioned_at;
-  if (needsCatalogAppPublicReadiness(row.type) && fields.chat_url) {
-    const appReadiness = await verifyCatalogAppPublicRuntime(
+  if (isFirstProvision && needsDashboardAppPublicReadiness(row.type) && fields.chat_url) {
+    const appReadiness = await verifyDashboardAppPublicRuntime(
+      row.type,
       fields.chat_url,
       fields.api_token || row.api_token || null,
     );

@@ -9,8 +9,8 @@ import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane"
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import {
-  needsCatalogAppPublicReadiness,
-  verifyCatalogAppPublicRuntime,
+  needsDashboardAppPublicReadiness,
+  verifyDashboardAppPublicRuntime,
 } from "@/lib/hivra/catalog-app-readiness";
 import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
 import {
@@ -479,8 +479,13 @@ fi` : ""}`;
                   .maybeSingle();
                 return { agent: failed || current, stop: true };
               }
-            } else if (needsCatalogAppPublicReadiness(typeof current.type === "string" ? current.type : null)) {
-              const appReadiness = await verifyCatalogAppPublicRuntime(
+            } else if (
+              convergenceOperationKind === "provision" &&
+              !(typeof current.provisioned_at === "string" && current.provisioned_at) &&
+              needsDashboardAppPublicReadiness(typeof current.type === "string" ? current.type : null)
+            ) {
+              const appReadiness = await verifyDashboardAppPublicRuntime(
+                typeof current.type === "string" ? current.type : null,
                 validatedResult.value.chatUrl,
                 validatedResult.value.apiToken,
               );

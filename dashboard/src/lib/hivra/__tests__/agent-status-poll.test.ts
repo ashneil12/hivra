@@ -1,4 +1,4 @@
-import { CONVERGING_AGENT_POLL_MS, SETTLED_AGENT_POLL_MS, nextAgentStatusPollMs } from "../agent-status-poll";
+import { CONVERGING_AGENT_POLL_MS, SETTLED_AGENT_POLL_MS, WAKING_AGENT_POLL_MS, nextAgentStatusPollMs } from "../agent-status-poll";
 
 describe("nextAgentStatusPollMs", () => {
   const previous = process.env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP;
@@ -19,8 +19,9 @@ describe("nextAgentStatusPollMs", () => {
   describe("a sleeping agent, with the sleep switch on", () => {
     beforeEach(() => { process.env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP = "1"; });
 
-    it.each(["napping", "hibernated", "waking", "draining", "hibernating"])("reads %s at the converging pace", (sleep_state) => {
-      expect(nextAgentStatusPollMs({ status: "running", sleep_state }, true)).toBe(CONVERGING_AGENT_POLL_MS);
+    it.each(["napping", "hibernated", "waking", "draining", "hibernating"])("reads %s at the faster waking pace when visible, and pauses when hidden", (sleep_state) => {
+      expect(nextAgentStatusPollMs({ status: "running", sleep_state }, true)).toBe(WAKING_AGENT_POLL_MS);
+      expect(nextAgentStatusPollMs({ status: "running", sleep_state }, false)).toBeNull();
     });
 
     it("settles after a failed wake, until the owner tries again", () => {

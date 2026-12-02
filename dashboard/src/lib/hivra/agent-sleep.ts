@@ -9,10 +9,13 @@ import { bankrSkillsDirForType } from "./bankr-skills-seed";
 import { coerceSkillIds } from "./template-skills";
 import { resolveHivraProxmoxHost } from "./proxmox-target";
 import { isStartBlockedForLapse } from "./lapse-gate";
-import { isFastWakeEnabled } from "./fast-wake-flags";
 import {
-  supportsIdleNap,
+  isServerFastWakeEnabled,
+  isServerSleepMemoryTrimEnabled,
+} from "./server-fast-wake";
+import {
   isSleepMemoryTrimEnabled,
+  supportsIdleNap,
   parseSleepMode,
 } from "./agent-sleep-policy";
 import {
@@ -728,9 +731,9 @@ export async function sleepHivraAgent(agentId: string, options: SleepOptions): P
         tier,
         manual,
         ...(state === "awake" ? { expectedNextJobAt: guestNextJobAt } : { fromNap: true }),
-        ...(isFastWakeEnabled("fast_qm") ? { fastConfigRead: true } : {}),
+        ...(isServerFastWakeEnabled("fast_qm", env) ? { fastConfigRead: true } : {}),
         ...(hostIngress ? { hostIngress: true } : {}),
-        ...(isSleepMemoryTrimEnabled() ? { trimMemory: true } : {}),
+        ...((tier === "hibernate" ? isServerSleepMemoryTrimEnabled(env) : isSleepMemoryTrimEnabled(env.HIVRA_SLEEP_TRIM_MEMORY)) ? { trimMemory: true } : {}),
         ...(profile ? { profile } : {}),
         ...(sleepCoverage
           ? { channelCoverage: sleepCoverage }

@@ -103,6 +103,7 @@ export interface HivraAgent {
    *  wake_failed. `status` stays `running` while the agent sleeps. Absent from
    *  an older server, which reads as awake. */
   sleep_state?: string | null;
+  sleep_stored_at?: string | null;
   /** Bumped on every sleep or wake change (a bigint, so a number or a string). */
   sleep_generation?: number | string | null;
   /** "Sleep when idle": `full` lets it nap, `off` keeps it awake. */
