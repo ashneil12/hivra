@@ -10,10 +10,15 @@ import {
 } from "../keep-awake";
 import { TMUX_BUILDER_DEFAULTS, buildTmuxCommands } from "../tmux-sheet";
 import { AGENTS_MD_DEFAULTS } from "../agents-md-generator";
+import { PREFLIGHT_DEFAULTS } from "../agent-preflight";
 import { PLAN_DEFAULTS } from "../claude-plan-calc";
 import { CODEX_PLAN_DEFAULTS } from "../codex-plan-calc";
+import { HEADLESS_DAEMON_DEFAULTS } from "../headless-daemon";
 import { MAC_MINI_DEFAULTS } from "../mac-mini-cost";
 import { PERMISSIONS_DEFAULTS } from "../permissions-check";
+import { PROMPT_CACHE_DEFAULTS } from "../prompt-cache-audit";
+import { SUBAGENT_COST_DEFAULTS } from "../subagent-cost";
+import { WEBHOOK_DEBUGGER_DEFAULTS } from "../webhook-debugger";
 import {
   HOSTING_COST_DEFAULTS,
   KEEP_AWAKE_PARAM_KEYS,
@@ -24,25 +29,35 @@ import {
   mergeSearch,
   parseAgentsMdParams,
   parseCodexPlanParams,
+  parseHeadlessDaemonParams,
   parseHostingCostParams,
   parseKeepAwakeParams,
   parseLimitResetParams,
   parseMacMiniParams,
   parsePermissionsParams,
   parsePlanCalcParams,
+  parsePreflightParams,
+  parsePromptCacheParams,
+  parseSubagentCostParams,
   parseSurvivalParams,
   parseTmuxParams,
+  parseWebhookDebuggerParams,
   pickOne,
   serializeAgentsMdParams,
   serializeCodexPlanParams,
+  serializeHeadlessDaemonParams,
   serializeHostingCostParams,
   serializeKeepAwakeParams,
   serializeLimitResetParams,
   serializeMacMiniParams,
   serializePermissionsParams,
   serializePlanCalcParams,
+  serializePreflightParams,
+  serializePromptCacheParams,
+  serializeSubagentCostParams,
   serializeSurvivalParams,
   serializeTmuxParams,
+  serializeWebhookDebuggerParams,
 } from "../tool-params";
 
 const input = (overrides: Partial<KeepAwakeInput> = {}): KeepAwakeInput => ({ ...KEEP_AWAKE_DEFAULTS, ...overrides });
@@ -260,5 +275,50 @@ describe("new and upgraded tool URL parameters", () => {
     expect(qs).toContain("guardrails=none");
     expect(parseAgentsMdParams(qs)).toEqual(custom);
     expect(parseAgentsMdParams("format=nope&stack=cobol&mode=yolo")).toEqual(AGENTS_MD_DEFAULTS);
+  });
+
+  it("round-trips headless daemon, subagent cost, prompt cache, webhook debugger, and preflight params", () => {
+    expect(serializeHeadlessDaemonParams(HEADLESS_DAEMON_DEFAULTS)).toBe("");
+    const hd = {
+      agent: "codex" as const,
+      scheduler: "launchd" as const,
+      cadence: "hourly" as const,
+      safety: "readonly" as const,
+      maxTurns: 40,
+      useFlock: false,
+    };
+    expect(parseHeadlessDaemonParams(serializeHeadlessDaemonParams(hd))).toEqual(hd);
+
+    expect(serializeSubagentCostParams(SUBAGENT_COST_DEFAULTS)).toBe("");
+    const sc = {
+      model: "opus-55" as const,
+      subagents: 6,
+      turnsPerAgent: 30,
+      mcpServers: 8,
+      cacheHitPct: 85,
+      subagentTier: "cheaper" as const,
+    };
+    expect(parseSubagentCostParams(serializeSubagentCostParams(sc))).toEqual(sc);
+
+    expect(serializePromptCacheParams(PROMPT_CACHE_DEFAULTS)).toBe("");
+    const pca = {
+      preset: "clean-cached" as const,
+      model: "haiku-55" as const,
+      turnsPerSession: 50,
+      sessionsPerMonth: 120,
+    };
+    expect(parsePromptCacheParams(serializePromptCacheParams(pca))).toEqual(pca);
+
+    expect(serializeWebhookDebuggerParams(WEBHOOK_DEBUGGER_DEFAULTS)).toBe("");
+    const wd = { preset: "stripe-invoice" as const, runtime: "node" as const, port: 9090 };
+    expect(parseWebhookDebuggerParams(serializeWebhookDebuggerParams(wd))).toEqual(wd);
+
+    expect(serializePreflightParams(PREFLIGHT_DEFAULTS)).toBe("");
+    const pf = {
+      target: "codex" as const,
+      workload: "interactive" as const,
+      sample: "laptop-ready" as const,
+    };
+    expect(parsePreflightParams(serializePreflightParams(pf))).toEqual(pf);
   });
 });
