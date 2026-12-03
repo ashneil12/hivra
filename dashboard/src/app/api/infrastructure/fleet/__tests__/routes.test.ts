@@ -1,0 +1,150 @@
+import { NextRequest } from "next/server";
+
+const mockResolveHubUserId = jest.fn();
+const mockListProjects = jest.fn();
+const mockCreateProject = jest.fn();
+const mockListPreviews = jest.fn();
+const mockCreatePreview = jest.fn();
+const mockProxyPreview = jest.fn();
+const mockListModels = jest.fn();
+const mockRouteCompletion = jest.fn();
+const mockListSecrets = jest.fn();
+const mockUpsertSecret = jest.fn();
+const mockListServices = jest.fn();
+const mockDispatch = jest.fn();
+
+jest.mock("@/lib/infrastructure/cli-auth", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/cli-auth");
+  return {
+    ...actual,
+    resolveHubUserId: (...args: unknown[]) => mockResolveHubUserId(...args),
+  };
+});
+
+jest.mock("@/lib/infrastructure/fleet-os", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/fleet-os");
+  return {
+    ...actual,
+    listFleetProjects: (...args: unknown[]) => mockListProjects(...args),
+    createFleetProject: (...args: unknown[]) => mockCreateProject(...args),
+    listFleetPreviewLinks: (...args: unknown[]) => mockListPreviews(...args),
+    createFleetPreviewLink: (...args: unknown[]) => mockCreatePreview(...args),
+    proxyFleetPreviewRequest: (...args: unknown[]) => mockProxyPreview(...args),
+    listFleetModelAccounts: (...args: unknown[]) => mockListModels(...args),
+    routeFleetChatCompletion: (...args: unknown[]) => mockRouteCompletion(...args),
+    listFleetSecrets: (...args: unknown[]) => mockListSecrets(...args),
+    upsertFleetSecret: (...args: unknown[]) => mockUpsertSecret(...args),
+    listFleetServices: (...args: unknown[]) => mockListServices(...args),
+    dispatchFleetWorkload: (...args: unknown[]) => mockDispatch(...args),
+  };
+});
+
+import { GET as getProjects, POST as postProject } from "../projects/route";
+import { GET as getPreviews } from "../previews/route";
+import { GET as getPreviewProxy } from "../previews/[id]/proxy/route";
+import { POST as postCompletions } from "../models/completions/route";
+import { GET as getSecrets, POST as postSecret } from "../secrets/route";
+import { GET as getServices } from "../services/route";
+import { POST as postDispatch } from "../dispatch/route";
+
+describe("/api/infrastructure/fleet/* routes", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("enforces auth and scopes across projects, previews, secrets, models, services, and dispatch", async () => {
+    mockResolveHubUserId.mockResolvedValueOnce(null);
+    expect((await getProjects(new NextRequest("https://hivra.cloud/api/infrastructure/fleet/projects"))).status).toBe(401);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["fleet:read"] });
+    mockListProjects.mockResolvedValueOnce([{ id: "p1", slug: "pluto" }]);
+    expect((await getProjects(new NextRequest("https://hivra.cloud/api/infrastructure/fleet/projects"))).status).toBe(200);
+
+    // secrets:write required for POST /secrets
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["fleet:read"] });
+    const forbiddenSecret = await postSecret(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/secrets", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ keyName: "API_KEY", value: "abc" }),
+      }),
+    );
+    expect(forbiddenSecret.status).toBe(403);
+
+    // Valid secret store via session
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "session" });
+    mockUpsertSecret.mockResolvedValueOnce({ id: "s1", keyName: "API_KEY", valuePreview: "abc..." });
+    const okSecret = await postSecret(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/secrets", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://hivra.cloud", "sec-fetch-site": "same-origin" },
+        body: JSON.stringify({ keyName: "API_KEY", value: "secret-val-123" }),
+      }),
+    );
+    expect(okSecret.status).toBe(201);
+
+    // Preview proxy returns sandboxed CSP header
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "session" });
+    mockProxyPreview.mockResolvedValueOnce({ statusCode: 200, contentType: "text/html", body: Buffer.from("<h1>Hi</h1>") });
+    const proxyRes = await getPreviewProxy(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/previews/00000000-0000-4000-8000-000000000501/proxy?path=/"),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000501" }) },
+    );
+    expect(proxyRes.status).toBe(200);
+    expect(proxyRes.headers.get("Content-Security-Policy")).toContain("sandbox");
+
+    // Model gateway completion endpoint
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["models:use"] });
+    mockRouteCompletion.mockResolvedValueOnce({
+      completion: { id: "c1", choices: [{ message: { content: "hi" } }] },
+      routedVia: { accountId: "a1", label: "Pool 1", provider: "openai" },
+      failoverAttempts: 1,
+    });
+    const compRes = await postCompletions(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/models/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ model: "gpt-5", messages: [{ role: "user", content: "hi" }] }),
+      }),
+    );
+    expect(compRes.status).toBe(200);
+
+    // Services, Previews, Secrets GET + Dispatch POST
+    mockResolveHubUserId.mockResolvedValue({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:read", "hosts:write"] });
+    mockListPreviews.mockResolvedValueOnce([]);
+    mockListSecrets.mockResolvedValueOnce([]);
+    mockListServices.mockResolvedValueOnce([]);
+    mockCreateProject.mockResolvedValueOnce({ id: "p2", slug: "app" });
+    mockDispatch.mockResolvedValueOnce({ targetType: "cloud-overflow", computerId: "c1", computerName: "advin-kc-1", result: {} });
+    expect((await getPreviews(new NextRequest("https://hivra.cloud/api/infrastructure/fleet/previews"))).status).toBe(200);
+    expect((await getSecrets(new NextRequest("https://hivra.cloud/api/infrastructure/fleet/secrets"))).status).toBe(200);
+    expect((await getServices(new NextRequest("https://hivra.cloud/api/infrastructure/fleet/services"))).status).toBe(200);
+    expect(
+      (
+        await postProject(
+          new NextRequest("https://hivra.cloud/api/infrastructure/fleet/projects", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+            body: JSON.stringify({
+              name: "App",
+              slug: "app",
+              alphaHostId: "00000000-0000-4000-8000-000000000502",
+              alphaPath: "~/app",
+            }),
+          }),
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await postDispatch(
+          new NextRequest("https://hivra.cloud/api/infrastructure/fleet/dispatch", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+            body: JSON.stringify({ command: "echo hi" }),
+          }),
+        )
+      ).status,
+    ).toBe(201);
+  });
+});

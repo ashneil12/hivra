@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FleetOsPanel } from "./FleetOsPanel";
 
 interface LanHostCapabilities {
   cpuCores?: number;
@@ -14,6 +15,8 @@ interface LanHostCapabilities {
   installedTools?: string[];
   gpu?: { vendor: string; name: string; vramGb?: number | null };
   localLlmRuntimes?: Array<{ name: string; port: number; models: string[] }>;
+  tailnet?: { active: boolean; ipv4?: string | null; dnsName?: string | null; tailnetName?: string | null };
+  nasMounts?: Array<{ filesystem: string; mountPoint: string; sizeGb: number; availGb: number }>;
 }
 
 interface LanHostSettings {
@@ -28,6 +31,9 @@ interface LanHostSettings {
   workspaceRoot?: string;
   maxAgentCpu?: number;
   maxAgentMemoryGb?: number;
+  machineRole?: "general" | "main-hub" | "cloud-overflow" | "sync-peer" | "jump-point" | "nas-storage";
+  roleTags?: string[];
+  nasMountPoint?: string;
 }
 
 interface PairedLanHost {
@@ -1762,6 +1768,27 @@ export function LanHostsSection() {
                                 />
                               </label>
                               <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Machine Role</span>
+                                <select
+                                  aria-label="Machine Role"
+                                  value={(host.settings ?? DEFAULT_SETTINGS).machineRole ?? "general"}
+                                  disabled={savingSettings}
+                                  onChange={(e) =>
+                                    saveHostSettings(host.id, {
+                                      machineRole: e.target.value as NonNullable<LanHostSettings["machineRole"]>,
+                                    })
+                                  }
+                                  style={{ padding: "5px 8px", fontSize: 12 }}
+                                >
+                                  <option value="general">General worker</option>
+                                  <option value="main-hub">Main hub (gateway / homelab)</option>
+                                  <option value="cloud-overflow">Cloud overflow box</option>
+                                  <option value="sync-peer">Mutagen sync peer</option>
+                                  <option value="jump-point">Laptop jump point</option>
+                                  <option value="nas-storage">NAS / model storage</option>
+                                </select>
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
                                 <span style={{ opacity: 0.78 }}>Workspace Root Jail (optional path)</span>
                                 <input
                                   type="text"
@@ -1790,6 +1817,7 @@ export function LanHostsSection() {
           </div>
         )}
       </div>
+      <FleetOsPanel hosts={hosts} />
     </section>
   );
 }

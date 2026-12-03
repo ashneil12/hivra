@@ -146,6 +146,9 @@ public struct HivraHostSettings: Codable, Equatable, Sendable {
     public var agentSubnetCidr: String
     public var agentEgressPolicy: String
     public var workspaceRoot: String
+    public var machineRole: String
+    public var roleTags: [String]
+    public var nasMountPoint: String
 
     public init(
         lidClosedAwake: Bool = true,
@@ -156,7 +159,10 @@ public struct HivraHostSettings: Codable, Equatable, Sendable {
         agentIsolationMode: String = "host",
         agentSubnetCidr: String = "10.240.42.0/24",
         agentEgressPolicy: String = "internet-no-lan",
-        workspaceRoot: String = ""
+        workspaceRoot: String = "",
+        machineRole: String = "general",
+        roleTags: [String] = [],
+        nasMountPoint: String = ""
     ) {
         self.lidClosedAwake = lidClosedAwake
         self.allowRemoteCommands = allowRemoteCommands
@@ -167,11 +173,15 @@ public struct HivraHostSettings: Codable, Equatable, Sendable {
         self.agentSubnetCidr = agentSubnetCidr
         self.agentEgressPolicy = agentEgressPolicy
         self.workspaceRoot = workspaceRoot
+        self.machineRole = machineRole
+        self.roleTags = roleTags
+        self.nasMountPoint = nasMountPoint
     }
 
     private enum CodingKeys: String, CodingKey {
         case lidClosedAwake, allowRemoteCommands, allowScreenStream, allowAgents, lanDiscoverable
         case agentIsolationMode, agentSubnetCidr, agentEgressPolicy, workspaceRoot
+        case machineRole, roleTags, nasMountPoint
     }
 
     public init(from decoder: Decoder) throws {
@@ -185,6 +195,9 @@ public struct HivraHostSettings: Codable, Equatable, Sendable {
         self.agentSubnetCidr = try c.decodeIfPresent(String.self, forKey: .agentSubnetCidr) ?? "10.240.42.0/24"
         self.agentEgressPolicy = try c.decodeIfPresent(String.self, forKey: .agentEgressPolicy) ?? "internet-no-lan"
         self.workspaceRoot = try c.decodeIfPresent(String.self, forKey: .workspaceRoot) ?? ""
+        self.machineRole = try c.decodeIfPresent(String.self, forKey: .machineRole) ?? "general"
+        self.roleTags = try c.decodeIfPresent([String].self, forKey: .roleTags) ?? []
+        self.nasMountPoint = try c.decodeIfPresent(String.self, forKey: .nasMountPoint) ?? ""
     }
 }
 

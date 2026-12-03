@@ -449,10 +449,17 @@ export class HubClient {
     return res?.data ?? res;
   }
 
-  async queueHostCommand(hostId, { kind = "shell", command = "", cwd, timeoutSeconds = 60 } = {}) {
+  async queueHostCommand(hostId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, secretsEnv, projectSlug } = {}) {
     const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands`, {
       method: "POST",
-      body: { kind, command, ...(cwd ? { cwd } : {}), timeoutSeconds },
+      body: {
+        kind,
+        command,
+        ...(cwd ? { cwd } : {}),
+        timeoutSeconds,
+        ...(secretsEnv ? { secretsEnv } : {}),
+        ...(projectSlug ? { projectSlug } : {}),
+      },
     });
     return res?.data?.command ?? res?.command ?? res;
   }
@@ -495,12 +502,14 @@ export class HubClient {
     return res?.data ?? res;
   }
 
-  async startHostJob(hostNameOrId, { command, cwd, env = {}, waitMs = 15_000 } = {}) {
+  async startHostJob(hostNameOrId, { command, cwd, env = {}, secretsEnv, projectSlug, waitMs = 15_000 } = {}) {
     return this.execOnHost(hostNameOrId, {
       kind: "job_start",
       command: JSON.stringify({ command, ...(cwd ? { cwd } : {}), ...(Object.keys(env).length ? { env } : {}) }),
       cwd,
       timeoutSeconds: 30,
+      secretsEnv,
+      projectSlug,
       waitMs,
     });
   }
@@ -536,9 +545,9 @@ export class HubClient {
     });
   }
 
-  async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, waitMs = 30_000 } = {}) {
+  async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, secretsEnv, projectSlug, waitMs = 30_000 } = {}) {
     const host = await this.resolveHostId(hostNameOrId);
-    const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds });
+    const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds, secretsEnv, projectSlug });
     const deadline = Date.now() + waitMs;
     while (Date.now() < deadline) {
       const list = await this.listHostCommands(host.id, 20);
@@ -549,5 +558,90 @@ export class HubClient {
       await new Promise((r) => setTimeout(r, 500));
     }
     return { host, command: queued, timedOutWaiting: true };
+  }
+
+  // --- Fleet OS 5-Pillar Hub APIs ---
+  async listFleetProjects() {
+    const res = await this.request("/api/infrastructure/fleet/projects");
+    return res?.data?.projects ?? [];
+  }
+  async createFleetProject(body) {
+    const res = await this.request("/api/infrastructure/fleet/projects", { method: "POST", body });
+    return res?.data?.project ?? res;
+  }
+  async triggerFleetProject(projectId, action) {
+    const res = await this.request(`/api/infrastructure/fleet/projects/${encodeURIComponent(projectId)}`, {
+      method: "POST",
+      body: { action },
+    });
+    return res?.data ?? res;
+  }
+  async deleteFleetProject(projectId) {
+    const res = await this.request(`/api/infrastructure/fleet/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async listFleetPreviews() {
+    const res = await this.request("/api/infrastructure/fleet/previews");
+    return res?.data?.previews ?? [];
+  }
+  async createFleetPreview(body) {
+    const res = await this.request("/api/infrastructure/fleet/previews", { method: "POST", body });
+    return res?.data?.preview ?? res;
+  }
+  async deleteFleetPreview(previewId) {
+    const res = await this.request(`/api/infrastructure/fleet/previews/${encodeURIComponent(previewId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async listFleetModels() {
+    const res = await this.request("/api/infrastructure/fleet/models");
+    return res?.data?.accounts ?? [];
+  }
+  async createFleetModelAccount(body) {
+    const res = await this.request("/api/infrastructure/fleet/models", { method: "POST", body });
+    return res?.data?.account ?? res;
+  }
+  async deleteFleetModelAccount(accountId) {
+    const res = await this.request(`/api/infrastructure/fleet/models/${encodeURIComponent(accountId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+  async completeFleetChat(body) {
+    return this.request("/api/infrastructure/fleet/models/completions", { method: "POST", body });
+  }
+
+  async listFleetSecrets() {
+    const res = await this.request("/api/infrastructure/fleet/secrets");
+    return res?.data?.secrets ?? [];
+  }
+  async upsertFleetSecret(body) {
+    const res = await this.request("/api/infrastructure/fleet/secrets", { method: "POST", body });
+    return res?.data?.secret ?? res;
+  }
+  async deleteFleetSecret(secretId) {
+    const res = await this.request(`/api/infrastructure/fleet/secrets/${encodeURIComponent(secretId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async listFleetServices() {
+    const res = await this.request("/api/infrastructure/fleet/services");
+    return res?.data?.services ?? [];
+  }
+  async createFleetService(body) {
+    const res = await this.request("/api/infrastructure/fleet/services", { method: "POST", body });
+    return res?.data?.service ?? res;
+  }
+  async checkFleetServiceHealth(serviceId) {
+    const res = await this.request(`/api/infrastructure/fleet/services/${encodeURIComponent(serviceId)}`, { method: "POST" });
+    return res?.data?.service ?? res;
+  }
+  async deleteFleetService(serviceId) {
+    const res = await this.request(`/api/infrastructure/fleet/services/${encodeURIComponent(serviceId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async dispatchFleetWorkload(body) {
+    const res = await this.request("/api/infrastructure/fleet/dispatch", { method: "POST", body });
+    return res?.data ?? res;
   }
 }

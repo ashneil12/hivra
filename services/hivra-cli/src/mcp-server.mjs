@@ -2,6 +2,7 @@ import readline from "node:readline";
 
 import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
+import { detectTailnetStatus } from "./tailnet.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
 import { planPowerPolicy } from "./power-policy.mjs";
@@ -295,6 +296,104 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_manage_project_sync",
+    description:
+      "Manage shared project folders synced across your fleet computers via Mutagen (list, create, sync_now, status, pause, resume, delete).",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "create", "sync_now", "status", "pause", "resume", "delete"] },
+        projectId: { type: "string" },
+        name: { type: "string" },
+        slug: { type: "string" },
+        alphaHost: { type: "string", description: "Primary host name or ID." },
+        alphaPath: { type: "string" },
+        peerTargets: { type: "array", items: { type: "string" } },
+        syncMode: { type: "string", enum: ["two-way-safe", "two-way-resolved", "one-way-replica"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_manage_preview_links",
+    description:
+      "Inspect local Tailscale tailnet status and manage authenticated private preview links for local ports on paired Hivra Hosts.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["tailnet_status", "list", "create", "delete"] },
+        host: { type: "string" },
+        label: { type: "string" },
+        slug: { type: "string" },
+        targetPort: { type: "number" },
+        accessMode: { type: "string", enum: ["owner-only", "tailnet-direct"] },
+        previewId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_fleet_models",
+    description:
+      "Inspect the pooled Fleet Model Gateway accounts & failover cooldowns, register a local Ollama/vLLM host into the pool, or send a routed chat completion.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "add_local_host", "complete"] },
+        label: { type: "string" },
+        provider: { type: "string", enum: ["ollama-host", "vllm-host"] },
+        host: { type: "string" },
+        models: { type: "array", items: { type: "string" } },
+        model: { type: "string" },
+        prompt: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_manage_fleet_secrets",
+    description:
+      "Audit encrypted Fleet Secrets metadata (never returns raw secret values to model context) or delete a secret. Pass secretsEnv to hivra_dispatch_fleet_task or hivra_exec_on_host for zero-disk server-side injection.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "delete"] },
+        secretId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_dispatch_fleet_task",
+    description:
+      "Smart Fleet OS dispatcher & services board: inspect pinned network services/NAS shares, check health, or dispatch a workload to the best matching online host (role/GPU/RAM) with automatic Hivra Cloud overflow when laptops are offline.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["dispatch", "list_services", "pin_service", "check_service"] },
+        command: { type: "string" },
+        cwd: { type: "string" },
+        preferredRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
+        requireGpu: { type: "boolean" },
+        minMemoryGb: { type: "number" },
+        allowCloudOverflow: { type: "boolean" },
+        secretsEnv: { type: "string" },
+        projectSlug: { type: "string" },
+        host: { type: "string" },
+        name: { type: "string" },
+        kind: { type: "string", enum: ["service", "nas-share", "runner", "dashboard", "database", "model-server"] },
+        port: { type: "number" },
+        serviceId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_connect_hetzner",
     description: "Connect a Hetzner Cloud project API token read from a local environment variable name (never pass raw tokens in tool arguments).",
     inputSchema: {
@@ -556,6 +655,96 @@ export async function callHubTool(
         if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
         const res = await client.listHostServices(hostName);
         return toolResult(res);
+      }
+
+      case "hivra_manage_project_sync": {
+        const action = String(args?.action || "list");
+        if (action === "list") return toolResult({ projects: await client.listFleetProjects() });
+        if (action === "create") {
+          const host = await client.resolveHostId(String(args?.alphaHost || ""));
+          const peers = Array.isArray(args?.peerTargets) ? args.peerTargets.map((t) => ({ target: String(t) })) : [];
+          return toolResult(await client.createFleetProject({
+            name: String(args?.name || args?.slug || "Project"),
+            slug: String(args?.slug || ""),
+            alphaHostId: host.id,
+            alphaPath: String(args?.alphaPath || ""),
+            peerTargets: peers,
+            syncMode: String(args?.syncMode || "two-way-safe"),
+          }));
+        }
+        if (action === "delete") return toolResult(await client.deleteFleetProject(String(args?.projectId || "")));
+        return toolResult(await client.triggerFleetProject(String(args?.projectId || ""), action));
+      }
+
+      case "hivra_manage_preview_links": {
+        const action = String(args?.action || "list");
+        if (action === "tailnet_status") return toolResult(detectTailnetStatus());
+        if (action === "list") return toolResult({ previews: await client.listFleetPreviews() });
+        if (action === "create") {
+          const host = await client.resolveHostId(String(args?.host || ""));
+          return toolResult(await client.createFleetPreview({
+            hostId: host.id,
+            label: String(args?.label || args?.slug || "Preview"),
+            slug: String(args?.slug || ""),
+            targetPort: Number(args?.targetPort),
+            accessMode: String(args?.accessMode || "owner-only"),
+          }));
+        }
+        if (action === "delete") return toolResult(await client.deleteFleetPreview(String(args?.previewId || "")));
+        return toolResult({ error: `Unsupported preview action: ${action}` }, true);
+      }
+
+      case "hivra_fleet_models": {
+        const action = String(args?.action || "list");
+        if (action === "list") return toolResult({ accounts: await client.listFleetModels() });
+        if (action === "add_local_host") {
+          const host = await client.resolveHostId(String(args?.host || ""));
+          return toolResult(await client.createFleetModelAccount({
+            label: String(args?.label || `${host.name} ${args?.provider || "ollama-host"}`),
+            provider: String(args?.provider || "ollama-host"),
+            hostId: host.id,
+            models: Array.isArray(args?.models) ? args.models.map(String) : [],
+          }));
+        }
+        if (action === "complete") {
+          return toolResult(await client.completeFleetChat({
+            model: String(args?.model || ""),
+            messages: [{ role: "user", content: String(args?.prompt || "") }],
+          }));
+        }
+        return toolResult({ error: `Unsupported model action: ${action}` }, true);
+      }
+
+      case "hivra_manage_fleet_secrets": {
+        const action = String(args?.action || "list");
+        if (action === "list") return toolResult({ secrets: await client.listFleetSecrets() });
+        if (action === "delete") return toolResult(await client.deleteFleetSecret(String(args?.secretId || "")));
+        return toolResult({ error: `Unsupported secret action: ${action}` }, true);
+      }
+
+      case "hivra_dispatch_fleet_task": {
+        const action = String(args?.action || "dispatch");
+        if (action === "list_services") return toolResult({ services: await client.listFleetServices() });
+        if (action === "check_service") return toolResult(await client.checkFleetServiceHealth(String(args?.serviceId || "")));
+        if (action === "pin_service") {
+          const host = await client.resolveHostId(String(args?.host || ""));
+          return toolResult(await client.createFleetService({
+            hostId: host.id,
+            name: String(args?.name || "Service"),
+            kind: String(args?.kind || "service"),
+            ...(args?.port !== undefined ? { port: Number(args.port) } : {}),
+          }));
+        }
+        return toolResult(await client.dispatchFleetWorkload({
+          command: String(args?.command || ""),
+          ...(args?.cwd ? { cwd: String(args.cwd) } : {}),
+          ...(args?.preferredRole ? { preferredRole: String(args.preferredRole) } : {}),
+          requireGpu: Boolean(args?.requireGpu),
+          ...(args?.minMemoryGb !== undefined ? { minMemoryGb: Number(args.minMemoryGb) } : {}),
+          allowCloudOverflow: args?.allowCloudOverflow !== false,
+          ...(args?.secretsEnv ? { secretsEnv: String(args.secretsEnv) } : {}),
+          ...(args?.projectSlug ? { projectSlug: String(args.projectSlug) } : {}),
+        }));
       }
 
       case "hivra_connect_hetzner": {

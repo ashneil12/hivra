@@ -19,6 +19,9 @@ export const UNHANDLED_ROTATION_DEPENDENCIES = [
   { table: "hivra_buzz_agent_bindings", column: "encrypted_private_key" },
   { table: "hivra_buzz_agent_bindings", column: "encrypted_invite_code" },
   { table: "hivra_buzz_agent_bindings", column: "encrypted_runtime_api_key" },
+  // Fleet OS encrypted secrets & model gateway API keys use primary ENCRYPTION_KEY.
+  { table: "hivra_fleet_secrets", column: "encrypted_value" },
+  { table: "hivra_fleet_model_accounts", column: "encrypted_api_key" },
 ] as const;
 
 export type RotationDependency = (typeof UNHANDLED_ROTATION_DEPENDENCIES)[number];

@@ -1,0 +1,76 @@
+import { execFileSync } from "node:child_process";
+
+const SHARE_URI_REGEX = /^(smb|nfs):\/\/([A-Za-z0-9._-]+)(:[0-9]{1,5})?(\/[A-Za-z0-9._/@-]+)$/;
+
+export function parseDfNetworkShares(rawDfOutput) {
+  const shares = [];
+  const lines = String(rawDfOutput || "").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || /^Filesystem\s+/i.test(trimmed)) continue;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 6) continue;
+    const fsName = parts[0];
+    const isNetwork = fsName.startsWith("//") || /^[A-Za-z0-9._-]+:\//.test(fsName);
+    if (!isNetwork) continue;
+    const totalKb = Number.parseInt(parts[1], 10);
+    const availKb = Number.parseInt(parts[3], 10);
+    const mountPoint = parts.slice(5).join(" ");
+    if (!Number.isFinite(totalKb) || !Number.isFinite(availKb)) continue;
+    shares.push({
+      filesystem: fsName,
+      mountPoint,
+      sizeGb: Math.round((totalKb / (1024 * 1024)) * 10) / 10,
+      availGb: Math.round((availKb / (1024 * 1024)) * 10) / 10,
+    });
+  }
+  return shares.slice(0, 16);
+}
+
+export function listMountedNasShares({ execImpl = execFileSync, platform = process.platform } = {}) {
+  if (platform === "win32") return [];
+  try {
+    const raw = execImpl("df", ["-Pk"], {
+      encoding: "utf8",
+      timeout: 1_500,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return parseDfNetworkShares(raw);
+  } catch {
+    return [];
+  }
+}
+
+export function planNasMount({ shareUri, mountPoint, platform = process.platform } = {}) {
+  const cleanUri = String(shareUri || "").trim();
+  const match = cleanUri.match(SHARE_URI_REGEX);
+  if (!match) {
+    throw new Error("Share URI must be smb://host/share or nfs://host/export without shell characters.");
+  }
+  const cleanMount = String(mountPoint || "").trim();
+  if (!cleanMount || cleanMount.startsWith("-") || /[\0\r\n]/.test(cleanMount)) {
+    throw new Error("Invalid mountPoint path.");
+  }
+  const protocol = match[1];
+  const host = match[2];
+  const exportPath = match[4];
+
+  if (platform === "darwin") {
+    if (protocol === "smb") {
+      return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount_smbfs", cleanUri, cleanMount] };
+    }
+    return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount_nfs", `${host}:${exportPath}`, cleanMount] };
+  }
+  if (platform === "linux") {
+    if (protocol === "smb") {
+      return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount", "-t", "cifs", `//${host}${exportPath}`, cleanMount] };
+    }
+    return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount", "-t", "nfs", `${host}:${exportPath}`, cleanMount] };
+  }
+  return {
+    protocol,
+    shareUri: cleanUri,
+    mountPoint: cleanMount,
+    command: ["net", "use", cleanMount, `\\\\${host}${exportPath.replaceAll("/", "\\")}`],
+  };
+}

@@ -9,6 +9,8 @@ import path from "node:path";
 import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import { HostJobManager } from "./job-manager.mjs";
 import { listListeningServices } from "./local-runtimes.mjs";
+import { listMountedNasShares, planNasMount } from "./nas-storage.mjs";
+import { applyProjectSync, controlProjectSync, getProjectSyncStatus } from "./project-sync.mjs";
 import {
   collectLocalCapabilities,
   collectLocalCapabilitiesAsync,
@@ -224,19 +226,31 @@ export async function startHostDaemon({
     }
   };
 
-  function runRemoteShell(command, { cwd, timeoutSeconds = 60, envVars = {} } = {}) {
+  function runRemoteShell(rawCommand, { cwd, timeoutSeconds = 60, envVars = {} } = {}) {
     return new Promise((resolve) => {
-      let spawnBin;
-      let spawnArgs;
-      let spawnCwd;
-      let spawnEnv;
+      let command = String(rawCommand || "");
+      let mergedEnv = { ...(envVars || {}) };
+      if (command.trim().startsWith("{")) {
+        try {
+          const envl = JSON.parse(command);
+          if (envl && envl.__hivraShellEnvelope === 1 && typeof envl.command === "string") {
+            command = envl.command;
+            if (envl.env && typeof envl.env === "object") {
+              mergedEnv = { ...mergedEnv, ...envl.env };
+            }
+          }
+        } catch {
+          // Plain shell command starting with '{'.
+        }
+      }
+
+      let child;
       let tempEnvFile = null;
       try {
         const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
         if (hostSettings.agentIsolationMode === "docker-subnet") {
-          tempEnvFile = writeEphemeralEnvFile(envVars, os.tmpdir());
-          spawnBin = "docker";
-          spawnArgs = buildIsolatedDockerExecArgs({
+          tempEnvFile = writeEphemeralEnvFile(mergedEnv, os.tmpdir());
+          const dockerArgs = buildIsolatedDockerExecArgs({
             workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
             cwd,
             command,
@@ -246,13 +260,19 @@ export async function startHostDaemon({
             maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
             envFilePath: tempEnvFile,
           });
-          spawnCwd = undefined;
-          spawnEnv = process.env;
+          child = spawn("docker", dockerArgs, {
+            env: process.env,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
         } else {
-          spawnCwd = workspaceRoot ? assertWithinWorkspace(workspaceRoot, cwd || "") : (cwd || undefined);
-          spawnBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-          spawnArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
-          spawnEnv = scrubSensitiveHostEnv(process.env, envVars);
+          const spawnCwd = workspaceRoot ? assertWithinWorkspace(workspaceRoot, cwd || "") : (cwd || undefined);
+          const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+          const shellArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
+          child = spawn(shellBin, shellArgs, {
+            cwd: spawnCwd,
+            env: scrubSensitiveHostEnv(process.env, mergedEnv),
+            stdio: ["ignore", "pipe", "pipe"],
+          });
         }
       } catch (guardErr) {
         if (tempEnvFile) {
@@ -267,12 +287,6 @@ export async function startHostDaemon({
         });
         return;
       }
-
-      const child = spawn(spawnBin, spawnArgs, {
-        cwd: spawnCwd,
-        env: spawnEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
       let stdout = "";
       let stderr = "";
       let timedOut = false;
@@ -314,6 +328,107 @@ export async function startHostDaemon({
   }
 
   const MAX_HOST_FILE_BYTES = 256 * 1024;
+  const MAX_PROXY_BODY_BYTES = 512 * 1024;
+
+  function executeLoopbackHttpProxy(rawPayload) {
+    return new Promise((resolve) => {
+      let payload;
+      try {
+        payload = typeof rawPayload === "string" ? JSON.parse(rawPayload) : rawPayload;
+      } catch {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Invalid http_proxy JSON payload." });
+        return;
+      }
+      const port = Number.parseInt(String(payload?.port ?? ""), 10);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy port must be 1..65535." });
+        return;
+      }
+      const method = String(payload?.method || "GET").toUpperCase();
+      if (!["GET", "HEAD", "POST"].includes(method)) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy only supports GET, HEAD, or POST." });
+        return;
+      }
+      const rawPath = String(payload?.path || "/");
+      if (!rawPath.startsWith("/") || /[\r\n\0]/.test(rawPath)) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy path must start with '/' and contain no newlines." });
+        return;
+      }
+      const reqHeaders = {};
+      if (payload?.headers && typeof payload.headers === "object") {
+        for (const [k, v] of Object.entries(payload.headers)) {
+          const lk = k.toLowerCase();
+          if (["content-type", "accept"].includes(lk) && typeof v === "string" && !/[\r\n]/.test(v)) {
+            reqHeaders[lk] = v.slice(0, 256);
+          }
+        }
+      }
+      const bodyBuf = typeof payload?.bodyBase64 === "string" && payload.bodyBase64
+        ? Buffer.from(payload.bodyBase64, "base64")
+        : null;
+      if (bodyBuf && bodyBuf.length > MAX_PROXY_BODY_BYTES) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy request body exceeds 512 KB cap." });
+        return;
+      }
+      if (bodyBuf) reqHeaders["content-length"] = String(bodyBuf.length);
+
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          method,
+          path: rawPath,
+          headers: reqHeaders,
+          timeout: 12_000,
+        },
+        (res) => {
+          const chunks = [];
+          let total = 0;
+          let truncated = false;
+          res.on("data", (chunk) => {
+            if (total >= MAX_PROXY_BODY_BYTES) {
+              truncated = true;
+              return;
+            }
+            const remaining = MAX_PROXY_BODY_BYTES - total;
+            const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+            chunks.push(slice);
+            total += slice.length;
+            if (chunk.length > remaining) truncated = true;
+          });
+          res.on("end", () => {
+            const full = Buffer.concat(chunks);
+            resolve({
+              status: "completed",
+              exitCode: 0,
+              stdout: "",
+              stderr: "",
+              resultJson: {
+                statusCode: res.statusCode ?? 200,
+                contentType: String(res.headers["content-type"] || "application/octet-stream"),
+                bodyBase64: full.toString("base64"),
+                bytes: full.length,
+                truncated,
+              },
+            });
+          });
+        },
+      );
+      req.on("timeout", () => {
+        req.destroy(new Error("Loopback service timed out after 12s."));
+      });
+      req.on("error", (err) => {
+        resolve({
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: err instanceof Error ? err.message : String(err),
+        });
+      });
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    });
+  }
 
   function executeHostFileRead(rawPayload) {
     try {
@@ -534,6 +649,73 @@ export async function startHostDaemon({
               stderr: "",
               resultJson: { services },
             };
+          }
+        } else if (cmd.kind === "http_proxy") {
+          result = hostSettings.allowRemoteCommands
+            ? await executeLoopbackHttpProxy(cmd.command)
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote preview proxy disabled in host settings." };
+        } else if (cmd.kind === "sync_apply") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote project sync disabled in host settings." };
+          } else {
+            try {
+              const payload = JSON.parse(String(cmd.command || "{}"));
+              const syncRes = applyProjectSync({
+                ...payload,
+                workspaceRoot: typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "",
+              });
+              result = {
+                status: syncRes.ok ? "completed" : "failed",
+                exitCode: syncRes.ok ? 0 : 1,
+                stdout: syncRes.stdout || "",
+                stderr: syncRes.error || "",
+                resultJson: syncRes,
+              };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "sync_status") {
+          try {
+            const payload = cmd.command && String(cmd.command).trim().startsWith("{") ? JSON.parse(cmd.command) : {};
+            const st = getProjectSyncStatus({ slug: payload.slug || null });
+            result = { status: st.ok ? "completed" : "failed", exitCode: st.ok ? 0 : 1, stdout: "", stderr: st.error || "", resultJson: st };
+          } catch (err) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          }
+        } else if (cmd.kind === "sync_pause" || cmd.kind === "sync_resume" || cmd.kind === "sync_terminate") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote project sync disabled in host settings." };
+          } else {
+            try {
+              const payload = JSON.parse(String(cmd.command || "{}"));
+              const action = cmd.kind.replace("sync_", "");
+              const ctrl = controlProjectSync(action, payload);
+              result = { status: ctrl.ok ? "completed" : "failed", exitCode: ctrl.ok ? 0 : 1, stdout: ctrl.stdout || "", stderr: ctrl.ok ? "" : (ctrl.installHint || "Mutagen unavailable"), resultJson: ctrl };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "nas_status") {
+          const shares = listMountedNasShares();
+          result = {
+            status: "completed",
+            exitCode: 0,
+            stdout: shares.map((s) => `${s.filesystem} -> ${s.mountPoint} (${s.availGb}/${s.sizeGb} GB)`).join("\n"),
+            stderr: "",
+            resultJson: { shares },
+          };
+        } else if (cmd.kind === "nas_mount") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote NAS mount planning disabled in host settings." };
+          } else {
+            try {
+              const payload = JSON.parse(String(cmd.command || "{}"));
+              const plan = planNasMount({ shareUri: payload.shareUri, mountPoint: payload.mountPoint });
+              result = { status: "completed", exitCode: 0, stdout: plan.command.join(" "), stderr: "", resultJson: { plan } };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
           }
         } else if (cmd.kind === "desktop_stream_info") {
           result = {

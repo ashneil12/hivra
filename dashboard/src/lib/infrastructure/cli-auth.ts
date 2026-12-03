@@ -21,6 +21,10 @@ export const DEFAULT_CLI_SCOPES = [
   "computers:exec",
   "computers:launch",
   "computers:manage",
+  "fleet:read",
+  "fleet:write",
+  "secrets:write",
+  "models:use",
 ] as const;
 
 export type CliHubScope = (typeof DEFAULT_CLI_SCOPES)[number];
@@ -31,7 +35,13 @@ export function hasCliScope(resolved: ResolvedHubUser | null, requiredScope: Cli
   const scopes = resolved.scopes ?? [];
   if (scopes.includes("*") || scopes.includes(requiredScope)) return true;
   // Backward compatibility for tokens minted before granular sub-scopes existed.
-  if ((requiredScope === "hosts:files" || requiredScope === "hosts:jobs") && scopes.includes("hosts:write")) {
+  if ((requiredScope === "hosts:files" || requiredScope === "hosts:jobs" || requiredScope === "fleet:write") && scopes.includes("hosts:write")) {
+    return true;
+  }
+  if (requiredScope === "fleet:read" && (scopes.includes("hosts:read") || scopes.includes("computers:read"))) {
+    return true;
+  }
+  if (requiredScope === "models:use" && scopes.includes("computers:exec")) {
     return true;
   }
   return false;
