@@ -1,0 +1,65 @@
+name: Canary UI Explorer
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Optional numeric PRNG seed'
+        required: false
+        type: string
+      steps:
+        description: 'Number of read-only exploration steps'
+        required: false
+        default: '12'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-ui-explorer
+  cancel-in-progress: true
+
+jobs:
+  explore-public:
+    name: Non-destructive public UI explorer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dashboard
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies and Playwright Chromium
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run non-destructive read-only UI explorer against Canary
+        env:
+          E2E_BASE_URL: https://canary.hermesos.cloud
+          EXPLORER_SEED: ${{ github.event.inputs.seed }}
+          EXPLORER_STEPS: ${{ github.event.inputs.steps || '12' }}
+        run: npm run explore:ui
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
+        with:
+          name: canary-ui-explorer-report
+          path: dashboard/playwright-report
+          retention-days: 7

@@ -46,6 +46,7 @@
     "guard:slop-ratchet": "node scripts/check-slop-ratchet.cjs",
     "guard:feature-map": "node scripts/check-feature-map.cjs",
     "verify:feature": "node scripts/verify-feature.mjs",
+    "explore:ui": "UI_EXPLORER=1 playwright test --project=ui-explorer",
     "verify:plan": "node scripts/recommend-verification.cjs",
     "backfill:chat-encryption": "TS_NODE_TRANSPILE_ONLY=true TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' node -r ts-node/register/transpile-only -r tsconfig-paths/register scripts/backfill-chat-encryption.ts",
     "backfill:bankr-wallets": "TS_NODE_TRANSPILE_ONLY=true TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' node -r ts-node/register/transpile-only -r tsconfig-paths/register scripts/backfill-bankr-wallets.ts",
