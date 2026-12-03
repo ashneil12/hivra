@@ -103,13 +103,16 @@ describe("LiteAgentApp", () => {
     const { container } = render(<LiteAgentApp />);
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
-    const pill = screen.getByRole("button", { name: /GBrain on/i });
-    expect(pill).toBeInTheDocument();
+    // Header must be clean with no "Always ready" or "Shared memory on" subline clutter
+    expect(screen.queryByText(/Always ready/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /GBrain on/i })).not.toBeInTheDocument();
     expect(screen.getByText(/Starter credits included/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Help me plan today/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Get to know me and knock out my first quick win/i })).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/—|–|0\.25\/day|burn cap/i);
+    // "Give it a computer" rail button is hidden when a sandbox/computer is already connected
+    expect(screen.queryByRole("button", { name: /Give it a computer/i })).not.toBeInTheDocument();
 
-    fireEvent.click(pill);
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
     expect(screen.getByText("Connected to GBrain")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /GBrain & memory settings/i })).toHaveAttribute(
       "href",
@@ -119,21 +122,27 @@ describe("LiteAgentApp", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
     expect(screen.getByText("Dev Sandbox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Spin up cloud sandbox/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Connect my computer/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Launch cloud computer/i })).toBeInTheDocument();
     expect(screen.getByText("Telegram")).toBeInTheDocument();
     expect(screen.getByText("WhatsApp")).toBeInTheDocument();
     expect(screen.getByText("Discord")).toBeInTheDocument();
+    expect(screen.getByText(/iMessage \(Mac only\)/i)).toBeInTheDocument();
     expect(screen.getByText("Custom webhook")).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: /^Check-ins$/i })[0]);
     expect(screen.getByRole("button", { name: /Morning brief/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Evening wrap/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Give it a computer/i })).toHaveAttribute(
+    expect(screen.getByRole("option", { name: "WhatsApp" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /App & browser alert/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Credits/i }));
+    expect(screen.getByRole("link", { name: /Add credits/i })).toHaveAttribute(
       "href",
-      `/dashboard/launch?fromLite=${AGENT_ID}`,
+      "/dashboard/billing?tab=credits#managed-venice",
     );
-  });
+  }, 15_000);
 
   it("lets the user turn on shared memory in one click without leaving the chat", async () => {
     let optedIn = false;
@@ -178,12 +187,13 @@ describe("LiteAgentApp", () => {
     }) as typeof fetch;
 
     render(<LiteAgentApp />);
-    await waitFor(() => expect(screen.getByRole("button", { name: /Shared memory: Off/i })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: /Shared memory: Off/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    expect(screen.getByText("Shared memory is off")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Turn on shared memory/i }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /Shared memory on/i })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Connected to shared memory")).toBeInTheDocument());
     expect(sharedMemoryPosts).toEqual([{ action: "opt_in", autoJoinPersonalDefault: true }]);
   });
 
@@ -382,13 +392,15 @@ describe("LiteAgentApp", () => {
     expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Deny/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Quick actions/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Attach or quick actions/i }));
+    expect(screen.getByRole("menuitem", { name: /Add photos or images/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Attach files/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Name and bubbles/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /Name and bubbles/i }));
 
     fireEvent.click(screen.getByRole("radio", { name: "Purple" }));
     expect(screen.getByRole("radio", { name: "Purple" })).toHaveAttribute("aria-checked", "true");
-    const instantSwitch = screen.getByRole("switch", { name: /Show replies instantly/i });
+    const instantSwitch = screen.getByRole("switch", { name: /Send replies all at once/i });
     fireEvent.click(instantSwitch);
     expect(instantSwitch).toHaveAttribute("aria-checked", "true");
     expect(JSON.parse(window.localStorage.getItem(`hivra.liteAgent.prefs.${AGENT_ID}`) || "{}")).toEqual({
@@ -476,14 +488,11 @@ describe("LiteAgentApp", () => {
 
     // Failed Telegram save must NOT wipe entered token/secret
     fireEvent.click(screen.getByRole("tab", { name: /Channels/i }));
-    const tokenInput = screen.getByPlaceholderText("Telegram bot token") as HTMLInputElement;
-    const secretInput = screen.getByPlaceholderText("Webhook secret (16+ chars)") as HTMLInputElement;
+    const tokenInput = screen.getByPlaceholderText(/Paste BotFather token/i) as HTMLInputElement;
     fireEvent.change(tokenInput, { target: { value: "123456:test-token" } });
-    fireEvent.change(secretInput, { target: { value: "a".repeat(20) } });
     fireEvent.click(screen.getByRole("button", { name: /Connect Telegram/i }));
     await waitFor(() => expect(screen.getByText(/Couldn't reach your agent/i)).toBeInTheDocument());
     expect(tokenInput.value).toBe("123456:test-token");
-    expect(secretInput.value).toBe("a".repeat(20));
   });
 
   it("shows cloud computers in Connect, surfaces Approve immediately after send, and refreshes chat when approved task finishes", async () => {
@@ -593,5 +602,108 @@ describe("LiteAgentApp", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
     await waitFor(() => expect(screen.getByText("ash-mac.local")).toBeInTheDocument(), { timeout: 5000 });
-  });
+  }, 15_000);
+
+  it("prevents duplicate blank chats, deduplicates check-in presets, protects delete with name confirmation, and opens compute modal when no computer is connected", async () => {
+    let sessionPosts = 0;
+    let schedulePosts = 0;
+    let scheduleDeletes = 0;
+    let agentDeletes = 0;
+    const schedulesList: Array<{ id: string; title: string; prompt: string; intervalMinutes: number; channel: string; enabled: boolean; nextRunAt: number; lastRunAt: null }> = [];
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            compute: { canUseHomeComputer: false, canUseCloudSandbox: true, targets: [] },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "DELETE") {
+        agentDeletes += 1;
+        return jsonResponse({ deleted: true });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions` && method === "POST") {
+        sessionPosts += 1;
+        return jsonResponse({ session: { id: "new-sess" } }, 201);
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules` && method === "GET") {
+        return jsonResponse({ schedules: schedulesList, usedToday: 0, dailyLimit: 3 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules` && method === "POST") {
+        schedulePosts += 1;
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const item = { id: `sched-${schedulePosts}`, ...body, enabled: true, nextRunAt: Date.now() + 60_000, lastRunAt: null };
+        schedulesList.push(item);
+        return jsonResponse({ schedule: item }, 201);
+      }
+      if (url.startsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules/`) && method === "DELETE") {
+        scheduleDeletes += 1;
+        schedulesList.splice(0, schedulesList.length);
+        return jsonResponse({ deleted: true });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+
+    // 1. Clicking "+ New chat" while already on an empty chat does NOT create a blank duplicate
+    fireEvent.click(screen.getAllByRole("button", { name: /New chat/i })[0]);
+    expect(sessionPosts).toBe(0);
+
+    // 2. Clicking "+ New agent" at 1/1 plan cap opens the Agent Limit modal
+    fireEvent.click(screen.getByRole("button", { name: /New agent/i }));
+    expect(screen.getByText("Agent limit reached (1/1)")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Close$/i })[0]);
+
+    // 3. "Give it a computer" is visible when 0 computers are connected and opens the Compute modal
+    fireEvent.click(screen.getByRole("button", { name: /Give it a computer/i }));
+    expect(screen.getByText(/Give Pip a computer or sandbox/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Spin up cloud sandbox/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close computer options/i }));
+
+    // 4. Check-ins preset deduplication + 2-step delete confirmation
+    fireEvent.click(screen.getByRole("button", { name: /^Check-ins$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Morning brief/i }));
+    await waitFor(() => expect(schedulePosts).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Morning brief · Added/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Morning brief · Added/i }));
+    expect(schedulePosts).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Delete Morning brief/i }));
+    expect(scheduleDeletes).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: /Confirm delete/i }));
+    await waitFor(() => expect(scheduleDeletes).toBe(1));
+
+    // 5. Protected agent deletion requires typing agent name before enabling Delete button
+    fireEvent.click(screen.getByRole("tab", { name: /^Agent$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Delete this agent/i }));
+    const confirmDeleteBtn = screen.getByRole("button", { name: /^Delete Pip$/i });
+    expect(confirmDeleteBtn).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("Pip"), { target: { value: "Pip" } });
+    expect(confirmDeleteBtn).not.toBeDisabled();
+    fireEvent.click(confirmDeleteBtn);
+    await waitFor(() => expect(agentDeletes).toBe(1));
+  }, 15_000);
 });

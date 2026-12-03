@@ -276,7 +276,7 @@ const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
 function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: string | undefined, agentKind: string) {
   if (kind === "universal-base") {
-    return ["2026.12.02.1", "2026.12.02.2", "2026.12.02.3"].includes(version ?? "")
+    return ["2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4"].includes(version ?? "")
       && ["catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon"].includes(agentKind);
   }
   if (kind === "agent-zero" || kind === "bux-dependencies") {

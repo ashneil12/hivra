@@ -1,21 +1,110 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Brain, Check, Cpu, KeyRound, Palette, Play, Plus, Send, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  Bell,
+  Brain,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Cpu,
+  ExternalLink,
+  KeyRound,
+  MessageCircle,
+  Palette,
+  Play,
+  Plus,
+  Send,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
-import { BUBBLE_ACCENTS, type LiteAgentVisualPrefs } from "./bubble-theme";
+import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
+import { prepareAvatarDataUrl } from "./attachments";
+import { avatarInitial, BUBBLE_ACCENTS, type LiteAgentVisualPrefs } from "./bubble-theme";
 import {
   CHECKIN_PRESETS,
   formatUsdFromMicro,
   liteApi,
   type Agent,
   type DrawerTab,
+  type EnsureSandboxResponse,
   type EntitlementSummary,
+  type ScheduleChannel,
   type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
+
+const CHANNEL_LABELS: Record<ScheduleChannel, string> = {
+  web: "Web chat",
+  push: "App & browser alert",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  discord: "Discord",
+  webhook: "Webhook",
+};
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className={styles.copyBox}>
+      <span className={styles.copyBoxLabel}>{label}</span>
+      <div className={styles.copyBoxRow}>
+        <code className={styles.copyBoxCode}>{value}</code>
+        <button
+          type="button"
+          className={styles.copyBoxBtn}
+          onClick={() => {
+            void copyTextToClipboard(value).then((ok) => {
+              setCopied(ok);
+              if (ok) window.setTimeout(() => setCopied(false), 2000);
+            });
+          }}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SetupGuide({
+  id,
+  title,
+  open,
+  onToggle,
+  children,
+}: {
+  id: string;
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={styles.guideWrap}>
+      <button
+        type="button"
+        className={styles.guideToggle}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+      >
+        {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+        <span>{title}</span>
+      </button>
+      {open && <div id={id} className={styles.guideBody}>{children}</div>}
+    </div>
+  );
+}
 
 export function LiteAgentSettingsDrawer({
   agent,
@@ -27,8 +116,12 @@ export function LiteAgentSettingsDrawer({
   prefs,
   onPrefsChange,
   onChange,
+  onRefreshAgent,
   onSchedulesChanged,
-  onDeleted,
+  onOpenComputeModal,
+  onSpinSandbox,
+  spinningSandbox,
+  onRequestDelete,
   onClose,
 }: {
   agent: Agent;
@@ -40,8 +133,12 @@ export function LiteAgentSettingsDrawer({
   prefs: LiteAgentVisualPrefs;
   onPrefsChange: (next: LiteAgentVisualPrefs) => void;
   onChange: (agent: Agent) => void;
+  onRefreshAgent?: () => Promise<void>;
   onSchedulesChanged: () => Promise<void>;
-  onDeleted: () => void;
+  onOpenComputeModal: () => void;
+  onSpinSandbox: () => Promise<EnsureSandboxResponse | null>;
+  spinningSandbox: boolean;
+  onRequestDelete: () => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(agent.name);
@@ -52,10 +149,12 @@ export function LiteAgentSettingsDrawer({
 
   const [tgToken, setTgToken] = useState("");
   const [tgSecret, setTgSecret] = useState("");
+  const [tgAdvanced, setTgAdvanced] = useState(false);
   const [waPhoneId, setWaPhoneId] = useState("");
   const [waAccessToken, setWaAccessToken] = useState("");
   const [waAppSecret, setWaAppSecret] = useState("");
   const [waVerifyToken, setWaVerifyToken] = useState("");
+  const [waOwnerPhone, setWaOwnerPhone] = useState("");
   const [dcSecret, setDcSecret] = useState("");
   const [dcBotToken, setDcBotToken] = useState("");
   const [dcChannelId, setDcChannelId] = useState("");
@@ -65,28 +164,46 @@ export function LiteAgentSettingsDrawer({
   const [installCommand, setInstallCommand] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState(false);
 
+  const [openGuide, setOpenGuide] = useState<"telegram" | "whatsapp" | "discord" | "imessage" | null>(null);
+
   const [schedTitle, setSchedTitle] = useState("");
   const [schedPrompt, setSchedPrompt] = useState("");
   const [schedInterval, setSchedInterval] = useState(1440);
-  const [schedChannel, setSchedChannel] = useState<"web" | "telegram" | "discord" | "webhook">("web");
+  const [schedChannel, setSchedChannel] = useState<ScheduleChannel>("web");
+  const [confirmDeleteScheduleId, setConfirmDeleteScheduleId] = useState<string | null>(null);
+  const [highlightedScheduleId, setHighlightedScheduleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const scheduleRefs = useRef<Record<string, HTMLLIElement | null>>({});
+  const push = useWebPushNotifications();
 
   useEffect(() => {
     setName(agent.name);
     setPersona(agent.persona);
   }, [agent.id, agent.name, agent.persona]);
 
-  const run = async (work: () => Promise<void>, done: string): Promise<boolean> => {
+  useEffect(() => {
+    if (!highlightedScheduleId) return;
+    const el = scheduleRefs.current[highlightedScheduleId];
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    const timer = window.setTimeout(() => setHighlightedScheduleId(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [highlightedScheduleId, schedules]);
+
+  const run = async (work: () => Promise<string | void>, fallbackDone: string): Promise<boolean> => {
     setBusy(true);
     setMessage(null);
     try {
-      await work();
-      setMessage(done);
+      const custom = await work();
+      setMessage({ text: typeof custom === "string" ? custom : fallbackDone, isError: false });
       return true;
     } catch (e) {
-      setMessage((e as Error).message);
+      setMessage({ text: (e as Error).message, isError: true });
       return false;
     } finally {
       setBusy(false);
@@ -95,9 +212,13 @@ export function LiteAgentSettingsDrawer({
 
   const patch = (body: Record<string, unknown>, done: string) =>
     run(async () => {
-      const { agent: patched } = await liteApi<{ agent: Agent }>("PATCH", `/agents/${agent.id}`, body);
+      const res = await liteApi<{
+        agent: Agent;
+        telegramSetup?: { botUsername?: string; webhookRegistered: boolean };
+      }>("PATCH", `/agents/${agent.id}`, body);
+      const patched = res.agent;
       const refreshed = await liteApi<{ agent: Agent }>("GET", `/agents/${agent.id}`)
-        .then((res) => res.agent)
+        .then((r) => r.agent)
         .catch(() => ({
           ...patched,
           compute: patched.compute ?? agent.compute,
@@ -105,7 +226,32 @@ export function LiteAgentSettingsDrawer({
           sharedMemoryBackend: patched.sharedMemoryBackend ?? agent.sharedMemoryBackend,
         }));
       onChange(refreshed);
+      if (res.telegramSetup?.botUsername) {
+        return res.telegramSetup.webhookRegistered
+          ? `Connected @${res.telegramSetup.botUsername}. Open it in Telegram and tap Start.`
+          : `Saved @${res.telegramSetup.botUsername}.`;
+      }
+      return done;
     }, done);
+
+  const handleAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    await run(async () => {
+      const dataUrl = await prepareAvatarDataUrl(file);
+      const res = await liteApi<{ agent: Agent }>("PATCH", `/agents/${agent.id}`, { avatarUrl: dataUrl });
+      const refreshed = await liteApi<{ agent: Agent }>("GET", `/agents/${agent.id}`)
+        .then((r) => r.agent)
+        .catch(() => ({
+          ...res.agent,
+          compute: res.agent.compute ?? agent.compute,
+          sharedMemoryConnected: res.agent.sharedMemoryConnected ?? agent.sharedMemoryConnected,
+          sharedMemoryBackend: res.agent.sharedMemoryBackend ?? agent.sharedMemoryBackend,
+        }));
+      onChange(refreshed);
+    }, "Photo updated.");
+  };
 
   const brainActive = agent.sharedMemoryBackend === "gbrain" || agent.sharedMemoryBackend === "hivra_pg";
 
@@ -150,14 +296,27 @@ export function LiteAgentSettingsDrawer({
     title: string,
     prompt: string,
     intervalMinutes: number,
-    channel: "web" | "telegram" | "discord" | "webhook",
+    channel: ScheduleChannel,
   ) =>
     run(async () => {
-      await liteApi("POST", `/agents/${agent.id}/schedules`, { title, prompt, intervalMinutes, channel });
+      const created = await liteApi<{ schedule?: ScheduleItem }>("POST", `/agents/${agent.id}/schedules`, {
+        title,
+        prompt,
+        intervalMinutes,
+        channel,
+      });
       await onSchedulesChanged();
       setSchedTitle("");
       setSchedPrompt("");
-    }, "Check-in added.");
+      if (created.schedule?.id) {
+        setHighlightedScheduleId(created.schedule.id);
+      }
+    }, `Added "${title}".`);
+
+  const findExistingScheduleByTitle = (title: string) =>
+    schedules.find((s) => s.title.trim().toLowerCase() === title.trim().toLowerCase());
+
+  const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
 
   return (
     <aside className={styles.detailsPanel} aria-label={`Customize ${agent.name}`}>
@@ -186,14 +345,24 @@ export function LiteAgentSettingsDrawer({
             aria-controls="lite-settings-tabpanel"
             data-active={tab === id ? "true" : "false"}
             className={styles.segmentedTab}
-            onClick={() => onTabChange(id)}
+            onClick={() => {
+              setMessage(null);
+              onTabChange(id);
+            }}
           >
             {label}
           </button>
         ))}
       </div>
 
-      {message && <p className={styles.statusMessage} role="status">{message}</p>}
+      {message && (
+        <p
+          className={message.isError ? `${styles.statusMessage} ${styles.statusMessageError}` : styles.statusMessage}
+          role={message.isError ? "alert" : "status"}
+        >
+          {message.text}
+        </p>
+      )}
 
       <div
         id="lite-settings-tabpanel"
@@ -207,6 +376,61 @@ export function LiteAgentSettingsDrawer({
               <span className={styles.detailSectionTitle}>
                 <Palette size={14} aria-hidden="true" /> Name and bubbles
               </span>
+
+              <div className={styles.avatarEditorRow}>
+                <button
+                  type="button"
+                  className={styles.drawerAvatarBtn}
+                  disabled={busy}
+                  onClick={() => photoInputRef.current?.click()}
+                  aria-label={`Upload photo for ${agent.name}`}
+                  title="Change agent photo"
+                >
+                  <span className={styles.drawerAvatarCircle}>
+                    {agent.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={agent.avatarUrl} alt={agent.name} className={styles.avatarImg} />
+                    ) : (
+                      avatarInitial(agent.name)
+                    )}
+                  </span>
+                  <span className={styles.avatarCameraBadge} aria-hidden="true">
+                    <Camera size={11} />
+                  </span>
+                </button>
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className={styles.hiddenFileInput}
+                  onChange={(e) => void handleAvatarUpload(e)}
+                />
+                <div className={styles.avatarEditorMeta}>
+                  <strong>Agent photo</strong>
+                  <span className={styles.detailHint}>PNG, JPG, or WebP. Shown in chat and sidebar.</span>
+                  <div className={styles.actionRow}>
+                    <button
+                      type="button"
+                      className={styles.taskNeutralBtn}
+                      disabled={busy}
+                      onClick={() => photoInputRef.current?.click()}
+                    >
+                      <Camera size={12} aria-hidden="true" /> {agent.avatarUrl ? "Change photo" : "Upload photo"}
+                    </button>
+                    {agent.avatarUrl && (
+                      <button
+                        type="button"
+                        className={styles.taskNeutralBtn}
+                        disabled={busy}
+                        onClick={() => void patch({ avatarUrl: null }, "Photo removed.")}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <label className={styles.field}>
                 Name
                 <input className={styles.input} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
@@ -239,8 +463,10 @@ export function LiteAgentSettingsDrawer({
 
               <div className={styles.switchCard}>
                 <div className={styles.switchCopy}>
-                  <strong id="lite-instant-replies-label">Show replies instantly</strong>
-                  <span id="lite-instant-replies-hint">Skip typing pauses between multi-bubble beats.</span>
+                  <strong id="lite-instant-replies-label">Send replies all at once</strong>
+                  <span id="lite-instant-replies-hint">
+                    Normally {agent.name} splits longer answers into a few short text bubbles with brief pauses, like texting. Turn this on to show the whole answer immediately.
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -341,13 +567,7 @@ export function LiteAgentSettingsDrawer({
                 type="button"
                 className={styles.dangerPill}
                 disabled={busy}
-                onClick={() => {
-                  if (!window.confirm(`Delete ${agent.name} and everything it remembers? This can't be undone.`)) return;
-                  void run(async () => {
-                    await liteApi("DELETE", `/agents/${agent.id}`);
-                    onDeleted();
-                  }, "Deleted.");
-                }}
+                onClick={onRequestDelete}
               >
                 Delete this agent
               </button>
@@ -367,7 +587,9 @@ export function LiteAgentSettingsDrawer({
                 </span>
               </div>
               <p className={styles.detailHint}>
-                Let {agent.name} run commands on your own computer (with your OK) or on a Hivra Cloud computer or sandbox, while keeping this same chat and memory.
+                {agent.compute?.canUseCloudSandbox
+                  ? `On your plan, ${agent.name} can automatically spin up a Linux cloud sandbox whenever you ask it to run code, or connect your own Mac or PC.`
+                  : `Upgrade to a paid plan so ${agent.name} can spin up a Linux cloud sandbox automatically, or connect your own Mac/PC on Builder ($25).`}
               </p>
               {agent.compute?.targets && agent.compute.targets.length > 0 && (
                 <ul className={styles.notesList}>
@@ -376,7 +598,7 @@ export function LiteAgentSettingsDrawer({
                       <span>
                         <strong>{t.name}</strong>{" "}
                         <span className={styles.detailHint}>
-                          ({t.label || (t.kind === "gvisor_sandbox" ? "gVisor sandbox" : t.kind === "cloud_computer" ? "Cloud computer" : "Home computer")})
+                          ({t.label || (t.kind === "gvisor_sandbox" ? "Cloud sandbox" : t.kind === "cloud_computer" ? "Cloud computer" : "Home computer")})
                         </span>
                       </span>
                       <span style={{ color: t.online ? "var(--hg-ok, #16a34a)" : "var(--lite-sub)", fontWeight: 550 }}>
@@ -386,6 +608,33 @@ export function LiteAgentSettingsDrawer({
                   ))}
                 </ul>
               )}
+              <div className={styles.actionRow}>
+                {agent.compute?.canUseCloudSandbox && (
+                  <button
+                    type="button"
+                    className={styles.secondaryPill}
+                    disabled={busy || spinningSandbox}
+                    onClick={() =>
+                      void run(async () => {
+                        const res = await onSpinSandbox();
+                        if (!res) return "Checked sandbox status.";
+                        if (!res.ok) throw new Error(res.error || "Could not spin up sandbox.");
+                        return res.message || (res.created ? "Cloud sandbox is ready!" : "Your cloud sandbox is ready.");
+                      }, "Cloud sandbox is ready.")
+                    }
+                  >
+                    {spinningSandbox ? <ThinkingOrb state="working" size={13} /> : <Sparkles size={13} aria-hidden="true" />}
+                    Spin up cloud sandbox
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.secondaryPill}
+                  onClick={onOpenComputeModal}
+                >
+                  Compare options
+                </button>
+              </div>
               {agent.compute?.canUseHomeComputer && (
                 <div className={styles.detailSection}>
                   <input
@@ -417,45 +666,89 @@ export function LiteAgentSettingsDrawer({
                   )}
                 </div>
               )}
-              <div className={styles.actionRow}>
-                {agent.compute?.canUseCloudSandbox ? (
-                  <Link href="/dashboard/launch?kind=computer&start=1" className={styles.secondaryPill}>
-                    Launch cloud computer
+              {agent.compute?.canUseCloudSandbox && (
+                <div className={styles.actionRow}>
+                  <Link href="/dashboard/launch?kind=computer&start=1" className={styles.inlineLink}>
+                    Launch cloud computer <ArrowUpRight size={12} aria-hidden="true" />
                   </Link>
-                ) : !agent.compute?.canUseHomeComputer ? (
-                  <p className={styles.detailHint}>
-                    Unlock connecting your own computer on Builder ($25) or a Hivra Cloud computer on Pro, Power, or Command.{" "}
-                    <Link href="/dashboard/billing" className={styles.inlineLink}>
-                      View plans
-                    </Link>
-                  </p>
-                ) : (
-                  <Link href="/dashboard/billing" className={styles.inlineLink}>
-                    Upgrade for Hivra Cloud computers
-                  </Link>
-                )}
-              </div>
+                </div>
+              )}
             </section>
 
             <section className={styles.detailSection}>
               <div className={styles.detailSectionHead}>
                 <strong className={styles.detailSectionTitle}>Telegram</strong>
                 <span className={styles.detailHint}>
-                  {agent.channels?.telegramConnected ? "Connected" : "Not connected"}
+                  {agent.channels?.telegramConnected
+                    ? agent.channels.telegramBotUsername
+                      ? `Connected · @${agent.channels.telegramBotUsername}`
+                      : "Connected"
+                    : "Not connected"}
                 </span>
               </div>
               <p className={styles.detailHint}>
-                Create a bot with @BotFather, paste the token below, and pick a secret phrase (16+ characters).
+                Just paste your bot token from @BotFather. Hivra registers the webhook automatically.
               </p>
-              <input className={styles.input} value={tgToken} onChange={(e) => setTgToken(e.target.value)} placeholder="Telegram bot token" type="password" autoComplete="off" />
-              <input className={styles.input} value={tgSecret} onChange={(e) => setTgSecret(e.target.value)} placeholder="Webhook secret (16+ chars)" type="password" autoComplete="off" />
+              <SetupGuide
+                id="lite-guide-telegram"
+                title="How to get a Telegram bot token (60 sec)"
+                open={openGuide === "telegram"}
+                onToggle={() => setOpenGuide(openGuide === "telegram" ? null : "telegram")}
+              >
+                <ol className={styles.guideSteps}>
+                  <li>
+                    Open{" "}
+                    <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className={styles.inlineLink}>
+                      @BotFather in Telegram <ExternalLink size={11} aria-hidden="true" />
+                    </a>{" "}
+                    and send <code>/newbot</code>.
+                  </li>
+                  <li>Pick any display name (e.g. <strong>{agent.name}</strong>) and a username ending in <code>bot</code>.</li>
+                  <li>Copy the <strong>HTTP API token</strong> (looks like <code>123456:ABC...</code>) and paste it below.</li>
+                  <li>Click <strong>Connect Telegram</strong>, then open your new bot in Telegram and tap <strong>Start</strong>.</li>
+                </ol>
+              </SetupGuide>
+              <input
+                className={styles.input}
+                value={tgToken}
+                onChange={(e) => setTgToken(e.target.value)}
+                placeholder="Paste BotFather token (e.g. 123456:ABC...)"
+                type="password"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className={styles.ghostLinkBtn}
+                onClick={() => setTgAdvanced((v) => !v)}
+              >
+                {tgAdvanced ? "Hide custom webhook secret" : "Advanced: custom webhook secret (optional)"}
+              </button>
+              {tgAdvanced && (
+                <input
+                  className={styles.input}
+                  value={tgSecret}
+                  onChange={(e) => setTgSecret(e.target.value)}
+                  placeholder="Optional webhook secret (16+ chars, auto-generated if blank)"
+                  type="password"
+                  autoComplete="off"
+                />
+              )}
               <div className={styles.actionRow}>
                 <button
                   type="button"
                   className={styles.secondaryPill}
-                  disabled={busy || !tgToken.trim() || tgSecret.trim().length < 16}
+                  disabled={busy || !tgToken.trim() || (tgSecret.trim().length > 0 && tgSecret.trim().length < 16)}
                   onClick={() =>
-                    void patch({ telegram: { botToken: tgToken.trim(), webhookSecret: tgSecret.trim() } }, "Telegram connected.").then((ok) => {
+                    void patch(
+                      {
+                        telegram: {
+                          botToken: tgToken.trim(),
+                          autoRegisterWebhook: true,
+                          ...(tgSecret.trim() ? { webhookSecret: tgSecret.trim() } : {}),
+                        },
+                      },
+                      "Telegram connected. Open your bot and tap Start.",
+                    ).then((ok) => {
                       if (!ok) return;
                       setTgToken("");
                       setTgSecret("");
@@ -465,7 +758,12 @@ export function LiteAgentSettingsDrawer({
                   <Send size={13} /> Connect Telegram
                 </button>
                 {agent.channels?.telegramConnected && (
-                  <button type="button" className={styles.secondaryPill} disabled={busy} onClick={() => patch({ telegram: null }, "Telegram disconnected.")}>
+                  <button
+                    type="button"
+                    className={styles.secondaryPill}
+                    disabled={busy}
+                    onClick={() => patch({ telegram: null }, "Telegram disconnected.")}
+                  >
                     Disconnect
                   </button>
                 )}
@@ -479,10 +777,42 @@ export function LiteAgentSettingsDrawer({
                   {agent.channels?.whatsappConnected ? "Connected" : "Not connected"}
                 </span>
               </div>
+              <p className={styles.detailHint}>
+                Connect via Meta&apos;s free WhatsApp Cloud API (service replies to your messages are free).
+              </p>
+              <SetupGuide
+                id="lite-guide-whatsapp"
+                title="How to connect WhatsApp (Meta Cloud API)"
+                open={openGuide === "whatsapp"}
+                onToggle={() => setOpenGuide(openGuide === "whatsapp" ? null : "whatsapp")}
+              >
+                <ol className={styles.guideSteps}>
+                  <li>
+                    Open{" "}
+                    <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer" className={styles.inlineLink}>
+                      Meta for Developers <ExternalLink size={11} aria-hidden="true" />
+                    </a>
+                    , click <strong>Create App</strong> → <strong>Other</strong> → <strong>Business</strong>, and add the <strong>WhatsApp</strong> product.
+                  </li>
+                  <li>
+                    In <strong>WhatsApp → API Setup</strong>, copy your <strong>Phone number ID</strong> and generate a permanent <strong>Access Token</strong> (System User token).
+                  </li>
+                  <li>
+                    In <strong>App Settings → Basic</strong>, copy your <strong>App Secret</strong>.
+                  </li>
+                  <li>
+                    In <strong>WhatsApp → Configuration</strong>, paste the Webhook URL below and choose any 8+ character Verify Token, then subscribe to <code>messages</code>.
+                  </li>
+                </ol>
+                {agent.webhookUrls?.whatsapp && (
+                  <CopyRow label="Your WhatsApp webhook URL" value={agent.webhookUrls.whatsapp} />
+                )}
+              </SetupGuide>
               <input className={styles.input} value={waPhoneId} onChange={(e) => setWaPhoneId(e.target.value)} placeholder="Meta phone number ID" />
               <input className={styles.input} value={waAccessToken} onChange={(e) => setWaAccessToken(e.target.value)} placeholder="WhatsApp Cloud API access token" type="password" autoComplete="off" />
               <input className={styles.input} value={waAppSecret} onChange={(e) => setWaAppSecret(e.target.value)} placeholder="Meta app secret (16+ chars)" type="password" autoComplete="off" />
               <input className={styles.input} value={waVerifyToken} onChange={(e) => setWaVerifyToken(e.target.value)} placeholder="Webhook verify token (8+ chars)" autoComplete="off" />
+              <input className={styles.input} value={waOwnerPhone} onChange={(e) => setWaOwnerPhone(e.target.value)} placeholder="Your WhatsApp number for check-ins (e.g. 15551234567, optional)" autoComplete="off" />
               <div className={styles.actionRow}>
                 <button
                   type="button"
@@ -496,6 +826,7 @@ export function LiteAgentSettingsDrawer({
                           accessToken: waAccessToken.trim(),
                           appSecret: waAppSecret.trim(),
                           verifyToken: waVerifyToken.trim(),
+                          ...(waOwnerPhone.trim() ? { ownerPhone: waOwnerPhone.trim() } : {}),
                         },
                       },
                       "WhatsApp connected.",
@@ -523,9 +854,37 @@ export function LiteAgentSettingsDrawer({
                   {agent.channels?.discordConnected ? "Connected" : "Not connected"}
                 </span>
               </div>
+              <SetupGuide
+                id="lite-guide-discord"
+                title="How to set up Discord"
+                open={openGuide === "discord"}
+                onToggle={() => setOpenGuide(openGuide === "discord" ? null : "discord")}
+              >
+                <ol className={styles.guideSteps}>
+                  <li>
+                    Go to the{" "}
+                    <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer" className={styles.inlineLink}>
+                      Discord Developer Portal <ExternalLink size={11} aria-hidden="true" />
+                    </a>{" "}
+                    and click <strong>New Application</strong>.
+                  </li>
+                  <li>
+                    Open <strong>Bot</strong> → <strong>Reset Token</strong> → copy the bot token, and enable <strong>Message Content Intent</strong>.
+                  </li>
+                  <li>
+                    In Discord, turn on <strong>Developer Mode</strong> (Settings → Advanced), right-click your channel, and click <strong>Copy Channel ID</strong>.
+                  </li>
+                  <li>
+                    Pick any 16+ character webhook secret below and send requests with header <code>x-hivra-discord-secret</code> to the webhook URL.
+                  </li>
+                </ol>
+                {agent.webhookUrls?.discord && (
+                  <CopyRow label="Your Discord webhook URL" value={agent.webhookUrls.discord} />
+                )}
+              </SetupGuide>
               <input className={styles.input} value={dcSecret} onChange={(e) => setDcSecret(e.target.value)} placeholder="Discord webhook secret (16+ chars)" type="password" autoComplete="off" />
-              <input className={styles.input} value={dcBotToken} onChange={(e) => setDcBotToken(e.target.value)} placeholder="Bot token (optional, for check-ins)" type="password" autoComplete="off" />
-              <input className={styles.input} value={dcChannelId} onChange={(e) => setDcChannelId(e.target.value)} placeholder="Channel ID (optional)" />
+              <input className={styles.input} value={dcBotToken} onChange={(e) => setDcBotToken(e.target.value)} placeholder="Bot token (needed for replies & check-ins)" type="password" autoComplete="off" />
+              <input className={styles.input} value={dcChannelId} onChange={(e) => setDcChannelId(e.target.value)} placeholder="Channel ID (needed for check-ins)" />
               <div className={styles.actionRow}>
                 <button
                   type="button"
@@ -560,11 +919,45 @@ export function LiteAgentSettingsDrawer({
 
             <section className={styles.detailSection}>
               <div className={styles.detailSectionHead}>
+                <strong className={styles.detailSectionTitle}>
+                  <MessageCircle size={13} aria-hidden="true" /> iMessage (Mac only)
+                </strong>
+                <span className={styles.detailHint}>
+                  {homeComputers.some((c) => c.online) ? "Mac ready" : "Requires a Mac"}
+                </span>
+              </div>
+              <p className={styles.detailHint}>
+                Apple does not offer a cloud API for iMessage. Messages have to go through the Messages app on a Mac you own (via Hivra Desktop or BlueBubbles).
+              </p>
+              <SetupGuide
+                id="lite-guide-imessage"
+                title="How iMessage works with Hivra"
+                open={openGuide === "imessage"}
+                onToggle={() => setOpenGuide(openGuide === "imessage" ? null : "imessage")}
+              >
+                <ol className={styles.guideSteps}>
+                  <li>Install <strong>Hivra for Mac</strong> and connect your Mac under <strong>Computers</strong>.</li>
+                  <li>Grant Messages / Automation permission on macOS so your agent can send &amp; read iMessages locally on your Mac.</li>
+                  <li>Want instant phone texting without leaving a Mac running 24/7? Use <strong>Telegram</strong> above or enable <strong>App &amp; browser alerts</strong> in Check-ins.</li>
+                </ol>
+              </SetupGuide>
+              <div className={styles.actionRow}>
+                <Link href="/dashboard/computers" className={styles.secondaryPill}>
+                  Connect a Mac <ArrowUpRight size={12} aria-hidden="true" />
+                </Link>
+              </div>
+            </section>
+
+            <section className={styles.detailSection}>
+              <div className={styles.detailSectionHead}>
                 <strong className={styles.detailSectionTitle}>Custom webhook</strong>
                 <span className={styles.detailHint}>
                   {agent.channels?.webhookConnected ? "Connected" : "Not connected"}
                 </span>
               </div>
+              {agent.webhookUrls?.webhook && (
+                <CopyRow label="Inbound webhook URL" value={agent.webhookUrls.webhook} />
+              )}
               <input className={styles.input} value={whSecret} onChange={(e) => setWhSecret(e.target.value)} placeholder="Shared webhook secret (16+ chars)" type="password" autoComplete="off" />
               <input className={styles.input} value={whOutbound} onChange={(e) => setWhOutbound(e.target.value)} placeholder="Outbound HTTPS URL (optional)" />
               <div className={styles.actionRow}>
@@ -601,78 +994,169 @@ export function LiteAgentSettingsDrawer({
         {tab === "checkins" && (
           <>
             <section className={styles.detailSection}>
+              <div className={styles.pushBanner}>
+                <div className={styles.pushBannerCopy}>
+                  <strong>
+                    <Bell size={13} aria-hidden="true" /> Phone &amp; desktop alerts
+                  </strong>
+                  <span className={styles.detailHint}>
+                    {push.status === "subscribed"
+                      ? "Lock-screen alerts are active on this device for check-ins set to App & browser alert."
+                      : push.status === "needs-ios-install"
+                        ? "On iPhone/iPad: tap Share → Add to Home Screen, open Hivra from your Home Screen, then turn on alerts."
+                        : push.status === "denied"
+                          ? "Notifications are blocked in your browser settings. Re-enable them for Hivra and refresh."
+                          : "Get a push notification on your phone or browser whenever a reminder or check-in runs."}
+                  </span>
+                </div>
+                {(push.status === "ready" || push.status === "subscribed") && (
+                  <div className={styles.actionRow}>
+                    {push.status === "ready" ? (
+                      <button
+                        type="button"
+                        className={styles.primaryPillSmall}
+                        disabled={push.busy}
+                        onClick={() => void push.subscribe()}
+                      >
+                        <Bell size={12} aria-hidden="true" /> {push.busy ? "Enabling..." : "Enable alerts"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.taskNeutralBtn}
+                        disabled={push.busy}
+                        onClick={() => void push.sendTest()}
+                      >
+                        Send test alert
+                      </button>
+                    )}
+                  </div>
+                )}
+                {push.testFeedback && <span className={styles.detailHint}>{push.testFeedback}</span>}
+                {push.error && <span className={styles.composerError} style={{ paddingLeft: 0 }}>{push.error}</span>}
+              </div>
+
               <p className={styles.detailHint}>
-                Your agent can reach out on a schedule so you don&apos;t have to remember to ask. ({scheduleUsage.usedToday} of {scheduleUsage.dailyLimit} used today)
+                {agent.name} can reach out on a schedule so you don&apos;t have to remember to ask. ({scheduleUsage.usedToday} of {scheduleUsage.dailyLimit} used today)
               </p>
 
               <div className={styles.actionRow}>
-                {CHECKIN_PRESETS.map((preset) => (
-                  <button
-                    key={preset.title}
-                    type="button"
-                    className={styles.secondaryPill}
-                    disabled={busy}
-                    onClick={() => void createSchedule(preset.title, preset.prompt, preset.intervalMinutes, "web")}
-                  >
-                    <Plus size={12} /> {preset.title}
-                  </button>
-                ))}
+                {CHECKIN_PRESETS.map((preset) => {
+                  const existing = findExistingScheduleByTitle(preset.title);
+                  return (
+                    <button
+                      key={preset.title}
+                      type="button"
+                      className={existing ? styles.presetAddedPill : styles.secondaryPill}
+                      disabled={busy}
+                      onClick={() => {
+                        if (existing) {
+                          setHighlightedScheduleId(existing.id);
+                          setMessage({ text: `"${preset.title}" is already set up below.`, isError: false });
+                          return;
+                        }
+                        const defaultCh: ScheduleChannel = push.status === "subscribed" ? "push" : "web";
+                        void createSchedule(preset.title, preset.prompt, preset.intervalMinutes, defaultCh);
+                      }}
+                    >
+                      {existing ? <Check size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
+                      {preset.title}
+                      {existing ? " · Added" : ""}
+                    </button>
+                  );
+                })}
               </div>
 
               {schedules.length > 0 && (
                 <ul className={styles.notesList}>
-                  {schedules.map((s) => (
-                    <li key={s.id} className={styles.scheduleCard}>
-                      <div className={styles.scheduleCardTop}>
-                        <strong>{s.title}</strong>
-                        <span className={styles.detailHint}>
-                          Every {s.intervalMinutes >= 60 ? `${Math.round(s.intervalMinutes / 60)}h` : `${s.intervalMinutes}m`} · {s.channel}
-                        </span>
-                      </div>
-                      <div className={styles.scheduleCardActions}>
-                        <button
-                          type="button"
-                          className={styles.taskNeutralBtn}
-                          disabled={busy}
-                          onClick={() =>
-                            void run(async () => {
-                              await liteApi("POST", `/agents/${agent.id}/schedules/${s.id}/run`, {});
-                              await onSchedulesChanged();
-                            }, `Ran ${s.title}.`)
-                          }
-                        >
-                          <Play size={11} /> Run now
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.taskNeutralBtn}
-                          disabled={busy}
-                          onClick={() =>
-                            void run(async () => {
-                              await liteApi("PATCH", `/agents/${agent.id}/schedules/${s.id}`, { enabled: !s.enabled });
-                              await onSchedulesChanged();
-                            }, s.enabled ? "Paused." : "Resumed.")
-                          }
-                        >
-                          {s.enabled ? "Pause" : "Resume"}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${s.title}`}
-                          className={styles.iconGhostBtn}
-                          disabled={busy}
-                          onClick={() =>
-                            void run(async () => {
-                              await liteApi("DELETE", `/agents/${agent.id}/schedules/${s.id}`);
-                              await onSchedulesChanged();
-                            }, "Removed.")
-                          }
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                  {schedules.map((s) => {
+                    const confirming = confirmDeleteScheduleId === s.id;
+                    const highlighted = highlightedScheduleId === s.id;
+                    return (
+                      <li
+                        key={s.id}
+                        ref={(el) => {
+                          scheduleRefs.current[s.id] = el;
+                        }}
+                        className={`${styles.scheduleCard} ${highlighted ? styles.scheduleCardHighlight : ""}`}
+                      >
+                        <div className={styles.scheduleCardTop}>
+                          <strong>{s.title}</strong>
+                          <span className={styles.detailHint}>
+                            Every {s.intervalMinutes >= 60 ? `${Math.round(s.intervalMinutes / 60)}h` : `${s.intervalMinutes}m`} · {CHANNEL_LABELS[s.channel] ?? s.channel}
+                          </span>
+                        </div>
+                        {confirming ? (
+                          <div className={styles.confirmInlineRow}>
+                            <span className={styles.detailHint}>Remove &ldquo;{s.title}&rdquo;?</span>
+                            <div className={styles.scheduleCardActions}>
+                              <button
+                                type="button"
+                                className={styles.taskNeutralBtn}
+                                disabled={busy}
+                                onClick={() => setConfirmDeleteScheduleId(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.dangerInlineBtn}
+                                disabled={busy}
+                                onClick={() =>
+                                  void run(async () => {
+                                    await liteApi("DELETE", `/agents/${agent.id}/schedules/${s.id}`);
+                                    setConfirmDeleteScheduleId(null);
+                                    await onSchedulesChanged();
+                                  }, "Removed.")
+                                }
+                              >
+                                Confirm delete
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={styles.scheduleCardActions}>
+                            <button
+                              type="button"
+                              className={styles.taskNeutralBtn}
+                              disabled={busy}
+                              onClick={() =>
+                                void run(async () => {
+                                  await liteApi("POST", `/agents/${agent.id}/schedules/${s.id}/run`, {});
+                                  await onSchedulesChanged();
+                                  if (onRefreshAgent) await onRefreshAgent().catch(() => {});
+                                }, `Ran ${s.title}.`)
+                              }
+                            >
+                              <Play size={11} /> Run now
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.taskNeutralBtn}
+                              disabled={busy}
+                              onClick={() =>
+                                void run(async () => {
+                                  await liteApi("PATCH", `/agents/${agent.id}/schedules/${s.id}`, { enabled: !s.enabled });
+                                  await onSchedulesChanged();
+                                }, s.enabled ? "Paused." : "Resumed.")
+                              }
+                            >
+                              {s.enabled ? "Pause" : "Resume"}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${s.title}`}
+                              className={styles.iconGhostBtn}
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteScheduleId(s.id)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -682,7 +1166,12 @@ export function LiteAgentSettingsDrawer({
               <input className={styles.input} value={schedTitle} onChange={(e) => setSchedTitle(e.target.value)} placeholder="Title (e.g. Friday review)" maxLength={80} />
               <textarea className={styles.textarea} style={{ minHeight: 72 }} value={schedPrompt} onChange={(e) => setSchedPrompt(e.target.value)} placeholder="What should your agent check or send?" maxLength={1000} />
               <div className={styles.twoCol}>
-                <select className={styles.select} value={schedInterval} onChange={(e) => setSchedInterval(Number(e.target.value))}>
+                <select
+                  aria-label="Check-in frequency"
+                  className={styles.select}
+                  value={schedInterval}
+                  onChange={(e) => setSchedInterval(Number(e.target.value))}
+                >
                   <option value={60}>Every hour</option>
                   <option value={360}>Every 6 hours</option>
                   <option value={720}>Twice a day</option>
@@ -690,12 +1179,15 @@ export function LiteAgentSettingsDrawer({
                   <option value={10080}>Once a week</option>
                 </select>
                 <select
+                  aria-label="Check-in delivery channel"
                   className={styles.select}
                   value={schedChannel}
-                  onChange={(e) => setSchedChannel(e.target.value as "web" | "telegram" | "discord" | "webhook")}
+                  onChange={(e) => setSchedChannel(e.target.value as ScheduleChannel)}
                 >
                   <option value="web">Web chat</option>
+                  <option value="push">App &amp; browser alert</option>
                   <option value="telegram">Telegram</option>
+                  <option value="whatsapp">WhatsApp</option>
                   <option value="discord">Discord</option>
                   <option value="webhook">Webhook</option>
                 </select>
@@ -715,19 +1207,31 @@ export function LiteAgentSettingsDrawer({
         {tab === "credits" && (
           <>
             <section className={styles.detailSection}>
-              <strong className={styles.detailSectionTitle}>Hivra credits</strong>
+              <div className={styles.detailSectionHead}>
+                <strong className={styles.detailSectionTitle}>Hivra credits</strong>
+                {entitlement && entitlement.managedVeniceAvailableMicroUsd > 0 && (
+                  <span className={styles.tagOk}>
+                    {formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} ready
+                  </span>
+                )}
+              </div>
               <p className={styles.detailHint}>
                 {entitlement && entitlement.managedVeniceAvailableMicroUsd > 0
-                  ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use.`
+                  ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use across chat, images, and web search.`
                   : entitlement && entitlement.starterAllowance.remainingMicroUsd <= 0
                     ? entitlement.starterAllowance.claimed
-                      ? "Your starter credits are used up. Add Hivra credits in Billing or plug in your own model key below."
-                      : "Add Hivra credits in Billing or plug in your own model key below to power cloud replies."
-                    : "Starter credits are included to get you going. Add Hivra credits anytime in Billing or plug in your own model key below."}
+                      ? "Your starter credits are used up. Top up Hivra credits below or plug in your own model key."
+                      : "Top up Hivra credits below or plug in your own model key to power cloud replies."
+                    : "Starter credits are included to get you going. Top up Hivra credits anytime or plug in your own model key below."}
               </p>
-              <Link href="/dashboard/billing" className={styles.secondaryPill}>
-                Add credits in Billing
-              </Link>
+              <div className={styles.actionRow}>
+                <Link href="/dashboard/billing?tab=credits#managed-venice" className={styles.primaryPillSmall}>
+                  Add credits <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+                <Link href="/dashboard/billing?tab=plans" className={styles.secondaryPill}>
+                  Manage plan
+                </Link>
+              </div>
             </section>
 
             <section className={styles.detailSection}>
@@ -765,7 +1269,6 @@ export function LiteAgentSettingsDrawer({
             </section>
           </>
         )}
-
       </div>
     </aside>
   );

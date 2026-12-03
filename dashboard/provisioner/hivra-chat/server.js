@@ -720,8 +720,11 @@ function cookieAuthMayMutate(req) {
 // bootstrap is dispatched before this gate and is deliberately exempt.
 function bearerAuthed(req) {
   const h = String(req.headers["authorization"] || "");
-  const m = h.match(/^Bearer\s+(.+)$/i);
-  return Boolean(m && safeEq(m[1], API_TOKEN));
+  if (h.length < 8 || h.slice(0, 6).toLowerCase() !== "bearer") return false;
+  let i = 6;
+  while (i < h.length && (h[i] === " " || h[i] === "\t")) i++;
+  if (i === 6 || i >= h.length) return false;
+  return safeEq(h.slice(i), API_TOKEN);
 }
 function authed(req) {
   return bearerAuthed(req) || (validAuthSession(cookieVal(req, AUTH_COOKIE)) && cookieAuthMayMutate(req));
@@ -924,15 +927,42 @@ function redeemConnectGrant(username, password) {
 }
 // ---- Owner sign-in password ----
 // POST /api/signin-password (management bearer only, set by the dashboard's
-// "Direct sign-in" action) registers a password whose sha256 digest is kept in
-// ~/.hivra/signin-password: owner-only 0600, replaced atomically. DELETE
-// clears it. It redeems through POST /login — the form GET /login serves —
-// minting the same ordinary surface cookie a connect grant does.
+// "Direct sign-in" action) registers a password whose salted scrypt digest is
+// kept in ~/.hivra/signin-password: owner-only 0600, replaced atomically.
+// Legacy unsalted SHA-256 files are refused on startup so owners set a fresh
+// salted password from the dashboard. DELETE clears it. It redeems through
+// POST /login — the form GET /login serves — minting the same ordinary surface
+// cookie a connect grant does.
 const SIGNIN_PASSWORD_FILE = path.join(HOME, ".hivra", "signin-password");
 const SIGNIN_PASSWORD_RULE = /^[\x21-\x7e]{8,128}$/;
+const SIGNIN_SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
+const SIGNIN_SCRYPT_PREFIX = "scrypt$N=16384,r=8,p=1$";
+const SIGNIN_SCRYPT_RE = /^scrypt\$N=(\d+),r=(\d+),p=(\d+)\$([a-f0-9]{32})\$([a-f0-9]{64})$/;
 let SIGNIN_PASSWORD_HASH = "";
-function signinPasswordDigest(password) {
-  return crypto.createHash("sha256").update("signin:" + String(password)).digest("hex");
+function hashSigninPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const derived = crypto.scryptSync(String(password), salt, 32, SIGNIN_SCRYPT_PARAMS).toString("hex");
+  return SIGNIN_SCRYPT_PREFIX + salt.toString("hex") + "$" + derived;
+}
+function isValidSigninPasswordRecord(raw) {
+  const m = SIGNIN_SCRYPT_RE.exec(raw);
+  if (!m) return false;
+  const N = Number(m[1]), r = Number(m[2]), p = Number(m[3]);
+  return Number.isInteger(N) && N >= 16384 && N <= 65536 && (N & (N - 1)) === 0
+    && Number.isInteger(r) && r >= 1 && r <= 8
+    && Number.isInteger(p) && p >= 1 && p <= 4;
+}
+function verifySigninPassword(candidate, stored) {
+  if (!stored) return false;
+  const m = SIGNIN_SCRYPT_RE.exec(stored);
+  if (!m) return false;
+  const N = Number(m[1]), r = Number(m[2]), p = Number(m[3]);
+  if (!(N >= 16384 && N <= 65536 && (N & (N - 1)) === 0 && r >= 1 && r <= 8 && p >= 1 && p <= 4)) {
+    return false;
+  }
+  const salt = Buffer.from(m[4], "hex");
+  const derived = crypto.scryptSync(String(candidate), salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }).toString("hex");
+  return safeEq(derived, m[5]);
 }
 (function loadSigninPassword() {
   if (!authStoreDirectoryTrusted()) return;
@@ -940,12 +970,16 @@ function signinPasswordDigest(password) {
   try {
     fd = fs.openSync(SIGNIN_PASSWORD_FILE, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0 || stat.size > 128) {
+    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0 || stat.size > 256) {
       authStoreWarn("sign-in password: the saved file is not a private regular file of this user");
       return;
     }
     const raw = fs.readFileSync(fd, "utf8").trim();
-    if (!/^[a-f0-9]{64}$/.test(raw)) { authStoreWarn("sign-in password: the saved file is not a digest"); return; }
+    if (/^[a-f0-9]{64}$/.test(raw)) {
+      authStoreWarn("sign-in password: the saved file uses a legacy hash format; set a new direct sign-in password from the dashboard");
+      return;
+    }
+    if (!isValidSigninPasswordRecord(raw)) { authStoreWarn("sign-in password: the saved file is not a digest"); return; }
     SIGNIN_PASSWORD_HASH = raw;
   } catch (error) {
     if (error && error.code !== "ENOENT") authStoreWarn("sign-in password: " + ((error.code || error.message) || "unreadable"));
@@ -983,7 +1017,7 @@ function handleSigninPasswordSet(req, res) {
     if (!SIGNIN_PASSWORD_RULE.test(password)) {
       return jsonRes(res, 400, { error: "password must be 8-128 printable characters, no spaces" });
     }
-    SIGNIN_PASSWORD_HASH = signinPasswordDigest(password);
+    SIGNIN_PASSWORD_HASH = hashSigninPassword(password);
     return jsonRes(res, 200, { ok: true, set: true, persisted: writeSigninPassword() });
   });
 }
@@ -1126,7 +1160,7 @@ function handleConnectLogin(req, res) {
         // be) means the surface the grant was minted for.
         return answerConnectSession(res, next && next !== "/" ? next : granted);
       }
-      if (SIGNIN_PASSWORD_HASH && safeEq(signinPasswordDigest(password), SIGNIN_PASSWORD_HASH)) {
+      if (verifySigninPassword(password, SIGNIN_PASSWORD_HASH)) {
         loginFails = 0;
         return answerConnectSession(res, next || "/");
       }
@@ -2676,14 +2710,19 @@ function handleChat(req, res) {
 // is "<surface>-<slot>". Closing a tab only detaches, so the dashboard lists live
 // sessions to restore its tabs after a refresh and ends one explicitly.
 const TERMINAL_SOCKETS = { agent: "hivra-agent", box: "hivra-box" };
+const TERMINAL_SESSION_PATTERNS = {
+  agent: /^agent-([1-8]) (\d+) (\d+)$/,
+  box: /^box-([1-8]) (\d+) (\d+)$/,
+};
 function listTerminalSessions(surface, cb) {
+  const pattern = Object.prototype.hasOwnProperty.call(TERMINAL_SESSION_PATTERNS, surface) ? TERMINAL_SESSION_PATTERNS[surface] : null;
+  if (!pattern) return cb([]);
   execFile("tmux", ["-L", TERMINAL_SOCKETS[surface], "list-sessions", "-F", "#{session_name} #{session_attached} #{session_created}"],
     { env: AGENT_ENV, cwd: HOME, timeout: 5000 }, (err, stdout, stderr) => {
       // Without a running tmux server there are simply no sessions.
       if (err && !/no server running|error connecting|No such file/i.test(String(stderr || "") + String(err.message || ""))) {
         console.error("hivra-chat: listing " + surface + " terminal sessions failed: " + String(stderr || err.message).slice(0, 200));
       }
-      const pattern = new RegExp("^" + surface + "-([1-8]) (\\d+) (\\d+)$");
       const sessions = [];
       for (const line of String(stdout || "").split("\n")) {
         const m = line.match(pattern);
@@ -2927,7 +2966,7 @@ function a0CanonicalEntryHtml(html) {
   // Match whole script elements/comments so a quoted example in another script
   // or an HTML comment is never rewritten. These are the two pinned native
   // entry tags, not a general base-path or script-source rewrite.
-  const rewritten = html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, (element) => {
+  const rewritten = html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi, (element) => {
     const entry = element.match(/^<script type="module" src="(index\.js|js\/initFw\.js)">\s*<\/script\s*>$/);
     if (!entry) return element;
     seen[entry[1]]++;

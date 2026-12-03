@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { useRef, useState, type CSSProperties } from "react";
+import { Camera, Check, Sparkles, Trash2 } from "lucide-react";
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { AGENT_PACKS } from "@/lib/lite-agents/packs";
+import { prepareAvatarDataUrl } from "./attachments";
 import { avatarInitial, BUBBLE_ACCENTS, resolveBubbleAccent, type BubbleAccentKey } from "./bubble-theme";
 import { liteApi, type Agent } from "./types";
 import styles from "./LiteAgentApp.module.css";
@@ -20,13 +21,28 @@ export function LiteAgentOnboarding({
 }) {
   const [name, setName] = useState("");
   const [persona, setPersona] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
   const [accent, setAccent] = useState<BubbleAccentKey>("blue");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const accentSpec = resolveBubbleAccent(accent);
   const previewInitial = avatarInitial(name, "P");
+
+  const handlePhotoChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError(null);
+    try {
+      const prepared = await prepareAvatarDataUrl(file);
+      setAvatarUrl(prepared);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -37,6 +53,8 @@ export function LiteAgentOnboarding({
       const { agent } = await liteApi<{ agent: Agent }>("POST", "/agents", {
         name: name.trim(),
         persona: persona.trim(),
+        ...(avatarUrl ? { avatarUrl } : {}),
+        seedWelcome: true,
       });
       onCreated(agent, accent);
     } catch (e) {
@@ -59,15 +77,49 @@ export function LiteAgentOnboarding({
       <div className={styles.onboardingWrap}>
         <form onSubmit={create} className={styles.onboarding}>
           <div className={styles.onboardingHero}>
-            <div className={styles.onboardingAvatar} aria-hidden="true">
-              {previewInitial}
+            <div className={styles.avatarUploadStack}>
+              <button
+                type="button"
+                className={styles.onboardingAvatarBtn}
+                onClick={() => photoInputRef.current?.click()}
+                aria-label="Upload agent photo"
+                title="Upload a photo for your agent"
+              >
+                <span className={styles.onboardingAvatar}>
+                  {avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={avatarUrl} alt={name.trim() || "Agent avatar"} className={styles.avatarImg} />
+                  ) : (
+                    previewInitial
+                  )}
+                </span>
+                <span className={styles.avatarCameraBadge} aria-hidden="true">
+                  <Camera size={12} />
+                </span>
+              </button>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className={styles.hiddenFileInput}
+                onChange={(e) => void handlePhotoChange(e)}
+              />
+              {avatarUrl && (
+                <button
+                  type="button"
+                  className={styles.ghostLinkBtn}
+                  onClick={() => setAvatarUrl(null)}
+                >
+                  <Trash2 size={12} aria-hidden="true" /> Remove photo
+                </button>
+              )}
             </div>
             <span className={styles.onboardingKicker}>
               <Sparkles size={13} aria-hidden="true" /> Your personal cloud agent
             </span>
             <h1 className={styles.onboardingTitle}>Name your agent and start talking</h1>
             <p className={styles.onboardingSubtitle}>
-              It stays ready in the cloud, remembers how you work, checks in on your schedule, and texts you on Telegram, WhatsApp, or Discord.
+              It introduces itself right away, remembers how you work, runs daily check-ins, and texts you on Telegram, WhatsApp, or Discord.
             </p>
           </div>
 
@@ -137,7 +189,7 @@ export function LiteAgentOnboarding({
             </fieldset>
           </div>
 
-          {error && <p className={styles.composerError} style={{ paddingLeft: 0 }}>{error}</p>}
+          {error && <p className={styles.composerError} role="alert" style={{ paddingLeft: 0 }}>{error}</p>}
 
           <button type="submit" className={styles.primaryPill} disabled={busy || !name.trim()}>
             {busy ? <ThinkingOrb state="working" size={18} /> : null}
