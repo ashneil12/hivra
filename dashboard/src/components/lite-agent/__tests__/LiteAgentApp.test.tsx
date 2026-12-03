@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 jest.mock("react-markdown", () => ({
   __esModule: true,
@@ -1264,5 +1264,184 @@ describe("LiteAgentApp", () => {
 
     fireEvent.click(qrBtn);
     await waitFor(() => expect(sentMessages).toContain("Yes, I've attended one"));
+  });
+
+  it("supports live voice call, composer dictation, and durable task progress text", async () => {
+    const sentMessages: string[] = [];
+    const spokenTexts: string[] = [];
+    const createdRecognizers: MockSpeechRecognition[] = [];
+
+    class MockSpeechRecognition {
+      lang = "en-US";
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onstart: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onresult: ((e: unknown) => void) | null = null;
+      stop = jest.fn(() => {
+        this.onend?.();
+      });
+      abort = jest.fn();
+      start = jest.fn(() => {
+        this.onstart?.();
+      });
+      constructor() {
+        createdRecognizers.push(this);
+      }
+    }
+
+    const origSpeechRec = (window as unknown as Record<string, unknown>).SpeechRecognition;
+    const origSpeechSynth = window.speechSynthesis;
+    const origUtterance = (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance;
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 20 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: "sharp_friend",
+            persona: "",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            proactiveMode: "on",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Voice test", updatedAt: "2026-12-03T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { content: string };
+        sentMessages.push(body.content);
+        return jsonResponse({
+          reply: {
+            id: 9,
+            role: "assistant",
+            content: "On it, checking your inbox now.",
+            bubbles: ["On it, checking your inbox now."],
+            createdAt: "2026-12-03T14:00:00Z",
+          },
+          allowance: null,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({ messages: [] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({
+          tasks: [
+            {
+              id: "task-durable-1",
+              sessionId: SESSION_ID,
+              title: "Deep research",
+              status: "running",
+              approvalSummary: null,
+              progressText: "Step 6/24 · Continuing…",
+              result: null,
+            },
+          ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    try {
+      // 1. Verify graceful fallback when browser lacks SpeechRecognition
+      delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+      delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+
+      render(<LiteAgentApp />);
+      expect(await screen.findByText(/Step 6\/24 · Continuing… · keep chatting/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Start voice call/i }));
+      expect(await screen.findByText(/Browser voice unavailable/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /End voice call/i }));
+      expect(screen.queryByRole("dialog", { name: /Live call with Pip/i })).not.toBeInTheDocument();
+
+      // 2. Verify live SpeechRecognition + SpeechSynthesis flow
+      (window as unknown as Record<string, unknown>).SpeechRecognition = MockSpeechRecognition;
+      class MockUtterance {
+        text: string;
+        rate = 1;
+        pitch = 1;
+        voice: unknown = null;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+      (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = MockUtterance;
+      const cancelMock = jest.fn();
+      Object.defineProperty(window, "speechSynthesis", {
+        configurable: true,
+        value: {
+          cancel: cancelMock,
+          getVoices: () => [],
+          speak: (u: { text: string; onstart: (() => void) | null }) => {
+            spokenTexts.push(u.text);
+            u.onstart?.();
+          },
+        },
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /Start voice call/i }));
+      expect(await screen.findByText(/Listening… speak naturally/i)).toBeInTheDocument();
+      expect(createdRecognizers.length).toBeGreaterThan(0);
+
+      act(() => {
+        createdRecognizers[createdRecognizers.length - 1]?.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: "Check my emails", confidence: 0.98 } },
+          },
+        });
+      });
+
+      await waitFor(() => expect(sentMessages).toContain("Check my emails"));
+      await waitFor(() => expect(spokenTexts).toContain("On it, checking your inbox now."));
+      expect(await screen.findByRole("button", { name: /Interrupt and speak/i })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /End voice call/i }));
+      expect(cancelMock).toHaveBeenCalled();
+
+      // 3. Verify composer Mic dictation writes into textarea
+      fireEvent.click(screen.getByRole("button", { name: /Dictate message/i }));
+      act(() => {
+        createdRecognizers[createdRecognizers.length - 1]?.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: "Draft a launch note", confidence: 0.95 } },
+          },
+        });
+      });
+      expect(screen.getByPlaceholderText(/Message Pip/i)).toHaveValue("Draft a launch note");
+      fireEvent.click(screen.getByRole("button", { name: /Stop voice dictation/i }));
+    } finally {
+      if (origSpeechRec === undefined) delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+      else (window as unknown as Record<string, unknown>).SpeechRecognition = origSpeechRec;
+      Object.defineProperty(window, "speechSynthesis", { configurable: true, value: origSpeechSynth });
+      if (origUtterance === undefined) delete (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance;
+      else (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = origUtterance;
+    }
   });
 });

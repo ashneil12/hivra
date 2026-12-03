@@ -3463,6 +3463,208 @@
   color: var(--lite-sub);
 }
 
+/* ── Live Voice Call & Composer Mic ─────────────────────────────────────────── */
+
+.micBtn {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--lite-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.micBtn:hover {
+  color: var(--lite-ink);
+  background: color-mix(in srgb, var(--lite-ink) 8%, transparent);
+}
+
+.micBtn[data-recording="true"] {
+  color: #fff;
+  background: #e14d43;
+  box-shadow: 0 0 0 4px rgba(225, 77, 67, 0.24);
+}
+
+.voiceCallCard {
+  max-width: 420px;
+}
+
+.voiceLiveDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--lite-sub);
+  flex: 0 0 auto;
+}
+
+.voiceLiveDot[data-phase="listening"],
+.voiceLiveDot[data-phase="speaking"] {
+  background: #22c55e;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.2);
+}
+
+.voiceLiveDot[data-phase="thinking"] {
+  background: var(--lite-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lite-accent) 24%, transparent);
+}
+
+.voiceLiveDot[data-phase="muted"] {
+  background: #f59e0b;
+}
+
+.voiceStage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 4px 8px;
+}
+
+.voiceAvatarRing {
+  width: 88px;
+  height: 88px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--lite-accent) 16%, var(--lite-in-bg));
+  border: 2px solid color-mix(in srgb, var(--lite-ink) 16%, transparent);
+  overflow: hidden;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.voiceAvatarRing[data-phase="listening"] {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 8px rgba(34, 197, 94, 0.14);
+}
+
+.voiceAvatarRing[data-phase="speaking"] {
+  border-color: var(--lite-accent);
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--lite-accent) 18%, transparent);
+}
+
+.voiceAvatarImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.voiceAvatarInitial {
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--lite-ink);
+}
+
+.voiceStatusRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voiceStatusLabel {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--lite-ink);
+}
+
+.voiceNote {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--lite-sub);
+  text-align: center;
+  max-width: 320px;
+}
+
+.voiceTranscriptBox {
+  width: 100%;
+  min-height: 76px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--lite-hair);
+  background: color-mix(in srgb, var(--lite-in-bg) 52%, transparent);
+  display: grid;
+  gap: 8px;
+}
+
+.voiceUserLine,
+.voiceAgentLine,
+.voicePlaceholder {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.voiceUserLine {
+  color: var(--lite-sub);
+}
+
+.voiceAgentLine {
+  color: var(--lite-ink);
+}
+
+.voicePlaceholder {
+  color: var(--lite-sub);
+  text-align: center;
+  align-self: center;
+}
+
+.voiceControls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.voiceControlBtn,
+.voiceEndBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--lite-hair);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.voiceControlBtn {
+  background: color-mix(in srgb, var(--lite-in-bg) 82%, transparent);
+  color: var(--lite-ink);
+}
+
+.voiceControlBtn:hover {
+  border-color: color-mix(in srgb, var(--lite-ink) 28%, transparent);
+}
+
+.voiceControlBtn[data-active="true"] {
+  background: color-mix(in srgb, #f59e0b 18%, var(--lite-in-bg));
+  border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+  color: #fbbf24;
+}
+
+.voiceEndBtn {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.voiceEndBtn:hover {
+  background: #b91c1c;
+}
+
 @media (max-width: 480px) {
   .segmentedTab {
     font-size: 11px;

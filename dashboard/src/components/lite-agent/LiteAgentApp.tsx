@@ -13,16 +13,20 @@ import {
   KeyRound,
   Layers,
   MessageSquare,
+  Mic,
+  MicOff,
   MoreHorizontal,
   Palette,
   PanelLeft,
   Paperclip,
+  Phone,
   Plus,
   Send,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 
+import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import {
   useComposioConnect,
@@ -46,7 +50,13 @@ import {
 import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
 import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
 import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
+import { LiteAgentVoiceCallModal, useVoiceCallController } from "./LiteAgentVoiceCallModal";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
+import {
+  isSpeechRecognitionSupported,
+  startSpeechRecognition,
+  type SpeechSession,
+} from "./voice";
 import {
   avatarInitial,
   computeMessageRunMeta,
@@ -1060,11 +1070,77 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     (draft.trim() || (canAttach && pendingAttachments.length > 0)) && canSend && !sending,
   );
 
-  const sendText = async (rawContent: string, overrideAttachments?: MessageAttachment[]) => {
-    if (!agent) return;
+  const [dictating, setDictating] = useState(false);
+  const dictationSessionRef = useRef<SpeechSession | null>(null);
+  const dictationPrefixRef = useRef("");
+
+  const stopDictation = useCallback((abort = false) => {
+    const active = dictationSessionRef.current;
+    dictationSessionRef.current = null;
+    if (active) {
+      if (abort) active.abort();
+      else active.stop();
+    }
+    setDictating(false);
+  }, []);
+
+  const toggleDictation = useCallback(() => {
+    if (dictating) {
+      stopDictation(false);
+      return;
+    }
+    if (!isSpeechRecognitionSupported()) {
+      setChatError("Voice dictation needs Chrome, Safari, or Edge.");
+      return;
+    }
+    setChatError(null);
+    dictationPrefixRef.current = draftRef.current.trim();
+    const session = startSpeechRecognition({
+      continuous: true,
+      onStart: () => setDictating(true),
+      onInterim: (spoken) => {
+        const prefix = dictationPrefixRef.current;
+        setDraft(prefix ? `${prefix} ${spoken}` : spoken);
+      },
+      onFinal: (spoken) => {
+        const prefix = dictationPrefixRef.current;
+        setDraft(prefix ? `${prefix} ${spoken}` : spoken);
+      },
+      onError: (_code, message) => {
+        if (message) setChatError(message);
+        dictationSessionRef.current = null;
+        setDictating(false);
+      },
+      onEnd: () => {
+        dictationSessionRef.current = null;
+        setDictating(false);
+      },
+    });
+    if (!session) {
+      setChatError("Voice dictation needs Chrome, Safari, or Edge.");
+      return;
+    }
+    dictationSessionRef.current = session;
+    setDictating(true);
+  }, [dictating, stopDictation]);
+
+  useWindowEvent(
+    "pagehide",
+    () => {
+      if (dictationSessionRef.current) stopDictation(true);
+    },
+    dictating,
+  );
+
+  const sendText = async (
+    rawContent: string,
+    overrideAttachments?: MessageAttachment[],
+  ): Promise<Message | null> => {
+    if (!agent) return null;
+    if (dictationSessionRef.current) stopDictation(true);
     const content = rawContent.trim();
     const attachmentsToSend = canAttach ? (overrideAttachments ?? pendingAttachments) : [];
-    if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return;
+    if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return null;
     const startAgentId = agent.id;
     setChatError(null);
     setSending(true);
@@ -1132,6 +1208,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setTasks(nextTasksRes.tasks);
         }
       }
+      return result.reply;
     } catch (e) {
       const err = e as Error & {
         code?: string;
@@ -1158,10 +1235,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       if (err.data?.allowance) setAllowance(err.data.allowance);
       if (err.data?.starterAllowance) handleBilling({ starterAllowance: err.data.starterAllowance });
       if (stillOnSession) setChatError(err.message);
+      return null;
     } finally {
       setSending(false);
     }
   };
+
+  const voiceCall = useVoiceCallController({
+    canSend,
+    onSendVoiceMessage: (spoken) => sendText(spoken, []),
+  });
 
   const runMeta = useMemo(() => computeMessageRunMeta(messages, sending), [messages, sending]);
 
@@ -1503,6 +1586,20 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           </div>
 
           <div className={`${styles.headerSide} ${styles.headerSideEnd}`}>
+            <button
+              type="button"
+              className={styles.glassCircleBtn}
+              aria-label="Start voice call"
+              data-active={voiceCall.open ? "true" : "false"}
+              onClick={() => {
+                if (dictationSessionRef.current) stopDictation(true);
+                setHeaderMenuOpen(false);
+                setPlusMenuOpen(false);
+                voiceCall.startCall();
+              }}
+            >
+              <Phone size={15} />
+            </button>
             <button
               type="button"
               className={styles.glassCircleBtn}
@@ -2016,6 +2113,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                   placeholder={`Message ${agent.name}...`}
                 />
                 <button
+                  type="button"
+                  aria-label={dictating ? "Stop voice dictation" : "Dictate message"}
+                  aria-pressed={dictating}
+                  className={styles.micBtn}
+                  data-recording={dictating ? "true" : "false"}
+                  onClick={toggleDictation}
+                >
+                  {dictating ? <MicOff size={16} /> : <Mic size={16} />}
+                </button>
+                <button
                   type="submit"
                   aria-label="Send"
                   className={styles.sendBtn}
@@ -2133,6 +2240,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       )}
 
       {lightboxImage && <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />}
+
+      <LiteAgentVoiceCallModal
+        controller={voiceCall}
+        agentName={agent.name}
+        agentAvatarUrl={agent.avatarUrl}
+      />
     </div>
   );
 }
