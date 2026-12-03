@@ -125,6 +125,9 @@ jobs:
       - name: Enforce hot-surface regression coverage
         run: npm run guard:hot-surfaces -- --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
 
+      - name: Enforce slop-ratchet ceilings
+        run: npm run guard:slop-ratchet
+
       - name: Every test file is run by CI or exempted with a reason
         run: node scripts/check-test-wiring.cjs
 
