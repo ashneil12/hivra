@@ -475,7 +475,11 @@ async function updateRow(
 ) {
   const byId = db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!byId.eq) throw new Error("Database client cannot compare-and-set a tier update");
-  let guarded = byId.eq("token_key", rowTokenKey(row));
+  type CasQuery = {
+    eq?: (column: string, value: unknown) => CasQuery;
+    select: (columns: string) => PromiseLike<{ data: unknown; error: unknown }>;
+  };
+  let guarded: CasQuery = byId.eq("token_key", rowTokenKey(row));
   if (row.updated_at && guarded.eq) {
     guarded = guarded.eq("updated_at", row.updated_at);
   }

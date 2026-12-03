@@ -738,14 +738,12 @@ describe("dual-token reservation accounting and ledger 23505 idempotency", () =>
       seed: {
         managed_venice_wallet_accounts: [{ id: "acc-dup", user_id: "u-dup", default_payment_wallet: "card" }],
       },
-      injectedFailures: [
-        {
-          table: "managed_venice_card_ledger_entries",
-          op: "insert",
-          error: { code: "23505", message: "duplicate key value violates unique constraint" },
-          times: 2,
-        },
-      ],
+    });
+    db.failNext({
+      table: "managed_venice_card_ledger_entries",
+      op: "insert",
+      error: { code: "23505", message: "duplicate key value violates unique constraint" },
+      times: 2,
     });
 
     await expect(

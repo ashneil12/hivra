@@ -1023,7 +1023,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       return apiSuccess({ status: "stopped", forced: true });
     }
 
-    const admitErrorAndWake = async (requireWakeHeadroom: boolean): Promise<NextResponse | null> => {
+    const admitErrorAndWake = async (requireWakeHeadroom: boolean): Promise<ReturnType<typeof apiError> | null> => {
       if (agent.status === "error") {
         if (!errorKeepsComputer(agent)) {
           return apiError("This computer never finished setting up, so there is nothing to start. Delete it, then launch it again.", 409);

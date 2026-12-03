@@ -31,6 +31,7 @@ interface FakeRow {
   id: string;
   user_id: string;
   tier: "pro" | "power";
+  token_key?: string;
   qualifying_quantity: string;
   threshold_at_qualification: string;
   qualifying_threshold_tier:
@@ -819,7 +820,7 @@ describe("updateRow updated_at CAS prevents concurrent grace-recovery vs suspend
       token_key: "hermesos",
       qualifying_quantity: "200000",
       threshold_at_qualification: "200000",
-      qualifying_threshold_tier: "launch",
+      qualifying_threshold_tier: "PRO_LAUNCH",
       qualified_at: "2026-04-29T12:00:00.000Z",
       currently_eligible: false,
       last_balance_seen: "100000",

@@ -331,10 +331,10 @@ async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLi
     (reservation) => reservation.status === "active"
   );
   const hermesosReserved = activeReservations
-    .filter(
-      (reservation) =>
-        reservation.wallet_type === "hermesos" || reservation.wallet_type === "hivra"
-    )
+    .filter((reservation) => {
+      const walletType = String(reservation.wallet_type);
+      return walletType === "hermesos" || walletType === "hivra";
+    })
     .reduce((sum, reservation) => sum + asNumber(reservation.reserved_micro_usd), 0);
   const cardReserved = activeReservations
     .filter((reservation) => reservation.wallet_type === "card")
