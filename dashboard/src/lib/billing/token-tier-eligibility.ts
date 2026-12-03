@@ -475,7 +475,15 @@ async function updateRow(
 ) {
   const byId = db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!byId.eq) throw new Error("Database client cannot compare-and-set a tier update");
-  const { data, error } = await byId.eq("token_key", rowTokenKey(row)).select("id");
+  type CasQuery = {
+    eq?: (column: string, value: unknown) => CasQuery;
+    select: (columns: string) => PromiseLike<{ data: unknown; error: unknown }>;
+  };
+  let guarded: CasQuery = byId.eq("token_key", rowTokenKey(row));
+  if (row.updated_at && guarded.eq) {
+    guarded = guarded.eq("updated_at", row.updated_at);
+  }
+  const { data, error } = await guarded.select("id");
   if (!error && (!Array.isArray(data) || data.length === 0)) {
     throw new Error("Holder tier changed during evaluation. Refresh the account before retrying.");
   }
@@ -664,17 +672,22 @@ async function moveRowToHivra(
   };
   const filtered = ctx.db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!filtered.eq) throw new Error("Database client cannot compare-and-set a tier move");
-  const { data, error } = await filtered.eq("token_key", "hermesos").select("id");
+  const { data, error } = await filtered.eq("token_key", "hermesos").select("id, updated_at");
   if (error) throw new Error(`Failed to move the tier to $HIVRA for ${row.user_id}/${row.tier}`);
   if (!Array.isArray(data) || data.length === 0) {
     const reloaded = await loadRow(ctx.db, row.user_id, row.tier);
     if (!reloaded) throw new Error(`Tier row vanished while moving ${row.user_id}/${row.tier} to $HIVRA`);
     return reloaded;
   }
+  const updatedAt =
+    typeof (data[0] as { updated_at?: unknown })?.updated_at === "string"
+      ? (data[0] as { updated_at: string }).updated_at
+      : row.updated_at;
   return {
     ...row,
     ...(payload as Partial<TierQualificationRow>),
     token_key: "hivra",
+    updated_at: updatedAt,
   };
 }
 

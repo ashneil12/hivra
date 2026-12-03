@@ -1024,11 +1024,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       return apiSuccess({ status: "stopped", forced: true });
     }
 
-    if (action === "start") {
-      // Try again on a computer in error. It must still have its computer: a
-      // launch that never finished is launched again, not started. Error rows
-      // are not counted in the plan's slots or pool, so bringing one back is
-      // admitted like a new launch of the same size before anything is sent.
+    const admitErrorAndWake = async (requireWakeHeadroom: boolean): Promise<ReturnType<typeof apiError> | null> => {
       if (agent.status === "error") {
         if (!errorKeepsComputer(agent)) {
           return apiError("This computer never finished setting up, so there is nothing to start. Delete it, then launch it again.", 409);
@@ -1047,22 +1043,28 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
             browser: false,
             mode: "launch",
             poolExempt: Boolean(agentDef?.poolExempt),
-            // The computer already exists at this size; the launch floor must not refuse it.
             floor: { cpu, ram },
             agentLabel: agentDef?.name,
           });
           if (!gate.ok) return apiError(gate.message, gate.status);
         }
       }
-      // Wake-admission: don't wake onto a host without headroom (OOM guard).
-      const cap = await checkHostWakeCapacity(Number(agent.ram) * 1024, env);
-      if (!cap.ok) return apiError("Host is at capacity — try again shortly", 503);
-      if (executionContext.kind === "self-managed" && cap.freeMb == null) {
-        return apiError(
-          "Hivra could not verify live memory headroom on this computer. Check the connection and try again.",
-          503,
-        );
+      if (requireWakeHeadroom) {
+        const cap = await checkHostWakeCapacity(Number(agent.ram) * 1024, env);
+        if (!cap.ok) return apiError("Host is at capacity — try again shortly", 503);
+        if (executionContext.kind === "self-managed" && cap.freeMb == null) {
+          return apiError(
+            "Hivra could not verify live memory headroom on this computer. Check the connection and try again.",
+            503,
+          );
+        }
       }
+      return null;
+    };
+
+    if (action === "start") {
+      const admissionDenied = await admitErrorAndWake(true);
+      if (admissionDenied) return admissionDenied;
       const operationId = await claimProviderOperation("start", "running");
       if (!operationId) return claimRefusedResponse();
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
@@ -1099,6 +1101,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
     }
 
     if (action === "restart") {
+      const admissionDenied = await admitErrorAndWake(agent.status !== "running");
+      if (admissionDenied) return admissionDenied;
       const operationId = await claimProviderOperation("restart", "running");
       if (!operationId) return claimRefusedResponse();
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
@@ -1141,6 +1145,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
     if (action === "force_restart") {
       const limited = forcePowerLimit();
       if (limited) return limited;
+      const admissionDenied = await admitErrorAndWake(agent.status !== "running");
+      if (admissionDenied) return admissionDenied;
       const operationId = await claimProviderOperation("restart", "running");
       if (!operationId) return apiError(FORCE_BUSY, 409);
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();

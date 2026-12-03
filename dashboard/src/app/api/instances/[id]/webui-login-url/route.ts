@@ -631,11 +631,13 @@ export async function GET(
     );
   }
 
-  let spaShellProbe = await probeWebuiGateway({
-    baseUrl,
-    instanceIpv4,
-    pathname: isWebuiBackend ? WEBUI_SPA_SHELL_PROBE_PATH : GATEWAY_SIDECAR_READINESS_PROBE_PATH,
-  });
+  let spaShellProbe = isWebuiBackend
+    ? await probeWebuiGateway({
+        baseUrl,
+        instanceIpv4,
+        pathname: WEBUI_SPA_SHELL_PROBE_PATH,
+      })
+    : gatewayProbe;
   const spaShellNeededRecovery = isWebuiBackend && shouldAttemptCaddyfileRecovery(spaShellProbe);
 
   if (spaShellNeededRecovery) {

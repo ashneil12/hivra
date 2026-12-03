@@ -65,10 +65,13 @@ describe("POST /api/instances/[id]/update-report", () => {
     //   retry marker:   same shape as the failed stamp
     //   running write:  .eq(id)[.eq(stamp)].not(status,in).is(deleted_at).or(lifecycle)
     // so every result object carries the methods a later step may call.
-    instanceUpdateLte = jest.fn().mockResolvedValue({ error: null });
+    const selectMatched = jest.fn().mockResolvedValue({ data: [{ id: INSTANCE_ID }], error: null });
+    const lteResult = Object.assign(Promise.resolve({ error: null }), { select: selectMatched });
+    instanceUpdateLte = jest.fn().mockReturnValue(lteResult);
     instanceUpdateOr = jest.fn().mockResolvedValue({ error: null });
     const eqResult: Record<string, unknown> = {
       lte: instanceUpdateLte,
+      select: selectMatched,
     };
     instanceUpdateEq = jest.fn().mockReturnValue(eqResult);
     eqResult.eq = instanceUpdateEq;
@@ -77,6 +80,7 @@ describe("POST /api/instances/[id]/update-report", () => {
       lte: instanceUpdateLte,
       eq: instanceUpdateEq,
       or: instanceUpdateOr,
+      select: selectMatched,
     });
     eqResult.is = instanceUpdateIs;
     instanceUpdateNot = jest.fn().mockReturnValue({ is: instanceUpdateIs });

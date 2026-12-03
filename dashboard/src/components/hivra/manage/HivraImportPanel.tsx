@@ -43,20 +43,37 @@ export function HivraImportPanel({
   const [busy, setBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const refreshInFlightRef = useRef(false);
 
   const refresh = useCallback(async () => {
-    const next = await boxImportStatus(boxUrl, token);
-    setProbe(next ? "ready" : "missing");
-    if (next) setStatus(next);
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    try {
+      const next = await boxImportStatus(boxUrl, token);
+      setProbe(next ? "ready" : "missing");
+      if (next) setStatus(next);
+    } finally {
+      refreshInFlightRef.current = false;
+    }
   }, [boxUrl, token]);
 
   useEffect(() => { if (visible) void refresh(); }, [visible, refresh]);
 
-  // Track a running restore; stop polling once the box reports done or error.
   useEffect(() => {
     if (!visible || !status || !BUSY_STATES.has(status.state)) return;
-    const timer = window.setInterval(() => void refresh(), 2500);
-    return () => window.clearInterval(timer);
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refresh();
+    };
+    const timer = window.setInterval(poll, 2500);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [visible, status, refresh]);
 
   const makePrompt = useCallback(async () => {

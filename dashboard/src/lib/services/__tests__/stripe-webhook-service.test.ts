@@ -1679,6 +1679,69 @@ describe("StripeWebhookService", () => {
       );
     });
 
+    it("fails closed and rethrows when stripe.customers.retrieve fails so Stripe retries", async () => {
+      const sub = {
+        id: "sub_transient",
+        customer: "cus_99",
+        status: "active",
+        start_date: 1000,
+        metadata: { user_id: "user_1", plan: "operator" },
+        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+      } as unknown as Stripe.Subscription;
+
+      const stripe = getStripe() as unknown as { customers: { retrieve: jest.Mock } };
+      stripe.customers.retrieve.mockRejectedValueOnce(new Error("stripe 503"));
+
+      const upsertMock = jest.fn();
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") builder.upsert = upsertMock;
+        return builder;
+      });
+
+      await expect(StripeWebhookService.handleSubscriptionChange(sub)).rejects.toThrow("stripe 503");
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+
+    it("ignores delayed past_due webhook for a superseded subscription while a newer subscription is active", async () => {
+      const staleSub = {
+        id: "sub_old",
+        customer: "cus_42",
+        status: "past_due",
+        start_date: 1000,
+        metadata: { user_id: "user_1", plan: "operator" },
+        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+      } as unknown as Stripe.Subscription;
+
+      const stripe = getStripe() as unknown as { customers: { retrieve: jest.Mock } };
+      stripe.customers.retrieve.mockResolvedValueOnce({
+        id: "cus_42",
+        deleted: false,
+        metadata: { clerk_user_id: "user_1" },
+      });
+
+      const upsertMock = jest.fn();
+      const instanceUpdateMock = jest.fn();
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") {
+          builder.maybeSingle.mockResolvedValue({
+            data: { plan: "command", status: "active", upgraded_at: "2026-11-01T00:00:00Z", stripe_subscription_id: "sub_new" },
+            error: null,
+          });
+          builder.upsert = upsertMock;
+        }
+        if (table === "hermes_instances") {
+          builder.update = instanceUpdateMock;
+        }
+        return builder;
+      });
+
+      await StripeWebhookService.handleSubscriptionChange(staleSub);
+      expect(instanceUpdateMock).not.toHaveBeenCalled();
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+
   });
 
   // Helper: capture every hermes_instances UPDATE payload while letting the
