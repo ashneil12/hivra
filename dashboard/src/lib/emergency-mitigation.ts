@@ -1,4 +1,5 @@
 import { canonicalRequestPath } from "./canonical-request-path";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export type EmergencyMitigationResult = {
   status: 403 | 405 | 503;
@@ -32,7 +33,7 @@ function normalizePath(raw: string): string {
   if (!trimmed) return "";
   const withLeadingSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
   const withoutTrailing =
-    withLeadingSlash.length > 1 ? withLeadingSlash.replace(/\/+$/, "") : withLeadingSlash;
+    withLeadingSlash.length > 1 ? trimTrailingSlashes(withLeadingSlash) : withLeadingSlash;
   return withoutTrailing.toLowerCase();
 }
 

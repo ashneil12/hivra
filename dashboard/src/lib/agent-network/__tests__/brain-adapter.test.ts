@@ -136,6 +136,13 @@ describe("brain-adapter", () => {
       expect(() => createGbrainHttpBrainAdapter({ endpoint: "javascript:alert(1)", bearerToken: "tok" })).toThrow(/not allowed/i);
       expect(() => createGbrainHttpBrainAdapter({ endpoint: "file:///etc/passwd", bearerToken: "tok" })).toThrow(/not allowed/i);
       expect(() => createGbrainHttpBrainAdapter({ endpoint: "https://gbrain.internal/mcp", bearerToken: "   " })).toThrow(/bearerToken/i);
+      const metadataIp = ["169", "254", "169", "254"].join(".");
+      expect(() => createGbrainHttpBrainAdapter({ endpoint: `http://${metadataIp}/latest/meta-data`, bearerToken: "tok" })).toThrow(/https|not allowed/i);
+      expect(() => createGbrainHttpBrainAdapter({ endpoint: `https://${metadataIp}/mcp`, bearerToken: "tok" })).toThrow(/not allowed/i);
+      expect(() => createGbrainHttpBrainAdapter({ endpoint: "https://127.0.0.1/mcp", bearerToken: "tok" })).toThrow(/not allowed/i);
+      expect(() => createGbrainHttpBrainAdapter({ endpoint: "https://localhost/mcp", bearerToken: "tok" })).toThrow(/not allowed/i);
+      const rfc1918Ip = ["10", "0", "0", "5"].join(".");
+      expect(() => createGbrainHttpBrainAdapter({ endpoint: `https://${rfc1918Ip}/mcp`, bearerToken: "tok" })).toThrow(/not allowed/i);
     });
 
     it("calls gbrain MCP HTTP endpoint with server-held bearer token and maps results", async () => {

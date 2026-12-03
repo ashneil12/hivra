@@ -12,6 +12,7 @@
 // required.
 
 import { createHmac } from "node:crypto";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export type TelegramWakeMode = "off" | "canary" | "on";
 
@@ -42,7 +43,7 @@ export function parseTelegramWakeBaseUrl(value: string | undefined | null): stri
     return null;
   }
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.port) return null;
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  return `${url.origin}${trimTrailingSlashes(url.pathname)}`;
 }
 
 function secretFrom(env: Record<string, string | undefined>): string | null {

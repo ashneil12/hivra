@@ -11,6 +11,7 @@ import {
   createHivraPostgresBrainAdapter,
   evaluateGbrainPlanEligibility,
   migrateBrainBackend,
+  validateGbrainEndpoint,
 } from "@/lib/agent-network/brain-adapter";
 import {
   getOrgBrainConfig,
@@ -118,7 +119,23 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const hostingMode = eligibility.eligible ? "managed_pool" : "byo_self_hosted";
+    const managedOrigin = (() => {
+      const raw = process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT?.trim();
+      if (!raw) return null;
+      try {
+        return new URL(raw).origin;
+      } catch {
+        return null;
+      }
+    })();
+    const resolveHostingMode = (targetEndpoint: string): "managed_pool" | "byo_self_hosted" => {
+      if (!eligibility.eligible || !managedOrigin) return "byo_self_hosted";
+      try {
+        return new URL(targetEndpoint).origin === managedOrigin ? "managed_pool" : "byo_self_hosted";
+      } catch {
+        return "byo_self_hosted";
+      }
+    };
 
     const { data: org, error: orgError } = await supabaseAdmin
       .from("hivra_orgs")
@@ -139,13 +156,19 @@ export async function POST(req: NextRequest) {
       if (!endpoint) {
         return apiError("`endpoint` is required to connect gbrain", 400);
       }
+      let validatedEndpoint: string;
+      try {
+        validatedEndpoint = validateGbrainEndpoint(endpoint);
+      } catch (err) {
+        return apiError(err instanceof Error ? err.message : "Invalid gbrain endpoint", 400);
+      }
       const config = await setOrgBrainBackend(db, {
         orgId,
         backend: "gbrain",
         migrationState: "idle",
-        gbrainEndpoint: endpoint,
+        gbrainEndpoint: validatedEndpoint,
         gbrainInstanceId: instanceId,
-        gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode },
+        gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode: resolveHostingMode(validatedEndpoint) },
         actorUserId: userId,
       });
       return apiSuccess({ action, config });
@@ -155,8 +178,14 @@ export async function POST(req: NextRequest) {
       if (!endpoint || !bearerToken) {
         return apiError("`endpoint` and `bearerToken` are required to migrate to gbrain", 400);
       }
+      let validatedEndpoint: string;
+      try {
+        validatedEndpoint = validateGbrainEndpoint(endpoint);
+      } catch (err) {
+        return apiError(err instanceof Error ? err.message : "Invalid gbrain endpoint", 400);
+      }
       const sourceAdapter = createHivraPostgresBrainAdapter(db);
-      const targetAdapter = createGbrainHttpBrainAdapter({ endpoint, bearerToken });
+      const targetAdapter = createGbrainHttpBrainAdapter({ endpoint: validatedEndpoint, bearerToken });
       const sources = await resolvePersonalOrgSources(orgId);
 
       const migrated = await migrateBrainBackend({
@@ -170,9 +199,9 @@ export async function POST(req: NextRequest) {
             orgId,
             backend: state === "idle" ? "gbrain" : "hivra_pg",
             migrationState: state,
-            gbrainEndpoint: endpoint,
+            gbrainEndpoint: validatedEndpoint,
             gbrainInstanceId: instanceId,
-            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode },
+            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode: resolveHostingMode(validatedEndpoint) },
             actorUserId: userId,
           });
         },
@@ -190,8 +219,14 @@ export async function POST(req: NextRequest) {
           400
         );
       }
+      let validatedEndpoint: string;
+      try {
+        validatedEndpoint = validateGbrainEndpoint(effectiveEndpoint);
+      } catch (err) {
+        return apiError(err instanceof Error ? err.message : "Invalid gbrain endpoint", 400);
+      }
       const sourceAdapter = createGbrainHttpBrainAdapter({
-        endpoint: effectiveEndpoint,
+        endpoint: validatedEndpoint,
         bearerToken,
       });
       const targetAdapter = createHivraPostgresBrainAdapter(db);
@@ -208,9 +243,9 @@ export async function POST(req: NextRequest) {
             orgId,
             backend: state === "idle" ? "hivra_pg" : "gbrain",
             migrationState: state,
-            gbrainEndpoint: effectiveEndpoint,
+            gbrainEndpoint: validatedEndpoint,
             gbrainInstanceId: existingConfig?.gbrainInstanceId ?? instanceId,
-            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode },
+            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode: resolveHostingMode(validatedEndpoint) },
             actorUserId: userId,
           });
         },

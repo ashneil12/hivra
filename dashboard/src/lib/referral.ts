@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import "server-only";
 
 // Invite & Earn referral program (paioclaw rip-list).
@@ -72,7 +73,7 @@ function runtimeAppUrl(): string | undefined {
 
 /** Build the public invite link for a code. e.g. https://hivra.cloud/?ref=ABCD2345 */
 function buildReferralLink(code: string): string {
-  const base = (runtimeAppUrl()?.trim() || DEFAULT_APP_URL).replace(/\/+$/, "");
+  const base = trimTrailingSlashes(runtimeAppUrl()?.trim() || DEFAULT_APP_URL);
   return `${base}/?ref=${encodeURIComponent(code)}`;
 }
 

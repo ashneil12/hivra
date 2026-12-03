@@ -1062,4 +1062,100 @@ describe("LiteAgentApp", () => {
       "https://auth.openai.com/codex/device",
     );
   });
+
+  it("handles Session expired -> Reconnect -> Cancel -> Remove expired session cleanly", async () => {
+    let deleteCount = 0;
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let currentAgent: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      vibe: "sharp_friend",
+      persona: "",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      modelProvider: "codex",
+      preferredModel: "gpt-6.2-astra",
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-03T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-03T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === "/api/lite-agents/models") {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [],
+          codex: {
+            connected: false,
+            needsReconnect: true,
+            defaultModel: "gpt-6.2-sol",
+            models: [
+              { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", badge: "Default" },
+              { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", badge: "Flagship" },
+            ],
+            source: "curated",
+          },
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth/start" && method === "POST") {
+        return jsonResponse({
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "RECON-6200",
+          stateToken: "signed-state-reconnect",
+          intervalSeconds: 5,
+          expiresInSeconds: 900,
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth" && method === "DELETE") {
+        deleteCount += 1;
+        return jsonResponse({ disconnected: true });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchBodies.push(body);
+        currentAgent = {
+          ...currentAgent,
+          ...(body.modelProvider ? { modelProvider: body.modelProvider } : {}),
+          ...("preferredModel" in body ? { preferredModel: body.preferredModel } : {}),
+        };
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Settings$/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Credits/i }));
+
+    expect(await screen.findAllByText("Session expired")).toHaveLength(1);
+    const reconnectBtn = await screen.findByRole("button", { name: /Reconnect with ChatGPT/i });
+    fireEvent.click(reconnectBtn);
+    await waitFor(() => expect(screen.getByText("RECON-6200")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    const removeBtn = await screen.findByRole("button", { name: /Remove expired session/i });
+    fireEvent.click(removeBtn);
+
+    await waitFor(() => expect(deleteCount).toBe(1));
+    await waitFor(() =>
+      expect(patchBodies).toContainEqual({ modelProvider: "managed", preferredModel: null }),
+    );
+  });
 });

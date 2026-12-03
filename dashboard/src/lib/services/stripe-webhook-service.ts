@@ -1107,6 +1107,45 @@ export class StripeWebhookService {
       await this.resumeBillingSuspendedInstances(userId);
     }
 
+    const nextStatus =
+      subscription.status === "active" || subscription.status === "trialing"
+        ? "active"
+        : subscription.status === "past_due"
+          ? "past_due"
+          : subscription.status === "incomplete"
+            ? "pending"
+            : "inactive";
+
+    // Read the prior row before suspending or upserting:
+    //  1. Guard against an older/abandoned non-active subscription event clobbering
+    //     a different active subscription or suspending a paying user's instances.
+    //  2. Compute the write-once free->paid conversion stamp.
+    const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
+      .from("hermes_subscriptions")
+      .select("stripe_subscription_id, plan, status, upgraded_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    const boundSubId =
+      typeof (priorSubRow as { stripe_subscription_id?: unknown } | null)?.stripe_subscription_id === "string"
+        ? (priorSubRow as { stripe_subscription_id: string }).stripe_subscription_id
+        : null;
+    if (
+      nextStatus !== "active" &&
+      priorSubRow?.status === "active" &&
+      boundSubId &&
+      boundSubId !== subscription.id
+    ) {
+      log.info("ignoring non-active event for superseded subscription while another subscription is active", {
+        source: LOG_SOURCE,
+        incomingSubscriptionId: subscription.id,
+        activeSubscriptionId: boundSubId,
+        incomingStatus: subscription.status,
+        userId,
+      });
+      return;
+    }
+
     // Suspend instances when subscription transitions to past_due / canceled /
     // unpaid via subscription.updated (e.g. trial ended with no payment method,
     // or manual cancellation from Stripe dashboard). We SUSPEND (laddered,
@@ -1138,28 +1177,6 @@ export class StripeWebhookService {
     } else if (subscription.status === "active") {
       releasedTrialSleep = await releaseCardTrialSleep(userId);
     }
-
-    const nextStatus =
-      subscription.status === "active" || subscription.status === "trialing"
-        ? "active"
-        : subscription.status === "past_due"
-          ? "past_due"
-          : subscription.status === "incomplete"
-            ? "pending"
-            : "inactive";
-
-    // Conversion stamp (write-once): record the FIRST free->paid transition.
-    // Read the prior row before the blind upsert; stamp only when the prior
-    // plan was free/pending/absent AND the new state is paid+active. The keys
-    // are OMITTED from the upsert otherwise, so Stripe webhook redeliveries
-    // (and routine paid->paid updates) can never move the timestamp. If the
-    // prior-row read fails, skip stamping (fail closed) rather than risk
-    // re-stamping an already-converted user.
-    const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
-      .from("hermes_subscriptions")
-      .select("plan, status, upgraded_at")
-      .eq("user_id", userId)
-      .maybeSingle();
 
     const isPaidActivation = planKey !== "free" && nextStatus === "active";
     const priorWasUnpaid =
@@ -1986,7 +2003,7 @@ export class StripeWebhookService {
       ? existingSub.grace_period_ends_at!
       : new Date(Date.now() + PAYMENT_GRACE_HOURS * 60 * 60 * 1000).toISOString();
 
-    await supabaseAdmin
+    const { error: pastDueError } = await supabaseAdmin
       .from("hermes_subscriptions")
       .update({
         status: "past_due",
@@ -1995,6 +2012,15 @@ export class StripeWebhookService {
       })
       .eq("user_id", userId)
       .eq("stripe_subscription_id", subscriptionId);
+    if (pastDueError) {
+      log.error("failed to mark subscription past_due on payment failure", pastDueError, {
+        source: LOG_SOURCE,
+        failureType: "subscription_past_due_update_failed",
+        subscriptionId,
+        userId,
+      });
+      throw new Error(`Failed to mark subscription past_due: ${pastDueError.message}`);
+    }
 
     // Do NOT suspend instances at T=0 on a failed invoice: the 48-hour
     // grace_period_ends_at window above gives Stripe smart-retries and the

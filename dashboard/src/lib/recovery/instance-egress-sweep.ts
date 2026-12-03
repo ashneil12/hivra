@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { chunk } from "@/lib/array-utils";
 import { reportOpsEvent } from "@/lib/ops-events";
@@ -85,7 +86,7 @@ async function probeInstanceEgress(input: {
   targets?: readonly string[];
 }): Promise<InstanceEgressProbeResult> {
   const targets = (input.targets ?? DEFAULT_EGRESS_TARGETS).join(",");
-  const probeUrl = `${input.gatewayUrl.replace(/\/+$/, "")}/api/health/egress?targets=${encodeURIComponent(targets)}`;
+  const probeUrl = `${trimTrailingSlashes(input.gatewayUrl)}/api/health/egress?targets=${encodeURIComponent(targets)}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);

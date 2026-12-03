@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 // Live dashboard apex. Must be the CURRENT brand domain (hivra.cloud), not the
 // legacy hermesos.cloud — the apex 301-redirects to hivra, and the agent's
 // OpenAI client won't follow a cross-origin POST redirect, so a stale default
@@ -36,8 +37,8 @@ export function getManagedVeniceProxyBaseUrl(
   appUrl: string | undefined = runtimeAppUrl()
 ) {
   const workerUrl = runtimeProxyWorkerUrl()?.trim();
-  if (workerUrl) return workerUrl.replace(/\/+$/, "");
-  const base = (appUrl?.trim() || DEFAULT_APP_URL).replace(/\/+$/, "");
+  if (workerUrl) return trimTrailingSlashes(workerUrl);
+  const base = trimTrailingSlashes(appUrl?.trim() || DEFAULT_APP_URL);
   return `${base}/api/managed-venice/v1`;
 }
 
@@ -61,5 +62,5 @@ export function getManagedVeniceAnthropicBaseUrl(
 export function getDashboardOrigin(
   appUrl: string | undefined = runtimeAppUrl()
 ): string {
-  return (appUrl?.trim() || DEFAULT_APP_URL).replace(/\/+$/, "");
+  return trimTrailingSlashes(appUrl?.trim() || DEFAULT_APP_URL);
 }

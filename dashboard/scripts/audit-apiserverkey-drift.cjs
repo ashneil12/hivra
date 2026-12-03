@@ -110,7 +110,8 @@ function buildSignedHandoffPath(apiServerKey, isWebfree) {
 }
 
 async function fetchInstances(supabaseUrl, serviceKey, args) {
-  const base = supabaseUrl.replace(/\/+$/, "");
+  let base = supabaseUrl;
+  while (base.endsWith("/")) base = base.slice(0, -1);
   const params = new URLSearchParams();
   params.set(
     "select",

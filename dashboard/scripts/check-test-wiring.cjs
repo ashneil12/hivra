@@ -238,7 +238,9 @@ function packageRunsScript(workflowText, packageDir, scriptName) {
       if (packageDir === ".") return true;
       return new RegExp(`(?:--prefix|\\bcd)\\s+["']?${dir}["']?(?=[\\s;&|)]|$)`, "m").test(text);
     }
-    const normalized = workdir.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "") || ".";
+    let cleanWorkdir = workdir.replace(/^(?:\.\/)+/, "");
+    while (cleanWorkdir.endsWith("/")) cleanWorkdir = cleanWorkdir.slice(0, -1);
+    const normalized = cleanWorkdir || ".";
     if (normalized === packageDir) return true;
     return normalized.includes("${{ matrix.")
       && workflowText.includes("${{ matrix.")

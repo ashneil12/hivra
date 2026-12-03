@@ -121,6 +121,18 @@ describe("Fleet OS service", () => {
     const envMap = await resolveSecretsForHostExecution("user_1", { environment: "default", projectSlug: "pluto", hostId: hostA });
     expect(envMap).toEqual({ SHARED_KEY: "pluto-v2" });
     expect(envMap.HOST_B_ONLY).toBeUndefined();
+
+    // Empty allowed_host_ids array must fail closed (zero hosts allowed), unlike null (unrestricted).
+    mockFrom.mockReturnValueOnce(
+      makeChain({
+        data: [
+          { id: "s4", key_name: "NO_HOSTS_SECRET", encrypted_value: encryptSecret("blocked"), project_slug: "", allowed_host_ids: [] },
+        ],
+        error: null,
+      }),
+    );
+    const blocked = await resolveSecretsForHostExecution("user_1", { environment: "default", hostId: hostA });
+    expect(blocked).toEqual({});
   });
 
   it("routeFleetChatCompletion sets cooldown on 429 and automatically fails over to account #2", async () => {
@@ -206,6 +218,16 @@ describe("Fleet OS service", () => {
       "00000000-0000-4000-8000-000000000401",
       ["/bin/sh", "-lc", "pytest -q"],
     );
+
+    mockListLanHostNodes.mockResolvedValueOnce([]);
+    await expect(
+      dispatchFleetWorkload("user_1", {
+        command: "pytest -q",
+        requireGpu: false,
+        allowCloudOverflow: true,
+        secretsEnv: "prod",
+      }),
+    ).rejects.toThrow(/secretsEnv/i);
   });
 
   it("masks short/medium secrets without leaking plaintext and validates remote peer targets & proxy paths", () => {

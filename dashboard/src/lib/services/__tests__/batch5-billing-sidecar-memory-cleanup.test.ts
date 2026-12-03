@@ -46,6 +46,7 @@ jest.mock("@/lib/supabase", () => ({
 jest.mock("@/lib/billing/instance-entitlement", () => ({
   resolveEffectiveSubscription: jest.fn(),
   resolveWorkspaceCloudEntitlement: jest.fn(),
+  hasTokenTierInGrace: jest.fn().mockResolvedValue(false),
 }));
 
 jest.mock("@/lib/billing/managed-venice-wallets", () => {
