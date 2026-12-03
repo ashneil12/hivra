@@ -47,6 +47,7 @@ fn default_true() -> bool { true }
 fn default_isolation_mode() -> String { "host".to_string() }
 fn default_subnet_cidr() -> String { "10.240.42.0/24".to_string() }
 fn default_egress_policy() -> String { "internet-no-lan".to_string() }
+fn default_machine_role() -> String { "general".to_string() }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +70,12 @@ pub struct HostSettings {
     pub agent_egress_policy: String,
     #[serde(default)]
     pub workspace_root: String,
+    #[serde(default = "default_machine_role")]
+    pub machine_role: String,
+    #[serde(default)]
+    pub role_tags: Vec<String>,
+    #[serde(default)]
+    pub nas_mount_point: String,
 }
 
 impl Default for HostSettings {
@@ -83,6 +90,9 @@ impl Default for HostSettings {
             agent_subnet_cidr: default_subnet_cidr(),
             agent_egress_policy: default_egress_policy(),
             workspace_root: String::new(),
+            machine_role: default_machine_role(),
+            role_tags: Vec::new(),
+            nas_mount_point: String::new(),
         }
     }
 }

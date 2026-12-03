@@ -34,6 +34,18 @@ export const LanHostCapabilitiesSchema = z
       port: z.number().int().min(1).max(65535),
       models: z.array(z.string().trim().min(1).max(120)).max(25).default([]),
     }).strict()).max(8).optional(),
+    tailnet: z.object({
+      active: z.boolean(),
+      ipv4: z.string().trim().max(64).nullable().optional(),
+      dnsName: z.string().trim().max(255).nullable().optional(),
+      tailnetName: z.string().trim().max(120).nullable().optional(),
+    }).strict().optional(),
+    nasMounts: z.array(z.object({
+      filesystem: z.string().trim().min(1).max(256),
+      mountPoint: z.string().trim().min(1).max(256),
+      sizeGb: z.number().min(0).max(1_000_000),
+      availGb: z.number().min(0).max(1_000_000),
+    }).strict()).max(16).optional(),
   })
   .strict();
 
@@ -51,6 +63,9 @@ const LanHostSettingsFields = {
   workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL."),
   maxAgentCpu: z.number().min(0.5).max(64),
   maxAgentMemoryGb: z.number().min(0.5).max(256),
+  machineRole: z.enum(["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"]),
+  roleTags: z.array(z.string().trim().min(1).max(32)).max(12),
+  nasMountPoint: z.string().max(512).refine((v) => !v.includes("\0"), "NAS mount path cannot contain NUL."),
 };
 
 export const LanHostSettingsSchema = z
@@ -66,6 +81,9 @@ export const LanHostSettingsSchema = z
     workspaceRoot: LanHostSettingsFields.workspaceRoot.default(""),
     maxAgentCpu: LanHostSettingsFields.maxAgentCpu.default(2),
     maxAgentMemoryGb: LanHostSettingsFields.maxAgentMemoryGb.default(4),
+    machineRole: LanHostSettingsFields.machineRole.default("general"),
+    roleTags: LanHostSettingsFields.roleTags.default([]),
+    nasMountPoint: LanHostSettingsFields.nasMountPoint.default(""),
   })
   .strict();
 
@@ -86,6 +104,9 @@ export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
   workspaceRoot: "",
   maxAgentCpu: 2,
   maxAgentMemoryGb: 4,
+  machineRole: "general",
+  roleTags: [],
+  nasMountPoint: "",
 };
 
 export const LanHostCommandKindSchema = z.enum([
@@ -101,6 +122,14 @@ export const LanHostCommandKindSchema = z.enum([
   "job_logs",
   "job_kill",
   "service_list",
+  "sync_apply",
+  "sync_status",
+  "sync_pause",
+  "sync_resume",
+  "sync_terminate",
+  "http_proxy",
+  "nas_mount",
+  "nas_status",
 ]);
 
 export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
@@ -650,7 +679,7 @@ export async function claimLanHostWithToken(
 
 
 export function redactHostCommandPayload(kind: string, command: string): { command: string; redacted: boolean } {
-  if (kind !== "job_start" || !command || !command.trim().startsWith("{")) {
+  if ((kind !== "job_start" && kind !== "shell") || !command || !command.trim().startsWith("{")) {
     return { command, redacted: false };
   }
   try {
@@ -787,7 +816,13 @@ export async function queueLanHostCommand(
       input.kind === "file_write" ||
       input.kind === "job_start" ||
       input.kind === "job_kill" ||
-      input.kind === "service_list") &&
+      input.kind === "service_list" ||
+      input.kind === "sync_apply" ||
+      input.kind === "sync_pause" ||
+      input.kind === "sync_resume" ||
+      input.kind === "sync_terminate" ||
+      input.kind === "http_proxy" ||
+      input.kind === "nas_mount") &&
     !settings.allowRemoteCommands
   ) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");

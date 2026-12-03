@@ -92,7 +92,8 @@ export async function PATCH(
         p.agentEgressPolicy === "lan-allowed" ||
         p.workspaceRoot !== undefined ||
         p.maxAgentCpu !== undefined ||
-        p.maxAgentMemoryGb !== undefined;
+        p.maxAgentMemoryGb !== undefined ||
+        p.nasMountPoint !== undefined;
       if (weakensSecurity) {
         return noStore(
           apiError(
