@@ -16,7 +16,7 @@ describe("remote-desktop-recovery-machine", () => {
       documentHidden: false,
       offline: false,
       controllerConflict: false,
-      nonRetryableFailure: false,
+      transientProofFailure: false,
       now: 10_000,
       delaysMs: DELAYS,
     });
@@ -29,11 +29,15 @@ describe("remote-desktop-recovery-machine", () => {
       documentHidden: true,
       offline: false,
       controllerConflict: false,
-      nonRetryableFailure: false,
+      transientProofFailure: false,
       now: 10_000,
       delaysMs: DELAYS,
     });
-    expect(hiddenReconnecting).toEqual({ kind: "pause_until_live", offline: false });
+    expect(hiddenReconnecting).toEqual({
+      kind: "pause_until_live",
+      offline: false,
+      fromReconnecting: true,
+    });
   });
 
   test("preserves dueAt across nudges and advances attempt count cleanly", () => {
@@ -44,7 +48,7 @@ describe("remote-desktop-recovery-machine", () => {
       documentHidden: false,
       offline: false,
       controllerConflict: false,
-      nonRetryableFailure: false,
+      transientProofFailure: false,
       now: 5000,
       delaysMs: DELAYS,
     });
@@ -60,7 +64,7 @@ describe("remote-desktop-recovery-machine", () => {
       documentHidden: false,
       offline: false,
       controllerConflict: false,
-      nonRetryableFailure: false,
+      transientProofFailure: false,
       now: 6200,
       delaysMs: DELAYS,
     });
@@ -73,7 +77,20 @@ describe("remote-desktop-recovery-machine", () => {
     expect(consumed.dueAt).toBeNull();
   });
 
-  test("does not retry controller conflict or exhausted budget; return-to-desktop arms immediate retry", () => {
+  test("retries transient unavailable proofs, stops on controller conflict or exhausted budget", () => {
+    const transient = evaluateRecoveryStep({
+      recovery: { armed: true, immediate: false, dueAt: null, attempts: 0 },
+      status: "unavailable",
+      active: true,
+      documentHidden: false,
+      offline: false,
+      controllerConflict: false,
+      transientProofFailure: true,
+      now: 1000,
+      delaysMs: DELAYS,
+    });
+    expect(transient.kind).toBe("enter_reconnecting");
+
     const conflict = evaluateRecoveryStep({
       recovery: { armed: true, immediate: false, dueAt: null, attempts: 0 },
       status: "failed",
@@ -81,11 +98,12 @@ describe("remote-desktop-recovery-machine", () => {
       documentHidden: false,
       offline: false,
       controllerConflict: true,
-      nonRetryableFailure: false,
+      transientProofFailure: false,
       now: 1000,
       delaysMs: DELAYS,
     });
-    expect(conflict.kind).toBe("noop");
+    expect(conflict.kind).toBe("stop");
+    if (conflict.kind === "stop") expect(conflict.retryable).toBe(false);
 
     const exhausted = evaluateRecoveryStep({
       recovery: { armed: true, immediate: false, dueAt: null, attempts: 3 },
@@ -94,11 +112,12 @@ describe("remote-desktop-recovery-machine", () => {
       documentHidden: false,
       offline: false,
       controllerConflict: false,
-      nonRetryableFailure: false,
+      transientProofFailure: false,
       now: 1000,
       delaysMs: DELAYS,
     });
-    expect(exhausted.kind).toBe("exhausted");
+    expect(exhausted.kind).toBe("stop");
+    if (exhausted.kind === "stop") expect(exhausted.retryable).toBe(true);
 
     const returned = armImmediateReturnRecovery(
       { armed: false, immediate: false, dueAt: null, attempts: 3 },

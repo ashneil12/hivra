@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Canonical machine-readable map of Hivra user-facing surfaces, owning files, API routes, and verification entrypoints. Verified in CI by dashboard/scripts/check-feature-map.cjs.",
+  "description": "Canonical machine-readable map of Hivra user-facing surfaces, owning files, API routes, unit suites, and E2E verification entrypoints. Verified in CI by dashboard/scripts/check-feature-map.cjs.",
   "features": [
     {
       "id": "home-marketing",
@@ -19,6 +19,9 @@
       ],
       "owningFiles": [
         "dashboard/src/app/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/__tests__/homepage-structured-data.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -44,6 +47,10 @@
       ],
       "owningFiles": [
         "dashboard/src/app/pricing/pricing-content.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/app/pricing/__tests__/page.test.tsx",
+        "dashboard/src/app/pricing/__tests__/pricing-table.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -73,6 +80,9 @@
         "dashboard/src/app/docs/page.tsx",
         "dashboard/src/app/status/page.tsx"
       ],
+      "unitTests": [
+        "dashboard/src/app/docs/__tests__/pages.test.tsx"
+      ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
       ],
@@ -95,6 +105,9 @@
       ],
       "owningFiles": [
         "dashboard/src/app/venice/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts"
       ],
       "e2eSpecs": [
         "dashboard/e2e/venice.public.spec.ts",
@@ -120,6 +133,9 @@
       ],
       "owningFiles": [
         "dashboard/src/app/sign-in/[[...sign-in]]/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/sign-in/[[...sign-in]]/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/clerk-standing-sign-in.offline.spec.ts"
@@ -148,6 +164,9 @@
         "dashboard/src/app/dashboard/page.tsx",
         "dashboard/src/components/dashboard/command-center/HivraAgentsPanel.tsx"
       ],
+      "unitTests": [
+        "dashboard/src/components/dashboard/command-center/__tests__/HivraAgentsPanel.test.tsx"
+      ],
       "e2eSpecs": [
         "dashboard/e2e/activity-canary.authed.spec.ts"
       ],
@@ -172,7 +191,12 @@
       ],
       "owningFiles": [
         "dashboard/src/components/launch/LaunchJourney.tsx",
-        "dashboard/src/components/launch/launch-stage-machine.ts"
+        "dashboard/src/lib/launch/contracts.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/components/launch/__tests__/LaunchJourney.test.tsx",
+        "dashboard/src/components/launch/__tests__/LaunchJourney.catalog.test.tsx",
+        "dashboard/src/components/launch/__tests__/LaunchJourney.first-run.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/launch-sweep/first-run.offline.spec.ts",
@@ -202,6 +226,10 @@
         "dashboard/src/components/hivra/HivraChat.tsx",
         "dashboard/src/app/dashboard/agent/[id]/page.tsx"
       ],
+      "unitTests": [
+        "dashboard/src/components/hivra/__tests__/HivraChat.test.tsx",
+        "dashboard/src/components/hivra/__tests__/HivraChat.gateway.test.tsx"
+      ],
       "e2eSpecs": [
         "dashboard/e2e/workspace-canary.authed.spec.ts"
       ],
@@ -228,6 +256,10 @@
         "dashboard/src/components/hivra/HivraRemoteDesktop.tsx",
         "dashboard/src/components/hivra/remote-desktop-recovery-machine.ts"
       ],
+      "unitTests": [
+        "dashboard/src/components/hivra/__tests__/HivraRemoteDesktop.test.tsx",
+        "dashboard/src/components/hivra/__tests__/remote-desktop-recovery-machine.test.ts"
+      ],
       "e2eSpecs": [
         "dashboard/e2e/remote-desktop-canary.spec.ts"
       ],
@@ -250,6 +282,11 @@
       ],
       "owningFiles": [
         "dashboard/src/app/dashboard/free-agent/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/lite-agents/__tests__/entitlement.test.ts",
+        "dashboard/src/lib/lite-agents/__tests__/managed-inference.test.ts",
+        "dashboard/src/lib/lite-agents/__tests__/coding-agent.test.ts"
       ],
       "e2eSpecs": [
         "dashboard/e2e/targeted-surfaces.vrt.spec.ts"
@@ -280,6 +317,10 @@
         "dashboard/src/app/dashboard/billing/page.tsx",
         "dashboard/src/lib/services/stripe-webhook-service.ts"
       ],
+      "unitTests": [
+        "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts",
+        "dashboard/src/lib/billing/__tests__/apple-stripe-lane-isolation.test.ts"
+      ],
       "e2eSpecs": [
         "dashboard/e2e/trial-to-pro.spec.ts"
       ],
@@ -309,6 +350,7 @@
         "dashboard/src/app/dashboard/memory/page.tsx",
         "dashboard/src/app/dashboard/settings/page.tsx"
       ],
+      "unitTests": [],
       "e2eSpecs": [
         "dashboard/e2e/targeted-surfaces.vrt.spec.ts"
       ],
@@ -333,7 +375,10 @@
       ],
       "owningFiles": [
         "dashboard/src/app/dashboard/infrastructure/page.tsx",
-        "dashboard/src/lib/services/instance-lifecycle-machine.ts"
+        "dashboard/src/lib/services/instance-service.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/services/__tests__/instance-service.test.ts"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -362,6 +407,7 @@
       "owningFiles": [
         "dashboard/src/app/dashboard/ops/page.tsx"
       ],
+      "unitTests": [],
       "e2eSpecs": [],
       "readOnlyExplorerSafe": false,
       "verificationHints": [

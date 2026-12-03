@@ -8,6 +8,11 @@ import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
 import { clientLog } from "@/lib/client/logger";
 import { useDocumentEvent, useWindowEvent } from "@/hooks/primitives";
+import {
+  armImmediateReturnRecovery,
+  consumeScheduledAttempt,
+  evaluateRecoveryStep,
+} from "./remote-desktop-recovery-machine";
 
 import { HivraDesktopViewport } from "./HivraDesktopViewport";
 import {
@@ -938,10 +943,7 @@ export function HivraRemoteDesktop({
         // at once, even after a spent budget, and a failure then follows the
         // bounded backoff below.
         const recovery = recoveryRef.current;
-        recovery.armed = true;
-        recovery.immediate = true;
-        recovery.dueAt = null;
-        recovery.attempts = Math.min(recovery.attempts, STREAM_RECONNECT_DELAYS_MS.length - 1);
+        Object.assign(recovery, armImmediateReturnRecovery(recovery, STREAM_RECONNECT_DELAYS_MS.length));
         setRecoveryTick(tick => tick + 1);
       } else if (stateRef.current === "connected" && !episode.refreshed && Date.now() - episode.startedAt >= CAPABILITY_REFRESH_INTERVAL_MS) {
         episode.refreshed = true;
@@ -978,52 +980,42 @@ export function HivraRemoteDesktop({
 
   useEffect(() => {
     const recovery = recoveryRef.current;
-    if (!recovery.armed) return;
-    const offline = navigator.onLine === false;
-    const pageLive = active && !document.hidden && !offline;
-    if (state === "reconnecting") {
-      if (!pageLive) {
-        // Never open a stream for a page nobody can see, or with no network.
-        // The nudges above resume the same attempt when that changes.
-        setState("disconnected");
-        if (offline) setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
-        return;
+    const decision = evaluateRecoveryStep({
+      recovery,
+      status: state,
+      active,
+      documentHidden: document.hidden,
+      offline: navigator.onLine === false,
+      controllerConflict,
+      transientProofFailure: transientProofFailureRef.current,
+      now: Date.now(),
+      delaysMs: STREAM_RECONNECT_DELAYS_MS,
+    });
+    if (decision.kind === "noop") return;
+    if (decision.kind === "pause_until_live") {
+      if (decision.fromReconnecting) setState("disconnected");
+      if (decision.offline && (decision.fromReconnecting || state === "disconnected")) {
+        setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
       }
-      // The attempt keeps the time it was first due. A nudge or re-render
-      // (an `online` event mid-wait, say) must not restart its backoff, and a
-      // wait that ran out while the page was hidden or offline is over.
-      recovery.dueAt ??= Date.now() + (recovery.immediate ? 0 : STREAM_RECONNECT_DELAYS_MS[recovery.attempts] ?? 0);
+      return;
+    }
+    if (decision.kind === "schedule_reconnect") {
+      Object.assign(recovery, decision.next);
       const timer = window.setTimeout(() => {
         if (!recovery.armed) return;
-        recovery.immediate = false;
-        recovery.dueAt = null;
-        recovery.attempts += 1;
-        // The same read-only foreground proof as a return from a hidden tab:
-        // it never installs or repairs, and never displaces another controller.
+        Object.assign(recovery, consumeScheduledAttempt(recovery));
         void connect({ allowPrepare: false });
-      }, Math.max(0, recovery.dueAt - Date.now()));
+      }, decision.delayMs);
       return () => window.clearTimeout(timer);
     }
-    // An attempt is in flight until it settles into one of the states below.
-    if (state === "connecting" || state === "preparing" || state === "connected") return;
-    // A proof that failed while the desktop's services restart is retried;
-    // a blocked computer, a required update, a rate limit or another tab's
-    // live controller is not.
-    const retryable = state === "disconnected"
-      || (state === "failed" && !controllerConflict)
-      || (state === "unavailable" && transientProofFailureRef.current);
-    if (!retryable || recovery.attempts >= STREAM_RECONNECT_DELAYS_MS.length) {
-      recovery.armed = false;
-      recovery.immediate = false;
-      recovery.dueAt = null;
+    if (decision.kind === "stop") {
+      Object.assign(recovery, decision.next);
       if (state === "disconnected") setMessage(`${STREAM_DROPPED_MESSAGE} Reconnect when you are ready.`);
-      // Drops themselves are routine and stay in the console. A recovery that
-      // ends without a stream is reported once, with why it ended.
-      clientLog.warn(retryable
+      clientLog.warn(decision.retryable
         ? "remote desktop stream did not reconnect automatically"
         : "remote desktop automatic reconnect stopped", {
         source: "hivra-remote-desktop",
-        failureType: retryable ? "hivra_remote_desktop_reconnect_exhausted" : "hivra_remote_desktop_reconnect_stopped",
+        failureType: decision.retryable ? "hivra_remote_desktop_reconnect_exhausted" : "hivra_remote_desktop_reconnect_stopped",
         computerId,
         attempts: recovery.attempts,
         finalState: state,
@@ -1031,10 +1023,6 @@ export function HivraRemoteDesktop({
         httpStatus: lastFailureRef.current.status,
         dropReason: recovery.dropReason,
       });
-      return;
-    }
-    if (!pageLive) {
-      if (offline && state === "disconnected") setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
       return;
     }
     setState("reconnecting");

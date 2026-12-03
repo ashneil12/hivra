@@ -7,7 +7,7 @@ export function useInterval(callback: () => void, delayMs: number | null): void 
   const savedCallback = useLatestRef(callback);
 
   useEffect(() => {
-    if (delayMs === null || delayMs < 0) return;
+    if (delayMs === null || !Number.isFinite(delayMs) || delayMs < 0) return;
     const id = window.setInterval(() => {
       savedCallback.current();
     }, delayMs);
@@ -23,7 +23,7 @@ export function useManagedTimeout(
   const savedCallback = useLatestRef(callback);
 
   useEffect(() => {
-    if (delayMs === null || delayMs < 0) return;
+    if (delayMs === null || !Number.isFinite(delayMs) || delayMs < 0) return;
     const id = window.setTimeout(() => {
       savedCallback.current();
     }, delayMs);
@@ -36,17 +36,25 @@ export interface PollingOptions {
   enabled: boolean;
   immediate?: boolean;
   pauseWhenHidden?: boolean;
+  onError?: (error: unknown) => void;
 }
 
 export function usePolling(
   task: (signal: AbortSignal) => Promise<void> | void,
   options: PollingOptions
 ): void {
-  const { intervalMs, enabled, immediate = true, pauseWhenHidden = true } = options;
+  const {
+    intervalMs,
+    enabled,
+    immediate = true,
+    pauseWhenHidden = true,
+    onError,
+  } = options;
   const savedTask = useLatestRef(task);
+  const savedOnError = useLatestRef(onError);
 
   useEffect(() => {
-    if (!enabled || intervalMs <= 0) return;
+    if (!enabled || !Number.isFinite(intervalMs) || intervalMs <= 0) return;
     let disposed = false;
     let timerId: number | null = null;
     let inFlight: AbortController | null = null;
@@ -69,6 +77,10 @@ export function usePolling(
       inFlight = controller;
       try {
         await savedTask.current(controller.signal);
+      } catch (error) {
+        if (!controller.signal.aborted && !disposed) {
+          savedOnError.current?.(error);
+        }
       } finally {
         if (inFlight === controller) inFlight = null;
         if (!disposed) schedule();
@@ -86,7 +98,7 @@ export function usePolling(
       if (timerId !== null) window.clearTimeout(timerId);
       inFlight?.abort();
     };
-  }, [enabled, intervalMs, immediate, pauseWhenHidden, savedTask]);
+  }, [enabled, intervalMs, immediate, pauseWhenHidden, savedTask, savedOnError]);
 }
 
 export function useDebouncedTimer() {
@@ -102,6 +114,7 @@ export function useDebouncedTimer() {
   const schedule = useCallback(
     (fn: () => void, delayMs: number) => {
       cancel();
+      if (!Number.isFinite(delayMs) || delayMs < 0) return;
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
         fn();

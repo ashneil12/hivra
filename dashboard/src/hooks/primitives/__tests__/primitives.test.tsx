@@ -67,6 +67,8 @@ describe("blessed hooks primitives", () => {
     rerender(<Harness k="step-2" payload={3} />);
     expect(fn).toHaveBeenCalledTimes(2);
     expect(fn).toHaveBeenLastCalledWith("step-2", 3);
+    rerender(<Harness k="step-1" payload={4} />);
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 
   test("useLatestRef keeps latest value without resetting callbacks", () => {
@@ -137,6 +139,33 @@ describe("blessed hooks primitives", () => {
     expect((capturedSignal as unknown as AbortSignal).aborted).toBe(false);
     unmount();
     expect((capturedSignal as unknown as AbortSignal).aborted).toBe(true);
+  });
+
+  test("usePolling swallows abort rejections on unmount and ignores non-finite intervals", async () => {
+    const onError = jest.fn();
+    function Harness({ intervalMs }: { intervalMs: number }) {
+      usePolling(
+        (signal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () => reject(new Error("AbortError")));
+          }),
+        { intervalMs, enabled: true, immediate: true, onError }
+      );
+      return null;
+    }
+    const { unmount } = render(<Harness intervalMs={1000} />);
+    unmount();
+    await Promise.resolve();
+    expect(onError).not.toHaveBeenCalled();
+
+    const nanTask = jest.fn();
+    function NanHarness() {
+      usePolling(nanTask, { intervalMs: Number.NaN, enabled: true, immediate: true });
+      return null;
+    }
+    render(<NanHarness />);
+    act(() => { jest.advanceTimersByTime(1000); });
+    expect(nanTask).not.toHaveBeenCalled();
   });
 
   test("useStateMachine dispatches pure transitions", () => {

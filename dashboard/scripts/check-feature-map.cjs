@@ -79,9 +79,16 @@ function validateFeatureMap(map, repoRoot = REPO_ROOT) {
       }
     }
 
+    for (const unitTest of feature.unitTests ?? []) {
+      const abs = path.resolve(repoRoot, unitTest);
+      if (!abs.startsWith(repoRoot + path.sep) || !fs.existsSync(abs)) {
+        errors.push(`[${id}] Missing unitTest: ${unitTest}`);
+      }
+    }
+
     for (const spec of feature.e2eSpecs ?? []) {
-      const abs = path.join(repoRoot, spec);
-      if (!fs.existsSync(abs)) {
+      const abs = path.resolve(repoRoot, spec);
+      if (!abs.startsWith(repoRoot + path.sep) || !fs.existsSync(abs)) {
         errors.push(`[${id}] Missing e2eSpec: ${spec}`);
       }
     }

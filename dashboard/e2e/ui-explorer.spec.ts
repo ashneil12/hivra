@@ -19,6 +19,13 @@ function createRng(seed: number) {
   };
 }
 
+function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return fallback;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 function loadSafePublicRoutes(): string[] {
   const raw = JSON.parse(fs.readFileSync(FEATURE_MAP_PATH, "utf8")) as {
     features: Array<{
@@ -43,16 +50,17 @@ test.describe("non-destructive property-based UI explorer", () => {
     page,
     baseURL,
   }) => {
-    const seed = Number.parseInt(
-      process.env.EXPLORER_SEED ?? new Date().toISOString().slice(0, 10).replace(/-/g, ""),
+    const defaultDateSeed = Number.parseInt(
+      new Date().toISOString().slice(0, 10).replace(/-/g, ""),
       10
     );
-    const maxSteps = Number.parseInt(process.env.EXPLORER_STEPS ?? "10", 10);
-    const rng = createRng(Number.isFinite(seed) ? seed : 20261203);
+    const seed = parsePositiveIntEnv(process.env.EXPLORER_SEED, defaultDateSeed);
+    const maxSteps = parsePositiveIntEnv(process.env.EXPLORER_STEPS, 10);
+    const rng = createRng(seed);
     const safeRoutes = loadSafePublicRoutes();
     expect(safeRoutes.length).toBeGreaterThan(0);
 
-    const origin = new URL(baseURL ?? "https://canary.hermesos.cloud").origin;
+    const targetOrigin = new URL(baseURL ?? "http://127.0.0.1:3000").origin;
     const violations: Array<{ step: number; kind: string; detail: string }> = [];
     const trace: Array<{ step: number; action: string; url: string }> = [];
     let currentStep = 0;
@@ -71,12 +79,16 @@ test.describe("non-destructive property-based UI explorer", () => {
     });
 
     page.on("response", (res) => {
-      if (res.url().startsWith(origin) && res.status() >= 500) {
-        violations.push({
-          step: currentStep,
-          kind: "http-5xx",
-          detail: `${res.status()} ${res.url()}`,
-        });
+      try {
+        if (new URL(res.url()).origin === targetOrigin && res.status() >= 500) {
+          violations.push({
+            step: currentStep,
+            kind: "http-5xx",
+            detail: `${res.status()} ${res.url()}`,
+          });
+        }
+      } catch {
+        return;
       }
     });
 
@@ -94,10 +106,10 @@ test.describe("non-destructive property-based UI explorer", () => {
       const response = await page.goto(route, { waitUntil: "domcontentloaded", timeout: 30_000 });
       trace.push({ step, action: `goto ${route} (${vp.width}x${vp.height})`, url: page.url() });
 
-      if (response && response.status() >= 500) {
+      if (response && response.status() >= 400) {
         violations.push({
           step,
-          kind: "navigation-5xx",
+          kind: response.status() >= 500 ? "navigation-5xx" : "navigation-4xx",
           detail: `${response.status()} ${route}`,
         });
       }
@@ -105,6 +117,8 @@ test.describe("non-destructive property-based UI explorer", () => {
       const bodyText = await page.evaluate(() => document.body?.innerText?.trim() ?? "");
       if (bodyText.length === 0) {
         violations.push({ step, kind: "blank-page", detail: route });
+      } else if (/Application error: a client-side exception has occurred/i.test(bodyText)) {
+        violations.push({ step, kind: "next-error-boundary", detail: route });
       }
 
       const safeButtons = page.locator("summary, [role='tab']");
@@ -112,7 +126,11 @@ test.describe("non-destructive property-based UI explorer", () => {
       if (count > 0) {
         const idx = Math.floor(rng() * Math.min(count, 8));
         const candidate = safeButtons.nth(idx);
-        const label = ((await candidate.textContent().catch(() => "")) ?? "").trim();
+        const label = (
+          ((await candidate.textContent().catch(() => "")) ?? "") +
+          " " +
+          ((await candidate.getAttribute("aria-label").catch(() => "")) ?? "")
+        ).trim();
         if (label && !FORBIDDEN_LABEL_RE.test(label) && (await candidate.isVisible().catch(() => false))) {
           await candidate.click({ timeout: 3000 }).catch(() => undefined);
           trace.push({ step, action: `click "${label.slice(0, 40)}"`, url: page.url() });
@@ -121,11 +139,11 @@ test.describe("non-destructive property-based UI explorer", () => {
     }
 
     if (violations.length > 0) {
-      const outDir = path.join(os.tmpdir(), "hivra-ui-explorer");
+      const outDir = process.env.EXPLORER_ARTIFACT_DIR || path.join(os.tmpdir(), "hivra-ui-explorer");
       fs.mkdirSync(outDir, { recursive: true });
       fs.writeFileSync(
         path.join(outDir, `repro-${seed}.json`),
-        JSON.stringify({ seed, origin, trace, violations }, null, 2) + "\n"
+        JSON.stringify({ seed, targetOrigin, trace, violations }, null, 2) + "\n"
       );
     }
 

@@ -1,10 +1,10 @@
 export type DesktopConnectionStatus =
-  | "idle"
   | "connecting"
-  | "preparing"
   | "connected"
+  | "preparing"
   | "reconnecting"
   | "disconnected"
+  | "unavailable"
   | "failed";
 
 export interface RecoveryMachineState {
@@ -16,10 +16,10 @@ export interface RecoveryMachineState {
 
 export type RecoveryDecision =
   | { kind: "noop" }
-  | { kind: "pause_until_live"; offline: boolean }
+  | { kind: "pause_until_live"; offline: boolean; fromReconnecting: boolean }
   | { kind: "schedule_reconnect"; delayMs: number; dueAt: number; next: RecoveryMachineState }
   | { kind: "enter_reconnecting"; next: RecoveryMachineState }
-  | { kind: "exhausted"; next: RecoveryMachineState };
+  | { kind: "stop"; retryable: boolean; next: RecoveryMachineState };
 
 export function initialRecoveryState(): RecoveryMachineState {
   return { armed: false, immediate: false, dueAt: null, attempts: 0 };
@@ -44,7 +44,7 @@ export function evaluateRecoveryStep(params: {
   documentHidden: boolean;
   offline: boolean;
   controllerConflict: boolean;
-  nonRetryableFailure: boolean;
+  transientProofFailure: boolean;
   now: number;
   delaysMs: readonly number[];
 }): RecoveryDecision {
@@ -55,7 +55,7 @@ export function evaluateRecoveryStep(params: {
     documentHidden,
     offline,
     controllerConflict,
-    nonRetryableFailure,
+    transientProofFailure,
     now,
     delaysMs,
   } = params;
@@ -66,7 +66,7 @@ export function evaluateRecoveryStep(params: {
 
   if (status === "reconnecting") {
     if (!pageLive) {
-      return { kind: "pause_until_live", offline };
+      return { kind: "pause_until_live", offline, fromReconnecting: true };
     }
     const baseDelay = recovery.immediate ? 0 : (delaysMs[recovery.attempts] ?? 0);
     const dueAt = recovery.dueAt ?? now + baseDelay;
@@ -85,17 +85,19 @@ export function evaluateRecoveryStep(params: {
 
   const retryable =
     status === "disconnected" ||
-    (status === "failed" && !controllerConflict && !nonRetryableFailure);
+    (status === "failed" && !controllerConflict) ||
+    (status === "unavailable" && transientProofFailure);
 
-  if (!retryable || !pageLive) {
-    return { kind: "noop" };
-  }
-
-  if (recovery.attempts >= delaysMs.length) {
+  if (!retryable || recovery.attempts >= delaysMs.length) {
     return {
-      kind: "exhausted",
+      kind: "stop",
+      retryable,
       next: { ...recovery, armed: false, dueAt: null, immediate: false },
     };
+  }
+
+  if (!pageLive) {
+    return { kind: "pause_until_live", offline, fromReconnecting: false };
   }
 
   return {

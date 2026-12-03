@@ -5,10 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const DASHBOARD_ROOT = path.join(REPO_ROOT, "dashboard");
 const FEATURE_MAP_PATH = path.join(REPO_ROOT, "docs", "feature-map.json");
+const FEATURE_ID_RE = /^[a-z0-9-]+$/;
 
 const PAID_OR_GATED_SPECS = new Set([
   "dashboard/e2e/first-run-audit.spec.ts",
@@ -16,25 +18,34 @@ const PAID_OR_GATED_SPECS = new Set([
   "dashboard/e2e/trial-to-pro.spec.ts",
   "dashboard/e2e/golden-deploy.authed.spec.ts",
   "dashboard/e2e/onboarding-deploy.journey.spec.ts",
+  "dashboard/e2e/remote-desktop-canary.spec.ts",
+  "dashboard/e2e/venice-claim.acceptance.spec.ts",
 ]);
 
 export function loadFeatureMap(mapPath = FEATURE_MAP_PATH) {
   return JSON.parse(fs.readFileSync(mapPath, "utf8"));
 }
 
-export function findRelatedUnitTests(owningFiles, repoRoot = REPO_ROOT) {
+export function resolveUnitTests(feature, repoRoot = REPO_ROOT) {
   const found = new Set();
-  for (const rel of owningFiles ?? []) {
+  for (const rel of feature.unitTests ?? []) {
+    if (typeof rel !== "string" || rel.startsWith("-")) continue;
+    const normalized = rel.replace(/^dashboard\//, "");
+    if (fs.existsSync(path.join(repoRoot, "dashboard", normalized))) {
+      found.add(normalized);
+    }
+  }
+  if (found.size > 0) return [...found].sort();
+
+  for (const rel of feature.owningFiles ?? []) {
     const abs = path.join(repoRoot, rel);
     const dir = path.dirname(abs);
     const base = path.basename(abs, path.extname(abs));
+    if (base === "page") continue;
     const testsDir = path.join(dir, "__tests__");
     if (!fs.existsSync(testsDir)) continue;
     for (const entry of fs.readdirSync(testsDir)) {
-      if (
-        (entry.includes(base) || base === "page") &&
-        /\.test\.tsx?$/.test(entry)
-      ) {
+      if (entry.includes(base) && /\.(?:test|pglite)\.tsx?$/.test(entry)) {
         found.add(path.relative(path.join(repoRoot, "dashboard"), path.join(testsDir, entry)));
       }
     }
@@ -45,11 +56,12 @@ export function findRelatedUnitTests(owningFiles, repoRoot = REPO_ROOT) {
 export function buildVerificationPlan(feature, options = {}) {
   const baseUrl = options.baseUrl || process.env.E2E_BASE_URL || "https://canary.hermesos.cloud";
   const allowGatedE2e = Boolean(options.allowGatedE2e);
-  const unitTests = findRelatedUnitTests(feature.owningFiles, options.repoRoot || REPO_ROOT);
+  const unitTests = resolveUnitTests(feature, options.repoRoot || REPO_ROOT);
   const safeE2eSpecs = [];
   const skippedGatedSpecs = [];
 
   for (const spec of feature.e2eSpecs ?? []) {
+    if (typeof spec !== "string" || spec.startsWith("-")) continue;
     if (PAID_OR_GATED_SPECS.has(spec) && !allowGatedE2e) {
       skippedGatedSpecs.push(spec);
     } else {
@@ -72,7 +84,7 @@ export function buildVerificationPlan(feature, options = {}) {
     verificationHints: feature.verificationHints ?? [],
     policyNotes: [
       "Never create Clerk accounts or submit sign-up forms; authenticated E2E uses standing QA credentials only.",
-      "Paid-infrastructure E2E specs stay blocked unless explicitly enabled.",
+      "Paid-infrastructure and env-gated E2E specs stay blocked unless explicitly enabled.",
     ],
   };
 }
@@ -92,6 +104,7 @@ function parseArgs(argv) {
     else if (a === "--dry-run") args.dryRun = true;
     else if (a === "--json") args.json = true;
     else if (a === "--e2e") args.runE2e = true;
+    else if (a.startsWith("--base-url=")) args.baseUrl = a.slice("--base-url=".length);
     else if (a === "--base-url" && argv[i + 1]) {
       args.baseUrl = argv[i + 1];
       i += 1;
@@ -133,7 +146,7 @@ export function runCli(argv = process.argv.slice(2)) {
   }
 
   const feature = map.features.find((f) => f.id === args.featureId);
-  if (!feature) {
+  if (!feature || !FEATURE_ID_RE.test(feature.id)) {
     return {
       exitCode: 2,
       stderr: `Unknown feature "${args.featureId}". Run with --list to see valid feature IDs.`,
@@ -154,10 +167,19 @@ export function runCli(argv = process.argv.slice(2)) {
 
   if (plan.unitTests.length > 0) {
     try {
+      const existingNodeOptions = process.env.NODE_OPTIONS ?? "";
+      const nodeOptions = existingNodeOptions.includes("--experimental-vm-modules")
+        ? existingNodeOptions
+        : `--experimental-vm-modules ${existingNodeOptions}`.trim();
       execFileSync(
         "npx",
         ["jest", "--no-coverage", "--runTestsByPath", ...plan.unitTests],
-        { cwd: DASHBOARD_ROOT, stdio: "pipe", encoding: "utf8" }
+        {
+          cwd: DASHBOARD_ROOT,
+          env: { ...process.env, NODE_OPTIONS: nodeOptions },
+          stdio: "pipe",
+          encoding: "utf8",
+        }
       );
       report.steps.push({ kind: "jest", files: plan.unitTests, status: "passed" });
     } catch (err) {
@@ -174,7 +196,7 @@ export function runCli(argv = process.argv.slice(2)) {
   if (args.runE2e && plan.safeE2eSpecs.length > 0 && report.ok) {
     const relSpecs = plan.safeE2eSpecs.map((s) => s.replace(/^dashboard\//, ""));
     try {
-      execFileSync("npx", ["playwright", "test", ...relSpecs], {
+      execFileSync("npx", ["playwright", "test", "--", ...relSpecs], {
         cwd: DASHBOARD_ROOT,
         env: { ...process.env, E2E_BASE_URL: plan.baseUrl },
         stdio: "pipe",
@@ -204,7 +226,7 @@ export function runCli(argv = process.argv.slice(2)) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const res = runCli();
   if (res.stdout) console.log(res.stdout);
   if (res.stderr) console.error(res.stderr);
