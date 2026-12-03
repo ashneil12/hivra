@@ -5,6 +5,7 @@ export const maxDuration = 120;
 import {
   ensureLiteCloudSandbox,
   execLiteCloudComputer,
+  execLiteCodingAgent,
   execLiteGvisorSandbox,
   execLiteHomeComputer,
   listLiteComputeTargets,
@@ -58,6 +59,21 @@ export async function POST(request: Request) {
         computerId,
         argv: body.argv,
         cwd: body.cwd,
+        ownerApproved: body.ownerApproved,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "exec_coding_agent") {
+      const targetId = typeof body.targetId === "string" ? body.targetId : "";
+      const res = await execLiteCodingAgent({
+        ownerId,
+        agentId,
+        targetKind: body.targetKind,
+        targetId,
+        cli: body.cli,
+        mode: body.mode,
+        prompt: body.prompt,
+        workdir: body.workdir,
         ownerApproved: body.ownerApproved,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);

@@ -4,7 +4,9 @@ import {
   createLanHostClaimToken,
   pollLanHostCommand,
   queueLanHostCommand,
+  FAIL_CLOSED_LAN_HOST_SETTINGS,
   LanHostSettingsPatchSchema,
+  parseStoredLanHostSettings,
   redactHostCommandPayload,
   updateLanHostSettings,
   hashHostHeartbeatToken,
@@ -259,9 +261,13 @@ describe("lan-hosts library", () => {
         },
         error: null,
       });
-      const select = jest.fn(() => ({ single }));
-      const upsert = jest.fn(() => ({ select }));
-      mockFrom.mockReturnValue({ upsert });
+      const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+      const eq2 = jest.fn(() => ({ maybeSingle }));
+      const eq1 = jest.fn(() => ({ eq: eq2 }));
+      const selectExisting = jest.fn(() => ({ eq: eq1 }));
+      const selectAfterUpsert = jest.fn(() => ({ single }));
+      const upsert = jest.fn(() => ({ select: selectAfterUpsert }));
+      mockFrom.mockReturnValue({ select: selectExisting, upsert });
 
       const result = await registerLanHostNode("user_1", {
         nodeId: "node-new",
@@ -338,6 +344,108 @@ describe("lan-hosts library", () => {
       const parsed = LanHostSettingsPatchSchema.parse({ allowAgents: false });
       expect(parsed).toEqual({ allowAgents: false });
       expect(Object.keys(parsed)).toEqual(["allowAgents"]);
+    });
+  });
+
+  describe("hardening guards", () => {
+    it("parseStoredLanHostSettings fails closed on corrupted or non-object settings", () => {
+      expect(parseStoredLanHostSettings("corrupted")).toEqual(FAIL_CLOSED_LAN_HOST_SETTINGS);
+      const salvaged = parseStoredLanHostSettings({
+        allowAgents: false,
+        unknownExtraField: true,
+        agentIsolationMode: "invalid-mode",
+      });
+      expect(salvaged.allowAgents).toBe(false);
+      expect(salvaged.allowRemoteCommands).toBe(false);
+      expect(salvaged.agentIsolationMode).toBe("docker-subnet");
+      expect(salvaged.agentEgressPolicy).toBe("offline");
+    });
+
+    it("registerLanHostNode refuses cli_token overwrite of existing node and refuses revoked re-registration", async () => {
+      const existingActive = {
+        select: jest.fn(() => ({
+          eq: jest.fn(() => ({
+            eq: jest.fn(() => ({
+              maybeSingle: jest.fn().mockResolvedValue({ data: { id: "00000000-0000-4000-8000-000000000051", status: "online", settings: {} }, error: null }),
+            })),
+          })),
+        })),
+      };
+      mockFrom.mockReturnValueOnce(existingActive);
+      await expect(
+        registerLanHostNode(
+          "user_1",
+          {
+            nodeId: "node-existing",
+            name: "Hijack",
+            hostname: "hijack",
+            platform: "linux",
+            arch: "x64",
+            lanAddresses: ["192.168.1.9"],
+            daemonPort: 41235,
+            sshPort: 22,
+            capabilities: {},
+          },
+          { allowOverwriteExisting: false },
+        ),
+      ).rejects.toThrow(/already registered/i);
+
+      const existingRevoked = {
+        select: jest.fn(() => ({
+          eq: jest.fn(() => ({
+            eq: jest.fn(() => ({
+              maybeSingle: jest.fn().mockResolvedValue({ data: { id: "00000000-0000-4000-8000-000000000052", status: "revoked", settings: {} }, error: null }),
+            })),
+          })),
+        })),
+      };
+      mockFrom.mockReturnValueOnce(existingRevoked);
+      await expect(
+        registerLanHostNode("user_1", {
+          nodeId: "node-revoked",
+          name: "Revoked",
+          hostname: "revoked",
+          platform: "linux",
+          arch: "x64",
+          lanAddresses: ["192.168.1.9"],
+          daemonPort: 41235,
+          sshPort: 22,
+          capabilities: {},
+        }),
+      ).rejects.toThrow(/revoked/i);
+    });
+
+    it("queueLanHostCommand refuses requireOnline secret injection when host is offline", async () => {
+      const staleIso = new Date(Date.now() - 10 * 60_000).toISOString();
+      mockFrom.mockReturnValueOnce({
+        select: jest.fn(() => ({
+          eq: jest.fn(() => ({
+            eq: jest.fn(() => ({
+              neq: jest.fn(() => ({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: {
+                    id: "00000000-0000-4000-8000-000000000055",
+                    user_id: "user_1",
+                    status: "online",
+                    last_seen_at: staleIso,
+                    settings: {},
+                  },
+                  error: null,
+                }),
+              })),
+            })),
+          })),
+        })),
+      });
+
+      await expect(
+        queueLanHostCommand(
+          "user_1",
+          "00000000-0000-4000-8000-000000000055",
+          { kind: "shell", command: "echo hi", timeoutSeconds: 30 },
+          { requireOnline: true },
+        ),
+      ).rejects.toThrow(/offline host/i);
     });
   });
 });

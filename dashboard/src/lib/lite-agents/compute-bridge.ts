@@ -11,6 +11,10 @@ import {
   reserveAndDispatchManagedGvisor,
 } from "@/lib/hivra/gvisor-computer-service";
 import { checkManagedGvisorLaunchAuthority } from "@/lib/hivra/managed-gvisor-authority";
+import {
+  buildCodingAgentInvocation,
+  detectMissingCodingCliHint,
+} from "./coding-agent";
 import { listLiteComputeTargets, type LiteComputeTarget } from "./compute-targets";
 import {
   execViaRelay,
@@ -33,6 +37,9 @@ const MAX_ARG_CHARS = 4096;
 const MAX_ARGV_BYTES = 16 * 1024;
 const MAX_TOOL_OUTPUT_CHARS = 8000;
 const HOME_TIMEOUT_SECONDS = 30;
+const HOME_MAX_TIMEOUT_SECONDS = 75;
+const CLOUD_DEFAULT_TIMEOUT_SECONDS = 45;
+const CLOUD_MAX_TIMEOUT_SECONDS = 55;
 const HOME_MAX_OUTPUT_BYTES = 65_536;
 
 export type LiteComputeExecResult =
@@ -44,6 +51,7 @@ export type LiteComputeExecResult =
       exitCode: number | null;
       truncated: boolean;
       durationMs?: number;
+      hint?: string;
     }
   | { ok: false; status: number; error: string };
 
@@ -122,6 +130,7 @@ export async function execLiteCloudComputer(
   ownerId: string,
   computerId: string,
   rawArgv: unknown,
+  options?: { timeoutSeconds?: number },
 ): Promise<LiteComputeExecResult> {
   if (!UUID_PATTERN.test(computerId)) {
     return { ok: false, status: 400, error: "invalid_computer_id" };
@@ -137,7 +146,11 @@ export async function execLiteCloudComputer(
       return { ok: false, status: 404, error: "computer_not_found" };
     }
     const command = argv.map(shellQuote).join(" ");
-    const outcome = await runLinkedCommand(ownerId, row, { command, timeoutSeconds: 45 });
+    const timeoutSeconds =
+      typeof options?.timeoutSeconds === "number" && Number.isFinite(options.timeoutSeconds)
+        ? Math.min(CLOUD_MAX_TIMEOUT_SECONDS, Math.max(5, Math.trunc(options.timeoutSeconds)))
+        : CLOUD_DEFAULT_TIMEOUT_SECONDS;
+    const outcome = await runLinkedCommand(ownerId, row, { command, timeoutSeconds });
     if (outcome.status === "refused") {
       const status =
         outcome.reason === "computer_not_running" || outcome.reason === "computer_asleep"
@@ -170,6 +183,7 @@ export async function execLiteHomeComputer(input: {
   argv: unknown;
   cwd?: unknown;
   ownerApproved: unknown;
+  timeoutSeconds?: number;
 }): Promise<LiteComputeExecResult> {
   if (input.ownerApproved !== true) {
     return { ok: false, status: 403, error: "owner_approval_required" };
@@ -198,6 +212,11 @@ export async function execLiteHomeComputer(input: {
     return { ok: false, status: 404, error: "computer_not_found" };
   }
 
+  const timeoutSeconds =
+    typeof input.timeoutSeconds === "number" && Number.isFinite(input.timeoutSeconds)
+      ? Math.min(HOME_MAX_TIMEOUT_SECONDS, Math.max(5, Math.trunc(input.timeoutSeconds)))
+      : HOME_TIMEOUT_SECONDS;
+
   try {
     const ticket = mintBridgeTicket(decryptSecret(computer.bridge_key_encrypted), {
       ownerId: input.ownerId,
@@ -205,13 +224,13 @@ export async function execLiteHomeComputer(input: {
       computerId: computer.id,
       argv,
       cwd,
-      timeoutSeconds: HOME_TIMEOUT_SECONDS,
+      timeoutSeconds,
       maxOutputBytes: HOME_MAX_OUTPUT_BYTES,
     });
     const reply = await execViaRelay(computer.id, ticket, {
       argv,
       ...(cwd ? { cwd } : {}),
-      timeoutSeconds: HOME_TIMEOUT_SECONDS,
+      timeoutSeconds,
       maxOutputBytes: HOME_MAX_OUTPUT_BYTES,
     });
     if (!reply.ok) {
@@ -238,6 +257,57 @@ export async function execLiteHomeComputer(input: {
     }
     return { ok: false, status: 500, error: "home_exec_failed" };
   }
+}
+
+export async function execLiteCodingAgent(input: {
+  ownerId: string;
+  agentId: string;
+  targetKind: unknown;
+  targetId: string;
+  cli: unknown;
+  mode?: unknown;
+  prompt: unknown;
+  workdir?: unknown;
+  ownerApproved?: unknown;
+}): Promise<LiteComputeExecResult> {
+  const invocation = buildCodingAgentInvocation({
+    cli: input.cli,
+    mode: input.mode,
+    prompt: input.prompt,
+    workdir: input.workdir,
+  });
+  if (!invocation.ok) {
+    return { ok: false, status: 400, error: invocation.error };
+  }
+
+  let res: LiteComputeExecResult;
+  if (input.targetKind === "cloud_computer") {
+    res = await execLiteCloudComputer(input.ownerId, input.targetId, invocation.argv, {
+      timeoutSeconds: CLOUD_MAX_TIMEOUT_SECONDS,
+    });
+  } else if (input.targetKind === "gvisor_sandbox") {
+    res = await execLiteGvisorSandbox(input.ownerId, input.targetId, invocation.argv);
+  } else if (input.targetKind === "home_computer") {
+    res = await execLiteHomeComputer({
+      ownerId: input.ownerId,
+      agentId: input.agentId,
+      computerId: input.targetId,
+      argv: invocation.argv,
+      cwd: invocation.workdir || undefined,
+      ownerApproved: input.ownerApproved,
+      timeoutSeconds: HOME_MAX_TIMEOUT_SECONDS,
+    });
+  } else {
+    return { ok: false, status: 400, error: "invalid_target_kind" };
+  }
+
+  if (res.ok) {
+    const hint = detectMissingCodingCliHint(res.stderr, res.exitCode);
+    if (hint) {
+      return { ...res, hint };
+    }
+  }
+  return res;
 }
 
 export type EnsureLiteSandboxResult =

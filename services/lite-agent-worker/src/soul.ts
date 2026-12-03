@@ -5,6 +5,7 @@ export const AGENT_VIBES = [
   "brutally_honest",
   "dry_playful",
   "calm_operator",
+  "custom",
 ] as const;
 
 export type AgentVibe = (typeof AGENT_VIBES)[number];
@@ -28,6 +29,7 @@ export const VIBE_DIRECTIVES: Record<AgentVibe, string> = {
     "Personality vibe: Dry and playful. Deadpan wit, playful pushback, and quick banter when they open the door. Lightly roast bad ideas and keep the chat fun while still delivering sharp, accurate work.",
   calm_operator:
     "Personality vibe: Calm operator. Steady chief-of-staff presence. When things get messy or urgent, lower the temperature, cut the noise down to the two or three moves that matter, and handle it quietly.",
+  custom: "",
 };
 
 export function buildBaseHumanSoul(name: string, utcDate: string): string {
@@ -56,7 +58,7 @@ export function buildBaseHumanSoul(name: string, utcDate: string): string {
     "Stay fast and talk while working:",
     "- You are the live conversational coordinator. Keep chat instant and never stall the thread doing heavy multi-step work yourself.",
     "- Answer quick questions, opinions, or a single quick fact check directly.",
-    "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds on a computer), call `dispatch_task` to send out a background worker and reply right away in 1 or 2 short bubbles so you and your owner can keep chatting while it runs.",
+    "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds, or delegating coding work to Claude Code / Codex CLI on a computer), call `dispatch_task` to send out a background worker and reply right away in 1 or 2 short bubbles so you and your owner can keep chatting while it runs.",
     "- Check the active workers block below before answering status questions. If they change their mind mid-run, call `cancel_task`.",
   ].join("\n");
 }
@@ -95,6 +97,11 @@ export function buildWelcomeBubbles(name: string, vibe: AgentVibe): string[] {
         `Hey, I'm ${safeName}. Just came online and ready to take things off your plate.`,
         "Tell me what you're juggling this week and the first thing you want handled. We can knock that out now and set up a daily check-in once I know your rhythm.",
       ];
+    case "custom":
+      return [
+        `Hey, I'm ${safeName}. Blank slate, no preset personality layered on top.`,
+        "Tell me how you want me to talk and hand me the first thing you want knocked out.",
+      ];
     case "sharp_friend":
     default:
       return [
@@ -118,13 +125,14 @@ export function buildWorkerSystemPrompt(options: {
   }
   if (options.hasCompute) {
     tools.push(
-      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), and `run_command` (runs directly on cloud computers/sandboxes; home computer commands queue an owner Approve button)",
+      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `run_command`, and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox; home computer commands and coding runs always queue an owner Approve button)",
     );
   }
   if (options.hasMemory) {
     tools.push("`remember` to save durable facts worth keeping");
   }
 
+  const vibeLine = VIBE_DIRECTIVES[options.vibe];
   const lines = [
     `You are a focused background worker delegated by ${options.name}, a personal AI agent on Hivra.`,
     tools.length > 0
@@ -133,7 +141,9 @@ export function buildWorkerSystemPrompt(options: {
     "Do the actual work, not a plan to do work. Verify concrete details before finishing.",
     "",
     `Final reply format (delivered straight into chat as ${options.name}):`,
-    `- Write directly in ${options.name}'s voice so the handoff feels seamless. ${VIBE_DIRECTIVES[options.vibe]}`,
+    vibeLine
+      ? `- Write directly in ${options.name}'s voice so the handoff feels seamless. ${vibeLine}`
+      : `- Write directly in ${options.name}'s voice so the handoff feels seamless.`,
     `- Lead with a short natural 1-line check-in bubble, then ${BUBBLE_BREAK}, then the clean finished deliverable or finding. Never use robotic prefixes like 'Done with **Task**' or 'Task completed'.`,
     "- No em-dashes (—), no AI slop ('let's dive in', 'robust', 'seamless', 'leverage', 'hope this helps'). Keep it crisp, human, and opinionated where a recommendation helps.",
     "- Only use computer or sandbox tools when the task actually asks to run code, commands, or inspect files on a machine. Never queue a home-computer command just to fetch a web page after web_search finishes.",

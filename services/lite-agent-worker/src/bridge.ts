@@ -21,7 +21,7 @@ export interface ManagedStarterAllowance {
 }
 
 export interface ManagedBillingReceipt {
-  source: "starter_allowance" | "managed_venice";
+  source: "starter_allowance" | "managed_venice" | "chatgpt_codex";
   walletType?: "card" | "hermesos";
   model?: string;
   costMicroUsd: number;
@@ -148,6 +148,8 @@ export async function callManagedInferenceBridge(
   input: {
     account: string;
     agentId: string | null;
+    provider?: "managed" | "codex";
+    model?: string | null;
     messages: unknown[];
     tools?: readonly unknown[];
     maxTokens?: number;
@@ -156,6 +158,8 @@ export async function callManagedInferenceBridge(
 ): Promise<ManagedInferenceBridgeResponse> {
   const body = JSON.stringify({
     messages: input.messages,
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(typeof input.model === "string" && input.model.trim() ? { model: input.model.trim() } : {}),
     ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: "auto" } : {}),
     ...(typeof input.temperature === "number" ? { temperature: input.temperature } : {}),
     max_tokens: input.maxTokens ?? 1500,

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import os from "node:os";
 
 export function isTailscaleCgnatIpv4(ip) {
@@ -44,7 +44,7 @@ export function parseTailscaleStatusJson(rawJson) {
         ? parsed.CurrentTailnet.Name.trim()
         : null;
   const backendState = typeof parsed.BackendState === "string" ? parsed.BackendState : "Unknown";
-  const running = backendState === "Running" || Boolean(ipv4);
+  const running = backendState === "Running";
 
   const peers = [];
   if (parsed.Peer && typeof parsed.Peer === "object") {
@@ -91,6 +91,32 @@ export function detectTailnetStatus({
     // tailscale CLI unavailable or daemon stopped; check CGNAT network interfaces.
   }
 
+  const ifaceIp = findInterfaceTailscaleIp(interfaces);
+  return {
+    installed: Boolean(ifaceIp),
+    active: Boolean(ifaceIp),
+    backendState: ifaceIp ? "Running" : "NotInstalled",
+    ipv4: ifaceIp,
+    dnsName: null,
+    tailnetName: null,
+    peers: [],
+  };
+}
+
+export async function detectTailnetStatusAsync({ interfaces = os.networkInterfaces() } = {}) {
+  const raw = await new Promise((resolve) => {
+    try {
+      execFile("tailscale", ["status", "--json"], { encoding: "utf8", timeout: 1_500 }, (err, stdout) => {
+        resolve(err ? null : stdout);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+  if (raw) {
+    const parsed = parseTailscaleStatusJson(raw);
+    if (parsed) return parsed;
+  }
   const ifaceIp = findInterfaceTailscaleIp(interfaces);
   return {
     installed: Boolean(ifaceIp),

@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 60;
 
 import type { NextRequest } from "next/server";
 import { apiError } from "@/lib/api-response";
@@ -8,6 +9,7 @@ import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-lim
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import {
   FleetChatCompletionRequestSchema,
+  FleetHttpError,
   routeFleetChatCompletion,
 } from "@/lib/infrastructure/fleet-os";
 import {
@@ -46,6 +48,9 @@ export async function POST(request: NextRequest) {
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    if (error instanceof FleetHttpError) {
+      return apiError(error.message, error.statusCode);
+    }
     const msg = error instanceof Error ? error.message : "Fleet model gateway error.";
     return apiError(msg, msg.includes("No healthy") ? 503 : 502);
   }

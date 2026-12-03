@@ -4,7 +4,7 @@ import { trimTrailingSlashes } from "@/lib/string-utils";
 import { isAllowedLiteRoute, liteSignatureHeaders } from "./signing";
 
 const MIN_SECRET_LENGTH = 32;
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = 115_000;
 
 export interface LiteWorkerConfig {
   url: string;

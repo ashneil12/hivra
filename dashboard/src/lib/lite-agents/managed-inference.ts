@@ -16,6 +16,11 @@ import {
 import { getVenicePricingMap } from "@/lib/venice/live-pricing";
 import { VENICE_CHAT_COMPLETIONS_URL } from "@/lib/venice/proxy-chat-core";
 import {
+  runLiteCodexInference,
+  type LiteCodexAuthDeps,
+} from "./codex-inference";
+import { isVeniceModelVisionCapable } from "./model-catalog";
+import {
   buildStarterAllowanceSnapshot,
   createDefaultLiteBillingDeps,
   executeWithManagedWallet,
@@ -46,6 +51,8 @@ const UPSTREAM_TIMEOUT_MS = 55_000;
 export interface LiteManagedInferenceInput {
   userId: string;
   agentId?: string | null;
+  provider?: unknown;
+  model?: unknown;
   messages: unknown;
   tools?: unknown;
   toolChoice?: unknown;
@@ -66,7 +73,7 @@ export type LiteManagedInferenceResult =
     }
   | {
       ok: false;
-      status: 400 | 402 | 429 | 502 | 503;
+      status: 400 | 401 | 402 | 429 | 502 | 503;
       body: {
         error: string;
         starterAllowance?: LiteStarterAllowanceSnapshot;
@@ -75,6 +82,7 @@ export type LiteManagedInferenceResult =
 
 export interface LiteManagedInferenceDeps extends LiteManagedBillingDeps {
   getPricingMap: () => Promise<VenicePricingMap>;
+  codexDeps?: Partial<LiteCodexAuthDeps>;
 }
 
 /**
@@ -319,6 +327,37 @@ export async function runLiteManagedInference(
       ? Math.min(MAX_TEMPERATURE, Math.max(0, input.temperature))
       : LITE_VENICE_DEFAULT_TEMPERATURE;
 
+  const requestedProvider =
+    input.provider === "codex"
+      ? "codex"
+      : input.provider === undefined || input.provider === null || input.provider === "managed"
+        ? "managed"
+        : null;
+  if (!requestedProvider) {
+    return { ok: false, status: 400, body: { error: "invalid_provider" } };
+  }
+  const rawRequestedModel =
+    typeof input.model === "string" && input.model.trim() && input.model.trim() !== "auto"
+      ? input.model.trim()
+      : null;
+
+  if (requestedProvider === "codex") {
+    return runLiteCodexInference(
+      {
+        userId: input.userId,
+        model: rawRequestedModel,
+        messages,
+        tools,
+        toolChoice,
+      },
+      {
+        fetchFn: deps.fetchFn,
+        now: deps.now,
+        ...deps.codexDeps,
+      },
+    );
+  }
+
   const now = deps.now();
   const [claim, starterActive, pricingMap] = await Promise.all([
     deps.readStarterClaim(input.userId),
@@ -326,7 +365,23 @@ export async function runLiteManagedInference(
     deps.getPricingMap(),
   ]);
   let starterSnapshot = buildStarterAllowanceSnapshot(claim, now);
-  const model = hasImages ? LITE_VENICE_VISION_MODEL : resolveLiteVeniceModelId(claim?.default_model);
+
+  const normalizedExplicit = rawRequestedModel
+    ? resolveLiteVeniceModelId(rawRequestedModel)
+    : null;
+  const starterDefaultModel = resolveLiteVeniceModelId(claim?.default_model);
+  const isExplicitFrontierModel =
+    normalizedExplicit !== null && normalizedExplicit !== starterDefaultModel;
+  if (isExplicitFrontierModel && !pricingMap.has(normalizedExplicit)) {
+    return { ok: false, status: 400, body: { error: "invalid_model" } };
+  }
+
+  const baseModel = isExplicitFrontierModel ? normalizedExplicit : starterDefaultModel;
+  const model =
+    hasImages && !isVeniceModelVisionCapable(baseModel)
+      ? LITE_VENICE_VISION_MODEL
+      : baseModel;
+  const allowStarterAllowance = !isExplicitFrontierModel;
 
   const referenceId = deps.randomId();
   const upstreamKey = deps.resolveUpstreamKey({
@@ -342,8 +397,9 @@ export async function runLiteManagedInference(
     starterSnapshot.remainingMicroUsd,
     starterSnapshot.remainingDailyMicroUsd,
   );
+  const starterEligible = allowStarterAllowance && starterActive && starterSnapshot.claimed;
   const starterAffordableLifetime =
-    starterActive && starterSnapshot.claimed && starterSnapshot.remainingMicroUsd > 0
+    starterEligible && starterSnapshot.remainingMicroUsd > 0
       ? maxAffordableVeniceChatOutputCap(
           { model, messages, tools, max_tokens: requestedMaxTokens },
           starterSnapshot.remainingMicroUsd,
@@ -351,7 +407,7 @@ export async function runLiteManagedInference(
         )
       : 0;
   const starterAffordableToday =
-    starterActive && starterSnapshot.claimed && starterBudget > 0
+    starterEligible && starterBudget > 0
       ? maxAffordableVeniceChatOutputCap(
           { model, messages, tools, max_tokens: requestedMaxTokens },
           starterBudget,
@@ -359,12 +415,11 @@ export async function runLiteManagedInference(
         )
       : 0;
   let starterHitDailyCap =
-    starterActive &&
-    starterSnapshot.claimed &&
+    starterEligible &&
     starterAffordableLifetime >= MIN_AFFORDABLE_OUTPUT_TOKENS &&
     starterAffordableToday < MIN_AFFORDABLE_OUTPUT_TOKENS;
 
-  if (starterActive && starterSnapshot.claimed && starterAffordableToday >= MIN_AFFORDABLE_OUTPUT_TOKENS) {
+  if (starterEligible && starterAffordableToday >= MIN_AFFORDABLE_OUTPUT_TOKENS) {
     const effectiveMaxTokens = Math.min(requestedMaxTokens, starterAffordableToday);
     const estimate = estimateChatCompletionCost(
       { model, messages, tools, max_tokens: effectiveMaxTokens },

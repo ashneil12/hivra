@@ -69,6 +69,7 @@ export async function callComputeBridge(
     account: string;
     agentId: string;
     payload: Record<string, unknown>;
+    timeoutMs?: number;
   },
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const body = JSON.stringify(input.payload);
@@ -89,7 +90,7 @@ export async function callComputeBridge(
       "x-hivra-signature": signature,
     },
     body,
-    signal: AbortSignal.timeout(COMPUTE_TIMEOUT_MS),
+    signal: AbortSignal.timeout(input.timeoutMs ?? COMPUTE_TIMEOUT_MS),
   });
 
   const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;

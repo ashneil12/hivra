@@ -4,6 +4,7 @@ export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { checkFleetServiceHealth, deleteFleetService, isValidUuid } from "@/lib/infrastructure/fleet-os";
 import { isSameOriginMutationRequest } from "../../../connections/request-security";
@@ -18,6 +19,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const resolved = await resolveHubUserId(request);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "fleet:write")) return noStore(apiError("Token lacks fleet:write scope.", 403));
+    const rateLimit = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "fleet_service_health",
+      userId: resolved.userId,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (rateLimit) return noStore(rateLimit);
     if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
@@ -29,7 +37,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     if (!service) return noStore(apiError("Network service not found.", 404));
     return noStore(apiSuccess({ service }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to check service health.", 500));
+    const msg = error instanceof Error ? error.message : "Failed to check service health.";
+    const status =
+      msg.includes("paused") ? 403 :
+      msg.includes("disabled") ? 400 :
+      msg.includes("not found") ? 404 :
+      500;
+    return noStore(apiError(msg, status));
   }
 }
 

@@ -3,14 +3,13 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
   LanHostPairRequestSchema,
   pairLanHostFromControlPlane,
 } from "@/lib/infrastructure/lan-hosts";
-import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
@@ -29,7 +28,7 @@ export async function POST(request: NextRequest) {
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
-    if (!readBearerToken(request.headers.get("authorization")) && !isSameOriginMutationRequest(request)) {
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
     if (!hasStrictJsonContentType(request)) {
@@ -51,7 +50,15 @@ export async function POST(request: NextRequest) {
     return noStore(apiSuccess(result, 201));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to pair home host.";
-    const status = message.includes("Only private LAN") || message.includes("Invalid pairing code") ? 400 : 502;
-    return noStore(apiError(message, status));
+    if (message.includes("only available in self-hosted")) {
+      return noStore(apiError(message, 403));
+    }
+    if (message.includes("revoked")) {
+      return noStore(apiError(message, 409));
+    }
+    if (message.includes("Only private LAN") || message.includes("Invalid pairing code") || message.includes("Host rejected pairing")) {
+      return noStore(apiError(message, 400));
+    }
+    return noStore(apiError("Unable to reach the LAN host daemon for pairing.", 502));
   }
 }

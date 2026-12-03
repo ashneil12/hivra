@@ -8,6 +8,7 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 import {
   createFleetModelAccount,
   FleetModelAccountCreateSchema,
+  FleetHttpError,
   listFleetModelAccounts,
 } from "@/lib/infrastructure/fleet-os";
 import {
@@ -52,6 +53,7 @@ export async function POST(request: NextRequest) {
     const account = await createFleetModelAccount(resolved.userId, validated.data);
     return noStore(apiSuccess({ account }, 201));
   } catch (error) {
+    if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
     return noStore(apiError(error instanceof Error ? error.message : "Failed to add model gateway account.", 500));
   }
 }

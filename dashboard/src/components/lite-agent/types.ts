@@ -50,6 +50,8 @@ export interface Agent {
   persona: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
+  modelProvider?: "managed" | "codex";
+  preferredModel?: string | null;
   sharedMemoryConnected?: boolean;
   sharedMemoryBackend?: "gbrain" | "hivra_pg" | "memory_worker" | null;
   compute?: {
@@ -108,6 +110,36 @@ export interface Message {
 
 export type DrawerTab = "agent" | "channels" | "checkins" | "credits";
 
+export interface LiteManagedModelOption {
+  id: string;
+  label: string;
+  group: "starter" | "frontier" | "more";
+  starterIncluded: boolean;
+  inputUsdPerMillion: number;
+  outputUsdPerMillion: number;
+  contextWindow: number;
+  privacy: "private" | "anonymized" | "e2ee_private";
+}
+
+export interface LiteCodexModelOption {
+  id: string;
+  label: string;
+  badge?: string;
+  summary?: string;
+}
+
+export interface LiteModelsCatalogResponse {
+  managedDefaultModel: string;
+  managedModels: LiteManagedModelOption[];
+  managedPricingSource?: string;
+  codex: {
+    connected: boolean;
+    defaultModel: string;
+    models: LiteCodexModelOption[];
+    source: "live" | "curated";
+  };
+}
+
 export interface EnsureSandboxResponse {
   ok: boolean;
   status?: "ready" | "provisioning";
@@ -138,6 +170,13 @@ export const ERRORS: Record<string, string> = {
   session_limit: "This agent has reached its chat limit. Delete an old chat to start a fresh one.",
   avatar_invalid: "Choose a PNG, JPEG, WebP, or GIF image for your agent's photo.",
   vibe_invalid: "Choose a valid personality vibe.",
+  codex_auth_required: "Sign in with ChatGPT in Settings → Credits before chatting with ChatGPT models.",
+  codex_reauth_required: "Your ChatGPT session expired. Reconnect in Settings → Credits to keep using GPT-6.2.",
+  codex_rate_limited: "Your ChatGPT plan hit a temporary rate limit. Wait a moment or switch models in Settings.",
+  codex_reply_failed: "ChatGPT didn't answer just now. Try again in a moment.",
+  invalid_model: "That model isn't available right now. Pick another model in Settings.",
+  model_provider_invalid: "Choose a valid model source.",
+  preferred_model_invalid: "Choose a valid model.",
   attachment_invalid: "One of your attachments couldn't be read. Try a smaller image or text file.",
   too_many_attachments: "You can attach up to 4 files per message.",
   body_too_large: "That upload is too large. Try smaller images or fewer files.",
