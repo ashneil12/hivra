@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { motion, useReducedMotion } from "framer-motion";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { X, Sparkles, Loader2, ExternalLink, Copy, CheckCircle2, AlertTriangle } from "lucide-react";
 import { SafePortal } from "@/components/ui/SafePortal";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
@@ -33,7 +33,7 @@ function captureOauthEvent(
   properties: Record<string, unknown>,
 ): void {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // never let telemetry break the OAuth flow
   }

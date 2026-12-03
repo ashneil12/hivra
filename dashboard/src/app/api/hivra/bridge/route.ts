@@ -48,11 +48,14 @@ export async function GET(req: NextRequest) {
       if (!read.ok) return noStore(apiError(read.message, read.status));
       return noStore(apiSuccess(read.value));
     }
-    // Output older than 7 days is cleared from the table, and never shown.
-    await purgeOldResults(userId).catch(() => undefined);
+    // Output older than 7 days is hidden at read time (withoutOldResult) and purged by daily cleanup cron.
     const [computers, listed, allowances, owned] = await Promise.all([loadComputers(userId), listRequests(userId), listAllowances(userId), loadOwnedRows(userId)]);
     const now = Date.now();
     const requests = await expireStale(listed, now);
+    const hasExpiredResults = requests.some((row) => row.result !== null && withoutOldResult(row, now).result === null);
+    if (hasExpiredResults) {
+      runAfterResponse(() => purgeOldResults(userId), { source: "api/hivra/bridge", failureType: "bridge_purge_skipped", userId });
+    }
     return noStore(apiSuccess({
       computers: computers.map((row) => ({ id: row.id, name: row.label, revoked: Boolean(row.revoked_at) })),
       agents: owned.map((row) => ({ id: row.id, name: String(row.name ?? "Agent") })),

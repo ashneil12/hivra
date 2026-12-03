@@ -174,6 +174,51 @@ function emptyRollup(): InstanceMeteringRollup {
  * instance, and Postgres' clock-driven default for `sampled_at` keeps
  * accidental duplicates separated by their write timestamp.
  */
+function buildMeteringRow(sample: InstanceMeteringSampleInput): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    instance_id: sample.instance_id,
+    cpu_seconds_total: sample.cpu_seconds_total,
+    ram_peak_bytes: Math.max(0, Math.floor(sample.ram_peak_bytes)),
+    disk_used_bytes: Math.max(0, Math.floor(sample.disk_used_bytes)),
+    runtime_seconds: sample.runtime_seconds,
+    net_out_bytes: Math.max(0, Math.floor(sample.net_out_bytes)),
+    source: sample.source ?? "proxmox",
+    metadata: sample.metadata ?? {},
+  };
+  if (
+    typeof sample.disk_total_bytes === "number" &&
+    Number.isFinite(sample.disk_total_bytes) &&
+    sample.disk_total_bytes > 0
+  ) {
+    row.disk_total_bytes = Math.floor(sample.disk_total_bytes);
+  }
+  if (sample.sampled_at) {
+    row.sampled_at = sample.sampled_at;
+  }
+  return row;
+}
+
+/** Batch-insert metering rows in chunks of 200 to avoid N serial DB round-trips per cron tick. */
+export async function recordInstanceMeteringSamplesBatch(
+  samples: InstanceMeteringSampleInput[],
+  db: MeteringDb | null = supabaseAdmin as unknown as MeteringDb | null,
+  chunkSize = 200,
+): Promise<{ inserted: number; errors: number }> {
+  if (!db || samples.length === 0) return { inserted: 0, errors: 0 };
+  let inserted = 0;
+  let errors = 0;
+  for (let i = 0; i < samples.length; i += chunkSize) {
+    const chunk = samples.slice(i, i + chunkSize).map(buildMeteringRow);
+    const result = await db.from("instance_metering_events").insert(chunk);
+    if (result && typeof result === "object" && "error" in result && result.error) {
+      errors += chunk.length;
+    } else {
+      inserted += chunk.length;
+    }
+  }
+  return { inserted, errors };
+}
+
 export async function recordInstanceMeteringSample(
   sample: InstanceMeteringSampleInput,
   db: MeteringDb | null = supabaseAdmin as unknown as MeteringDb | null

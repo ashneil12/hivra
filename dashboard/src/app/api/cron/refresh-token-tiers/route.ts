@@ -31,6 +31,7 @@
 import { NextRequest } from "next/server";
 import { proxmoxPlacementPolicy } from "@/lib/proxmox/placement-policy";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { mapWithConcurrencyLimit } from "@/lib/concurrency";
 import { verifyBearerHeader } from "@/lib/bearer-auth";
 import { hasPlanAccessStatus } from "@/lib/billing/subscription-status";
 import { reportOpsEvent } from "@/lib/ops-events";
@@ -140,9 +141,13 @@ async function scanByUserIds<T>(
   userIds: string[],
   scan: (chunk: string[]) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
 ): Promise<ScanResult<T>> {
-  const rows: T[] = [];
+  const chunks: string[][] = [];
   for (let i = 0; i < userIds.length; i += USER_ID_CHUNK) {
-    const { data, error } = await scan(userIds.slice(i, i + USER_ID_CHUNK));
+    chunks.push(userIds.slice(i, i + USER_ID_CHUNK));
+  }
+  const results = await mapWithConcurrencyLimit(chunks, 4, async (chunk) => scan(chunk));
+  const rows: T[] = [];
+  for (const { data, error } of results) {
     if (error) return { rows, error: error.message };
     const page = (data || []) as T[];
     if (page.length >= POSTGREST_ROW_CAP) {
@@ -246,108 +251,97 @@ async function runRefreshTokenTiersCron(db: NonNullable<typeof supabaseAdmin>) {
   // (b) Token access per user: before $HIVRA is active everyone is
   //     $HermesOS-only and this reads nothing. After, it decides which tokens'
   //     tier rows count.
-  const accessByUser = await resolveTokenAccessForUsers(userIds, { db });
+  // Run all 7 independent entitlement/boost fleet scans concurrently.
+  const graceStart = new Date(
+    Date.now() - REQUALIFICATION_GRACE_HOURS * 60 * 60 * 1000
+  ).toISOString();
+  const [
+    accessByUser,
+    subScan,
+    qualScan,
+    admissionScan,
+    appleScan,
+    yearlyScan,
+    boostByUser,
+  ] = await Promise.all([
+    resolveTokenAccessForUsers(userIds, { db }),
+    scanByUserIds<{ user_id: string; status: string; plan: string }>(userIds, (chunk) =>
+      db.from("hermes_subscriptions").select("user_id, status, plan").in("user_id", chunk),
+    ),
+    scanByUserIds<{
+      user_id: string;
+      tier: "pro" | "power";
+      token_key: PlatformTokenKey | null;
+      currently_eligible: boolean;
+    }>(userIds, (chunk) =>
+      db
+        .from("token_tier_qualifications")
+        .select("user_id, tier, token_key, currently_eligible")
+        .in("user_id", chunk)
+        .or(`currently_eligible.eq.true,and(last_suspend_at.is.null,last_breach_at.gt.${graceStart})`),
+    ),
+    scanByUserIds<{
+      user_id: string;
+      state: string;
+      tier: "pro" | "power";
+    }>(userIds, (chunk) =>
+      db
+        .from("holder_admissions")
+        .select("user_id, state, tier")
+        .in("user_id", chunk)
+        .eq("state", "admitted"),
+    ),
+    scanByUserIds<{ user_id: string; plan: string }>(userIds, (chunk) =>
+      db
+        .from("apple_iap_subscriptions")
+        .select("user_id, plan")
+        .in("user_id", chunk)
+        .in("status", [...APPLE_ACCESS_STATUSES]),
+    ),
+    scanByUserIds<YearlyEntitlementRow & { user_id: string }>(userIds, (chunk) =>
+      db
+        .from("yearly_token_subscriptions")
+        .select("user_id, tier, expires_at, paid_at")
+        .in("user_id", chunk)
+        .in("status", [...YEARLY_LIVE_STATUSES]),
+    ),
+    userIds.length > 0
+      ? fetchVeniceBoostEligibleUsers(userIds)
+      : Promise.resolve(new Set<string>()),
+  ]);
 
-  // (c) Subscriptions for the same user set.
-  const subByUser = new Map<string, { status: string; plan: string }>();
-  const subScan = await scanByUserIds<{ user_id: string; status: string; plan: string }>(userIds, (chunk) =>
-    db.from("hermes_subscriptions").select("user_id, status, plan").in("user_id", chunk),
-  );
   if (subScan.error) return apiError(`Subscription scan failed: ${subScan.error}`, 500);
+  if (qualScan.error) return apiError(`Qualification scan failed: ${qualScan.error}`, 500);
+  if (admissionScan.error) return apiError(`Holder admission scan failed: ${admissionScan.error}`, 500);
+  if (appleScan.error) return apiError(`Apple subscription scan failed: ${appleScan.error}`, 500);
+  if (yearlyScan.error) return apiError(`Yearly subscription scan failed: ${yearlyScan.error}`, 500);
+
+  const subByUser = new Map<string, { status: string; plan: string }>();
   for (const s of subScan.rows) {
     subByUser.set(s.user_id, { status: s.status, plan: s.plan });
   }
 
-  // Count qualifications including breach grace. A qualification and a
-  // reservation are both required before a holder seat can gain compute.
   const qualByUser = new Map<string, "operator" | "fleet">();
-  const graceStart = new Date(
-    Date.now() - REQUALIFICATION_GRACE_HOURS * 60 * 60 * 1000
-  ).toISOString();
-  const qualScan = await scanByUserIds<{
-    user_id: string;
-    tier: "pro" | "power";
-    token_key: PlatformTokenKey | null;
-    currently_eligible: boolean;
-  }>(userIds, (chunk) =>
-    db
-      .from("token_tier_qualifications")
-      .select("user_id, tier, token_key, currently_eligible")
-      .in("user_id", chunk)
-      .or(`currently_eligible.eq.true,and(last_suspend_at.is.null,last_breach_at.gt.${graceStart})`),
-  );
-  if (qualScan.error) return apiError(`Qualification scan failed: ${qualScan.error}`, 500);
   for (const q of qualScan.rows) {
-    // A tier row counts only in a token that still counts for the user.
     const access = accessByUser.get(q.user_id);
     if (access && !tierRowTokenCounts(access, q.token_key ?? "hermesos")) continue;
     const mapped: "operator" | "fleet" = q.tier === "power" ? "fleet" : "operator";
     const existing = qualByUser.get(q.user_id);
-    // Power outranks Pro when both are present.
     if (existing === "fleet") continue;
     qualByUser.set(q.user_id, mapped);
   }
 
-  // (d2) Durable holder admissions. Qualification only joins the FIFO queue;
-  // it never upgrades an existing seat by itself. Use the admission row's
-  // reconciled tier (not the live qualification maximum) so a Pro admission
-  // cannot become Power merely because a larger paid plan or qualification
-  // exists elsewhere in the account.
   const admissionByUser = new Map<string, "pro" | "power">();
-  const admissionScan = await scanByUserIds<{
-    user_id: string;
-    state: string;
-    tier: "pro" | "power";
-  }>(userIds, (chunk) =>
-    db
-      .from("holder_admissions")
-      .select("user_id, state, tier")
-      .in("user_id", chunk)
-      .eq("state", "admitted"),
-  );
-  if (admissionScan.error) return apiError(`Holder admission scan failed: ${admissionScan.error}`, 500);
   for (const row of admissionScan.rows) {
     if (row.state === "admitted") admissionByUser.set(row.user_id, row.tier);
   }
 
-  // (e) Apple IAP subscriptions. The App Store lane keeps its own table and
-  //     never writes hermes_subscriptions, so without this read an Apple-only
-  //     subscriber looked like a lapsed holder here and was live-resized down
-  //     to credit_base every tick, undoing the tier the Apple webhook applied.
-  //     Only access-granting statuses count, as in resolveEffectiveSubscription;
-  //     'past_due' (retry with no grace), 'expired' and 'revoked' fall through.
   const applePlanByUser = new Map<string, string>();
-  const appleScan = await scanByUserIds<{ user_id: string; plan: string }>(userIds, (chunk) =>
-    db
-      .from("apple_iap_subscriptions")
-      .select("user_id, plan")
-      .in("user_id", chunk)
-      .in("status", [...APPLE_ACCESS_STATUSES]),
-  );
-  if (appleScan.error) {
-    return apiError(`Apple subscription scan failed: ${appleScan.error}`, 500);
-  }
   for (const row of appleScan.rows) {
     if (isPaidTier(row.plan)) applePlanByUser.set(row.user_id, row.plan);
   }
 
-  // (f) Live yearly $HermesOS subscriptions. A yearly payment is swept out of
-  //     the wallet, so a yearly-only subscriber usually has no qualification
-  //     and a below-threshold snapshot. Without this read the loop below
-  //     treated them as a lapsed holder and live-resized their paid instances
-  //     down to credit_base on every tick, while createInstance (via
-  //     resolveEffectiveSubscription) kept provisioning them at the paid tier.
   const yearlyByUser = new Map<string, YearlyEntitlementRow>();
-  const yearlyScan = await scanByUserIds<YearlyEntitlementRow & { user_id: string }>(userIds, (chunk) =>
-    db
-      .from("yearly_token_subscriptions")
-      .select("user_id, tier, expires_at, paid_at")
-      .in("user_id", chunk)
-      .in("status", [...YEARLY_LIVE_STATUSES]),
-  );
-  if (yearlyScan.error) {
-    return apiError(`Yearly subscription scan failed: ${yearlyScan.error}`, 500);
-  }
   const rowsByUser = new Map<string, YearlyEntitlementRow[]>();
   for (const row of yearlyScan.rows) {
     const rows = rowsByUser.get(row.user_id) ?? [];
@@ -359,19 +353,10 @@ async function runRefreshTokenTiersCron(db: NonNullable<typeof supabaseAdmin>) {
     if (entitled) yearlyByUser.set(userId, entitled);
   }
 
-  // (g) Venice compute-boost eligibility (holds ≥ $199 VVV). Drives the
-  //     +1 vCPU / +2 GB effective-spec bump, but ONLY on paid tiers
-  //     (resolveEffectiveTierSpec enforces that). Read as a batch so the
-  //     per-user loop below stays round-trip-free.
-  const boostByUser =
-    userIds.length > 0
-      ? await fetchVeniceBoostEligibleUsers(userIds)
-      : new Set<string>();
-
   const tierChanges: Array<{ userId: string; from: string; to: string }> = [];
   const tierFailures: Array<{ userId: string; error: string }> = [];
 
-  for (const rows of cohorts.values()) {
+  await mapWithConcurrencyLimit([...cohorts.values()], 6, async (rows) => {
     const { user_id: userId, seat_funding: funding } = rows[0];
     const holder = funding === "holder";
     const sub = subByUser.get(userId);
@@ -445,7 +430,7 @@ async function runRefreshTokenTiersCron(db: NonNullable<typeof supabaseAdmin>) {
       if (holder && ((row.cpu_limit ?? 0) > baseSpec.cpuLimit || (row.ram_limit ?? 0) > baseSpec.ramLimitMb)) return true;
       return (row.resource_tier ?? "credit_base") !== desiredTier || (boostActive ? atBase : atBoosted);
     });
-    if (!changed) continue;
+    if (!changed) return;
     const currentTier = changed.resource_tier ?? "credit_base";
 
     try {
@@ -464,7 +449,7 @@ async function runRefreshTokenTiersCron(db: NonNullable<typeof supabaseAdmin>) {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-  }
+  });
 
   // applyTierChange drives live Proxmox resizes; a per-user failure can leave a
   // tenant unresized or wrongly downgraded. Per-user failures are isolated into

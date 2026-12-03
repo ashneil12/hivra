@@ -28,6 +28,7 @@ interface ClientLayoutWrapperProps {
   showOpsLink?: boolean;
   macDownloadHref?: string | null;
   desktopDownload?: SidebarDesktopDownload | null;
+  localBridgeEnabled?: boolean;
 }
 
 const AGENT_VIEW_ROUTE_PATTERN = /^\/dashboard\/agent\/[^/]+\/?$/;
@@ -66,6 +67,7 @@ export function ClientLayoutWrapper({
   showOpsLink = false,
   macDownloadHref,
   desktopDownload,
+  localBridgeEnabled = true,
 }: ClientLayoutWrapperProps) {
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -191,7 +193,7 @@ export function ClientLayoutWrapper({
             </div>
           )}
           {desktopShell && pathname === '/dashboard/settings' && <NativeAccountHeader userName={userName} />}
-          {BRIDGE_CARD_ROUTE_PATTERN.test(pathname ?? '') && <PendingBridgeCard />}
+          {localBridgeEnabled && BRIDGE_CARD_ROUTE_PATTERN.test(pathname ?? '') && <PendingBridgeCard />}
           {children}
           {hasLocalSidebar && <CookieConsentDock />}
         </main>

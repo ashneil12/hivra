@@ -210,10 +210,23 @@ export async function readAttachChoices(ownerId: string,
   deps: AttachDependencies): Promise<Map<string, AttachChoice>> {
   const listed = computers.slice(0, MAX_CHOICES);
   const targets = await Promise.all(listed.map((computer) => deps.store.readTarget(ownerId, computer.id)));
-  // Only a computer the gate would otherwise open is asked, all at once.
-  const gateways = await Promise.all(listed.map((computer, index) =>
-    targets[index]?.eligible ? listedGatewayRefusal(computer.chatUrl, deps) : Promise.resolve(null)));
-  let plan: AttachChoice | null | undefined;
+  // Run gateway checks and (when any eligible managed computer exists) the
+  // owner's plan-limit gate concurrently instead of chaining validate serially.
+  const needsPlanGate = listed.some((computer, index) =>
+    targets[index]?.eligible && computer.deploymentMode === "hivra-managed");
+  const [gateways, prefetchedGate] = await Promise.all([
+    Promise.all(listed.map((computer, index) =>
+      targets[index]?.eligible ? listedGatewayRefusal(computer.chatUrl, deps) : Promise.resolve(null))),
+    needsPlanGate
+      ? deps.validate({ userId: ownerId, type: "codex", cpu: 0, ram: 0, browser: false, mode: "attach", agentLabel: "Codex" })
+      : Promise.resolve(null),
+  ]);
+  const plan: AttachChoice | null = prefetchedGate === null || prefetchedGate.ok
+    ? null
+    : (() => {
+        const reason: AttachReason = prefetchedGate.status === 403 && /plan access/i.test(prefetchedGate.message) ? "plan_required" : "plan_agent_limit";
+        return { reason, message: attachReasonCopy(reason, prefetchedGate.message) };
+      })();
   const choices = new Map<string, AttachChoice>();
   for (const [index, computer] of listed.entries()) {
     const target = targets[index];
@@ -227,16 +240,9 @@ export async function readAttachChoices(ownerId: string,
       choices.set(computer.id, { reason: gateway, message: attachReasonCopy(gateway) });
       continue;
     }
-    if (computer.deploymentMode === "hivra-managed") {
-      if (plan === undefined) {
-        const gate = await deps.validate({ userId: ownerId, type: "codex", cpu: 0, ram: 0, browser: false, mode: "attach", agentLabel: "Codex" });
-        if (gate.ok) plan = null;
-        else {
-          const reason: AttachReason = gate.status === 403 && /plan access/i.test(gate.message) ? "plan_required" : "plan_agent_limit";
-          plan = { reason, message: attachReasonCopy(reason, gate.message) };
-        }
-      }
-      if (plan) { choices.set(computer.id, plan); continue; }
+    if (computer.deploymentMode === "hivra-managed" && plan) {
+      choices.set(computer.id, plan);
+      continue;
     }
     choices.set(computer.id, { reason: null, message: null });
   }

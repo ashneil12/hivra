@@ -11,7 +11,7 @@
 // it as the token to authenticate `gh`.
 
 import { useEffect, useRef, useState } from "react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { ExternalLink, Loader2, Check, Wallet } from "lucide-react";
 
 import { boxLoginComplete, type BoxVeniceWiring } from "@/lib/hivra/agent-api";
@@ -19,7 +19,7 @@ import { boxLoginComplete, type BoxVeniceWiring } from "@/lib/hivra/agent-api";
 // Conversion-funnel instrumentation — must never make the connect flow fail.
 function captureChannelEvent(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort instrumentation only.
   }

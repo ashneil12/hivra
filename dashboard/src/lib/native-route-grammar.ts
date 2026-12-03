@@ -1,4 +1,4 @@
-import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests";
+import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests/ids";
 import type { PortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import type { LaunchProfileId, LaunchStage } from "@/lib/launch/contracts";
 import type { PlanKey } from "@/lib/subscription/plans";

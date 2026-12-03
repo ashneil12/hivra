@@ -634,15 +634,15 @@ async function observeSession(client: DigitalOceanManagedAgentsClient, row: Agen
 
 async function waitForSettledSession(client: DigitalOceanManagedAgentsClient, row: AgentRow, timeoutMs: number): Promise<AgentRow> {
   const deadline = Date.now() + timeoutMs;
-  let current = row;
+  let current = row, attempt = 0, lastStatus: string | undefined;
   for (;;) {
     const session = await observeSession(client, current);
-    current = await applyObservation(current, session);
     const status = session?.status;
-    if (status !== "SESSION_STATUS_PROVISIONING" && status !== "SESSION_STATUS_UNSPECIFIED"
-      && !(current.desired_state === "deleted" && status === "SESSION_STATUS_DESTROYING")) return current;
-    if (Date.now() >= deadline) return current;
-    await deps.sleep(POLL_INTERVAL_MS);
+    const settled = status !== "SESSION_STATUS_PROVISIONING" && status !== "SESSION_STATUS_UNSPECIFIED" && !(current.desired_state === "deleted" && status === "SESSION_STATUS_DESTROYING");
+    if (attempt === 0 || settled || status !== lastStatus) { current = await applyObservation(current, session); lastStatus = status; }
+    if (settled || Date.now() >= deadline) return current;
+    await deps.sleep(attempt === 0 ? Math.min(250, POLL_INTERVAL_MS) : attempt === 1 ? Math.min(500, POLL_INTERVAL_MS) : POLL_INTERVAL_MS);
+    attempt += 1;
   }
 }
 
@@ -930,18 +930,17 @@ export async function resolveManagedSessionApproval(
   }
 }
 
+export type ResolvedManagedSessionStream = Awaited<ReturnType<typeof liveSession>>;
 /** Authority check for the event relay, run before any stream bytes are sent. */
-export async function assertManagedSessionStreamable(userId: string, agentId: string): Promise<void> {
-  await liveSession(userId, agentId);
-}
+export async function assertManagedSessionStreamable(userId: string, agentId: string): Promise<ResolvedManagedSessionStream> { return liveSession(userId, agentId); }
 
 /** Live, sanitized event tail. Resume with the last event id Hivra delivered. */
 export async function* streamManagedSessionEvents(
   userId: string,
   agentId: string,
-  options: { after: string | null; signal: AbortSignal },
+  options: { after: string | null; signal: AbortSignal; resolved?: ResolvedManagedSessionStream },
 ): AsyncGenerator<ManagedSessionEvent, void, void> {
-  const { client, sessionId } = await liveSession(userId, agentId);
+  const { client, sessionId } = options.resolved ?? await liveSession(userId, agentId);
   try {
     for await (const event of client.streamEvents(sessionId, { replayFrom: options.after, signal: options.signal })) {
       const sanitized = sanitizeManagedSessionEvent(event);

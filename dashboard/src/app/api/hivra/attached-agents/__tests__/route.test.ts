@@ -125,3 +125,17 @@ it("says the list could not be loaded when storage fails", async () => {
   expect(response.status).toBe(503);
   expect((await response.json()).error).toBe("Agents added to your computers couldn't be loaded.");
 });
+
+it("skips supported-computer queries and live gateway probes when summary=1 is passed", async () => {
+  readOwnerAttached.mockResolvedValue([]);
+  const req = new NextRequest("https://canary.hermesos.cloud/api/hivra/attached-agents?summary=1", {
+    headers: { host: "canary.hermesos.cloud" },
+  });
+  const res = await GET(req);
+  expect(res.status).toBe(200);
+  const body = await res.json();
+  expect(body.data.eligibleComputerIds).toEqual([]);
+  expect(body.data.computerReasons).toEqual({});
+  expect(computerRows).not.toHaveBeenCalled();
+  expect(readAttachedGatewayProtocol).not.toHaveBeenCalled();
+});

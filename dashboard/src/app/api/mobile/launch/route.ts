@@ -33,10 +33,10 @@ import {
   type WelcomePersonaDefinition,
 } from "@/lib/welcome-persona-catalog";
 import {
-  buildHermesWelcomeSystemPrompt,
   normalizeWelcomeLaunchCapture,
   type WelcomePersonalizationDraft,
 } from "@/lib/welcome-personalization";
+import { buildHermesWelcomeSystemPrompt } from "@/lib/welcome-system-prompt";
 
 /**
  * POST /api/mobile/launch — the jargon-free launch profile (iOS Phase 2).

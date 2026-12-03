@@ -53,7 +53,7 @@ describe("PostHogPageView checkout success capture", () => {
     // The pageview/checkout captures go through the init-safe client wrapper,
     // which queues until init flushes the queue. In jsdom init is deferred and
     // never runs, so mark PostHog ready here to mirror a completed init.
-    flushPostHogQueue();
+    flushPostHogQueue((jest.requireMock("posthog-js") as { default: unknown }).default as never);
   });
 
   function mockSuccessParams(sessionId = "cs_test_123") {

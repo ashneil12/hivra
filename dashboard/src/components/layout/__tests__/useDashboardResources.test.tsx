@@ -69,8 +69,8 @@ describe('useDashboardResources', () => {
     const fetchMock = jest.fn((url) => Promise.resolve(response(url === '/api/instances?summary=true' ? hermes : hivra)));
     global.fetch = fetchMock as jest.Mock;
     // Home also reads the agents added to computers, its own list; the sidebar never does.
-    const lists = () => fetchMock.mock.calls.map(([url]) => url).filter((url) => url !== '/api/hivra/attached-agents');
-    const attachedReads = () => fetchMock.mock.calls.filter(([url]) => url === '/api/hivra/attached-agents').length;
+    const lists = () => fetchMock.mock.calls.map(([url]) => url).filter((url) => !String(url).startsWith('/api/hivra/attached-agents'));
+    const attachedReads = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/hivra/attached-agents')).length;
     const sidebar = renderHook(({ route }) => useDashboardResources('one', route), { initialProps: { route: '/dashboard' } });
     const home = renderHook(() => useWorkspaceAgents(), { wrapper: ownedBy('one') });
     await waitFor(() => expect(sidebar.result.current.loading).toBe(false));

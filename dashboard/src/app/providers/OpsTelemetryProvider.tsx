@@ -3,7 +3,7 @@
 import React from 'react';
 import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
-import posthog from 'posthog-js';
+import { captureClient, captureExceptionClient, getPostHogSessionId } from '@/lib/telemetry/posthog-client';
 
 import { clientLog } from '@/lib/client/logger';
 import { getLastRequestId, installFetchRequestIdInterceptor } from '@/lib/client/request-id-tracker';
@@ -240,7 +240,7 @@ export function OpsTelemetryProvider({ children, releaseFingerprint }: OpsTeleme
           ...buildExceptionMetadata(error),
         };
         const posthogSessionId =
-          typeof posthog.get_session_id === 'function' ? posthog.get_session_id() : undefined;
+          getPostHogSessionId();
         const lastRequestId = getLastRequestId() ?? undefined;
         const chunkUrl = extractChunkUrl(error, normalizedExtraMetadata);
         const chunkFailure = isChunkLoadFailure(error, normalizedExtraMetadata);
@@ -271,9 +271,9 @@ export function OpsTelemetryProvider({ children, releaseFingerprint }: OpsTeleme
             }
           : {};
 
-        if (typeof posthog.captureException === 'function') {
+        {
           try {
-            posthog.captureException(error, {
+            captureExceptionClient(error, {
               source: 'client-runtime',
               route,
               severity,
@@ -310,11 +310,11 @@ export function OpsTelemetryProvider({ children, releaseFingerprint }: OpsTeleme
           warnReporterFailure('Client ops logger failed', logError);
         }
 
-        if (chunkRecovery?.shouldReload && typeof posthog.capture === 'function') {
+        if (chunkRecovery?.shouldReload) {
           // Named event (in addition to the exception) so chunk self-recovery
           // stays visible/queryable even though the page reloads right after.
           try {
-            posthog.capture('chunk_load_recovered', {
+            captureClient('chunk_load_recovered', {
               source: 'client-runtime',
               route,
               chunkUrl,

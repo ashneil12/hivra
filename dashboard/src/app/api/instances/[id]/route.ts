@@ -974,6 +974,9 @@ export async function GET(
     const { instance, err } = instanceResult;
     if (err) return err;
 
+    const alertsPromise = Promise.all([getLatestFailedInstanceUpdateAlerts([id]), getLatestInstanceFailureAlerts([id])]);
+    void alertsPromise.catch(() => {});
+
     const searchParams = _req.nextUrl?.searchParams ?? new URL(_req.url).searchParams;
     const noSync = searchParams.get("no_sync") === "true";
 
@@ -1544,10 +1547,7 @@ export async function GET(
     // user-facing hot path. Reading the already-fetched column removes it.
     const backupsEnabled =
       backupsIncludedWithInstance(instance!) || Boolean(instance!.backups_enabled);
-    const [updateAlerts, rawFailureAlerts] = await Promise.all([
-      getLatestFailedInstanceUpdateAlerts([id]),
-      getLatestInstanceFailureAlerts([id]),
-    ]);
+    const [updateAlerts, rawFailureAlerts] = await alertsPromise;
     const failureAlerts = suppressFailureAlertsResolvedByLifecycle(rawFailureAlerts, [
       { id, status, last_lifecycle_transition_at: lastLifecycleTransitionAt },
     ]);

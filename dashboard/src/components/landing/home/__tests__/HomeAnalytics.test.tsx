@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import posthog from "posthog-js";
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import { fireEvent, render } from "@testing-library/react";
 import Link from "next/link";
 import HomeAnalytics from "../HomeAnalytics";
@@ -24,6 +26,7 @@ jest.mock("@/lib/telemetry/ga-client", () => ({
 
 describe("HomeAnalytics", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
     mockPosthog.__loaded = true;
     mockHasAnalyticsConsent.mockReturnValue(false);

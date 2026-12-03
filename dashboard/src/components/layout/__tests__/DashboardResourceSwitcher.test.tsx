@@ -29,7 +29,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetResourceInventory();
   global.fetch = jest.fn(async (url: RequestInfo | URL) => {
-    expect(String(url)).toBe('/api/hivra/attached-agents');
+    expect(String(url)).toBe('/api/hivra/attached-agents?summary=1');
     return { ok: true, status: 200, json: async () => ({ success: true, data: { enabled: true, agents: [
       { id: '77777777-7777-4777-8777-777777777777', phase: 'attached', agentName: 'Codex', computerId: COMPUTER_ID, computerName: 'MY_UBUNTU_DESKTOP', computerStatus: 'running' },
     ] } }) } as Response;

@@ -989,12 +989,13 @@ def main():
     except (json.JSONDecodeError, UnicodeDecodeError):
         fail("Invalid gVisor computer request")
     Path("/run/lock").mkdir(parents=True, exist_ok=True)
+    operation = request.get("operation", "")
+    read_only_op = operation in {"exec", "status"}
     with open("/run/lock/hivra-gvisor-adapter.lock", "a+", encoding="ascii") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_SH if read_only_op else fcntl.LOCK_EX)
         if dispatch_tier_guard(request):
             return
         name, volume, network = names(request)
-        operation = request["operation"]
         pull_options = None
         workspace_policy = None
         if "workload" in request and operation in {"create", "start"}:
@@ -1023,7 +1024,12 @@ def main():
             if not workspace_policy:
                 return
         if operation != "delete":
-            recover_update(request)
+            if read_only_op:
+                if inspect_container(previous_name(request), request, required=False) is not None:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    recover_update(request)
+            else:
+                recover_update(request)
         if operation == "create":
             create(request, pull_options=pull_options, workspace_policy=workspace_policy)
         elif operation == "status":

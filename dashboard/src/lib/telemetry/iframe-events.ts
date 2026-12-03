@@ -1,4 +1,4 @@
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 export type HandoffMintOutcome = "ok" | "unauth" | "missing_instance" | "decrypt_failed" | "error";
 
@@ -58,7 +58,7 @@ export function trackHandoffUrlMint(
   details?: Record<string, unknown>,
 ): void {
   try {
-    posthog.capture("webui_handoff_mint", {
+    captureClient("webui_handoff_mint", {
       instance_id: instanceId,
       outcome,
       ...details,
@@ -80,7 +80,7 @@ export function trackIframeLoaded(
     // `outcome` is spread last for the same reason `reason` is on
     // trackIframeError — it is the stable enum dashboards bucket on, so a
     // free-form detail must never shadow it.
-    posthog.capture("webui_iframe_loaded", {
+    captureClient("webui_iframe_loaded", {
       instance_id: instanceId,
       ...sanitizeDetails(details),
       outcome,
@@ -100,7 +100,7 @@ export function trackIframeError(
     // enum — PostHog dashboards bucket on it. Callers pass the free-form
     // error message under `message` (see WebuiIframe); a stray `reason`
     // detail is preserved as `pending_reason` by sanitizeDetails.
-    posthog.capture("webui_iframe_error", {
+    captureClient("webui_iframe_error", {
       instance_id: instanceId,
       ...sanitizeDetails(details),
       reason,
@@ -120,7 +120,7 @@ export function trackIframeStopped(
   details?: Record<string, unknown>,
 ): void {
   try {
-    posthog.capture("webui_iframe_stopped", {
+    captureClient("webui_iframe_stopped", {
       instance_id: instanceId,
       ...sanitizeDetails(details),
     });

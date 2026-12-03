@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import posthog from "posthog-js";
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
@@ -23,6 +25,7 @@ describe("CodexOAuthModal", () => {
   >;
 
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.useFakeTimers();
     jest.clearAllMocks();
     mockedCopyTextToClipboard.mockResolvedValue(true);

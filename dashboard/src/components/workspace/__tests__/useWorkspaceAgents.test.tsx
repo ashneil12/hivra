@@ -46,7 +46,7 @@ function hivraRow(id: string, name = "Codex") {
 }
 
 /** Reads of the two lists; the agents added to computers are read alongside each Hivra read. */
-const ATTACHED_PATH = "/api/hivra/attached-agents";
+const ATTACHED_PATH = "/api/hivra/attached-agents?summary=1";
 function listReads(fetchMock: { mock: { calls: unknown[][] } }): string[] {
   return fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url !== ATTACHED_PATH);
 }

@@ -2921,6 +2921,13 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         : apiError("Launch was cancelled, but VM cleanup could not be confirmed. Check the target before retrying.", 502);
     }
 
+    // Resolve scheduling-priority weight BEFORE final allocation SSH so cpuunits
+    // is applied inside the same lock & SSH session instead of opening an extra SSH hop.
+    const { data: poolRow } = poolId && !hermesStandby
+      ? await supabaseAdmin.from("pools").select("priority").eq("id", poolId).maybeSingle()
+      : { data: null };
+    const cpuunits = priorityToCpuUnits((poolRow as { priority?: number } | null)?.priority);
+
     const allocationVerificationScript = `set -euo pipefail
 exec 8>/run/lock/hivra-allocation.lock
 flock -w ${HIVRA_LAUNCH_FOLLOW_UP_LOCK_WAIT_SECONDS} 8
@@ -2943,6 +2950,7 @@ ACTUAL_CPULIMIT="$(awk '$1=="cpulimit:" {print $2; exit}' <<< "$CONFIG")"` : `qm
 ACTUAL_CPULIMIT="$(qm config ${vmid} | awk '$1=="cpulimit:" {print $2; exit}')"`}
 [ "$ACTUAL_CPULIMIT" = ${shellQuote(String(maximumCpu))} ] \
   || { echo "allocated VM has an unexpected CPU limit" >&2; exit 1; }
+${hermesStandby ? "" : `if ! qm set ${vmid} --cpuunits ${cpuunits} >/dev/null 2>&1; then printf 'HIVRA_CPUUNITS_WARN %s\\n' ${cpuunits}; fi`}
 rm -f -- "/run/hivra-provision/${vmid}.allocated"
 rm -f -- ${shellQuote(`/var/lib/hivra/provision-operations/operation-${provisionOperationId}.selected`)}
 printf 'HIVRA_ALLOCATION_VERIFIED %s\\n' ${vmid}`;
@@ -3010,30 +3018,9 @@ printf 'HIVRA_ALLOCATION_VERIFIED %s\\n' ${vmid}`;
       );
     }
 
-    // Phase 5: set the VM's scheduling-priority weight from the pool tier at first
-    // launch (the out-of-repo provisioner sizes cores/RAM but not cpuunits).
-    const { data: poolRow } = poolId && !hermesStandby
-      ? await supabaseAdmin.from("pools").select("priority").eq("id", poolId).maybeSingle()
-      : { data: null };
-    const cpuunits = priorityToCpuUnits((poolRow as { priority?: number } | null)?.priority);
-    // CPU scheduling weight is best-effort (a misconfigured weight degrades
-    // resource isolation but doesn't block a working agent), yet it must be
-    // observable. runProxmoxHostScript resolves with { ok:false } on failure —
-    // it never rejects, so the previous `.catch(() => {})` was dead code that
-    // hid every failure, and the `|| true; echo ok` masked the `qm set` exit
-    // status too. Run it unmasked and log a degraded warning if it fails.
-    const cpuUnitsResult = hermesStandby ? null : await runProxmoxHostScript(
-      `set -euo pipefail
-exec 8>/run/lock/hivra-allocation.lock
-flock -w ${HIVRA_LAUNCH_FOLLOW_UP_LOCK_WAIT_SECONDS} 8
-${allocationLockAcquired("agent-launch-verify")}
-TAGS="$(qm config ${vmid} | sed -n 's/^tags:[[:space:]]*//p')"
-printf '%s\n' "$TAGS" | tr ';' '\n' | grep -Fxq ${shellQuote(infrastructureBindingTag)}
-printf '%s\n' "$TAGS" | tr ';' '\n' | grep -Fxq ${shellQuote(`hivra-op-${provisionOperationId.replace(/-/g, "")}`)}
-qm set ${vmid} --cpuunits ${cpuunits}`,
-      env
-    );
-    if (cpuUnitsResult && !cpuUnitsResult.ok) {
+    // Best-effort cpuunits was applied inline inside allocationVerificationScript
+    // (avoiding a separate cold SSH handshake + global allocation flock).
+    if (!hermesStandby && cpuLimitResult.stdout?.includes("HIVRA_CPUUNITS_WARN")) {
       log.warn("hivra agent cpu priority not applied; running with host default weight", {
         source: "hivra/agents",
         failureType: "hivra_agent_cpuunits_apply_failed",
@@ -3041,7 +3028,7 @@ qm set ${vmid} --cpuunits ${cpuunits}`,
         agentId: agent.id,
         vmid,
         cpuunits,
-        errorMessage: cpuUnitsResult.error ?? null,
+        errorMessage: "inline qm set --cpuunits returned non-zero",
       });
     }
 

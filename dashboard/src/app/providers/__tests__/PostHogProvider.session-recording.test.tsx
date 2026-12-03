@@ -127,6 +127,7 @@ describe("PostHog init() session-replay suppression (direct landing)", () => {
       async (pathname) => {
         setLocation("hermesos.cloud", pathname);
         await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
         // Recording must be prevented from STARTING (not merely stopped):
         // otherwise posthog's lazy recorder-script load is already in flight
@@ -146,6 +147,7 @@ describe("PostHog init() session-replay suppression (direct landing)", () => {
       async (pathname) => {
         setLocation("hermesos.cloud", pathname);
         await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
         // Nothing to suppress and nothing we suppressed to resume, so the
         // route policy must not touch posthog's own recording decision.
@@ -169,6 +171,7 @@ describe("PostHog init() session-replay suppression (direct landing)", () => {
       setLocation("hermesos.cloud", "/token");
 
       await expect(import("../PostHogProvider")).resolves.toBeDefined();
+      for (let _i = 0; _i < 6; _i++) await Promise.resolve();
       expect(mockPosthog.stopSessionRecording).toHaveBeenCalled();
       expect(mockPosthog.startSessionRecording).not.toHaveBeenCalled();
 
@@ -186,6 +189,7 @@ describe("PostHog init() session-replay suppression (direct landing)", () => {
         setRecorderReady(false);
         setLocation("hermesos.cloud", "/dashboard/billing");
         await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
         expect(mockPosthog.stopSessionRecording).toHaveBeenCalled();
         expect(mockPosthog.startSessionRecording).not.toHaveBeenCalled();
@@ -205,6 +209,7 @@ describe("PostHog init() session-replay suppression (direct landing)", () => {
     it("disables recording at init and never force-starts it, even on a safe route", async () => {
       setLocation("localhost", "/pricing");
       await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
       expect(mockPosthog.init).toHaveBeenCalledWith(
         expect.any(String),

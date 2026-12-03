@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests";
+import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests/ids";
 import { computerHasDesktop } from "@/lib/hivra/resource-landing";
 
 export const CANONICAL_AGENT_COMPUTER_CONTRACT_VERSION = "2026-09-04" as const;

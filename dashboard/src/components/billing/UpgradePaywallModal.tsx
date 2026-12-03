@@ -13,7 +13,7 @@
 
 import { useEffect } from "react";
 import { CalendarClock, Database, Globe, Layers, Lock } from "lucide-react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 import { BillingDialog, billingDialogStyles as styles } from "@/components/billing/BillingDialog";
 import { PLANS, formatPrice } from "@/lib/subscription";
@@ -66,7 +66,7 @@ const FEATURE_CONTENT: Record<PaywallFeature, {
 
 function capture(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Funnel observability must never break the paywall surface itself.
   }

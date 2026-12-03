@@ -41,7 +41,7 @@ export const INVENTORY_SOURCES = ["hermes", "hivra", "attached"] as const satisf
 export const INVENTORY_PATHS: Record<InventorySource, string> = {
   hermes: "/api/instances?summary=true",
   hivra: "/api/hivra/agents",
-  attached: "/api/hivra/attached-agents",
+  attached: "/api/hivra/attached-agents?summary=1",
 };
 
 /** How long a read is reused before the next caller reads again. */

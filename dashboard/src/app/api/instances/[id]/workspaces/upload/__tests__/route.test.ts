@@ -72,4 +72,20 @@ describe("POST /api/instances/[id]/workspaces/upload", () => {
     const json = await res.json();
     expect(json.error).toMatch(/symbolic link/i);
   });
+  it("uploads multiple files in a single batched SSH session instead of N sequential connections", async () => {
+    mockSshExec.mockResolvedValue({ ok: true, stdout: "", stderr: "" });
+    const formData = new FormData();
+    formData.set("path", "/workspace/docs");
+    formData.append("files", new File(["hello"], "a.txt", { type: "text/plain" }));
+    formData.append("files", new File(["world!"], "b.txt", { type: "text/plain" }));
+    const req = new NextRequest("http://localhost/api/instances/inst_1/workspaces/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst_1" }) });
+    expect(res.status).toBe(200);
+    expect(mockSshExec).toHaveBeenCalledTimes(1);
+    const body = await res.json();
+    expect(body.data.uploaded).toHaveLength(2);
+  });
 });
