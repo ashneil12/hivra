@@ -111,7 +111,7 @@ describe("staged private desktop provider controller", () => {
   });
   it("keeps .05.7 recovery pinned while admitting the bounded cold-start release", () => {
     const request = recovery();
-    expect(request.identity.bundle.provisionerVersion).toBe("2026.12.01.2");
+    expect(request.identity.bundle.provisionerVersion).toBe("2026.12.01.3");
     const prior = parseProviderDesktopWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
       provisionerVersion: "2026.09.05.7", bundleSha256: "d3631ea66b7d74084e1f29e7795f2459e6e215c4f97a6e231ccf480f3cb9ba9b" } });
     const oldClock = { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 480_000 };
@@ -120,6 +120,15 @@ describe("staged private desktop provider controller", () => {
     expect(plan.script).toContain("3bc2aca851d67270b801e0885ac161c4cd71d274bc74ead91732f7a5e786bbd0");
     expect(plan.script).not.toContain("b0a63fa4dd0f077d71e86bcdef4e7c7f46ecd15a1ac45d8479fdecf7ba94b12f");
     expect(() => buildProviderDesktopWorkerPlan(request, { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 1_200_000 })).not.toThrow();
+  });
+  it("retains the .01.2 desktop identity and worker after the guest auth and TLS hardening release", () => {
+    const request = recovery();
+    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.12.01.2" as const,
+      bundleSha256: "6af734b2931710ade5b123ae69fa93fb3e161fb732821770159cdbd03d174c9a" } };
+    const plan = buildProviderDesktopWorkerPlan({ ...request, identity: prior }, clock);
+    expect(plan.identity).toEqual(prior);
+    expect(plan.script).toContain("ab65e7234e81d99cf872e20b8060b87d22a1be6c28eb662d7f594a2b95c86707");
+    expect(() => parseProviderDesktopWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
   });
   it("retains the .01.1 desktop identity and worker after the deepseek-harness CVE security release", () => {
     const request = recovery();
