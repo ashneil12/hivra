@@ -53,8 +53,10 @@ export const PLANS = {
     name: "Pro",
     price: 999, // $9.99/mo in cents
     yearlyPrice: 7900, // $79.00/yr in cents
-    stripePriceId: process.env.STRIPE_OPERATOR_PRICE_ID || "",
-    stripeYearlyPriceId: process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID || "",
+    get stripePriceId(): string { return process.env.STRIPE_OPERATOR_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_OPERATOR_PRICE_ID = v; },
+    get stripeYearlyPriceId(): string { return process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID = v; },
     description: "Run up to 8 pooled agents with 40 GB SSD storage for real workloads",
     tagline: "prove it works.",
     maxAgents: AGENT_SLOTS.operator,
@@ -88,8 +90,10 @@ export const PLANS = {
     name: "Power",
     price: 1999, // $19.99/mo in cents
     yearlyPrice: 14900, // $149.00/yr in cents
-    stripePriceId: process.env.STRIPE_FLEET_PRICE_ID || "",
-    stripeYearlyPriceId: process.env.STRIPE_FLEET_YEARLY_PRICE_ID || "",
+    get stripePriceId(): string { return process.env.STRIPE_FLEET_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_FLEET_PRICE_ID = v; },
+    get stripeYearlyPriceId(): string { return process.env.STRIPE_FLEET_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_FLEET_YEARLY_PRICE_ID = v; },
     description: "Run up to 16 pooled agents with 100 GB SSD storage and fleet controls",
     tagline: "this is where it scales.",
     popular: true,
@@ -119,8 +123,10 @@ export const PLANS = {
     name: "Command",
     price: 9900, // $99/mo in cents
     yearlyPrice: 95000, // $950/yr in cents
-    stripePriceId: process.env.STRIPE_COMMAND_PRICE_ID || "",
-    stripeYearlyPriceId: process.env.STRIPE_COMMAND_YEARLY_PRICE_ID || "",
+    get stripePriceId(): string { return process.env.STRIPE_COMMAND_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_COMMAND_PRICE_ID = v; },
+    get stripeYearlyPriceId(): string { return process.env.STRIPE_COMMAND_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_COMMAND_YEARLY_PRICE_ID = v; },
     description: "Full-scale fleet operations — 16 vCPU / 32 GB / 320 GB SSD across up to 40 pooled agents",
     tagline: "fleet-scale operations.",
     maxAgents: AGENT_SLOTS.command,
@@ -369,14 +375,30 @@ export type Cadence = "monthly" | "yearly";
  * `cadence` defaults to "monthly" so existing call sites that pre-date
  * the yearly feature continue working without changes.
  */
+const PLAN_STRIPE_ENV_KEYS: Record<PlanKey, { monthly?: string; yearly?: string }> = {
+  free: {},
+  operator: { monthly: "STRIPE_OPERATOR_PRICE_ID", yearly: "STRIPE_OPERATOR_YEARLY_PRICE_ID" },
+  fleet: { monthly: "STRIPE_FLEET_PRICE_ID", yearly: "STRIPE_FLEET_YEARLY_PRICE_ID" },
+  command: { monthly: "STRIPE_COMMAND_PRICE_ID", yearly: "STRIPE_COMMAND_YEARLY_PRICE_ID" },
+};
+
+function resolvePlanKey(key: string): PlanKey {
+  if (key === "credit_base") return "free";
+  return key in PLANS ? (key as PlanKey) : "operator";
+}
+
+function resolveConfiguredStripePriceId(planKey: string, cadence: Cadence): string {
+  const key = resolvePlanKey(planKey);
+  const envVar = PLAN_STRIPE_ENV_KEYS[key][cadence];
+  if (envVar && Object.prototype.hasOwnProperty.call(process.env, envVar)) {
+    return process.env[envVar]?.trim() || "";
+  }
+  const plan = PLANS[key];
+  return cadence === "yearly" ? plan.stripeYearlyPriceId : plan.stripePriceId;
+}
+
 export function getStripePriceId(planKey: string, cadence: Cadence = "monthly"): string {
-  const plan = getPlan(planKey);
-  const priceId =
-    cadence === "yearly"
-      ? "stripeYearlyPriceId" in plan
-        ? plan.stripeYearlyPriceId
-        : ""
-      : plan.stripePriceId;
+  const priceId = resolveConfiguredStripePriceId(planKey, cadence);
   if (!priceId) {
     const envVar =
       cadence === "yearly"
@@ -392,8 +414,7 @@ export function getStripePriceId(planKey: string, cadence: Cadence = "monthly"):
 
 /** True if the plan has a configured yearly Stripe price (i.e. the env var resolved). */
 export function planHasYearlyPrice(planKey: string): boolean {
-  const plan = getPlan(planKey);
-  return "stripeYearlyPriceId" in plan && Boolean(plan.stripeYearlyPriceId);
+  return Boolean(resolveConfiguredStripePriceId(planKey, "yearly"));
 }
 
 /**

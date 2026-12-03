@@ -35,7 +35,6 @@ describe('Subscription Plans', () => {
 
     it('total resources can accommodate maxAgents at per-agent caps', () => {
       for (const plan of Object.values(PLANS)) {
-        // At minimum, the pool should support at least one agent at max per-agent specs
         expect(plan.totalCpu).toBeGreaterThanOrEqual(plan.maxCpuPerAgent);
         expect(plan.totalRam).toBeGreaterThanOrEqual(plan.maxRamPerAgent);
       }
@@ -60,7 +59,6 @@ describe('Subscription Plans', () => {
           expect(copy).not.toMatch(pattern);
         }
 
-        // The free account holds no Hivra-run computer, so its specs name none.
         if (plan.name !== "Free") expect(plan.specs.agents).toContain(String(plan.maxAgents));
       }
     });
@@ -108,14 +106,14 @@ describe('Subscription Plans', () => {
 
   describe('getStripePriceId()', () => {
     it('throws when Stripe Price ID not configured', () => {
-      const original = PLANS.operator.stripePriceId;
-      // @ts-expect-error - overriding readonly for test
-      PLANS.operator.stripePriceId = "";
-      
-      expect(() => getStripePriceId('operator')).toThrow('Stripe Price ID not configured');
-      
-      // @ts-expect-error - restoring readonly for test
-      PLANS.operator.stripePriceId = original;
+      const prev = process.env.STRIPE_OPERATOR_PRICE_ID;
+      process.env.STRIPE_OPERATOR_PRICE_ID = "";
+      try {
+        expect(() => getStripePriceId('operator')).toThrow('Stripe Price ID not configured');
+      } finally {
+        if (prev === undefined) delete process.env.STRIPE_OPERATOR_PRICE_ID;
+        else process.env.STRIPE_OPERATOR_PRICE_ID = prev;
+      }
     });
   });
 
