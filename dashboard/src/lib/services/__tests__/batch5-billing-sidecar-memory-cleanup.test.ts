@@ -289,7 +289,7 @@ describe("Batch 5 regressions", () => {
       defaultModel: "anthropic/claude-sonnet-4",
       image: "ghcr.io/ashneil12/hermes-webui:stable",
       agentImage: "ghcr.io/ashneil12/vanilla-hermes-agent:latest",
-      webuiPassword: "pw-secret-1234567890",
+      webuiPassword: "testpw",
       browserSidecarEnabled: true,
     };
 
