@@ -940,7 +940,6 @@ class SandboxUpdateTests(unittest.TestCase):
                 ("flock", adapter.fcntl.LOCK_SH),
                 ("flock", adapter.fcntl.LOCK_EX),
                 ("recover", None),
-                ("flock", adapter.fcntl.LOCK_SH),
                 ("status", None),
             ],
         )

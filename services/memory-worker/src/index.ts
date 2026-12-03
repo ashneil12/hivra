@@ -994,15 +994,24 @@ export class MemoryStore extends DurableObject<Env> {
       } else {
         throw new Refusal(400, 'bad_request', 'Name a memory id or a project to forget.');
       }
-      // Forgetting removes the words, not just the listing.
-      for (const id of ids) {
-        this.unsummarise(id);
-        this.unindexVector(id);
-        this.run('DELETE FROM memories_fts WHERE rowid = (SELECT rowid FROM memories WHERE id = ?)', id);
-        this.run('DELETE FROM memories WHERE id = ?', id);
-        this.count('active', -1);
+      try {
+        this.ctx.storage.transactionSync(() => {
+          for (const id of ids) {
+            this.unsummarise(id);
+            this.unindexVector(id);
+            this.run('DELETE FROM memories_fts WHERE rowid = (SELECT rowid FROM memories WHERE id = ?)', id);
+            this.run('DELETE FROM memories WHERE id = ?', id);
+            this.count('active', -1);
+          }
+          this.note(key.label, 'forget', `${ids.length} removed`);
+          this.settle();
+        });
+      } catch (txErr) {
+        this.vecLoaded = false;
+        this.vecByProject.clear();
+        this.projectByVecId.clear();
+        throw txErr;
       }
-      this.note(key.label, 'forget', `${ids.length} removed`);
       return { ok: true, forgotten: ids.length };
     } catch (error) {
       return refusalBody(error);

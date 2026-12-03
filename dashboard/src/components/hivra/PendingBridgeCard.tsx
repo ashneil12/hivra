@@ -10,6 +10,7 @@ export function PendingBridgeCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offered = useRef(true);
+  const bootstrapped = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!offered.current) return;
@@ -21,24 +22,20 @@ export function PendingBridgeCard() {
   const hasEnrolledComputer = (view?.computers.length ?? 0) > 0;
 
   useEffect(() => {
-    const first = window.setTimeout(() => { void refresh(); }, 0);
+    const first = bootstrapped.current ? null : window.setTimeout(() => { bootstrapped.current = true; void refresh(); }, 0);
     const again = () => { void refresh(); };
     const visible = () => { if (!document.hidden) void refresh(); };
+    const timer = offered.current && hasEnrolledComputer
+      ? window.setInterval(() => { if (!document.hidden) void refresh(); }, BRIDGE_POLL_MS)
+      : null;
     window.addEventListener(BRIDGE_CHANGED_EVENT, again);
     document.addEventListener("visibilitychange", visible);
     return () => {
-      window.clearTimeout(first);
+      if (first !== null) window.clearTimeout(first);
+      if (timer !== null) window.clearInterval(timer);
       window.removeEventListener(BRIDGE_CHANGED_EVENT, again);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [refresh]);
-
-  useEffect(() => {
-    // Poll only when at least one bridge computer is enrolled; users with no
-    // enrolled bridge computers pay zero background polling.
-    if (!offered.current || !hasEnrolledComputer) return;
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, BRIDGE_POLL_MS);
-    return () => { window.clearInterval(timer); };
   }, [refresh, hasEnrolledComputer]);
 
   const pending = view?.requests.filter((request) => request.status === "pending") ?? [];

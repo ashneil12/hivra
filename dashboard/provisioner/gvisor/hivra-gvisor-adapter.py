@@ -1028,7 +1028,6 @@ def main():
                 if inspect_container(previous_name(request), request, required=False) is not None:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     recover_update(request)
-                    fcntl.flock(lock, fcntl.LOCK_SH)
             else:
                 recover_update(request)
         if operation == "create":

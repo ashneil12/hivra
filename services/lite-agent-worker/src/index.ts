@@ -753,16 +753,20 @@ async function callModelStream(
   temperature?: number,
   maxTokens = 1500,
   onDelta?: (delta: string) => void,
+  signal?: AbortSignal,
 ): Promise<CompletionChoice> {
+  if (signal?.aborted) throw new Error("stream_aborted");
   if (provider.kind === "managed-bridge" || !onDelta) {
     const choice = await callModel(provider, messages, withTools, false, toolDefs, temperature, maxTokens);
-    if (onDelta && choice.toolCalls.length === 0 && choice.content) {
+    if (onDelta && choice.toolCalls.length === 0 && choice.content && !signal?.aborted) {
       onDelta(choice.content);
     }
     return choice;
   }
 
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal) signal.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
   try {
     const response = await fetch(`${provider.baseUrl}/chat/completions`, {
@@ -873,6 +877,7 @@ async function callModelStream(
     return { content: fullContent || null, toolCalls, model: provider.id };
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -2486,6 +2491,7 @@ export class LiteAgent extends DurableObject<Env> {
       attachments?: MessageAttachment[];
       onDelta?: (delta: string) => void;
       onStreamReset?: () => void;
+      signal?: AbortSignal;
     },
   ): Promise<{
     reply: MessageView;
@@ -2598,6 +2604,7 @@ export class LiteAgent extends DurableObject<Env> {
     let lastError: unknown = null;
     const turnState = { sideEffectsCommitted: false };
     for (const provider of managedRequestId ? [null] : providers) {
+      if (settings.signal?.aborted) throw new Error("stream_aborted");
       try {
         let reply: string;
         let receipt: QaReceipt | undefined;
@@ -2626,6 +2633,7 @@ export class LiteAgent extends DurableObject<Env> {
             },
             ...(settings.onDelta ? { onDelta: settings.onDelta } : {}),
             ...(settings.onStreamReset ? { onStreamReset: settings.onStreamReset } : {}),
+            ...(settings.signal ? { signal: settings.signal } : {}),
           });
           reply = turn.text;
           billing = turn.billing;
@@ -2695,6 +2703,7 @@ export class LiteAgent extends DurableObject<Env> {
       onSideEffect?: () => void;
       onDelta?: (delta: string) => void;
       onStreamReset?: () => void;
+      signal?: AbortSignal;
     },
   ): Promise<{ text: string; model?: string; billing?: ManagedBillingReceipt }> {
     const { prompt, memoryMode } = await this.systemPrompt(
@@ -2725,15 +2734,21 @@ export class LiteAgent extends DurableObject<Env> {
     let resolvedModel: string | undefined;
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      if (ctx.signal?.aborted) throw new Error("stream_aborted");
       const withTools = round < MAX_TOOL_ROUNDS && toolDefs.length > 0;
       const choice = ctx.onDelta
-        ? await callModelStream(provider, messages, withTools, toolDefs, CHAT_TEMPERATURE, 1500, ctx.onDelta)
+        ? await callModelStream(provider, messages, withTools, toolDefs, CHAT_TEMPERATURE, 1500, ctx.onDelta, ctx.signal)
         : await callModel(provider, messages, withTools, false, toolDefs, CHAT_TEMPERATURE);
       if (choice.billing) latestBilling = mergeBillingReceipt(latestBilling, choice.billing);
       if (choice.model) resolvedModel = choice.model;
       if (choice.toolCalls.length === 0 || !withTools) {
-        const text = sanitizeModelReply(choice.content ?? "");
+        const rawContent = choice.content ?? "";
+        const text = sanitizeModelReply(rawContent);
         if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
+        if (ctx.onDelta && rawContent !== text && !ctx.signal?.aborted) {
+          ctx.onStreamReset?.();
+          ctx.onDelta(text);
+        }
         return { text, model: resolvedModel, ...(latestBilling ? { billing: latestBilling } : {}) };
       }
       if (choice.content && ctx.onDelta) ctx.onStreamReset?.();
@@ -2753,8 +2768,8 @@ export class LiteAgent extends DurableObject<Env> {
         },
         onSideEffect: ctx.onSideEffect,
       });
-      // Run independent read-only tool calls in parallel when a model batches them.
-      const READ_ONLY_TOOLS = new Set(["web_search", "memory_recall", "memory_view", "recall", "list_tasks", "list_schedules", "fleet_status"]);
+      if (ctx.signal?.aborted) throw new Error("stream_aborted");
+      const READ_ONLY_TOOLS = new Set(["web_search", "recall", "memory_read", "memory_list", "zoom", "list_computers"]);
       const canParallelize = choice.toolCalls.length > 1 && choice.toolCalls.every((c) => READ_ONLY_TOOLS.has(c.function.name));
       const toolResults = canParallelize
         ? await Promise.all(choice.toolCalls.map(runOneTool))
@@ -2794,10 +2809,21 @@ export class LiteAgent extends DurableObject<Env> {
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     const writer = writable.getWriter();
     const enc = new TextEncoder();
+    const abortController = new AbortController();
+    let closed = false;
+    const cancelStream = () => {
+      closed = true;
+      abortController.abort();
+    };
+    if (request.signal?.aborted) cancelStream();
+    else request.signal?.addEventListener("abort", cancelStream, { once: true });
+    void writer.closed.catch(() => {}).then(cancelStream);
+
     let writeChain: Promise<void> = Promise.resolve();
     const writeEvent = (event: string, data: unknown) => {
+      if (closed || abortController.signal.aborted) return;
       const chunk = enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      writeChain = writeChain.then(() => writer.write(chunk)).catch(() => {});
+      writeChain = writeChain.then(() => (closed ? undefined : writer.write(chunk))).catch(() => { cancelStream(); });
     };
 
     const work = (async () => {
@@ -2807,17 +2833,22 @@ export class LiteAgent extends DurableObject<Env> {
           ...(payload.attachments ? { attachments: payload.attachments } : {}),
           onDelta: (delta) => writeEvent("delta", { delta }),
           onStreamReset: () => writeEvent("reset", {}),
+          signal: abortController.signal,
         });
         writeEvent("done", result);
       } catch (error) {
-        const http = asHttpError(error);
-        writeEvent("error", {
-          status: http?.status ?? 500,
-          error: http?.code ?? "internal_error",
-          ...(http?.extra ?? {}),
-        });
+        if (!abortController.signal.aborted) {
+          const http = asHttpError(error);
+          writeEvent("error", {
+            status: http?.status ?? 500,
+            error: http?.code ?? "internal_error",
+            ...(http?.extra ?? {}),
+          });
+        }
       } finally {
+        request.signal?.removeEventListener("abort", cancelStream);
         await writeChain;
+        closed = true;
         await writer.close().catch(() => {});
       }
     })();
@@ -4030,6 +4061,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (wantsStream) {
         return agent.fetch("https://lite-agent.internal/stream-send", {
           method: "POST",
+          signal: request.signal,
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             owner,

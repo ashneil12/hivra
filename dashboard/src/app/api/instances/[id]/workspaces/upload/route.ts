@@ -73,6 +73,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       "if '/' in filename or '\\x00' in filename or filename in ('', '.', '..'):",
       "    sys.stderr.write('HIVRA_UPLOAD_INVALID_PATH\\n')",
       "    sys.exit(21)",
+      "probe = os.path.normpath(target_dir)",
+      "while not os.path.exists(probe):",
+      "    parent = os.path.dirname(probe)",
+      "    if parent == probe:",
+      "        break",
+      "    probe = parent",
+      "resolved_ancestor = os.path.realpath(probe)",
+      "if resolved_ancestor != root and not resolved_ancestor.startswith(root + os.sep):",
+      "    sys.stderr.write('HIVRA_UPLOAD_INVALID_PATH\\n')",
+      "    sys.exit(21)",
       "os.makedirs(target_dir, exist_ok=True)",
       "resolved_dir = os.path.realpath(target_dir)",
       "if resolved_dir != root and not resolved_dir.startswith(root + os.sep):",
@@ -101,6 +111,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       "import errno, os, struct, sys",
       "root = os.path.realpath('/workspace')",
       "target_dir = sys.argv[1]",
+      "probe = os.path.normpath(target_dir)",
+      "while not os.path.exists(probe):",
+      "    parent = os.path.dirname(probe)",
+      "    if parent == probe:",
+      "        break",
+      "    probe = parent",
+      "resolved_ancestor = os.path.realpath(probe)",
+      "if resolved_ancestor != root and not resolved_ancestor.startswith(root + os.sep):",
+      "    sys.stderr.write('HIVRA_UPLOAD_INVALID_PATH\\n')",
+      "    sys.exit(21)",
       "os.makedirs(target_dir, exist_ok=True)",
       "resolved_dir = os.path.realpath(target_dir)",
       "if resolved_dir != root and not resolved_dir.startswith(root + os.sep):",
@@ -146,6 +166,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       "                raise EOFError('truncated file payload')",
       "            out_f.write(part)",
       "            rem -= len(part)",
+      "    sys.stdout.write(f'HIVRA_UPLOAD_WROTE:{filename}\\n')",
+      "    sys.stdout.flush()",
     ].join("\n");
       const parts: Buffer[] = [];
       const staged: Array<{ name: string; path: string; size: number }> = [];
@@ -172,6 +194,15 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { stdin: Buffer.concat(parts), proxmoxHostConfig: guestTarget },
       );
       if (!result.ok) {
+        const writtenNames = new Set(
+          (result.stdout ?? "")
+            .split("\n")
+            .filter((line) => line.startsWith("HIVRA_UPLOAD_WROTE:"))
+            .map((line) => line.slice("HIVRA_UPLOAD_WROTE:".length)),
+        );
+        for (const item of staged) {
+          if (writtenNames.has(item.name)) uploaded.push(item);
+        }
         if (result.stderr?.includes("HIVRA_UPLOAD_INVALID_PATH")) {
           return apiError("Upload folder must stay inside /workspace", 400, {
             failureType: "workspace_upload_invalid_path",

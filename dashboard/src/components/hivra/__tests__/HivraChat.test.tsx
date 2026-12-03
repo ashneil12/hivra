@@ -11,7 +11,6 @@ Object.assign(globalThis, {
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import posthog from "posthog-js";
 
 import { CHAT_MARKDOWN_COMPONENTS, HivraChat } from "../HivraChat";
 import { EFFORT_POLL_MS } from "../chat/useBoxChatControls";

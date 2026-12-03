@@ -115,7 +115,7 @@ class _Client:
         self.timeout = timeout
         self._id = 0
         self._id_lock = threading.Lock()
-        self._session = None
+        self._thread_local = threading.local()
 
     @property
     def endpoint(self) -> str:
@@ -172,11 +172,12 @@ class _Client:
         return None
 
     def _http_session(self):
-        with self._id_lock:
-            if self._session is None:
-                import requests
-                self._session = requests.Session()
-            return self._session
+        session = getattr(self._thread_local, "session", None)
+        if session is None:
+            import requests
+            session = requests.Session()
+            self._thread_local.session = session
+        return session
 
     def call(self, name: str, arguments: Dict[str, Any]) -> Any:
         """Invoke an MCP tool and return the parsed result payload."""

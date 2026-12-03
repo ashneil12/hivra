@@ -638,23 +638,15 @@ async function observeSession(client: DigitalOceanManagedAgentsClient, row: Agen
 
 async function waitForSettledSession(client: DigitalOceanManagedAgentsClient, row: AgentRow, timeoutMs: number): Promise<AgentRow> {
   const deadline = Date.now() + timeoutMs;
-  let current = row;
-  let attempt = 0;
-  let lastStatus: string | undefined;
+  let current = row, attempt = 0, lastStatus: string | undefined;
   for (;;) {
     const session = await observeSession(client, current);
     const status = session?.status;
-    const settled = status !== "SESSION_STATUS_PROVISIONING" && status !== "SESSION_STATUS_UNSPECIFIED"
-      && !(current.desired_state === "deleted" && status === "SESSION_STATUS_DESTROYING");
-    // Only write to Postgres when status changed, session settled, or first observation landed.
-    if (attempt === 0 || settled || status !== lastStatus) {
-      current = await applyObservation(current, session);
-      lastStatus = status;
-    }
+    const settled = status !== "SESSION_STATUS_PROVISIONING" && status !== "SESSION_STATUS_UNSPECIFIED" && !(current.desired_state === "deleted" && status === "SESSION_STATUS_DESTROYING");
+    if (attempt === 0 || settled || status !== lastStatus) { current = await applyObservation(current, session); lastStatus = status; }
     if (settled || Date.now() >= deadline) return current;
-    const waitMs = attempt === 0 ? Math.min(250, POLL_INTERVAL_MS) : attempt === 1 ? Math.min(500, POLL_INTERVAL_MS) : POLL_INTERVAL_MS;
+    await deps.sleep(attempt === 0 ? Math.min(250, POLL_INTERVAL_MS) : attempt === 1 ? Math.min(500, POLL_INTERVAL_MS) : POLL_INTERVAL_MS);
     attempt += 1;
-    await deps.sleep(waitMs);
   }
 }
 
@@ -943,11 +935,8 @@ export async function resolveManagedSessionApproval(
 }
 
 export type ResolvedManagedSessionStream = Awaited<ReturnType<typeof liveSession>>;
-
 /** Authority check for the event relay, run before any stream bytes are sent. */
-export async function assertManagedSessionStreamable(userId: string, agentId: string): Promise<ResolvedManagedSessionStream> {
-  return liveSession(userId, agentId);
-}
+export async function assertManagedSessionStreamable(userId: string, agentId: string): Promise<ResolvedManagedSessionStream> { return liveSession(userId, agentId); }
 
 /** Live, sanitized event tail. Resume with the last event id Hivra delivered. */
 export async function* streamManagedSessionEvents(

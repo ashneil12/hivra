@@ -41,9 +41,6 @@ import { providerReadinessMessage } from "@/lib/hivra/provider-readiness-contrac
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
 import { ResourceSurfaceNavigation } from "@/components/hivra/ResourceSurfaceNavigation";
 import { useNativeWorkspace } from "@/components/layout/NativeWorkspaceBridge";
-const HivraChat = dynamic(() => import("@/components/hivra/HivraChat").then((m) => ({ default: m.HivraChat })), { ssr: false });
-const HivraLogin = dynamic(() => import("@/components/hivra/HivraLogin").then((m) => ({ default: m.HivraLogin })), { ssr: false });
-const HivraGitHubConnect = dynamic(() => import("@/components/hivra/HivraGitHubConnect").then((m) => ({ default: m.HivraGitHubConnect })), { ssr: false });
 import { AgentDesktopEntry } from "@/components/hivra/AgentDesktopEntry";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
 import { HivraProviderWorkspace } from "@/components/hivra/HivraProviderWorkspace";
@@ -175,6 +172,9 @@ const HivraTelegram = dynamic(
   () => import("@/components/hivra/HivraTelegram").then((mod) => mod.HivraTelegram, surfaceCodeUnavailable),
   { loading: () => <LoadingState compact label="Loading Telegram…" /> },
 );
+const HivraChat = dynamic(() => import("@/components/hivra/HivraChat").then((mod) => mod.HivraChat, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening chat…" /> });
+const HivraLogin = dynamic(() => import("@/components/hivra/HivraLogin").then((mod) => mod.HivraLogin, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening sign-in…" /> });
+const HivraGitHubConnect = dynamic(() => import("@/components/hivra/HivraGitHubConnect").then((mod) => mod.HivraGitHubConnect, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening GitHub connect…" /> });
 /**
  * Starts downloading a desktop's code before the page knows which computer it
  * shows (Omarchy's desktop is a thin wrapper around the remote one). The
@@ -1825,12 +1825,12 @@ function AuthenticatedAgentPage() {
         </DesktopTabOpen.Provider>
         {chatOpened && (chatSurfaceReady && awake || retainKvmChat) && agent.chat_url ? (
           <div hidden={!showChat} inert={!showChat} style={{ height: "100%", minHeight: 0 }}>
-            <HivraChat key={`${agent.id}:${agent.chat_url}:chat${retainKvmChat ? "" : surfaceEpoch}`} boxUrl={agent.chat_url} agentName={agent.name} accent={accent} agentKind={cliKind} storageKey={agent.id} token={agent.api_token} goal={agent.goal} context={agent.context} firstTask={agent.first_task} emoji={agent.emoji} instanceId={agent.id} modelLabel={agent.llm_config?.model} computerId={agent.id}
+            <SurfaceCodeBoundary visible={showChat}><HivraChat key={`${agent.id}:${agent.chat_url}:chat${retainKvmChat ? "" : surfaceEpoch}`} boxUrl={agent.chat_url} agentName={agent.name} accent={accent} agentKind={cliKind} storageKey={agent.id} token={agent.api_token} goal={agent.goal} context={agent.context} firstTask={agent.first_task} emoji={agent.emoji} instanceId={agent.id} modelLabel={agent.llm_config?.model} computerId={agent.id}
               guestPaused={retainKvmChat ? !awake || !chatSurfaceReady : undefined}
               typingWakeGeneration={showChat && retainKvmChat && agent.owner_chat_prewake === true ? wakeEpoch : undefined}
               preWakeOnOpen={!awake && showChat && retainKvmChat && agent.owner_chat_prewake === true && openedChat?.openWakeCycle === sleepCycle}
               wakeReadiness={wakeReadiness}
-              onConnectionServiceRestarted={() => setSurfaceSignInEpoch((epoch) => epoch + 1)} />
+              onConnectionServiceRestarted={() => setSurfaceSignInEpoch((epoch) => epoch + 1)} /></SurfaceCodeBoundary>
           </div>
         ) : null}
         {awake && agent.status === "running" && agent.chat_url && agent.computer_profile !== "windows" ? (
@@ -1946,7 +1946,7 @@ function AuthenticatedAgentPage() {
             <DashboardView url={`${agent.chat_url.replace(/\/$/, "")}${dashboardPath}`}
               token={tok} label={`${def?.name || "Agent"} · dashboard`} surfaceId="aeon" active={effectiveTab === "aeon"} onManage={() => selectTab("manage")} connectName={def?.name} displayName={agent.name || def?.name} onStatusChange={handleDashboardStatusChange} />
           ) : (
-            <HivraGitHubConnect boxUrl={agent.chat_url} boxId={agent.id} onDone={refreshChatReadiness} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} defaultManagedCredits={Boolean(agent.managed_venice)} />
+            <SurfaceCodeBoundary><HivraGitHubConnect boxUrl={agent.chat_url} boxId={agent.id} onDone={refreshChatReadiness} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} defaultManagedCredits={Boolean(agent.managed_venice)} /></SurfaceCodeBoundary>
           )
         ) : effectiveTab === "chat" && isComputer ? (
           attachedAgent && agent.chat_url ? (
@@ -1972,7 +1972,7 @@ function AuthenticatedAgentPage() {
           ) : loggedIn === null ? (
             <LoadingState compact label="Checking access…" />
           ) : loggedIn ? null : (
-            <HivraLogin boxUrl={agent.chat_url} onDone={refreshChatReadiness} agentKind={cliKind} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} />
+            <SurfaceCodeBoundary><HivraLogin boxUrl={agent.chat_url} onDone={refreshChatReadiness} agentKind={cliKind} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} /></SurfaceCodeBoundary>
           )
         ) : effectiveTab === "desktop" ? (
           !isComputer ? (

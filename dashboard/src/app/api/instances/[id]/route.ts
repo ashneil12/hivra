@@ -974,13 +974,7 @@ export async function GET(
     const { instance, err } = instanceResult;
     if (err) return err;
 
-    // Kick off alert lookups right after authorization passes so they overlap
-    // with provider/gateway sync below; attach noop catch so early returns never
-    // leak an unhandled promise rejection.
-    const alertsPromise = Promise.all([
-      getLatestFailedInstanceUpdateAlerts([id]),
-      getLatestInstanceFailureAlerts([id]),
-    ]);
+    const alertsPromise = Promise.all([getLatestFailedInstanceUpdateAlerts([id]), getLatestInstanceFailureAlerts([id])]);
     void alertsPromise.catch(() => {});
 
     const searchParams = _req.nextUrl?.searchParams ?? new URL(_req.url).searchParams;

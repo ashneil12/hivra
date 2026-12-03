@@ -71,6 +71,9 @@ async function worker(t, { script, bindings = {} } = {}) {
         assert.equal(request.headers.get('x-hivra-signature'), expected);
       }
       const result = script ? script(url.host, body, calls, url.pathname) : reply('Hello!');
+      if (result.rawBody !== undefined) {
+        return new Response(result.rawBody, { status: result.status ?? 200, headers: { 'content-type': 'text/event-stream', ...result.headers } });
+      }
       return new Response(JSON.stringify(result.body), { status: result.status ?? 200, headers: { 'content-type': 'application/json', ...result.headers } });
     },
     log: new Log(LogLevel.NONE),
@@ -2144,4 +2147,79 @@ test('switching modelProvider without preferredModel clears stale model and webh
   assert.equal(computeCalls.length, 0);
   assert.ok(!sawToolNames.includes('run_command'), 'external webhook must never receive run_command');
   assert.ok(!sawToolNames.includes('delegate_coding_agent'), 'external webhook must never receive delegate_coding_agent');
+});
+
+test('streaming SSE delivers deltas, sanitizes DSML via reset, and falls back on truncated upstream streams', async (t) => {
+  let reqNum = 0;
+  const { mf, call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: (host, body) => {
+      reqNum += 1;
+      assert.equal(body.stream, true);
+      if (reqNum === 1) {
+        return {
+          rawBody: [
+            'data: {"choices":[{"delta":{"content":"Hello "}}]}',
+            'data: {"choices":[{"delta":{"content":"world!"}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            'data: [DONE]',
+            '',
+          ].join('\n'),
+        };
+      }
+      if (reqNum === 2) {
+        return {
+          rawBody: [
+            'data: {"choices":[{"delta":{"content":"Clean answer <｜DSML｜function_calls>bad</｜DSML｜function_calls>"}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            'data: [DONE]',
+            '',
+          ].join('\n'),
+        };
+      }
+      if (reqNum === 3) {
+        assert.equal(host, 'primary.example.test');
+        return {
+          rawBody: 'data: {"choices":[{"delta":{"content":"partial truncated"}}]}\n',
+        };
+      }
+      assert.equal(host, 'fallback.example.test');
+      return {
+        rawBody: [
+          'data: {"choices":[{"delta":{"content":"Recovered reply"}}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          'data: [DONE]',
+          '',
+        ].join('\n'),
+      };
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const parseSse = (text) => text.trim().split('\n\n').map((block) => {
+    const ev = block.match(/^event: (.+)$/m)?.[1];
+    const data = JSON.parse(block.match(/^data: (.+)$/m)?.[1] ?? 'null');
+    return { ev, data };
+  });
+
+  const path = `/v1/agents/${agentId}/sessions/${sessionId}/messages`;
+  const r1 = await mf.dispatchFetch(`${BASE}${path}`, signed('user_alice', 'POST', path, { content: 'hi', stream: true }));
+  assert.equal(r1.status, 200);
+  assert.match(r1.headers.get('content-type') ?? '', /text\/event-stream/);
+  const ev1 = parseSse(await r1.text());
+  assert.deepEqual(ev1.filter((e) => e.ev === 'delta').map((e) => e.data.delta), ['Hello ', 'world!']);
+  assert.equal(ev1.at(-1)?.ev, 'done');
+  assert.equal(ev1.at(-1)?.data?.reply?.content, 'Hello world!');
+
+  const r2 = await mf.dispatchFetch(`${BASE}${path}`, signed('user_alice', 'POST', path, { content: 'dsml test', stream: true }));
+  const ev2 = parseSse(await r2.text());
+  assert.ok(ev2.some((e) => e.ev === 'reset'), 'sanitized DSML reply must emit reset event');
+  assert.equal(ev2.at(-1)?.ev, 'done');
+  assert.equal(ev2.at(-1)?.data?.reply?.content, 'Clean answer');
+
+  const r3 = await mf.dispatchFetch(`${BASE}${path}`, signed('user_alice', 'POST', path, { content: 'truncate test', stream: true }));
+  const ev3 = parseSse(await r3.text());
+  assert.ok(ev3.some((e) => e.ev === 'reset'), 'truncated primary stream fallback must emit reset event');
+  assert.equal(ev3.at(-1)?.ev, 'done');
+  assert.equal(ev3.at(-1)?.data?.reply?.content, 'Recovered reply');
 });
