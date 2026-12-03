@@ -331,9 +331,8 @@ describe("runLiteManagedInference", () => {
       makeDeps({
         fetchFn: fetchFn as unknown as typeof fetch,
         getWalletSummary: async () => ({
-          card: { walletType: "card" as const, balanceMicroUsd: 5_000_000, reservedMicroUsd: 0, availableMicroUsd: 5_000_000 },
-          hermesos: { walletType: "hermesos" as const, balanceMicroUsd: 0, reservedMicroUsd: 0, availableMicroUsd: 0 },
-          totalAvailableMicroUsd: 5_000_000,
+          card: { totalValueMicroUsd: 5_000_000, reservedMicroUsd: 0, availableMicroUsd: 5_000_000 },
+          hermesos: { totalValueMicroUsd: 0, reservedMicroUsd: 0, availableMicroUsd: 0, remainingTokenAmountRaw: "0" },
         }),
         createReservation: jest.fn().mockResolvedValue({ reservationId: "res-temp-1" }),
         captureReservation: jest.fn().mockResolvedValue({ capturedMicroUsd: 100 }),
