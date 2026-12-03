@@ -25,7 +25,9 @@ it("requires current proof from both Classic containers, message history, socket
     writeFileSync(join(box.dir, "bin", "nsenter"), '#!/bin/sh\nshift 3; exec "$@"\n', { mode: 0o755 });
     sql("create table messages(timestamp real)");
     state();
+    expect(box.execTargets()).toEqual([]);
     expect(run().stdout.trim()).toBe("CLASSIC_IDLE");
+    expect(box.execTargets().length).toBeGreaterThan(0);
     state({ active_agents: 1 });
     expect(run().status).not.toBe(0);
     state({ updated_at: "2000-01-01T00:00:00Z" });
