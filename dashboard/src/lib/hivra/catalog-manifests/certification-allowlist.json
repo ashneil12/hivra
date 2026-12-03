@@ -461,6 +461,36 @@
       "provisionerVersion": "2026.11.26.1",
       "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
       "certifiedAt": "2026-11-27T08:43:49.475Z"
+    },
+    "victoriametrics": {
+      "manifestSha256": "bf827e83db3c27b162893e3327411ac0604ed8e6608767a77b1f94d89f1d88ce",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:35:17.996Z"
+    },
+    "mailpit": {
+      "manifestSha256": "f0360c2b28648e8c8f7294cd256d0447805dee5eb22a442ddd517d383af2ac76",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:08:05.843Z"
+    },
+    "omni-tools": {
+      "manifestSha256": "c60cd44f3fe7584740917861ee53448ff36a684532043844c261b3a3e442129c",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:11:15.087Z"
+    },
+    "upsnap": {
+      "manifestSha256": "c07696936ea3aea63edc46a7454bd9c1ba8250bf925fc4e8586ffffce4d8f577",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:23:18.010Z"
+    },
+    "seaquel": {
+      "manifestSha256": "99761c1320eec33172a306df81ee78897952bc94a2ada6b9f384fdb3ebecb22d",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:26:15.644Z"
     }
   }
 }
