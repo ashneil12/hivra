@@ -14,7 +14,7 @@ describe("package ops scripts", () => {
   });
 
   it("does not reinstall local pre-push verification hooks during install", () => {
-    expect(scripts.postinstall).toBeUndefined();
+    expect(scripts.postinstall).toBe("node scripts/patch-ssh2-pq-kex.cjs");
     expect(scripts["setup:guardrails"]).toBeUndefined();
   });
 
