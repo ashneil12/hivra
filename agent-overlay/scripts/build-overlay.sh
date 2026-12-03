@@ -6,8 +6,8 @@ set -euo pipefail
 TAG=${1:?upstream tag}; VER=${2:?overlay version}; UPSRC=${3:-}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 REPO_SHA=$(git -C "$HERE" rev-parse --short=12 HEAD)
-# Upstream publishes nousresearch/hermes-agent:stable and rc.N-<tag>; resolve the index digest, pin it.
-DIGEST=$(docker buildx imagetools inspect "nousresearch/hermes-agent:${HIVRA_UPSTREAM_REF:-stable}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+# Upstream publishes versioned nousresearch/hermes-agent:<tag> (plus stable and rc.N-<tag>); pin by digest.
+DIGEST=$(docker buildx imagetools inspect "nousresearch/hermes-agent:${HIVRA_UPSTREAM_REF:-${TAG}}" --format '{{json .Manifest.Digest}}' | tr -d '"')
 UPSTREAM_IMAGE="nousresearch/hermes-agent@${DIGEST}"
 echo "upstream: $UPSTREAM_IMAGE (tag $TAG)"
 docker pull -q "$UPSTREAM_IMAGE" >/dev/null
@@ -18,6 +18,10 @@ UPSTREAM_COMMIT=$(git ls-remote https://github.com/NousResearch/hermes-agent.git
   | awk '$2 ~ /\^\{\}$/ {peeled=$1} {any=$1} END {print (peeled ? peeled : any)}')
 [[ "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "cannot resolve upstream tag $TAG to a commit" >&2; exit 1; }
 echo "upstream source: $TAG -> $UPSTREAM_COMMIT"
+if [[ "${ALLOW_UPSTREAM_REV_MISMATCH:-0}" != "1" && -n "$UPSTREAM_REV" && "$UPSTREAM_REV" != "$UPSTREAM_COMMIT" ]]; then
+  echo "upstream image commit ($UPSTREAM_REV) does not match tag $TAG ($UPSTREAM_COMMIT); set HIVRA_UPSTREAM_REF=$TAG or ALLOW_UPSTREAM_REV_MISMATCH=1" >&2
+  exit 1
+fi
 IMG="hivra-hermes:${TAG}-${VER}-${REPO_SHA}"
 docker buildx build --platform "${PLATFORM:-linux/amd64}" --load \
   --build-arg UPSTREAM_IMAGE="$UPSTREAM_IMAGE" --build-arg UPSTREAM_TAG="$TAG" --build-arg UPSTREAM_COMMIT="$UPSTREAM_COMMIT" \

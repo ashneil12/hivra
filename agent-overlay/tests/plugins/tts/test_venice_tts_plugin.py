@@ -106,15 +106,21 @@ def test_missing_key_raises_for_dispatcher_envelope(venice_tts, monkeypatch, tmp
 
 
 def test_explicit_provider_routes_through_tool_dispatcher(venice_tts, monkeypatch, tmp_path):
-    """tts.provider: venice reaches the plugin via tools.tts_tool's plugin dispatcher."""
+    """tts.provider: venice reaches the plugin via speech.synthesis.plugins / tools.tts_tool_plugins."""
+    import importlib
+
     from agent import tts_registry
-    from tools.tts_tool_plugins import _dispatch_to_plugin_provider
+
+    try:
+        tts_plugins = importlib.import_module("speech.synthesis.plugins")
+    except ImportError:
+        tts_plugins = importlib.import_module("tools.tts_tool_plugins")
 
     seen = _capture_post(monkeypatch)
     monkeypatch.setattr(tts_registry, "get_provider",
                         lambda name: venice_tts.VeniceTTSProvider() if name == "venice" else None)
-    monkeypatch.setattr("tools.tts_tool_plugins._lookup_plugin_provider",
+    monkeypatch.setattr(tts_plugins, "_lookup_plugin_provider",
                         lambda key, **kw: venice_tts.VeniceTTSProvider() if key == "venice" else None)
     out = tmp_path / "x.mp3"
-    assert _dispatch_to_plugin_provider("hello", str(out), "venice", {"provider": "venice"}) == str(out)
+    assert tts_plugins._dispatch_to_plugin_provider("hello", str(out), "venice", {"provider": "venice"}) == str(out)
     assert seen["json"]["input"] == "hello"
