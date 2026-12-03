@@ -1,0 +1,136 @@
+{
+  "slug": "mirrormate",
+  "checkedAt": "2026-12-03T01:58:13.459Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "orangekame3/mirrormate is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "orangekame3/mirrormate",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/orangekame3/mirrormate:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/orangekame3/mirrormate:latest",
+        "digest": "sha256:58af53180e798644be67c6d9c6cc5d9ddd8558cd3f782cb59ff48657fb39ccbe",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.9s",
+      "evidence": {
+        "container": "hivra-verify-mirrormate-b1ajha",
+        "hostPort": 4011,
+        "image": "ghcr.io/orangekame3/mirrormate:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mirrormate-b1ajha",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4011:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mirrormate-b1ajha-data:/data",
+          "ghcr.io/orangekame3/mirrormate:latest"
+        ],
+        "pullStdout": "\nf9df49fccecf: Pull complete\n0529a1a034d6: Pull complete\n9927c812af27: Pull complete\n311c85b8e21a: Pull complete\nab2710798488: Pull complete\nf04e6f4380f9: Pull complete\n7903b1a46ef7: Pull complete\n5d403f5190bf: Pull complete\nbd735224ab39: Pull complete\n708ce698e2a1: Pull complete\n5b1786f509b6: Pull complete\nDigest: sha256:58af53180e798644be67c6d9c6cc5d9ddd8558cd3f782cb59ff48657fb39ccbe\nStatus: Downloaded newer image for ghcr.io/orangekame3/mirrormate:latest\nghcr.io/orangekame3/mirrormate:latest\n",
+        "runStdout": "21c5db1fe903f334e11831976247d9cee8667c680a5f6fb8b0c2a80629849032",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.9,
+          "attempts": 2
+        },
+        "memUsage": "97.13MiB / 7.747GiB",
+        "memBytes": 101848187
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mirrormate-b1ajha",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63141,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--PH0_yyPZ5yPdi6emOeC7j--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/3675eaeea29189ce.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-2eb758dea75faf50.js\"/><script src=\"/_next/static/chunks/4bd1b69",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-c023c6e3521b1417.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><!--PH0_yyPZ5yPdi6emOeC7j--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/3675eaeea29189ce.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 97.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 101848187,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

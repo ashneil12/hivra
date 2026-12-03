@@ -1,0 +1,136 @@
+{
+  "slug": "mysql-workbench",
+  "checkedAt": "2026-12-03T01:50:33.586Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-mysql-workbench is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-mysql-workbench",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/mysql-workbench:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/mysql-workbench:latest",
+        "digest": "sha256:ea09fe5a01ae2cf2d4733d1723822fb57bb60924415783134ff1c5e264028781",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.2s",
+      "evidence": {
+        "container": "hivra-verify-mysql-workbench-k089r2",
+        "hostPort": 3977,
+        "image": "lscr.io/linuxserver/mysql-workbench:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mysql-workbench-k089r2",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3977:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mysql-workbench-k089r2-config:/config",
+          "lscr.io/linuxserver/mysql-workbench:latest"
+        ],
+        "pullStdout": "945: Pull complete\na6c2ce370bc3: Pull complete\n1eebef571970: Pull complete\n33e59f89bf4a: Pull complete\nc1824df5764d: Pull complete\na821f3464ecb: Pull complete\nc618736e48a8: Pull complete\n43f43a5f71d6: Pull complete\n2d9bdc1b57fa: Pull complete\n41c002a5ecc4: Pull complete\n102403406e90: Pull complete\nDigest: sha256:ea09fe5a01ae2cf2d4733d1723822fb57bb60924415783134ff1c5e264028781\nStatus: Downloaded newer image for lscr.io/linuxserver/mysql-workbench:latest\nlscr.io/linuxserver/mysql-workbench:latest\n",
+        "runStdout": "27a46ff03dbbc33013108a097050870c468f0b0359bd86b6e9586a0d855752c8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.2,
+          "attempts": 6
+        },
+        "memUsage": "119.9MiB / 7.747GiB",
+        "memBytes": 125724262
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mysql-workbench-k089r2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58526,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.30.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 119.9MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 125724262,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
