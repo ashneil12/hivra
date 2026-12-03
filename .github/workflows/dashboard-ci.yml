@@ -128,6 +128,9 @@ jobs:
       - name: Enforce slop-ratchet ceilings
         run: npm run guard:slop-ratchet
 
+      - name: Verify feature-map routes and specs
+        run: npm run guard:feature-map
+
       - name: Every test file is run by CI or exempted with a reason
         run: node scripts/check-test-wiring.cjs
 
