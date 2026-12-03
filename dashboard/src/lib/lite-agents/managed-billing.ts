@@ -42,7 +42,7 @@ export interface LiteStarterAllowanceSnapshot {
 }
 
 export interface LiteManagedBillingReceipt {
-  source: "starter_allowance" | "managed_venice";
+  source: "starter_allowance" | "managed_venice" | "chatgpt_codex";
   walletType?: ManagedVeniceWalletType;
   model?: string;
   costMicroUsd: number;

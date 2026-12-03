@@ -3,7 +3,7 @@ import "server-only";
 import { isAllowedLiteRoute, liteSignatureHeaders } from "./signing";
 
 const MIN_SECRET_LENGTH = 32;
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = 115_000;
 
 export interface LiteWorkerConfig {
   url: string;
@@ -12,7 +12,10 @@ export interface LiteWorkerConfig {
 
 /** The Worker's address and signing secret, or null when this deployment has none. */
 export function liteWorkerConfig(env: NodeJS.ProcessEnv = process.env): LiteWorkerConfig | null {
-  const url = env.HIVRA_LITE_AGENT_URL?.trim().replace(/\/+$/, "");
+  const rawUrl = env.HIVRA_LITE_AGENT_URL?.trim() ?? "";
+  let urlEnd = rawUrl.length;
+  while (urlEnd > 0 && rawUrl.charCodeAt(urlEnd - 1) === 47) urlEnd -= 1;
+  const url = rawUrl.slice(0, urlEnd);
   const secret = env.HIVRA_LITE_AGENT_SECRET?.trim();
   if (!url || !secret || secret.length < MIN_SECRET_LENGTH) return null;
   try {

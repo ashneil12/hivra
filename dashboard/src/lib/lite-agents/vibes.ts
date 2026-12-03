@@ -3,6 +3,7 @@ export const AGENT_VIBES = [
   "brutally_honest",
   "dry_playful",
   "calm_operator",
+  "custom",
 ] as const;
 
 export type AgentVibe = (typeof AGENT_VIBES)[number];
@@ -35,6 +36,11 @@ export const AGENT_VIBE_OPTIONS: readonly AgentVibeOption[] = [
     id: "calm_operator",
     label: "Calm operator",
     summary: "Steady chief-of-staff energy. Cuts noise to what matters.",
+  },
+  {
+    id: "custom",
+    label: "Custom / Blank",
+    summary: "No preset vibe. Keeps human writing and backbone, plus your own instructions.",
   },
 ] as const;
 

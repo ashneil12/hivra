@@ -53,6 +53,7 @@ export function VibePicker({
       >
         {AGENT_VIBE_OPTIONS.map((option, index) => {
           const selected = value === option.id;
+          const hasMatch = AGENT_VIBE_OPTIONS.some((o) => o.id === value);
           const optLabelId = `${baseId}-opt-${option.id}-label`;
           const optDescId = `${baseId}-opt-${option.id}-desc`;
           return (
@@ -64,14 +65,16 @@ export function VibePicker({
               type="button"
               role="radio"
               aria-checked={selected}
+              aria-disabled={disabled || undefined}
               aria-labelledby={optLabelId}
               aria-describedby={optDescId}
-              tabIndex={selected ? 0 : -1}
+              tabIndex={selected || (!hasMatch && index === 0) ? 0 : -1}
               data-selected={selected ? "true" : "false"}
               className={styles.vibeCard}
-              disabled={disabled}
               onKeyDown={(e) => handleKeyDown(index, e)}
-              onClick={() => onChange(option.id)}
+              onClick={() => {
+                if (!disabled) onChange(option.id);
+              }}
             >
               <span className={styles.vibeCardHead}>
                 <strong id={optLabelId}>{option.label}</strong>

@@ -33,12 +33,15 @@
 
 :global(:root.dark) .root,
 :global(.dark) .root {
+  color-scheme: dark;
   --lite-stage-bg: var(--hg-bg, #171717);
   --lite-rail-bg: var(--hg-surface, #1d1d1f);
   --lite-in-bg: #262629;
   --lite-in-hover: #333338;
   --lite-ink: var(--hg-fg, #f5f5f7);
   --lite-sub: #98989f;
+  --lite-hair: rgba(255, 255, 255, 0.1);
+  --lite-hair-strong: rgba(255, 255, 255, 0.18);
   --lite-lift: 0 2px 12px rgba(0, 0, 0, 0.45);
 }
 
@@ -187,6 +190,7 @@
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   font-size: 12.5px;
   font-weight: 600;
@@ -202,6 +206,7 @@
 .textarea,
 .select {
   width: 100%;
+  min-width: 0;
   min-height: 42px;
   padding: 10px 13px;
   border-radius: 13px;
@@ -1424,9 +1429,10 @@
 
 .composerFoot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 0 6px 0 46px;
   min-height: 20px;
   font-size: 11.5px;
@@ -1565,6 +1571,7 @@
 
 .detailSection {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -2842,7 +2849,8 @@
   outline-offset: 2px;
 }
 
-.vibeCard:disabled {
+.vibeCard:disabled,
+.vibeCard[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
@@ -2873,8 +2881,135 @@
   color: color-mix(in srgb, var(--lite-ink) 80%, transparent);
 }
 
+.vibeGrid .vibeCard:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.detailsPanel .vibeGrid .vibeCard:last-child:nth-child(odd) {
+  grid-column: auto;
+}
+
+.modelSourceTabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--lite-hair);
+  background: color-mix(in srgb, var(--lite-in-bg) 56%, transparent);
+}
+
+.modelSourceTab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 7px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lite-sub);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.modelSourceTab:hover:not(:disabled):not([data-selected="true"]) {
+  color: var(--lite-ink);
+}
+
+.modelSourceTab[data-selected="true"] {
+  background: var(--lite-stage-bg);
+  color: var(--lite-ink);
+  border-color: var(--lite-hair-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+:global(:root.dark) .modelSourceTab[data-selected="true"],
+:global(.dark) .modelSourceTab[data-selected="true"] {
+  background: var(--lite-in-hover);
+}
+
+.modelSourceTab:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+}
+
+.modelQuickRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--lite-hair);
+  background: color-mix(in srgb, var(--lite-in-bg) 48%, transparent);
+}
+
+.modelQuickCopy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.modelQuickLabel {
+  font-size: 11px;
+  color: var(--lite-sub);
+}
+
+.modelQuickValue {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lite-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deviceCodeBox {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--lite-hair-strong);
+  background: color-mix(in srgb, var(--lite-in-bg) 52%, transparent);
+}
+
+.deviceCodeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--lite-hair);
+  background: var(--lite-stage-bg);
+}
+
+.deviceCodeValue {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--lite-ink);
+}
+
+.deviceWaitRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--lite-sub);
+}
+
 @media (max-width: 480px) {
   .vibeGrid {
     grid-template-columns: 1fr;
+  }
+
+  .vibeGrid .vibeCard:last-child:nth-child(odd) {
+    grid-column: auto;
   }
 }

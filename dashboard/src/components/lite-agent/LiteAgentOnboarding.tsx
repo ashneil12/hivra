@@ -163,7 +163,10 @@ export function LiteAgentOnboarding({
             <VibePicker
               value={vibe}
               hint="Writes like a real person with a backbone by default. Pick how you want it to come across:"
-              onChange={setVibe}
+              onChange={(next) => {
+                setSelectedPackId(null);
+                setVibe(next);
+              }}
             />
 
             <label className={styles.field}>
@@ -173,7 +176,10 @@ export function LiteAgentOnboarding({
               <textarea
                 className={styles.textarea}
                 value={persona}
-                onChange={(e) => setPersona(e.target.value)}
+                onChange={(e) => {
+                  setSelectedPackId(null);
+                  setPersona(e.target.value);
+                }}
                 maxLength={4000}
                 placeholder="Help me plan my mornings, challenge weak ideas, and keep track of open loops."
               />

@@ -1914,3 +1914,234 @@ test('strips leaked DeepSeek DSML tool XML linearly on final no-tools rounds', a
   assert.ok(!res.body.reply.content.includes('invoke name='), 'leaked tool tag must be stripped');
   assert.deepEqual(res.body.reply.bubbles, ['Here is the clean answer.', 'Neon wins for low traffic.']);
 });
+
+test('custom blank vibe omits preset personality directive and persists cleanly', async (t) => {
+  let capturedSystem = '';
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: (_host, body) => {
+      capturedSystem = body.messages?.[0]?.content ?? '';
+      return reply('Direct answer.');
+    },
+  });
+
+  const created = await call('user_alice', 'POST', '/v1/agents', {
+    name: 'BlankSlate',
+    vibe: 'custom',
+    persona: 'Answer like a terse UNIX manual.',
+    seedWelcome: true,
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.agent.vibe, 'custom');
+  const sessionId = created.body.agent.sessions[0].id;
+  const welcomeRes = await call('user_alice', 'GET', `/v1/agents/${created.body.agent.id}/sessions/${sessionId}`);
+  assert.ok(welcomeRes.body.messages[0].content.includes('Blank slate'));
+
+  const sent = await call('user_alice', 'POST', `/v1/agents/${created.body.agent.id}/sessions/${sessionId}/messages`, {
+    content: 'Hey',
+  });
+  assert.equal(sent.status, 200);
+  assert.ok(!capturedSystem.includes('Personality vibe:'), 'custom vibe must not inject any preset vibe directive');
+  assert.ok(capturedSystem.includes('Answer like a terse UNIX manual.'));
+});
+
+test('modelProvider and preferredModel persist and forward across managed inference bridge', async (t) => {
+  const seenInferencePayloads = [];
+  let inferenceStatus = 200;
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      INFERENCE_BRIDGE_URL: 'https://infer.example.test/api/internal/lite-inference',
+    },
+    script: (host, body) => {
+      if (host === 'infer.example.test') {
+        seenInferencePayloads.push(body);
+        if (inferenceStatus === 401) {
+          return { status: 401, body: { error: 'codex_auth_required' } };
+        }
+        return {
+          status: 200,
+          body: {
+            model: body.model || 'gpt-6.2-sol',
+            choices: [{ message: { role: 'assistant', content: 'Powered by GPT-6.2.' } }],
+            billing: { source: 'chatgpt_codex', model: body.model || 'gpt-6.2-sol', costMicroUsd: 0 },
+          },
+        };
+      }
+      return reply('unexpected');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const patched = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    modelProvider: 'codex',
+    preferredModel: 'gpt-6.2-astra',
+  });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.body.agent.modelProvider, 'codex');
+  assert.equal(patched.body.agent.preferredModel, 'gpt-6.2-astra');
+
+  const okMsg = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Review this plan',
+  });
+  assert.equal(okMsg.status, 200);
+  assert.equal(seenInferencePayloads.length, 1);
+  assert.equal(seenInferencePayloads[0].provider, 'codex');
+  assert.equal(seenInferencePayloads[0].model, 'gpt-6.2-astra');
+
+  inferenceStatus = 401;
+  const unauthMsg = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Try after disconnect',
+  });
+  assert.equal(unauthMsg.status, 401);
+  assert.equal(unauthMsg.body.error, 'codex_auth_required');
+});
+
+test('delegate_coding_agent runs directly on sandbox and gates home_computer behind owner Approve', async (t) => {
+  const computeCalls = [];
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computeCalls.push(body);
+        return {
+          status: 200,
+          body: { ok: true, kind: body.targetKind, stdout: 'Tests passed (12/12)', stderr: '', exitCode: 0, truncated: false },
+        };
+      }
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'code-sbx-1',
+                  type: 'function',
+                  function: {
+                    name: 'delegate_coding_agent',
+                    arguments: JSON.stringify({
+                      targetId: '22222222-2222-4222-8222-222222222222',
+                      targetKind: 'gvisor_sandbox',
+                      cli: 'claude',
+                      mode: 'read_only',
+                      prompt: 'Check test status',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (turn === 2) return reply('Claude Code checked the sandbox: 12/12 passing.');
+      if (turn === 3) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'code-home-1',
+                  type: 'function',
+                  function: {
+                    name: 'delegate_coding_agent',
+                    arguments: JSON.stringify({
+                      targetId: '33333333-3333-4333-8333-333333333333',
+                      targetKind: 'home_computer',
+                      cli: 'codex',
+                      mode: 'edit',
+                      workdir: '/repo',
+                      prompt: 'Fix lint error in index.ts',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Queued Codex CLI on your Mac. Tap Approve above chat to run it.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sbxRes = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Audit the sandbox tests with Claude Code',
+  });
+  assert.equal(sbxRes.status, 200);
+  assert.equal(computeCalls.length, 1);
+  assert.equal(computeCalls[0].action, 'exec_coding_agent');
+  assert.equal(computeCalls[0].targetKind, 'gvisor_sandbox');
+  assert.equal(computeCalls[0].cli, 'claude');
+
+  const homeRes = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Run Codex on my Mac to fix lint',
+  });
+  assert.equal(homeRes.status, 200);
+  assert.equal(computeCalls.length, 1, 'home_computer coding run must NOT execute before owner Approve');
+
+  const tasksRes = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  const homeTask = tasksRes.body.tasks[0];
+  assert.equal(homeTask.status, 'awaiting_approval');
+  assert.ok(homeTask.approvalSummary.includes('Codex CLI (edit)'));
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${homeTask.id}/approve`, { approved: true });
+  assert.equal(approved.status, 200);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(computeCalls.length, 2);
+  assert.equal(computeCalls[1].action, 'exec_coding_agent');
+  assert.equal(computeCalls[1].targetKind, 'home_computer');
+  assert.equal(computeCalls[1].ownerApproved, true);
+});
+
+test('switching modelProvider without preferredModel clears stale model and webhooks disable compute tools', async (t) => {
+  const computeCalls = [];
+  let sawToolNames = [];
+  const { call, mf } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computeCalls.push(body);
+        return { status: 200, body: { ok: true } };
+      }
+      sawToolNames = (body.tools ?? []).map((tool) => tool?.function?.name);
+      return reply('Webhook reply without compute.');
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const toCodex = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    modelProvider: 'codex',
+    preferredModel: 'gpt-6.2-astra',
+    webhook: { secret: 'webhook-secret-at-least-16-chars' },
+  });
+  assert.equal(toCodex.body.agent.preferredModel, 'gpt-6.2-astra');
+
+  const backToManaged = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    modelProvider: 'managed',
+  });
+  assert.equal(backToManaged.body.agent.modelProvider, 'managed');
+  assert.equal(backToManaged.body.agent.preferredModel, null, 'switching provider must clear stale preferredModel');
+
+  const whRes = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-hivra-webhook-secret': 'webhook-secret-at-least-16-chars',
+    },
+    body: JSON.stringify({ message: 'Run shell command on my sandbox', sender: 'stranger' }),
+  });
+  assert.equal(whRes.status, 200);
+  assert.equal(computeCalls.length, 0);
+  assert.ok(!sawToolNames.includes('run_command'), 'external webhook must never receive run_command');
+  assert.ok(!sawToolNames.includes('delegate_coding_agent'), 'external webhook must never receive delegate_coding_agent');
+});
