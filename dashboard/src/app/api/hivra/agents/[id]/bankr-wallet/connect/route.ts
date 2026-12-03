@@ -51,6 +51,9 @@ async function loadAgentForWallet(id: string, userId: string): Promise<AgentGate
   if (!bankrSkillsDirForType(agent.type)) {
     return { ok: false, response: apiError("Wallet not supported for this agent type", 400) };
   }
+  if (agent.computer_substrate && agent.computer_substrate !== "proxmox-kvm") {
+    return { ok: false, response: apiError("Wallet is not supported on this computer type", 400) };
+  }
   // Resolve the SSH context before touching the wallet row, so an unreachable
   // box refuses the change instead of leaving the row and the box out of step.
   let executionContext: HivraAgentExecutionContext | null = null;

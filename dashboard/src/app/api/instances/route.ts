@@ -622,7 +622,16 @@ export async function POST(request: NextRequest) {
     // A Free account never gets a Hivra-hosted computer, so don't walk it
     // through card verification for one. Checked ahead of the abuse gate;
     // createInstance enforces the same rule as the final authority.
-    if (json?.productSurface !== "workspace_cloud") {
+    if (json?.productSurface === "workspace_cloud") {
+      return apiError(
+        "Use /api/workspace-cloud/instances to provision Workspace Cloud agents.",
+        400,
+        { failureType: "workspace_cloud_wrong_route" },
+        { failureType: "workspace_cloud_wrong_route" },
+        { ctx, failureType: "workspace_cloud_wrong_route" }
+      );
+    }
+    {
       const entitlement = await resolveEffectiveSubscription(userId);
       if (isFreeAccountEntitlement(entitlement)) {
         return apiError(

@@ -1407,6 +1407,7 @@ export async function GET(
             }
             status = nextStatus;
           }
+
         }
         if (promotedToRunning && statusPersisted && isWebfreeBackend(instance!.backend)) {
           scheduleSoulSeedReconcileAfterResponse({

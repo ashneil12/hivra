@@ -26,8 +26,14 @@ export function isDailyBriefJob(job: unknown): boolean {
  * so a user can't win a free extra standing task just by naming a task "Daily
  * brief". They'd have to match both our name and our precise cron string.
  */
+const PLATFORM_DAILY_BRIEF_SCHEDULE_RE = /^(?:[0-5]?\d) 8 \* \* \*$/;
+
 export function isPlatformDailyBriefJob(job: unknown): boolean {
   if (!job || typeof job !== "object") return false;
   const j = job as { name?: unknown; schedule?: unknown };
-  return j.name === DAILY_BRIEF_NAME && j.schedule === DAILY_BRIEF_SCHEDULE;
+  return (
+    j.name === DAILY_BRIEF_NAME &&
+    typeof j.schedule === "string" &&
+    PLATFORM_DAILY_BRIEF_SCHEDULE_RE.test(j.schedule.trim())
+  );
 }

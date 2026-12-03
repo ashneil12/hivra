@@ -57,7 +57,7 @@ describe("provisionWorkspaceCloudAgent config guards", () => {
 
 describe("OAuth device-login scripts", () => {
   function decodeGuest(hostScript: string): string {
-    const b64 = hostScript.match(/echo '([A-Za-z0-9+/=]+)' \| base64 -d/)?.[1] ?? "";
+    const b64 = hostScript.match(/(?:echo|printf '%s') '([A-Za-z0-9+/=]+)' \|/)?.[1] ?? "";
     return Buffer.from(b64, "base64").toString("utf8");
   }
 
@@ -90,7 +90,7 @@ describe("applyWorkspaceCloudModelConfig (per-user key push)", () => {
   });
 
   function decodeGuest(hostScript: string): string {
-    const b64 = hostScript.match(/echo '([A-Za-z0-9+/=]+)' \| base64 -d/)?.[1] ?? "";
+    const b64 = hostScript.match(/(?:echo|printf '%s') '([A-Za-z0-9+/=]+)' \|/)?.[1] ?? "";
     return Buffer.from(b64, "base64").toString("utf8");
   }
 

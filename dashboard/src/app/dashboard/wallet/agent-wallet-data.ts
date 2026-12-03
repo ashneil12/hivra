@@ -145,6 +145,7 @@ type HivraAgentListRow = {
   name?: unknown;
   status?: unknown;
   type?: unknown;
+  computer_substrate?: unknown;
 };
 
 async function loadHivraWalletInstances(): Promise<AgentInstanceSummary[]> {
@@ -160,7 +161,8 @@ async function loadHivraWalletInstances(): Promise<AgentInstanceSummary[]> {
           typeof agent.id === "string" &&
           agent.status === "running" &&
           typeof agent.type === "string" &&
-          HIVRA_WALLET_AGENT_TYPES.has(agent.type)
+          HIVRA_WALLET_AGENT_TYPES.has(agent.type) &&
+          (!agent.computer_substrate || agent.computer_substrate === "proxmox-kvm")
       )
       .map((agent) => ({
         id: agent.id as string,

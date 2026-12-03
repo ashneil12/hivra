@@ -1229,7 +1229,7 @@ export class StripeWebhookService {
         subscriptionId: subscription.id,
         userId,
       });
-      return;
+      throw new Error(upsertError.message || "Failed to upsert subscription");
     }
 
     // Phase 1: mirror the subscription budget into the explicit pool entity.

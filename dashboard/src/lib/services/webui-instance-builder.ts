@@ -27,7 +27,10 @@ import {
   buildHostCaddyReloadScript,
   buildHostTimeSyncRepairScript,
   buildSslipPlaceholderResolutionScript,
+  normalizeHindsightMode,
+  type HonchoSettings,
 } from "@/lib/services/hetzner-instance-builders";
+import type { MemorySystemConfig } from "@/lib/instance-settings";
 import { SIDECAR_SERVER_CODE, WEBUI_HANDOFF_APPENDAGE } from "@/lib/services/sidecar-script";
 import {
   BROWSER_SIDECAR_SECCOMP_FILE,
@@ -424,6 +427,12 @@ export interface WebUIDeployParams {
    * no-persona deploys: the zero-regression contract).
    */
   personaSoulPrompt?: string | null;
+  /** External memory provider settings (Honcho/Mem0/Hindsight/OpenViking/RetainDB/ByteRover/Supermemory). */
+  memorySystem?: MemorySystemConfig;
+  /** Legacy/direct Honcho settings (used as fallback when memorySystem.provider === "honcho" omits honchoApiKey). */
+  honchoSettings?: HonchoSettings;
+  /** Account-level shared memory seeded read-only into USER.md on fresh provisions when USER.md is absent/empty. */
+  sharedAccountMemory?: string | null;
 }
 
 export interface WebUIProvisioningArtifacts {
@@ -831,7 +840,7 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
   browser-sidecar:
     image: ${image}
     container_name: ${p.containerName}-browser-sidecar
-    restart: unless-stopped
+    restart: on-failure
     labels:
       - "autoheal=true"
     environment:
@@ -861,10 +870,8 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
       - PLAYWRIGHT_HEADLESS=false
       - DISPLAY=:99
       - NOVNC_INTERNAL_PORT=${BROWSER_SIDECAR_NOVNC_PORT}
-      # VNC password gating the same-origin /vnc/ viewer (no signed URL). The
-      # dashboard derives the same value from the instance api_server_key and
-      # the /vnc/ RFB viewer sends it, so the open /vnc/ route isn't an
-      # unauthenticated window into the agent's browser.
+      # VNC password gating the same-origin /vnc/ viewer (fragment-delivered
+      # by /api/instances/[id]/browser-stream, never in query strings).
       - VNC_PASSWORD=${deriveBrowserVncPassword(p.webuiPassword)}${agentBrowserCdpEnabled() ? `
       # Persistent CDP Chromium the AGENT drives (BROWSER_CDP_URL points here), so
       # the agent's everyday browsing is what the live noVNC view shows. The
@@ -2677,6 +2684,8 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       : []),
   ];
 
+  const memoryEnvLines = buildWebUIMemoryEnvLines(p);
+
   if (p.unconfigured) {
     // Clean-slate BYOK deploy (deploy-card Managed=OFF). Ship NO inference
     // provider, NO provider key, and NO venice-native env so the agent boots
@@ -2699,6 +2708,7 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
       ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
       ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
+      ...memoryEnvLines,
     ].map(serializeEnvAssignmentLine).join("\n") + "\n";
   }
 
@@ -2719,6 +2729,7 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
       ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
       ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
+      ...memoryEnvLines,
     ].map(serializeEnvAssignmentLine).join("\n") + "\n";
   }
 
@@ -2745,11 +2756,65 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
     ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
     ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
     ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
+    ...memoryEnvLines,
   ];
   // SEC-04: sanitize every emitted line — interpolated values (provider, key,
   // base URL, bankr fields, gateway token) must not be able to inject extra
   // env lines into /state/.env.
   return lines.map(serializeEnvAssignmentLine).join("\n") + "\n";
+}
+
+function buildWebUIMemoryEnvLines(p: WebUIDeployParams): string[] {
+  const lines: string[] = [];
+  const ms = p.memorySystem;
+  const pushSafe = (key: string, val: string | undefined) => {
+    if (typeof val === "string" && val.trim()) {
+      lines.push(`${key}=${val.trim()}`);
+    }
+  };
+  if (ms) {
+    switch (ms.provider) {
+      case "honcho":
+        pushSafe("HONCHO_API_KEY", ms.honchoApiKey || p.honchoSettings?.apiKey);
+        pushSafe("HONCHO_BASE_URL", ms.honchoBaseUrl || p.honchoSettings?.baseUrl);
+        break;
+      case "mem0":
+        pushSafe("MEM0_API_KEY", ms.mem0ApiKey);
+        pushSafe("MEM0_USER_ID", ms.mem0UserId);
+        pushSafe("MEM0_AGENT_ID", ms.mem0AgentId);
+        break;
+      case "hindsight":
+        pushSafe("HINDSIGHT_API_KEY", ms.hindsightApiKey);
+        if (ms.hindsightMode) pushSafe("HINDSIGHT_MODE", normalizeHindsightMode(ms.hindsightMode));
+        pushSafe("HINDSIGHT_BANK_ID", ms.hindsightBankId);
+        pushSafe("HINDSIGHT_BUDGET", ms.hindsightBudget);
+        pushSafe("HINDSIGHT_LLM_API_KEY", ms.hindsightLlmApiKey);
+        break;
+      case "openviking":
+        pushSafe("OPENVIKING_ENDPOINT", ms.openVikingEndpoint);
+        pushSafe("OPENVIKING_API_KEY", ms.openVikingApiKey);
+        break;
+      case "retaindb":
+        pushSafe("RETAINDB_API_KEY", ms.retaindbApiKey);
+        pushSafe("RETAINDB_BASE_URL", ms.retaindbBaseUrl);
+        pushSafe("RETAINDB_PROJECT", ms.retaindbProject);
+        break;
+      case "byterover":
+        pushSafe("BRV_API_KEY", ms.brvApiKey);
+        break;
+      case "supermemory":
+        pushSafe("SUPERMEMORY_API_KEY", ms.supermemoryApiKey);
+        pushSafe("SUPERMEMORY_CONTAINER_TAG", ms.supermemoryContainerTag);
+        break;
+      case "holographic":
+        break;
+    }
+  } else if (p.honchoSettings?.apiKey) {
+    pushSafe("HONCHO_API_KEY", p.honchoSettings.apiKey);
+    pushSafe("HONCHO_BASE_URL", p.honchoSettings.baseUrl);
+  }
+  pushSafe("HERMES_HEARTBEAT_MODEL", p.honchoSettings?.heartbeatModel);
+  return lines;
 }
 
 function buildBankrEnvLines(bankr?: InstanceBankrAgentConfig | null): string[] {
@@ -3070,9 +3135,14 @@ ${slidingTuning}`
   // so emitted on clean-slate boxes too. Existing boxes get both from the
   // update-mode repair (buildWebUISessionRetentionRepairCommand). See
   // webui-session-retention.ts.
+  const memoryProvider = typeof p.memorySystem?.provider === "string" ? p.memorySystem.provider.trim() : "";
+  const memoryBlock =
+    memoryProvider && !["builtin", "default", "none"].includes(memoryProvider.toLowerCase())
+      ? `memory:\n  provider: ${JSON.stringify(memoryProvider.replace(/[\r\n\u0000]/g, ""))}\n`
+      : "";
   const dashboardBlock = buildWebUISessionRetentionConfigYaml(p.ramLimit);
   return `# Generated by Hermes Deploy — model + provider injected from dashboard settings.
-${modelBlock}${auxiliaryBlock}${contextBlock}${webBlock}${missionBlock}${delegationBlock}${budgetBlock}${outboxBlock}${compressionBlock}${toolOutputBlock}${contextFileBlock}${approvalsBlock}${pluginsBlock}${dashboardBlock}${terminalBlock}toolsets:
+${modelBlock}${auxiliaryBlock}${contextBlock}${webBlock}${missionBlock}${delegationBlock}${budgetBlock}${outboxBlock}${compressionBlock}${toolOutputBlock}${contextFileBlock}${approvalsBlock}${pluginsBlock}${memoryBlock}${dashboardBlock}${terminalBlock}toolsets:
   - hermes-cli${nativeMediaToolsetLine}${browserSidecarToolsetLine}
 agent:
   max_turns: 999${agentOperatorosFlags}
@@ -3513,7 +3583,17 @@ seed_onboarding_soul() {
   return 0
 }
 `;
-  const seedOnboardingSoulCall = "seed_onboarding_soul";
+  const sharedAccountMemoryTrimmed =
+    typeof p.sharedAccountMemory === "string" ? p.sharedAccountMemory.trim() : "";
+  const sharedAccountMemoryB64 = sharedAccountMemoryTrimmed
+    ? Buffer.from(`# USER.md\n\n## Shared account memory\n\n${sharedAccountMemoryTrimmed}\n`, "utf8").toString("base64")
+    : "";
+  const seedSharedMemorySnippet = sharedAccountMemoryB64
+    ? `\nSHARED_ACCOUNT_MEMORY_B64='${sharedAccountMemoryB64}'\nseed_shared_account_memory() {\n  for c in ${p.containerName}-gateway ${p.containerName}; do\n    docker inspect "$c" >/dev/null 2>&1 || continue\n    printf '%s' "$SHARED_ACCOUNT_MEMORY_B64" | base64 -d | docker exec -i --user 1024 "$c" sh -lc 'export HERMES_HOME="/home/hermes/.hermes"; mkdir -p "$HERMES_HOME/memories"; if [ ! -s "$HERMES_HOME/memories/USER.md" ]; then cat > "$HERMES_HOME/memories/USER.md" && echo "[webui-bootstrap] seeded shared account memory into USER.md"; else cat >/dev/null; fi' 2>/dev/null && break\n  done\n  return 0\n}\n`
+    : "";
+  const seedOnboardingSoulCall = sharedAccountMemoryB64
+    ? "seed_onboarding_soul\n    seed_shared_account_memory"
+    : "seed_onboarding_soul";
   // Reseeds the persistent agent source volume from the agent image. One copy,
   // used by the forward path and by the update rollback.
   // A box that follows upstream Hermes keeps its Hivra overlay (add-only files) next to its compose
@@ -4310,7 +4390,7 @@ fi
 
 ${buildHostCaddyReloadScript({ optionalCompose: true })}
 ${updateConvergenceGate}
-${seedOnboardingSoulFn}webui_free_stack_healthy() {
+${seedOnboardingSoulFn}${seedSharedMemorySnippet}webui_free_stack_healthy() {
   for container in ${p.containerName}-gateway ${p.containerName}-official-dashboard ${p.containerName}-dashboard-sidecar; do
     state="$(docker inspect --format='running={{.State.Running}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null)" || return 1
     printf '%s\n' "$state" | grep -q 'running=true' || return 1

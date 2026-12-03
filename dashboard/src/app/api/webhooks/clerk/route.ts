@@ -12,7 +12,9 @@ import {
 } from "@/lib/email/resend-announcement-sync";
 import { sendWelcomeEmail } from "@/lib/email/welcome";
 import { log } from "@/lib/logger";
+import { reportOpsEvent } from "@/lib/ops-events";
 import { isReferralEnabled, recordReferralAttribution } from "@/lib/referral";
+import { supabaseAdmin } from "@/lib/supabase";
 
 // Invite & Earn — pull a referral code out of the Clerk user payload, if any.
 // At signup the marketing site captures `?ref=<code>` and stashes it on the
@@ -99,15 +101,77 @@ export async function POST(req: NextRequest) {
     if (typeof userId !== "string" || !/^user_[a-zA-Z0-9]+$/.test(userId)) {
       return apiError("Invalid deleted user identity", 400);
     }
+    let shutdownResult: Awaited<ReturnType<typeof stopDeletedUserInstances>>;
     try {
-      const result = await stopDeletedUserInstances(userId);
-      return apiSuccess({ received: true, ...result });
+      shutdownResult = await stopDeletedUserInstances(userId);
     } catch {
       log.error("Deleted account runtime shutdown incomplete", new Error("Shutdown not confirmed"), {
         source: "clerk-webhook", failureType: "deleted_user_runtime_shutdown_incomplete", userId,
       });
       return apiError("Account runtime shutdown is incomplete; retry delivery", 503);
     }
+    if (supabaseAdmin) {
+      const nowIso = new Date().toISOString();
+      try {
+        await supabaseAdmin
+          .from("managed_venice_proxy_keys")
+          .update({ status: "revoked", updated_at: nowIso })
+          .eq("user_id", userId)
+          .neq("status", "revoked");
+      } catch {
+        // best effort
+      }
+      try {
+        await supabaseAdmin
+          .from("hivra_remote_desktop_sessions")
+          .update({ revoked_at: nowIso })
+          .eq("user_id", userId)
+          .is("revoked_at", null);
+      } catch {
+        // best effort
+      }
+      for (const table of ["device_tokens", "user_memory", "apple_iap_account_tokens"] as const) {
+        try {
+          await supabaseAdmin.from(table).delete().eq("user_id", userId);
+        } catch {
+          // best effort
+        }
+      }
+      try {
+        const [{ data: liveInsts }, { data: liveAgents }] = await Promise.all([
+          supabaseAdmin
+            .from("hermes_instances")
+            .select("id")
+            .eq("user_id", userId)
+            .neq("status", "deleted")
+            .neq("lifecycle_state", "deleted"),
+          supabaseAdmin
+            .from("hivra_agents")
+            .select("id")
+            .eq("user_id", userId)
+            .neq("status", "deleted"),
+        ]);
+        const orphanInstanceCount = Array.isArray(liveInsts) ? liveInsts.length : 0;
+        const orphanAgentCount = Array.isArray(liveAgents) ? liveAgents.length : 0;
+        if (orphanInstanceCount > 0 || orphanAgentCount > 0) {
+          await reportOpsEvent({
+            source: "clerk.user_deleted_orphaned_compute",
+            severity: "error",
+            title: "Clerk user deleted with live compute still present",
+            message: `Clerk user ${userId} was deleted while ${orphanInstanceCount} hermes_instances and ${orphanAgentCount} hivra_agents remain non-deleted.`,
+            route: "/api/webhooks/clerk",
+            userId,
+            metadata: {
+              orphanInstanceCount,
+              orphanAgentCount,
+            },
+          });
+        }
+      } catch {
+        // best effort
+      }
+    }
+    return apiSuccess({ received: true, ...shutdownResult });
   }
 
   if (event.type !== "user.created" && event.type !== "user.updated") {

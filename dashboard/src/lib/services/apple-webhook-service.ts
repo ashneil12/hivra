@@ -321,11 +321,12 @@ export class AppleWebhookService {
   private static async updateExistingRow(
     userId: string,
     fields: Record<string, unknown>,
-    notificationType: string
+    notificationType: string,
+    originalTransactionId?: string | null
   ): Promise<boolean> {
     const db = requireDb();
     const now = new Date().toISOString();
-    const { data, error } = await db
+    let query = db
       .from("apple_iap_subscriptions")
       .update({
         ...fields,
@@ -333,8 +334,11 @@ export class AppleWebhookService {
         last_notification_at: now,
         updated_at: now,
       })
-      .eq("user_id", userId)
-      .select("user_id");
+      .eq("user_id", userId);
+    if (originalTransactionId) {
+      query = query.eq("apple_original_transaction_id", originalTransactionId);
+    }
+    const { data, error } = await query.select("user_id");
     if (error) {
       throw new Error(error.message || "Failed to update apple_iap_subscriptions row");
     }
@@ -521,18 +525,26 @@ export class AppleWebhookService {
 
   static async expireSubscription(
     userId: string,
-    notificationType: string
+    notificationType: string,
+    originalTransactionId?: string | null
   ): Promise<AppleNotificationOutcome> {
-    await this.updateExistingRow(userId, { status: "expired" }, notificationType);
+    const updated = await this.updateExistingRow(userId, { status: "expired" }, notificationType, originalTransactionId);
+    if (originalTransactionId && !updated) {
+      return { action: "ignored", userId };
+    }
     await this.suspendUnlessOtherEntitlement(userId, notificationType);
     return { action: "expired", userId };
   }
 
   static async revokeSubscription(
     userId: string,
-    notificationType: string
+    notificationType: string,
+    originalTransactionId?: string | null
   ): Promise<AppleNotificationOutcome> {
-    await this.updateExistingRow(userId, { status: "revoked" }, notificationType);
+    const updated = await this.updateExistingRow(userId, { status: "revoked" }, notificationType, originalTransactionId);
+    if (originalTransactionId && !updated) {
+      return { action: "ignored", userId };
+    }
     await this.suspendUnlessOtherEntitlement(userId, notificationType);
     return { action: "revoked", userId };
   }
@@ -541,9 +553,10 @@ export class AppleWebhookService {
     userId: string;
     renewalInfo: JWSRenewalInfoDecodedPayload | null;
     notificationType: string;
+    originalTransactionId?: string | null;
   }): Promise<AppleNotificationOutcome> {
     const gracePeriodEndsIso = msToIso(params.renewalInfo?.gracePeriodExpiresDate);
-    await this.updateExistingRow(
+    const updated = await this.updateExistingRow(
       params.userId,
       {
         status: "grace_period",
@@ -551,16 +564,24 @@ export class AppleWebhookService {
         // so "Renews on …" shows when access actually lapses.
         ...(gracePeriodEndsIso ? { current_period_end: gracePeriodEndsIso } : {}),
       },
-      params.notificationType
+      params.notificationType,
+      params.originalTransactionId
     );
+    if (params.originalTransactionId && !updated) {
+      return { action: "ignored", userId: params.userId };
+    }
     return { action: "grace_period", userId: params.userId };
   }
 
   static async markBillingRetry(
     userId: string,
-    notificationType: string
+    notificationType: string,
+    originalTransactionId?: string | null
   ): Promise<AppleNotificationOutcome> {
-    await this.updateExistingRow(userId, { status: "past_due" }, notificationType);
+    const updated = await this.updateExistingRow(userId, { status: "past_due" }, notificationType, originalTransactionId);
+    if (originalTransactionId && !updated) {
+      return { action: "ignored", userId };
+    }
     return { action: "billing_retry", userId };
   }
 
@@ -648,27 +669,36 @@ export class AppleWebhookService {
         }
         // Cancellation is cancel-at-period-end, NEVER an access revoke —
         // the user stays entitled until EXPIRED arrives.
-        await this.updateExistingRow(
+        const updated = await this.updateExistingRow(
           userId,
           { cancel_at_period_end: disabled },
-          notificationType
+          notificationType,
+          transaction.originalTransactionId ?? null
         );
+        if (transaction.originalTransactionId && !updated) {
+          return { action: "ignored", userId };
+        }
         return { action: "renewal_status_updated", userId };
       }
 
       case "DID_FAIL_TO_RENEW":
         if (subtype === "GRACE_PERIOD") {
-          return this.markGracePeriod({ userId, renewalInfo, notificationType });
+          return this.markGracePeriod({
+            userId,
+            renewalInfo,
+            notificationType,
+            originalTransactionId: transaction.originalTransactionId ?? null,
+          });
         }
-        return this.markBillingRetry(userId, notificationType);
+        return this.markBillingRetry(userId, notificationType, transaction.originalTransactionId ?? null);
 
       case "EXPIRED":
       case "GRACE_PERIOD_EXPIRED":
-        return this.expireSubscription(userId, notificationType);
+        return this.expireSubscription(userId, notificationType, transaction.originalTransactionId ?? null);
 
       case "REFUND":
       case "REVOKE":
-        return this.revokeSubscription(userId, notificationType);
+        return this.revokeSubscription(userId, notificationType, transaction.originalTransactionId ?? null);
 
       case "REFUND_REVERSED": {
         const expiresMs = transaction.expiresDate;
@@ -686,7 +716,7 @@ export class AppleWebhookService {
         }
         // Refund reversed on an already-lapsed period: converge to expired
         // without re-suspending (the refund already suspended).
-        await this.updateExistingRow(userId, { status: "expired" }, notificationType);
+        await this.updateExistingRow(userId, { status: "expired" }, notificationType, transaction.originalTransactionId ?? null);
         return { action: "expired", userId };
       }
 

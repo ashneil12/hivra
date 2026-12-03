@@ -84,6 +84,12 @@ export interface DailyBriefSeedSummary {
 // ---------- pure helpers (unit-tested) ----------
 
 /** The daily-brief prompt. Exported + pure so the copy is locked by a test. */
+export function buildJitteredDailySchedule(instanceId: string, hourUtc: number): string {
+  const hash = crypto.createHash("sha256").update(instanceId).digest();
+  const minute = hash[0] % 60;
+  return `${minute} ${hourUtc} * * *`;
+}
+
 export function buildDailyBriefPrompt(): string {
   return (
     "Write my morning brief. In a few short, skimmable lines and no preamble: " +
@@ -191,9 +197,12 @@ export async function listBoxJobs(secureInstance: SecureInstanceOk): Promise<unk
 
 /** Create the "Daily brief" job on the box. Returns true on a 2xx response. */
 export async function createBoxBriefJob(secureInstance: SecureInstanceOk): Promise<boolean> {
+  const schedule = secureInstance.instance.id
+    ? buildJitteredDailySchedule(secureInstance.instance.id, 8)
+    : DAILY_BRIEF_SCHEDULE;
   const rawBody = JSON.stringify({
     prompt: buildDailyBriefPrompt(),
-    schedule: DAILY_BRIEF_SCHEDULE,
+    schedule,
     name: DAILY_BRIEF_NAME,
     deliver: DAILY_BRIEF_DELIVER,
   });
@@ -297,26 +306,34 @@ export async function runDailyBriefSeedSweep(opts?: {
   const listJobs = opts?.listBoxJobs ?? listBoxJobs;
   const createBrief = opts?.createBoxBriefJob ?? createBoxBriefJob;
 
-  const { data, error } = await db
+  const baseQuery = db
     .from("hermes_instances")
     .select("id, user_id, daily_brief_seeded_at")
     .eq("status", "running")
     .is("deleted_at", null)
-    .is("daily_brief_seeded_at", null)
-    .limit(QUERY_LIMIT);
+    .is("daily_brief_seeded_at", null);
+  const orderedQuery =
+    typeof (baseQuery as unknown as { order?: unknown }).order === "function"
+      ? (baseQuery as unknown as {
+          order: (col: string, opts: { ascending: boolean }) => typeof baseQuery;
+        })
+          .order("updated_at", { ascending: true })
+          .order("id", { ascending: true })
+      : baseQuery;
+  const { data, error } = await orderedQuery.limit(QUERY_LIMIT);
   if (error) throw new Error(`candidate query failed: ${error.message || "query failed"}`);
 
-  let candidates = ((data ?? []) as BriefCandidateRow[]).filter(isBriefSeedEligible);
+  const candidates = ((data ?? []) as BriefCandidateRow[]).filter(isBriefSeedEligible);
   summary.candidates = candidates.length;
   if (candidates.length === 0) return summary;
 
-  if (candidates.length > batchSize) {
-    summary.capHit = true;
-    candidates = candidates.slice(0, batchSize);
-  }
-
   let captured = 0;
+  let processedActionable = 0;
   for (const row of candidates) {
+    if (processedActionable >= batchSize) {
+      summary.capHit = true;
+      break;
+    }
     const userId = row.user_id;
     if (!userId) {
       summary.failed += 1;
@@ -338,11 +355,13 @@ export async function runDailyBriefSeedSweep(opts?: {
         continue;
       }
       if (jobs.some(isDailyBriefJob)) {
+        processedActionable += 1;
         await stampSeeded(db, row.id, now, summary);
         summary.skipped_existing += 1;
         continue;
       }
 
+      processedActionable += 1;
       const created = await createBrief(secureInstance);
       if (!created) {
         summary.failed += 1;

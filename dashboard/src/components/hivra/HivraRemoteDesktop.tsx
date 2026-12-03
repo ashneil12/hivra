@@ -348,6 +348,7 @@ export function HivraRemoteDesktop({
   autoPrepare = false,
   handoffWarmOrigin = null,
   toolbarSlot = null,
+  computerSubstrate = null,
 }: {
   computerId: string;
   name: string;
@@ -357,6 +358,8 @@ export function HivraRemoteDesktop({
   handoffWarmOrigin?: string | null;
   /** Extra controls for the strip, such as the Claude app view switch. */
   toolbarSlot?: ReactNode;
+  /** Computer substrate; hides proxmox-only runtime maintenance controls on provider-vm/non-proxmox substrates. */
+  computerSubstrate?: string | null;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const fullscreenRef = useRef<HTMLElement | null>(null);
@@ -1675,16 +1678,18 @@ export function HivraRemoteDesktop({
                   <small>Off shows it at exact size — larger text, scrolls.</small>
                 </span>
               </label>
-              {confirmInstall === "update-runtime" ? renderInstallConfirm("update-runtime", styles.stripMenuConfirm) : (
-                <>
-                  <button ref={updateRuntimeRef} type="button" onClick={() => askToInstall("update-runtime")} className={styles.stripMenuAction}>
-                    <RefreshCw size={12} /> Update runtime…
-                  </button>
-                  <p className={styles.stripMenuNote}>
-                    Optional maintenance. Updating the runtime interrupts this stream.
-                  </p>
-                </>
-              )}
+              {(!computerSubstrate || computerSubstrate === "proxmox-kvm") ? (
+                confirmInstall === "update-runtime" ? renderInstallConfirm("update-runtime", styles.stripMenuConfirm) : (
+                  <>
+                    <button ref={updateRuntimeRef} type="button" onClick={() => askToInstall("update-runtime")} className={styles.stripMenuAction}>
+                      <RefreshCw size={12} /> Update runtime…
+                    </button>
+                    <p className={styles.stripMenuNote}>
+                      Optional maintenance. Updating the runtime interrupts this stream.
+                    </p>
+                  </>
+                )
+              ) : null}
               <div className={styles.stripEvidence} aria-label="Session performance evidence">
                 <p><span>Transport</span><strong>WebSocket + WebCodecs</strong></p>
                 <p><span>Setup</span><strong>{secureSetupMs == null ? "Measuring…" : formatDuration(secureSetupMs)}</strong></p>

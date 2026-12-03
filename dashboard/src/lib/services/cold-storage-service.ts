@@ -881,6 +881,10 @@ export type RestoreInstanceOptions = {
   cpuLimit?: number;
   /** Persisted VM memory for the paid size, rather than the template default. */
   ramLimitMb?: number;
+  /** Public FQDN (e.g. <id>.agents.hermesos.cloud) for config.infrastructure.gatewayHost. */
+  gatewayHost?: string | null;
+  /** Optional hook executed after the VM restores and BEFORE transitioning DB to active. */
+  beforeActiveTransition?: (coords: { newVmid: number; newPveHost: string; newIpv4: string }) => Promise<void>;
   /**
    * Ceiling for the restore-vm-cold.sh host script, in ms. Mirrors
    * ArchiveInstanceOptions.maxScriptTimeoutMs and exists for the same reason:
@@ -1435,6 +1439,16 @@ async function restoreInstanceAfterLock(
   // hostname. Reclaim can strip infrastructure, so read the durable public URL
   // first and retain the prior public hostname as a fallback.
   const restoredGatewayHost = (() => {
+    const explicit = options.gatewayHost?.trim();
+    if (explicit) return explicit;
+    if (row.gateway_url) {
+      try {
+        const host = new URL(row.gateway_url).host;
+        if (host) return host;
+      } catch {
+        // fall through
+      }
+    }
     try {
       if (row.gateway_url) return new URL(row.gateway_url).hostname || undefined;
     } catch { /* Fall back to the previously recorded public route. */ }
@@ -1507,6 +1521,14 @@ async function restoreInstanceAfterLock(
       newPveHost: newHost,
       newIpv4: newIp,
     };
+  }
+
+  if (options.beforeActiveTransition) {
+    await options.beforeActiveTransition({
+      newVmid,
+      newPveHost: newHost!,
+      newIpv4: newIp!,
+    });
   }
 
   const transition = await supabase
@@ -1916,6 +1938,7 @@ export async function purgeArchive(
   const transition = await supabase
     .from("hermes_instances")
     .update({
+      status: "deleted",
       lifecycle_state: "deleted",
       lifecycle_substate: null,
       deleted_at: purgedAt,

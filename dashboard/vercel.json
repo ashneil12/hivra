@@ -343,6 +343,10 @@
     {
       "path": "/api/cron/collect-computer-access",
       "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/cron/reconcile-apple-subscriptions",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

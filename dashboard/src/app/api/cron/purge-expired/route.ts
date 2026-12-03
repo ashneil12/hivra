@@ -4,6 +4,7 @@ import { apiSuccess, apiError } from "@/lib/api-response";
 import { verifyBearerHeader } from "@/lib/bearer-auth";
 import { recordCronHeartbeat } from "@/lib/cron-heartbeat";
 import { supabaseAdmin } from "@/lib/supabase";
+import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { hasPlanAccessStatus } from "@/lib/billing/subscription-status";
@@ -195,6 +196,8 @@ async function ownerPaysNow(userId: string): Promise<boolean | null> {
  * Protected by CRON_SECRET — Vercel automatically sends this in the
  * Authorization header when invoking cron routes.
  */
+export const maxDuration = 800;
+
 export async function GET(req: NextRequest) {
   const ctx = await getRequestContext(req, { source: SOURCE, skipAuth: true });
 
@@ -345,10 +348,26 @@ export async function GET(req: NextRequest) {
           ownersWithPlanAccess.add(sub.user_id);
         }
       }
+      for (const ownerId of strandedOwnerIds) {
+        if (ownersWithPlanAccess.has(ownerId)) continue;
+        if (await hasAnyPaidEntitlement(ownerId)) {
+          ownersWithPlanAccess.add(ownerId);
+        }
+      }
     }
   }
 
+  const purgeStartedAt = Date.now();
+  const PURGE_WALL_BUDGET_MS = 720_000;
   for (const instance of purgeCandidates) {
+    if (Date.now() - purgeStartedAt >= PURGE_WALL_BUDGET_MS) {
+      log.warn("purge-expired hit wall-clock budget; remaining candidates deferred to next run", {
+        ...ctx,
+        processedCount: results.length,
+        totalCandidates: purgeCandidates.length,
+      });
+      break;
+    }
     let claimedAt: string | null = null;
     try {
       // Every application path writes user_id from a Clerk user id (or the

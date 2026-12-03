@@ -76,7 +76,7 @@ if [[ -n "${VNC_PASSWORD:-}" ]]; then
 else
   X11VNC_AUTH=(-nopw)
 fi
-supervise x11vnc x11vnc -display "${DISPLAY_NUM}" -forever -shared -rfbport 5900 "${X11VNC_AUTH[@]}" -quiet
+supervise x11vnc x11vnc -display "${DISPLAY_NUM}" -localhost -forever -shared -rfbport 5900 "${X11VNC_AUTH[@]}" -quiet
 
 # Wait for x11vnc's RFB port before starting websockify.
 for _ in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/5900) 2>/dev/null && break; sleep 0.2; done
