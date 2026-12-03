@@ -1,0 +1,118 @@
+/** @jest-environment jsdom */
+import "@testing-library/jest-dom";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import { clearAllAttentionForTests } from "@/lib/attention-inbox-store";
+import type { TabProgramStatusSummary } from "@/lib/program-status";
+import { getTerminalWorkspaceStorageKey } from "@/lib/terminal-workspace-state";
+
+type MockTerminalPanelProps = {
+  instanceId: string;
+  isActive: boolean;
+  surfaceKey?: string;
+  onProgramStatusChange?: (summary: TabProgramStatusSummary | null) => void;
+  onRemoteFileLink?: (uri: string, potentiallyExecutable: boolean) => void;
+};
+
+const capturedProps = new Map<string, MockTerminalPanelProps>();
+
+jest.mock("@/components/TerminalPanel", () => ({
+  TerminalPanel: (props: MockTerminalPanelProps) => {
+    if (props.surfaceKey) {
+      capturedProps.set(props.surfaceKey, props);
+    }
+    return <div data-testid={`mock-term-${props.surfaceKey}`}>{props.surfaceKey}</div>;
+  },
+}));
+
+const { ShellTerminalWorkspace } = jest.requireActual(
+  "../ShellTerminalWorkspace"
+) as typeof import("../ShellTerminalWorkspace");
+
+describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, File Gate)", () => {
+  beforeEach(() => {
+    capturedProps.clear();
+    clearAllAttentionForTests();
+    window.localStorage.clear();
+  });
+
+  it("shows live OSC 7501 blocked status in Needs Attention inbox and jumps to that tab", async () => {
+    window.localStorage.setItem(
+      getTerminalWorkspaceStorageKey("inst_rex"),
+      JSON.stringify({
+        panelHeight: 280,
+        terminalCounter: 2,
+        activeTabId: "tab_1",
+        tabs: [
+          { id: "tab_1", title: "Agent", status: "active" },
+          { id: "tab_2", title: "Tests", status: "idle" },
+        ],
+      })
+    );
+
+    render(<ShellTerminalWorkspace instanceId="inst_rex" isActive />);
+
+    // Activate tab_2 once so it mounts, then return to tab_1
+    fireEvent.click(screen.getByRole("button", { name: /^tests$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^agent$/i }));
+
+    // tab_2 emits OSC 7501 blocked permission status while unfocused
+    act(() => {
+      capturedProps.get("tab_2")?.onProgramStatusChange?.({
+        state: "blocked",
+        kind: "permission",
+        app: "claude",
+        msg: "Approve database migration?",
+        recordId: "",
+        updatedAt: "2026-12-03T21:10:00.000Z",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_2")).toHaveAttribute("data-program-status", "blocked");
+      expect(screen.getByTestId("needs-attention-pill")).toHaveTextContent("1 blocked");
+    });
+
+    // Open Needs Attention popover and click the blocked item to jump directly to tab_2
+    fireEvent.click(screen.getByTestId("needs-attention-pill"));
+    expect(screen.getByText("Approve database migration?")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("attention-item-tab_2"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_2")).toHaveAttribute("data-active", "true");
+    });
+
+    // Navigate Back returns to tab_1
+    fireEvent.click(screen.getByRole("button", { name: /navigate back to previous pane/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_1")).toHaveAttribute("data-active", "true");
+    });
+  });
+
+  it("opens command palette, renames active tab via ui.input prompt, and gates executable file:// links (T7)", async () => {
+    render(<ShellTerminalWorkspace instanceId="inst_pal" isActive />);
+
+    // Open command palette
+    fireEvent.click(screen.getByRole("button", { name: /open terminal command palette/i }));
+    expect(screen.getByTestId("terminal-command-palette")).toBeInTheDocument();
+
+    // Pick Rename Active Tab -> triggers ui.input prompt
+    fireEvent.click(screen.getByTestId("palette-action-rename_tab"));
+    const input = screen.getByRole("textbox", { name: /rename active tab/i });
+    fireEvent.change(input, { target: { value: "deploy-logs" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^deploy-logs$/i })).toBeInTheDocument();
+    });
+
+    // Executable file:// link triggers explicit confirmation prompt (T7)
+    const firstSurface = [...capturedProps.values()][0];
+    act(() => {
+      firstSurface?.onRemoteFileLink?.("file:///workspace/install.sh", true);
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/executable file link detected/i)).toBeInTheDocument();
+    });
+  });
+});

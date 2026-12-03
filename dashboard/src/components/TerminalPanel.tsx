@@ -7,8 +7,20 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { clientLog } from '@/lib/client/logger';
 import { matchesMedia } from '@/lib/client/media-query';
 import { getHermesTuiTheme, resolveHermesTuiColorMode, type HermesTuiColorMode } from '@/lib/tui-theme';
+import {
+    ProgramStatusStore,
+    TerminalOscScanner,
+    isPotentiallyExecutableFile,
+    type TabProgramStatusSummary,
+} from '@/lib/program-status';
 interface TerminalPanelProps {
-    instanceId: string; isActive: boolean; sessionMode?: 'shell' | 'tui'; colorMode?: HermesTuiColorMode; surfaceKey?: string;
+    instanceId: string;
+    isActive: boolean;
+    sessionMode?: 'shell' | 'tui';
+    colorMode?: HermesTuiColorMode;
+    surfaceKey?: string;
+    onProgramStatusChange?: (summary: TabProgramStatusSummary | null) => void;
+    onRemoteFileLink?: (uri: string, potentiallyExecutable: boolean) => void;
 }
 interface PersistedTerminalSession { sessionKey: string; sessionToken: string; gatewayWebSocketUrl?: string; }
 type ConnState = 'init' | 'connecting' | 'connected' | 'error' | 'closed';
@@ -84,7 +96,15 @@ function chunkTerminalInput(data: string) {
     }
     return chunks;
 }
-export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', colorMode, surfaceKey }: TerminalPanelProps) {
+export function TerminalPanel({
+    instanceId,
+    isActive,
+    sessionMode = 'shell',
+    colorMode,
+    surfaceKey,
+    onProgramStatusChange,
+    onRemoteFileLink,
+}: TerminalPanelProps) {
     const { resolvedTheme } = useTheme();
     const containerRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<import('@xterm/xterm').Terminal | null>(null);
@@ -105,6 +125,16 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
     const pendingTerminalRttKeysByCharRef = useRef(new Map<string, string[]>());
     // SSE-mode input POSTs run one after another so keystrokes apply in typed order.
     const fallbackInputQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const oscScannerRef = useRef(new TerminalOscScanner());
+    const programStatusStoreRef = useRef(new ProgramStatusStore());
+    const onProgramStatusChangeRef = useRef(onProgramStatusChange);
+    const onRemoteFileLinkRef = useRef(onRemoteFileLink);
+    useEffect(() => {
+        onProgramStatusChangeRef.current = onProgramStatusChange;
+        onRemoteFileLinkRef.current = onRemoteFileLink;
+    }, [onProgramStatusChange, onRemoteFileLink]);
+    const hasReceivedOutputRef = useRef(false);
+    const [hasReceivedOutput, setHasReceivedOutput] = useState(false);
     const [connState, setConnState] = useState<ConnState>('init');
     const [errMsg, setErrMsg] = useState<string | null>(null);
     // Sticky Ctrl from the touch key strip: the next typed character is sent as
@@ -365,6 +395,26 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
         if (!term) return;
         if (parsed.type === 'output' && typeof parsed.data === 'string' && parsed.data) {
             observeTerminalRttOutput(parsed.data, transport);
+            if (!hasReceivedOutputRef.current) {
+                hasReceivedOutputRef.current = true;
+                setHasReceivedOutput(true);
+            }
+            const oscEvents = oscScannerRef.current.feed(parsed.data);
+            if (oscEvents.length > 0) {
+                let statusChanged = false;
+                for (const ev of oscEvents) {
+                    if (ev.type === 'osc7501') {
+                        statusChanged = programStatusStoreRef.current.apply(ev.parsed) || statusChanged;
+                    } else if (ev.type === 'prompt') {
+                        statusChanged = programStatusStoreRef.current.clearTransient() || statusChanged;
+                    } else if (ev.type === 'reset') {
+                        statusChanged = programStatusStoreRef.current.fullReset() || statusChanged;
+                    }
+                }
+                if (statusChanged) {
+                    onProgramStatusChangeRef.current?.(programStatusStoreRef.current.effectiveSummary());
+                }
+            }
             term.write(parsed.data);
             return;
         }
@@ -624,6 +674,23 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
                 allowTransparency: false,
                 scrollback: 20000,
                 convertEol: sessionMode !== 'tui',
+                linkHandler: {
+                    activate: (_event, uri) => {
+                        const trimmed = uri.trim();
+                        if (/^file:\/\//i.test(trimmed)) {
+                            const execRisk = isPotentiallyExecutableFile(trimmed);
+                            if (onRemoteFileLinkRef.current) {
+                                onRemoteFileLinkRef.current(trimmed, execRisk);
+                            } else if (!execRisk || window.confirm(`Open potentially executable remote file?\n${trimmed}`)) {
+                                window.open(trimmed, '_blank', 'noopener,noreferrer');
+                            }
+                            return;
+                        }
+                        if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
+                            window.open(trimmed, '_blank', 'noopener,noreferrer');
+                        }
+                    },
+                },
             });
             const fitAddon = new FitAddon();
             term.loadAddon(fitAddon);
@@ -635,6 +702,9 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
             });
             term.onData((data) => {
                 const input = consumeCtrl(data);
+                if (programStatusStoreRef.current.acknowledgeTerminal()) {
+                    onProgramStatusChangeRef.current?.(programStatusStoreRef.current.effectiveSummary());
+                }
                 recordTerminalRttInput(input);
                 sendInput(input);
             });
@@ -771,6 +841,12 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
         sessionTokenRef.current = null;
         gatewayWebSocketUrlRef.current = null;
         streamRetryUsedRef.current = false;
+        hasReceivedOutputRef.current = false;
+        setHasReceivedOutput(false);
+        oscScannerRef.current = new TerminalOscScanner();
+        if (programStatusStoreRef.current.fullReset()) {
+            onProgramStatusChangeRef.current?.(null);
+        }
         setErrMsg(null);
         setConnState('connecting');
         termRef.current?.reset();
@@ -1022,9 +1098,63 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
                     onPointerCancelCapture={handleViewportPointerCancel}
                     className={styles.viewport}
                 />
-                {isActive && (connState === "init" || connState === "connecting") && (
+                {isActive && !hasReceivedOutput && (connState === "init" || connState === "connecting") && (
                     <div style={{ position: "absolute", inset: 0, background: "var(--terminal-xterm-bg)" }}>
                         <LoadingState compact dark={resolvedColorMode === "dark"} label="Opening terminal…" />
+                    </div>
+                )}
+                {isActive && hasReceivedOutput && (connState === "connecting" || connState === "error" || connState === "closed") && (
+                    <div
+                        data-testid="terminal-reconnect-banner"
+                        style={{
+                            position: "absolute",
+                            inset: 0,
+                            pointerEvents: "none",
+                            background: "rgba(5, 7, 17, 0.32)",
+                            display: "flex",
+                            alignItems: "flex-start",
+                            justifyContent: "center",
+                            paddingTop: 12,
+                        }}
+                    >
+                        <div
+                            style={{
+                                pointerEvents: "auto",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 10,
+                                padding: "6px 12px",
+                                borderRadius: 999,
+                                border: "1px solid rgba(148, 163, 184, 0.25)",
+                                background: "rgba(9, 13, 26, 0.94)",
+                                color: "#e2e8f0",
+                                fontSize: 11,
+                                fontFamily: '"JetBrains Mono", monospace',
+                            }}
+                        >
+                            <span>
+                                {connState === "connecting"
+                                    ? "Reconnecting — scrollback stays readable"
+                                    : errMsg ?? "Disconnected — scrollback stays readable"}
+                            </span>
+                            {connState !== "connecting" && (
+                                <button
+                                    type="button"
+                                    onClick={handleReconnect}
+                                    style={{
+                                        border: "1px solid rgba(45, 212, 191, 0.35)",
+                                        borderRadius: 999,
+                                        background: "rgba(45, 212, 191, 0.14)",
+                                        color: "#99f6e4",
+                                        padding: "2px 8px",
+                                        fontSize: 11,
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    Retry
+                                </button>
+                            )}
+                        </div>
                     </div>
                 )}
             </div>
