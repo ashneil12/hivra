@@ -24,6 +24,7 @@ import { firstMessageStarters } from "@/lib/hivra/first-message-starters";
 import { startAgentWelcomeRun, isHiddenWelcomeTitle } from "@/lib/hivra/agent-welcome";
 import { getAdapter, type AgentKind, type ChatSink, type TurnOutcome } from "@/lib/hivra/agent-adapters";
 import { clientLog } from "@/lib/client/logger";
+import { useLatestRef, useManagedTimeout } from "@/hooks/primitives";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 import { MemoryUsageBanner } from "@/components/memory/MemoryUsageBanner";
 import { useAgentChatListSlot } from "@/components/hivra/agent-shell/AgentChatListSlot";
@@ -405,8 +406,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // What the composer's pickers change on the computer: its model, its effort
  // levels and its access. The effort picked is sent with each turn.
  const controls = useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey, modelLocked: Boolean((modelLabel || "").trim()), lockedModelName: (modelLabel || "").trim(), computerId, guestPaused, onConnectionServiceRestarted });
- const effortRef = useRef<string | null>(null);
- useEffect(() => { effortRef.current = controls.effort; }, [controls.effort]);
+  const effortRef = useLatestRef<string | null>(controls.effort);
  // The model name to surface in the composer. Falls back to the agent's CLI
  // default when no explicit override is wired (e.g. native Claude Code).
  const shownModel = (modelLabel || "").trim() || (agentKind === "claude" ? "Claude Code (default)" : `${agentName} (default)`);
@@ -430,8 +430,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // in order, once the reply ends; Stop pauses the conversation's queue.
  const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
  const [pausedQueues, setPausedQueues] = useState<ReadonlySet<string>>(() => new Set());
- const queuesRef = useRef(queues);
- useEffect(() => { queuesRef.current = queues; }, [queues]);
+  const queuesRef = useLatestRef(queues);
  const setQueuePaused = useCallback((sessionId: string, paused: boolean) => {
  setPausedQueues((prev) => {
  if (prev.has(sessionId) === paused) return prev;
@@ -442,8 +441,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  }, []);
  const [boxHistoryChecked, setBoxHistoryChecked] = useState(false);
  const [hasBoxHistory, setHasBoxHistory] = useState(false);
- const hasBoxHistoryRef = useRef(false);
- useEffect(() => { hasBoxHistoryRef.current = hasBoxHistory; }, [hasBoxHistory]);
+  const hasBoxHistoryRef = useLatestRef(hasBoxHistory);
  // What the computer's run list says about the first-contact welcome: nothing
  // yet ("pending"), no welcome run ("none"), or one started elsewhere ("seen").
  const [welcomeOnBox, setWelcomeOnBox] = useState<"pending" | "none" | "seen">("pending");
@@ -687,20 +685,14 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  else window.localStorage.removeItem(k);
  } catch { /* storage disabled */ }
  }, [activeId, retainAcrossSleep, skey]);
- // …and persist it (debounced) as the user types.
- const draftTimerRef = useRef<number | null>(null);
- useEffect(() => {
- if (!activeId) return;
- if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
- draftTimerRef.current = window.setTimeout(() => {
- try {
- const k = draftKey(skey, activeId);
- if (input) window.localStorage.setItem(k, input);
- else window.localStorage.removeItem(k);
- } catch { /* storage disabled */ }
- }, 400);
- return () => { if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current); };
- }, [input, activeId, skey]);
+  useManagedTimeout(() => {
+    if (!activeId) return;
+    try {
+      const k = draftKey(skey, activeId);
+      if (input) window.localStorage.setItem(k, input);
+      else window.localStorage.removeItem(k);
+    } catch { /* storage disabled */ }
+  }, activeId ? 400 : null, `${skey}:${activeId}:${input}`);
 
  // Pull the box's REAL session history (the VM's own session store) and merge
  // it into the sidebar as stubs; each stub's messages load lazily on click.
@@ -762,12 +754,8 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Leaving must not lose a reply's run id inside the save debounce: the next
  // visit uses it to pick the still-running reply back up. Closing the tab fires
  // pagehide; in-app navigation only unmounts the chat.
- const sessionsRef = useRef<Session[]>(sessions);
- const sessionsKeyRef = useRef<string | null>(null);
- useEffect(() => {
- sessionsRef.current = sessions;
- sessionsKeyRef.current = loadedKey;
- }, [sessions, loadedKey]);
+  const sessionsRef = useLatestRef<Session[]>(sessions);
+  const sessionsKeyRef = useLatestRef<string | null>(loadedKey);
  useEffect(() => {
  const flush = () => {
  if (sessionsKeyRef.current === skey) saveSessions(skey, sessionsRef.current);
@@ -777,7 +765,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  window.removeEventListener("pagehide", flush);
  flush();
  };
- }, [skey]);
+ }, [skey, sessionsKeyRef, sessionsRef]);
 
  const active = useMemo(() => sessions.find((s) => s.id === activeId) || sessions[0], [sessions, activeId]);
 
@@ -1329,7 +1317,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  turn.finish();
  if (end.kind === "settled") followIfOpen();
  },
- [agentKind, beginTurn, boxUrl, changeAttachments, driveTurn, guestPaused, releasePreviews, scrollDown, setLastFailed, setQueuePaused, updateSession, updateRunMessage, token, skey],
+ [agentKind, beginTurn, boxUrl, changeAttachments, driveTurn, effortRef, guestPaused, queuesRef, releasePreviews, scrollDown, sessionsRef, setLastFailed, setQueuePaused, updateSession, updateRunMessage, token, skey],
  );
 
  // Take back a welcome reply that never got going: the chat falls back to the
@@ -1407,7 +1395,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  turn.finish();
  if (activeIdRef.current === sessionId) scrollDown();
  });
- }, [agentKind, agentName, beginTurn, boxUrl, context, driveTurn, firstTask, goal, retractWelcome, scrollDown, skey, token, updateRunMessage, updateSession]);
+ }, [agentKind, agentName, beginTurn, boxUrl, context, driveTurn, firstTask, goal, retractWelcome, scrollDown, skey, token, updateRunMessage, updateSession, sessionsRef]);
 
  // The welcome starts once per computer, only once the chat knows it is new:
  // no conversation on the computer or in this browser, and no welcome in the
@@ -1460,7 +1448,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Stopping a reply must not start the next queued message on its own.
  if ((queuesRef.current[sessionId]?.length ?? 0) > 0) setQueuePaused(sessionId, true);
  setSessionBusy(sessionId, false);
- }, [agentKind, boxUrl, guestPaused, setQueuePaused, setSessionBusy, token, updateSession]);
+ }, [agentKind, boxUrl, guestPaused, setQueuePaused, setSessionBusy, token, updateSession, queuesRef]);
 
  // A reply whose run the computer has no log of. A welcome with no sign it
  // ever started never reached the computer (a reload while the computer was
@@ -1480,7 +1468,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  }
  }
  updateRunMessage(sessionId, runId, settleMissingRun);
- }, [agentKind, retractWelcome, updateRunMessage]);
+ }, [agentKind, retractWelcome, updateRunMessage, hasBoxHistoryRef, sessionsRef]);
 
  // Pick a reply back up from the box: follow it live if it is still running,
  // or rebuild it from the run's log if it finished while this page was away.
@@ -1563,7 +1551,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setSessions((prev) => [created, ...prev.filter((s) => s.id === activeIdRef.current || !isUnopenedStubOf(s, run.agentSessionId))]);
  }
  void resumeRun(sessionId, run.runId);
- }, [boxUrl, resumeRun, token, updateSession]);
+ }, [boxUrl, resumeRun, token, updateSession, sessionsRef]);
 
  // When the chat opens or comes back into view, catch up with the box: replies
  // this page last saw unfinished (tab closed, laptop asleep, network lost) are
@@ -1605,7 +1593,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  } finally {
  if (resumingRef.current === generation) resumingRef.current = null;
  }
- }, [adoptRun, boxUrl, resumeRun, skey, token]);
+ }, [adoptRun, boxUrl, resumeRun, skey, token, sessionsRef]);
 
  // A reply whose run log aged out ("unknown") is complete in the box's own
  // history of the conversation: show that history in place of this chat's copy.
@@ -1623,7 +1611,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  if (abortRef.current.has(sessionId)) return;
  setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, messages: boxHistoryToChat(msgs), loaded: true } : s)));
  });
- }, [agentKind, boxUrl, token]);
+ }, [agentKind, boxUrl, token, sessionsRef]);
  useEffect(() => {
  if (guestPaused || loadedKey !== skey) return;
  void resumeDetachedRuns();
@@ -1664,7 +1652,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  const rest = (queuesRef.current[sessionId] ?? []).filter((q) => q.id !== id);
  setQueues((prev) => ({ ...prev, [sessionId]: rest }));
  if (rest.length === 0) setQueuePaused(sessionId, false);
- }, [setQueuePaused]);
+ }, [setQueuePaused, queuesRef]);
  const editQueued = useCallback((id: string, text: string) => {
  const sessionId = activeIdRef.current;
  setQueues((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? []).map((q) => (q.id === id ? { ...q, text: text.trim() } : q)) }));
@@ -1757,7 +1745,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  return next.length ? next : [fallback];
  });
  },
- [boxUrl, setLastFailed, setQueuePaused, stopSession, token],
+ [boxUrl, sessionsRef, setLastFailed, setQueuePaused, stopSession, token],
  );
 
  // Deleting has no undo, so it takes two taps: the first arms a red

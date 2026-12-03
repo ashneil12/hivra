@@ -7,6 +7,7 @@ import { Loader2, Maximize2, Minimize2, Monitor, RefreshCw, Settings2, ShieldChe
 import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
 import { clientLog } from "@/lib/client/logger";
+import { useDocumentEvent, useWindowEvent } from "@/hooks/primitives";
 
 import { HivraDesktopViewport } from "./HivraDesktopViewport";
 import {
@@ -403,34 +404,24 @@ export function HivraRemoteDesktop({
     streamModeRef.current = preferred;
     setStreamMode(preferred);
   }, [computerId]);
-  useEffect(() => {
-    const changed = () => setIsFullscreen(document.fullscreenElement === fullscreenRef.current);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
-  // Escape only reaches this window while focus is outside the desktop frame;
-  // the strip's Exit full screen button is the dependable way out.
-  useEffect(() => {
-    if (!immersive) return;
-    const exit = (event: KeyboardEvent) => { if (event.key === "Escape") setImmersive(false); };
-    window.addEventListener("keydown", exit);
-    return () => window.removeEventListener("keydown", exit);
-  }, [immersive]);
-  // Taps on the desktop land in its cross-origin frame and never reach this
-  // document, so the settings panel also closes when the window loses focus.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (event: PointerEvent) => {
+  useDocumentEvent("fullscreenchange", () => {
+    setIsFullscreen(document.fullscreenElement === fullscreenRef.current);
+  });
+  useWindowEvent(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") setImmersive(false);
+    },
+    immersive
+  );
+  useDocumentEvent(
+    "pointerdown",
+    (event) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const blurred = () => setMenuOpen(false);
-    document.addEventListener("pointerdown", outside);
-    window.addEventListener("blur", blurred);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      window.removeEventListener("blur", blurred);
-    };
-  }, [menuOpen]);
+    },
+    menuOpen
+  );
+  useWindowEvent("blur", () => setMenuOpen(false), menuOpen);
   // The panel hangs below the strip, whose height and offset vary (landscape,
   // banner, immersive), so it is bounded by the room actually left above the
   // bottom bar or the visual viewport.
@@ -977,21 +968,13 @@ export function HivraRemoteDesktop({
     };
   }, [active, computerId, state]);
 
-  // Reconnect is gated on the page being seen and the device being online, so
-  // re-evaluate a pending recovery whenever either changes.
-  useEffect(() => {
-    const nudge = () => { if (recoveryRef.current.armed) setRecoveryTick(tick => tick + 1); };
-    document.addEventListener("visibilitychange", nudge);
-    window.addEventListener("online", nudge);
-    window.addEventListener("offline", nudge);
-    window.addEventListener("pageshow", nudge);
-    return () => {
-      document.removeEventListener("visibilitychange", nudge);
-      window.removeEventListener("online", nudge);
-      window.removeEventListener("offline", nudge);
-      window.removeEventListener("pageshow", nudge);
-    };
+  const nudgeRecovery = useCallback(() => {
+    if (recoveryRef.current.armed) setRecoveryTick((tick) => tick + 1);
   }, []);
+  useDocumentEvent("visibilitychange", nudgeRecovery);
+  useWindowEvent("online", nudgeRecovery);
+  useWindowEvent("offline", nudgeRecovery);
+  useWindowEvent("pageshow", nudgeRecovery);
 
   useEffect(() => {
     const recovery = recoveryRef.current;
