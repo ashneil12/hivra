@@ -7,18 +7,21 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { clientLog } from '@/lib/client/logger';
 import { matchesMedia } from '@/lib/client/media-query';
 import { getHermesTuiTheme, resolveHermesTuiColorMode, type HermesTuiColorMode } from '@/lib/tui-theme';
+import { ProgramStatusStore, TerminalOscScanner, type TabProgramStatusSummary } from '@/lib/program-status';
 import {
-    ProgramStatusStore,
-    TerminalOscScanner,
-    isPotentiallyExecutableFile,
-    type TabProgramStatusSummary,
-} from '@/lib/program-status';
+    TOUCH_KEYS,
+    TOUCH_LEAD_KEYS,
+    applyCtrlModifier,
+    chunkTerminalInput as splitTerminalInputChunks,
+    createTerminalLinkHandler,
+    isPrintableTerminalRttChar,
+    processTerminalOscChunk,
+    withIncludeScrollback,
+    type TouchKey,
+} from '@/lib/terminal-link-handler';
+import { TerminalReconnectBanner } from '@/components/hivra/TerminalReconnectBanner';
 interface TerminalPanelProps {
-    instanceId: string;
-    isActive: boolean;
-    sessionMode?: 'shell' | 'tui';
-    colorMode?: HermesTuiColorMode;
-    surfaceKey?: string;
+    instanceId: string; isActive: boolean; sessionMode?: 'shell' | 'tui'; colorMode?: HermesTuiColorMode; surfaceKey?: string;
     onProgramStatusChange?: (summary: TabProgramStatusSummary | null) => void;
     onRemoteFileLink?: (uri: string, potentiallyExecutable: boolean) => void;
 }
@@ -36,66 +39,12 @@ const RESTART_CONFIRM_MS = 3000;
 // A touch counts as a tap (and may raise the keyboard) only when it barely moved.
 const TAP_MAX_MOVE_PX = 8;
 const TAP_MAX_MS = 300;
-// Keys a phone keyboard lacks, shown in the coarse-pointer key strip after the
-// keyboard toggle. Esc and Ctrl lead (Ctrl is rendered between them and the
-// arrows) and Tab follows the arrows, so the toggle and all four arrows fit
-// the first screenful at 360px.
-type TouchKey = { label: string; aria: string; data: string };
-const TOUCH_LEAD_KEYS: ReadonlyArray<TouchKey> = [
-    { label: 'Esc', aria: 'Escape', data: '\x1b' },
-];
-const TOUCH_KEYS: ReadonlyArray<TouchKey> = [
-    { label: '←', aria: 'Left arrow', data: '\x1b[D' },
-    { label: '↑', aria: 'Up arrow', data: '\x1b[A' },
-    { label: '↓', aria: 'Down arrow', data: '\x1b[B' },
-    { label: '→', aria: 'Right arrow', data: '\x1b[C' },
-    { label: 'Tab', aria: 'Tab', data: '\t' },
-    { label: '|', aria: 'Pipe', data: '|' },
-    { label: '~', aria: 'Tilde', data: '~' },
-    { label: '/', aria: 'Slash', data: '/' },
-    { label: '-', aria: 'Dash', data: '-' },
-];
-// Ctrl chords as xterm sends them. Only letters and @ [ \ ] ^ _ map by masking
-// with 0x1f; anything without a control code is sent unmodified.
-const CTRL_CHORDS: Readonly<Record<string, string>> = {
-    ' ': '\x00', '2': '\x00', '3': '\x1b', '4': '\x1c', '5': '\x1d', '6': '\x1e',
-    '7': '\x1f', '8': '\x7f', '/': '\x1f', '-': '\x1f', '?': '\x7f',
-};
-function applyCtrlModifier(data: string) {
-    if (data.length !== 1) return data;
-    const chord = CTRL_CHORDS[data];
-    if (chord !== undefined) return chord;
-    const code = data.charCodeAt(0);
-    if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(code - 0x60);
-    if (code >= 0x40 && code <= 0x5f) return String.fromCharCode(code & 0x1f);
-    return data;
-}
 function isPhoneViewport() {
     return matchesMedia('(max-width: 767px)');
 }
 function shouldPersistTerminalSession(surfaceKey: string | undefined) { return surfaceKey?.startsWith('tui-') === true; }
 function terminalRttDebugEnabled() { return process.env.NEXT_PUBLIC_TERMINAL_DEBUG_RTT === '1'; }
-function withIncludeScrollback(rawUrl: string, includeScrollback: boolean): string | null {
-    try {
-        const parsed = new URL(rawUrl);
-        parsed.searchParams.set('includeScrollback', includeScrollback ? '1' : '0');
-        return parsed.toString();
-    } catch {
-        return null;
-    }
-}
-function isPrintableTerminalRttChar(data: string) {
-    if (data.length !== 1) return false;
-    const code = data.charCodeAt(0);
-    return code >= 0x20 && code <= 0x7e;
-}
-function chunkTerminalInput(data: string) {
-    const chunks: string[] = [];
-    for (let i = 0; i < data.length; i += MAX_INPUT_CHUNK_BYTES) {
-        chunks.push(data.slice(i, i + MAX_INPUT_CHUNK_BYTES));
-    }
-    return chunks;
-}
+function chunkTerminalInput(data: string) { return splitTerminalInputChunks(data, MAX_INPUT_CHUNK_BYTES); }
 export function TerminalPanel({
     instanceId,
     isActive,
@@ -129,10 +78,6 @@ export function TerminalPanel({
     const programStatusStoreRef = useRef(new ProgramStatusStore());
     const onProgramStatusChangeRef = useRef(onProgramStatusChange);
     const onRemoteFileLinkRef = useRef(onRemoteFileLink);
-    useEffect(() => {
-        onProgramStatusChangeRef.current = onProgramStatusChange;
-        onRemoteFileLinkRef.current = onRemoteFileLink;
-    }, [onProgramStatusChange, onRemoteFileLink]);
     const hasReceivedOutputRef = useRef(false);
     const [hasReceivedOutput, setHasReceivedOutput] = useState(false);
     const [connState, setConnState] = useState<ConnState>('init');
@@ -157,7 +102,11 @@ export function TerminalPanel({
         mountedRef.current = true;
         return () => { mountedRef.current = false; };
     }, []);
-    useEffect(() => { isActiveRef.current = isActive; }, [isActive]);
+    useEffect(() => {
+        isActiveRef.current = isActive;
+        onProgramStatusChangeRef.current = onProgramStatusChange;
+        onRemoteFileLinkRef.current = onRemoteFileLink;
+    }, [isActive, onProgramStatusChange, onRemoteFileLink]);
     const focusTerminal = useCallback(() => { termRef.current?.focus(); }, []);
     const setCtrl = useCallback((armed: boolean) => {
         ctrlArmedRef.current = armed;
@@ -395,26 +344,8 @@ export function TerminalPanel({
         if (!term) return;
         if (parsed.type === 'output' && typeof parsed.data === 'string' && parsed.data) {
             observeTerminalRttOutput(parsed.data, transport);
-            if (!hasReceivedOutputRef.current) {
-                hasReceivedOutputRef.current = true;
-                setHasReceivedOutput(true);
-            }
-            const oscEvents = oscScannerRef.current.feed(parsed.data);
-            if (oscEvents.length > 0) {
-                let statusChanged = false;
-                for (const ev of oscEvents) {
-                    if (ev.type === 'osc7501') {
-                        statusChanged = programStatusStoreRef.current.apply(ev.parsed) || statusChanged;
-                    } else if (ev.type === 'prompt') {
-                        statusChanged = programStatusStoreRef.current.clearTransient() || statusChanged;
-                    } else if (ev.type === 'reset') {
-                        statusChanged = programStatusStoreRef.current.fullReset() || statusChanged;
-                    }
-                }
-                if (statusChanged) {
-                    onProgramStatusChangeRef.current?.(programStatusStoreRef.current.effectiveSummary());
-                }
-            }
+            if (!hasReceivedOutputRef.current) { hasReceivedOutputRef.current = true; setHasReceivedOutput(true); }
+            processTerminalOscChunk(oscScannerRef.current, programStatusStoreRef.current, parsed.data, onProgramStatusChangeRef.current);
             term.write(parsed.data);
             return;
         }
@@ -674,23 +605,7 @@ export function TerminalPanel({
                 allowTransparency: false,
                 scrollback: 20000,
                 convertEol: sessionMode !== 'tui',
-                linkHandler: {
-                    activate: (_event, uri) => {
-                        const trimmed = uri.trim();
-                        if (/^file:\/\//i.test(trimmed)) {
-                            const execRisk = isPotentiallyExecutableFile(trimmed);
-                            if (onRemoteFileLinkRef.current) {
-                                onRemoteFileLinkRef.current(trimmed, execRisk);
-                            } else if (!execRisk || window.confirm(`Open potentially executable remote file?\n${trimmed}`)) {
-                                window.open(trimmed, '_blank', 'noopener,noreferrer');
-                            }
-                            return;
-                        }
-                        if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
-                            window.open(trimmed, '_blank', 'noopener,noreferrer');
-                        }
-                    },
-                },
+                linkHandler: createTerminalLinkHandler(() => onRemoteFileLinkRef.current),
             });
             const fitAddon = new FitAddon();
             term.loadAddon(fitAddon);
@@ -1104,58 +1019,7 @@ export function TerminalPanel({
                     </div>
                 )}
                 {isActive && hasReceivedOutput && (connState === "connecting" || connState === "error" || connState === "closed") && (
-                    <div
-                        data-testid="terminal-reconnect-banner"
-                        style={{
-                            position: "absolute",
-                            inset: 0,
-                            pointerEvents: "none",
-                            background: "rgba(5, 7, 17, 0.32)",
-                            display: "flex",
-                            alignItems: "flex-start",
-                            justifyContent: "center",
-                            paddingTop: 12,
-                        }}
-                    >
-                        <div
-                            style={{
-                                pointerEvents: "auto",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 10,
-                                padding: "6px 12px",
-                                borderRadius: 999,
-                                border: "1px solid rgba(148, 163, 184, 0.25)",
-                                background: "rgba(9, 13, 26, 0.94)",
-                                color: "#e2e8f0",
-                                fontSize: 11,
-                                fontFamily: '"JetBrains Mono", monospace',
-                            }}
-                        >
-                            <span>
-                                {connState === "connecting"
-                                    ? "Reconnecting — scrollback stays readable"
-                                    : errMsg ?? "Disconnected — scrollback stays readable"}
-                            </span>
-                            {connState !== "connecting" && (
-                                <button
-                                    type="button"
-                                    onClick={handleReconnect}
-                                    style={{
-                                        border: "1px solid rgba(45, 212, 191, 0.35)",
-                                        borderRadius: 999,
-                                        background: "rgba(45, 212, 191, 0.14)",
-                                        color: "#99f6e4",
-                                        padding: "2px 8px",
-                                        fontSize: 11,
-                                        cursor: "pointer",
-                                    }}
-                                >
-                                    Retry
-                                </button>
-                            )}
-                        </div>
-                    </div>
+                    <TerminalReconnectBanner connState={connState} errMsg={errMsg} onReconnect={handleReconnect} />
                 )}
             </div>
         </div>

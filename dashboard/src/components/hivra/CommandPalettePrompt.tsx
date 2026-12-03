@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Command, CornerDownLeft, Search, X } from "lucide-react";
 
 import type {
@@ -28,20 +28,17 @@ function CommandPaletteDialog({
   const [query, setQuery] = useState(activePrompt?.value ?? "");
   const [inputValue, setInputValue] = useState(activePrompt?.value ?? "");
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (activePrompt) {
-          onResolvePrompt({ promptId: activePrompt.promptId, cancelled: true });
-        } else {
-          onClose();
-        }
+  const handleKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (activePrompt) {
+        onResolvePrompt({ promptId: activePrompt.promptId, cancelled: true });
+      } else {
+        onClose();
       }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activePrompt, onClose, onResolvePrompt]);
+    }
+  };
 
   const filteredActions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -74,6 +71,7 @@ function CommandPaletteDialog({
       role="dialog"
       aria-label={activePrompt ? activePrompt.title : "Terminal command palette"}
       data-testid="terminal-command-palette"
+      onKeyDown={handleKeyDown}
       style={{
         position: "absolute",
         top: 12,
@@ -115,13 +113,7 @@ function CommandPaletteDialog({
               onClose();
             }
           }}
-          style={{
-            border: "none",
-            background: "transparent",
-            color: "#94a3b8",
-            cursor: "pointer",
-            padding: 2,
-          }}
+          style={{ border: "none", background: "transparent", color: "#94a3b8", cursor: "pointer", padding: 2 }}
         >
           <X size={14} />
         </button>
@@ -131,11 +123,7 @@ function CommandPaletteDialog({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            onResolvePrompt({
-              promptId: activePrompt.promptId,
-              cancelled: false,
-              value: inputValue,
-            });
+            onResolvePrompt({ promptId: activePrompt.promptId, cancelled: false, value: inputValue });
           }}
           style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}
         >
@@ -181,13 +169,7 @@ function CommandPaletteDialog({
         <div style={{ padding: 12, display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button
             type="button"
-            onClick={() =>
-              onResolvePrompt({
-                promptId: activePrompt.promptId,
-                cancelled: true,
-                confirmed: false,
-              })
-            }
+            onClick={() => onResolvePrompt({ promptId: activePrompt.promptId, cancelled: true, confirmed: false })}
             style={{
               padding: "7px 12px",
               borderRadius: 6,
@@ -203,13 +185,7 @@ function CommandPaletteDialog({
           <button
             autoFocus
             type="button"
-            onClick={() =>
-              onResolvePrompt({
-                promptId: activePrompt.promptId,
-                cancelled: false,
-                confirmed: true,
-              })
-            }
+            onClick={() => onResolvePrompt({ promptId: activePrompt.promptId, cancelled: false, confirmed: true })}
             style={{
               padding: "7px 12px",
               borderRadius: 6,
@@ -243,14 +219,7 @@ function CommandPaletteDialog({
               placeholder={activePrompt?.placeholder ?? "Search actions…"}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              style={{
-                flex: 1,
-                border: "none",
-                outline: "none",
-                background: "transparent",
-                color: "#f8fafc",
-                fontSize: 12,
-              }}
+              style={{ flex: 1, border: "none", outline: "none", background: "transparent", color: "#f8fafc", fontSize: 12 }}
             />
           </div>
           <div style={{ maxHeight: 240, overflowY: "auto", padding: 6, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -259,13 +228,7 @@ function CommandPaletteDialog({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() =>
-                      onResolvePrompt({
-                        promptId: activePrompt.promptId,
-                        cancelled: false,
-                        value: item.id,
-                      })
-                    }
+                    onClick={() => onResolvePrompt({ promptId: activePrompt.promptId, cancelled: false, value: item.id })}
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
@@ -282,9 +245,7 @@ function CommandPaletteDialog({
                   >
                     <div>
                       <div style={{ fontSize: 12, fontWeight: 600 }}>{item.title}</div>
-                      {item.subtitle && (
-                        <div style={{ fontSize: 11, color: "#94a3b8" }}>{item.subtitle}</div>
-                      )}
+                      {item.subtitle && <div style={{ fontSize: 11, color: "#94a3b8" }}>{item.subtitle}</div>}
                     </div>
                     {item.detail && <span style={{ fontSize: 11, color: "#64748b" }}>{item.detail}</span>}
                   </button>
@@ -308,9 +269,7 @@ function CommandPaletteDialog({
                     }}
                   >
                     <div style={{ fontSize: 12, fontWeight: 600 }}>{action.title}</div>
-                    {action.description && (
-                      <div style={{ fontSize: 11, color: "#94a3b8" }}>{action.description}</div>
-                    )}
+                    {action.description && <div style={{ fontSize: 11, color: "#94a3b8" }}>{action.description}</div>}
                   </button>
                 ))}
           </div>

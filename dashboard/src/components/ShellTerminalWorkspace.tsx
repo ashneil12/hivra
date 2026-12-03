@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -17,10 +17,10 @@ import {
 import { TerminalPanel } from "@/components/TerminalPanel";
 import { CommandPalettePrompt } from "@/components/hivra/CommandPalettePrompt";
 import { NeedsAttentionInbox } from "@/components/hivra/NeedsAttentionInbox";
+import { useTerminalAttentionCleanup } from "@/hooks/useTerminalAttentionCleanup";
 import {
   TerminalNavigationHistory,
   clearBlockAttention,
-  clearInstanceAttention,
   publishBlockAttention,
 } from "@/lib/attention-inbox-store";
 import { sanitizeDisplayUri, type TabProgramStatusSummary } from "@/lib/program-status";
@@ -104,48 +104,48 @@ function loadInitialWorkspace(instanceId: string): TerminalWorkspaceState {
   );
 }
 
+function createSeededNavHistory(instanceId: string, initialTabId: string): TerminalNavigationHistory {
+  const history = new TerminalNavigationHistory();
+  history.visit({ instanceId, tabId: initialTabId });
+  return history;
+}
+
 export function ShellTerminalWorkspace({
   instanceId,
   isActive,
 }: ShellTerminalWorkspaceProps) {
   const initialWorkspace = useMemo(() => loadInitialWorkspace(instanceId), [instanceId]);
   const [workspace, setWorkspace] = useState<TerminalWorkspaceState>(initialWorkspace);
-  const workspaceRef = useRef<TerminalWorkspaceState>(workspace);
+  const workspaceRef = useRef<TerminalWorkspaceState>(initialWorkspace);
   const [renderedTabIds, setRenderedTabIds] = useState<string[]>(() => [initialWorkspace.activeTabId]);
   const [programStatuses, setProgramStatuses] = useState<Record<string, TabProgramStatusSummary | null>>({});
-  const programStatusesRef = useRef(programStatuses);
+  const programStatusesRef = useRef<Record<string, TabProgramStatusSummary | null>>({});
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [activePrompt, setActivePrompt] = useState<PalettePromptRequest | null>(null);
   const pendingFileDownloadRef = useRef<string | null>(null);
   const [navState, setNavState] = useState({ canGoBack: false, canGoForward: false });
-  const navHistoryRef = useRef<TerminalNavigationHistory>(new TerminalNavigationHistory());
+  const navHistoryRef = useRef<TerminalNavigationHistory | null>(null);
 
-  useEffect(() => {
-    workspaceRef.current = workspace;
-  }, [workspace]);
-
-  useEffect(() => {
-    programStatusesRef.current = programStatuses;
-  }, [programStatuses]);
-
-  const syncNavState = useCallback(() => {
-    setNavState({
-      canGoBack: navHistoryRef.current.canGoBack(),
-      canGoForward: navHistoryRef.current.canGoForward(),
-    });
-  }, []);
-
-  useEffect(() => {
-    navHistoryRef.current.visit({ instanceId, tabId: initialWorkspace.activeTabId });
-    syncNavState();
-    return () => {
-      clearInstanceAttention(instanceId);
-    };
-  }, [instanceId, initialWorkspace.activeTabId, syncNavState]);
+  useTerminalAttentionCleanup(instanceId);
 
   useEffect(() => {
     writeStoredTerminalWorkspaceState(instanceId, workspace);
   }, [instanceId, workspace]);
+
+  const ensureNavHistory = useCallback(() => {
+    if (!navHistoryRef.current) {
+      navHistoryRef.current = createSeededNavHistory(instanceId, workspaceRef.current.activeTabId);
+    }
+    return navHistoryRef.current;
+  }, [instanceId]);
+
+  const syncNavState = useCallback(() => {
+    const history = ensureNavHistory();
+    setNavState({
+      canGoBack: history.canGoBack(),
+      canGoForward: history.canGoForward(),
+    });
+  }, [ensureNavHistory]);
 
   const activeTab = useMemo(
     () => workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null,
@@ -161,11 +161,11 @@ export function ShellTerminalWorkspace({
       setWorkspace(nextWorkspace);
       setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
       if (recordHistory) {
-        navHistoryRef.current.visit({ instanceId, tabId });
+        ensureNavHistory().visit({ instanceId, tabId });
         syncNavState();
       }
     },
-    [instanceId, syncNavState]
+    [ensureNavHistory, instanceId, syncNavState]
   );
 
   const handleOpenTab = useCallback(() => {
@@ -173,9 +173,9 @@ export function ShellTerminalWorkspace({
     workspaceRef.current = nextWorkspace;
     setWorkspace(nextWorkspace);
     setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
-    navHistoryRef.current.visit({ instanceId, tabId: nextWorkspace.activeTabId });
+    ensureNavHistory().visit({ instanceId, tabId: nextWorkspace.activeTabId });
     syncNavState();
-  }, [instanceId, syncNavState]);
+  }, [ensureNavHistory, instanceId, syncNavState]);
 
   const handleActivateTab = useCallback(
     (tabId: string) => {
@@ -191,6 +191,7 @@ export function ShellTerminalWorkspace({
         if (!(tabId in prev)) return prev;
         const next = { ...prev };
         delete next[tabId];
+        programStatusesRef.current = next;
         return next;
       });
       setActivePrompt((cur) => (cur?.promptId === `rename_${tabId}` ? null : cur));
@@ -200,58 +201,55 @@ export function ShellTerminalWorkspace({
       workspaceRef.current = nextWorkspace;
       setWorkspace(nextWorkspace);
       setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
-      navHistoryRef.current.remove({ instanceId, tabId });
-      navHistoryRef.current.visit({ instanceId, tabId: nextWorkspace.activeTabId });
+      const history = ensureNavHistory();
+      history.remove({ instanceId, tabId });
+      history.visit({ instanceId, tabId: nextWorkspace.activeTabId });
       syncNavState();
     },
-    [instanceId, syncNavState]
+    [ensureNavHistory, instanceId, syncNavState]
   );
 
   const handleNavigateBack = useCallback(() => {
-    const prev = navHistoryRef.current.back();
+    const prev = ensureNavHistory().back();
     syncNavState();
     if (prev && prev.instanceId === instanceId) {
       activateTabInternal(prev.tabId, false);
     }
-  }, [activateTabInternal, instanceId, syncNavState]);
+  }, [activateTabInternal, ensureNavHistory, instanceId, syncNavState]);
 
   const handleNavigateForward = useCallback(() => {
-    const next = navHistoryRef.current.forward();
+    const next = ensureNavHistory().forward();
     syncNavState();
     if (next && next.instanceId === instanceId) {
       activateTabInternal(next.tabId, false);
     }
-  }, [activateTabInternal, instanceId, syncNavState]);
+  }, [activateTabInternal, ensureNavHistory, instanceId, syncNavState]);
 
-  useEffect(() => {
-    if (!isActive) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+  const handleWorkspaceKeyDown = useCallback(
+    (event: ReactKeyboardEvent) => {
+      if (!isActive) return;
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "p") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
         return;
       }
-      if (event.metaKey && !event.shiftKey && event.key === "[") {
-        if (navHistoryRef.current.canGoBack()) {
-          event.preventDefault();
-          handleNavigateBack();
-        }
-      } else if (event.metaKey && !event.shiftKey && event.key === "]") {
-        if (navHistoryRef.current.canGoForward()) {
-          event.preventDefault();
-          handleNavigateForward();
-        }
+      if (event.metaKey && !event.shiftKey && event.key === "[" && ensureNavHistory().canGoBack()) {
+        event.preventDefault();
+        handleNavigateBack();
+      } else if (event.metaKey && !event.shiftKey && event.key === "]" && ensureNavHistory().canGoForward()) {
+        event.preventDefault();
+        handleNavigateForward();
       }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNavigateBack, handleNavigateForward, isActive]);
+    },
+    [ensureNavHistory, handleNavigateBack, handleNavigateForward, isActive]
+  );
 
   const handleProgramStatusChange = useCallback(
     (tabId: string, summary: TabProgramStatusSummary | null) => {
-      setProgramStatuses((prev) => ({ ...prev, [tabId]: summary }));
-      const tabTitle =
-        workspaceRef.current.tabs.find((t) => t.id === tabId)?.title ?? tabId;
+      const nextMap = { ...programStatusesRef.current, [tabId]: summary };
+      programStatusesRef.current = nextMap;
+      setProgramStatuses(nextMap);
+      const tabTitle = workspaceRef.current.tabs.find((t) => t.id === tabId)?.title ?? tabId;
       publishBlockAttention(instanceId, tabId, tabTitle, summary);
     },
     [instanceId]
@@ -343,6 +341,7 @@ export function ShellTerminalWorkspace({
   return (
     <div
       data-testid="shell-terminal-workspace"
+      onKeyDown={handleWorkspaceKeyDown}
       style={{
         height: "100%",
         display: "grid",
@@ -441,14 +440,7 @@ export function ShellTerminalWorkspace({
                   ) : (
                     <TerminalIcon size={13} aria-hidden="true" style={{ color: tab.status === "active" ? "#e5e7eb" : "rgba(148, 163, 184, 0.62)", flexShrink: 0 }} />
                   )}
-                  <span
-                    style={{
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
+                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {tab.title}
                   </span>
                 </button>
@@ -536,7 +528,9 @@ export function ShellTerminalWorkspace({
             onSelectItem={(item) => {
               handleActivateTab(item.tabId);
               if (item.summary.state !== "blocked") {
-                setProgramStatuses((prev) => ({ ...prev, [item.tabId]: null }));
+                const nextMap = { ...programStatusesRef.current, [item.tabId]: null };
+                programStatusesRef.current = nextMap;
+                setProgramStatuses(nextMap);
               }
             }}
           />

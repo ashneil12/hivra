@@ -81,7 +81,7 @@ func TestOSC7577VerifyAndTrustRules(t *testing.T) {
 	seq := FormatOSC7577(token, 4242, now.Unix(), []string{
 		"claude", "--resume", "015d3962-1111-2222-3333-444455556666",
 		"--model", "opus", "--continue", "--dangerously-skip-permissions",
-	}, "/Users/ash/code/hivra")
+	}, "/workspace/hivra")
 
 	scanner := NewScanner()
 	var found string
