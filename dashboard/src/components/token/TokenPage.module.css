@@ -1242,14 +1242,17 @@
     grid-template-columns: none;
     grid-template-rows: none;
     overflow-x: auto;
+    scrollbar-width: none;
     scroll-snap-type: x mandatory;
     -webkit-overflow-scrolling: touch;
     padding: 0.9rem;
     background: color-mix(in srgb, var(--token-paper) 88%, transparent);
   }
 
-  .flywheelMap::-webkit-scrollbar {
-    display: none;
+  @supports not (scrollbar-width: none) {
+    .flywheelMap::-webkit-scrollbar {
+      display: none;
+    }
   }
 
   .pillarButton {

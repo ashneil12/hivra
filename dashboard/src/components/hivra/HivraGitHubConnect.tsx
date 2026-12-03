@@ -234,7 +234,7 @@ export function HivraGitHubConnect({
           value={pat}
           onChange={(e) => setPat(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void connect();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) void connect();
           }}
           aria-label="GitHub personal access token"
           placeholder="github_pat_…"

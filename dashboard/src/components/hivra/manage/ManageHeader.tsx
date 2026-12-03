@@ -98,7 +98,7 @@ export function ManageHeader({
               autoComplete="off"
               enterKeyHint="done"
               onKeyDown={(event) => {
-                if (event.key === "Enter") { event.preventDefault(); save(); }
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); save(); }
                 if (event.key === "Escape") cancel();
               }}
               style={{ flex: "1 1 200px", minWidth: 0, padding: "7px 10px", minHeight: 40, boxSizing: "border-box", border: "1px solid var(--etched-border)", background: "var(--hg-fill-1)", color: "var(--ink-black)", fontSize: 18, fontFamily: "var(--font-display)", borderRadius: "var(--hg-radius-md)" }}

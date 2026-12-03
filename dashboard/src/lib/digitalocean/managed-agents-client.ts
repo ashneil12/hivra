@@ -349,19 +349,16 @@ export async function listDigitalOceanInferenceModels(
 ): Promise<string[]> {
   const fetchImpl = options.fetch ?? fetch;
   const url = `${(options.baseUrl ?? DIGITALOCEAN_INFERENCE_BASE_URL).replace(/\/$/, "")}/v1/models`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetchImpl(url, {
       headers: { Authorization: `Bearer ${apiToken}`, Accept: "application/json" },
-      signal: controller.signal,
+      signal,
       cache: "no-store",
     });
   } catch {
-    throw new DigitalOceanApiError(controller.signal.aborted ? "timeout" : "unavailable", null, "GET", "/v1/models");
-  } finally {
-    clearTimeout(timer);
+    throw new DigitalOceanApiError(signal.aborted ? "timeout" : "unavailable", null, "GET", "/v1/models");
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
@@ -370,7 +367,12 @@ export async function listDigitalOceanInferenceModels(
     });
     throw new DigitalOceanApiError(errorCodeForStatus(response.status), response.status, "GET", "/v1/models");
   }
-  const text = await readBounded(response, RESPONSE_BODY_MAX_BYTES);
+  let text: string | null;
+  try {
+    text = await readBounded(response, RESPONSE_BODY_MAX_BYTES);
+  } catch {
+    throw new DigitalOceanApiError(signal.aborted ? "timeout" : "unavailable", response.status, "GET", "/v1/models");
+  }
   let body: unknown;
   try {
     body = text ? JSON.parse(text) : null;

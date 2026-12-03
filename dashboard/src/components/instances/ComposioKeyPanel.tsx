@@ -213,7 +213,7 @@ export function ComposioKeyPanel({
             if (error) setError(null);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !saving) void onSave();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && !saving) void onSave();
           }}
           placeholder="ck_..."
           aria-label="Composio consumer API key"

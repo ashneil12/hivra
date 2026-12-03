@@ -116,4 +116,20 @@ describe("ManageHeader optimistic rename", () => {
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Old Name");
   });
+
+  it("ignores Enter while an IME composition is active", () => {
+    const onRename = jest.fn();
+    render(<ManageHeader {...baseProps} onRename={onRename} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Rename/ }));
+    const input = screen.getByRole("textbox", { name: "Name" });
+    fireEvent.change(input, { target: { value: "新しい名前" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+
+    expect(onRename).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Enter", isComposing: false });
+    expect(onRename).toHaveBeenCalledWith("新しい名前");
+  });
 });

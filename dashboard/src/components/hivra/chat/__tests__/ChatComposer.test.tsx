@@ -276,4 +276,24 @@ describe("ChatComposer", () => {
     rerender(<ChatComposer {...props} fileDrag />);
     expect(screen.getByText("Drop files to attach")).toBeInTheDocument();
   });
+
+  it("skips imperative height sizing when CSS field-sizing: content is supported", () => {
+    const originalCssDesc = Object.getOwnPropertyDescriptor(globalThis, "CSS");
+    Object.defineProperty(globalThis, "CSS", {
+      configurable: true,
+      writable: true,
+      value: { supports: (prop: string, val: string) => prop === "field-sizing" && val === "content" },
+    });
+    try {
+      composer({ input: "hello world" });
+      const box = screen.getByRole("textbox", { name: "Message Atlas" }) as HTMLTextAreaElement;
+      expect(box.style.height).toBe("");
+    } finally {
+      if (originalCssDesc) {
+        Object.defineProperty(globalThis, "CSS", originalCssDesc);
+      } else {
+        Reflect.deleteProperty(globalThis, "CSS");
+      }
+    }
+  });
 });

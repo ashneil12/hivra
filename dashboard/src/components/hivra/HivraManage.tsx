@@ -610,13 +610,10 @@ function HivraManageContent({
   const countRunningReplies = useCallback(async (action: RunEndingAction): Promise<number> => {
     if (!agent.chat_url) return 0;
     setRepliesCheck(action);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CHAT_RUNS_CHECK_MS);
     try {
-      const runs = await listBoxChatRuns(agent.chat_url, agent.api_token, controller.signal);
+      const runs = await listBoxChatRuns(agent.chat_url, agent.api_token, AbortSignal.timeout(CHAT_RUNS_CHECK_MS));
       return runs ? runs.filter((r) => r.state === "running").length : 0;
     } finally {
-      clearTimeout(timer);
       setRepliesCheck(null);
     }
   }, [agent.chat_url, agent.api_token]);
@@ -1307,7 +1304,7 @@ function HivraManageContent({
                     <input
                       value={customModel}
                       onChange={(e) => setCustomModel(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter" && customModel.trim()) void applyModel(customModel.trim()); }}
+                      onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && customModel.trim()) void applyModel(customModel.trim()); }}
                       placeholder={def?.cliKind === "codex" ? "Custom model id (e.g. gpt-5.1-codex)" : "Custom model id (e.g. claude-opus-4-8[1m])"}
                       aria-label="Custom model id"
                       autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="done"
@@ -1542,7 +1539,7 @@ function HivraManageContent({
                       ref={mcpCmdRef}
                       value={mcpCmd}
                       onChange={(e) => setMcpCmd(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") void addMcp(); }}
+                      onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void addMcp(); }}
                       placeholder="command, e.g. npx -y @modelcontextprotocol/server-github"
                       aria-label="MCP server command"
                       autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="done"

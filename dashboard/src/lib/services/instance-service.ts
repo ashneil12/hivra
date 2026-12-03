@@ -1520,7 +1520,7 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
     }
   }
   const candidates = holderAssignedTargetId
-    ? [...candidateSet.candidates].sort((a, b) => {
+    ? candidateSet.candidates.toSorted((a, b) => {
         const aPreferred = normalizeProxmoxCapacityScopeId(a.targetId) === holderAssignedTargetId ? 0 : 1;
         const bPreferred = normalizeProxmoxCapacityScopeId(b.targetId) === holderAssignedTargetId ? 0 : 1;
         return aPreferred - bPreferred;

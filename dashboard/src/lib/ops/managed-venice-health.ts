@@ -337,14 +337,12 @@ export async function probeManagedVeniceUpstream(
   };
   if (!resolved) return base;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetchImpl(VENICE_RATE_LIMITS_URL, {
       headers: { Authorization: `Bearer ${resolved.key}` },
       cache: "no-store",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     return {
@@ -354,8 +352,6 @@ export async function probeManagedVeniceUpstream(
         `probe fetch failed (${error instanceof Error ? error.name : "unknown"}) — ` +
         `network/timeout, not a confirmed billing failure`,
     };
-  } finally {
-    clearTimeout(timer);
   }
 
   if (response.status === 402) {

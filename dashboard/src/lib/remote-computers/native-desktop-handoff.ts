@@ -85,7 +85,7 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
-  const wanted = [...expected].sort();
+  const wanted = expected.toSorted();
   return actual.length === wanted.length && wanted.every((key, index) => actual[index] === key);
 }
 

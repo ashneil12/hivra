@@ -64,7 +64,7 @@ const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 
 function percentile(values: readonly number[], quantile: number): number | null {
   if (values.length === 0) return null;
-  const sorted = [...values].sort((left, right) => left - right);
+  const sorted = values.toSorted((left, right) => left - right);
   const index = Math.ceil(quantile * sorted.length) - 1;
   return sorted[Math.max(0, index)] ?? null;
 }

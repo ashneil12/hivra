@@ -159,21 +159,15 @@ async function fetchLiveVenicePricing(): Promise<{
   });
 
   // One timeout covers headers and body, for both attempts.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  let json: { data?: unknown };
-  try {
-    let response = await requestLiveModels(resolvedKey?.key ?? null, controller.signal);
-    if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
-      response = await requestLiveModels(null, controller.signal);
-    }
-    if (!response.ok) {
-      throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
-    }
-    json = (await response.json()) as { data?: unknown };
-  } finally {
-    clearTimeout(timer);
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  let response = await requestLiveModels(resolvedKey?.key ?? null, signal);
+  if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
+    response = await requestLiveModels(null, signal);
   }
+  if (!response.ok) {
+    throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
+  }
+  const json = (await response.json()) as { data?: unknown };
   const items = Array.isArray(json.data) ? json.data : [];
 
   const baseline = staticMap();

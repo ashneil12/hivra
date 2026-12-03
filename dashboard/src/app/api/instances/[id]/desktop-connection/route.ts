@@ -88,13 +88,10 @@ export async function GET(
   // not reach this gateway"). Best-effort, short timeout.
   let ready = false;
   try {
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), 4000);
     const probe = await fetch(`${gatewayUrl}/api/status`, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(4000),
       cache: "no-store",
     });
-    clearTimeout(t);
     ready = probe.ok; // 200 = public discovery path live → app can connect
   } catch {
     ready = false; // unreachable / timeout → not ready

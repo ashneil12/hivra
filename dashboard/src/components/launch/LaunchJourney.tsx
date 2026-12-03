@@ -2895,7 +2895,7 @@ export function LaunchJourney(
                   autoCorrect="off"
                   spellCheck={false}
                   enterKeyHint="done"
-                  onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                  onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
                   onChange={event => {
                     autoNameRef.current = null;
                     updateDraft({ name: event.target.value });
