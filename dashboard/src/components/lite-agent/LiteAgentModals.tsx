@@ -174,6 +174,7 @@ export function ComputeSetupModal({
   spinningSandbox,
   sandboxStatus,
   onSpinSandbox,
+  onStartCloudComputer,
   onClose,
 }: {
   open: boolean;
@@ -181,8 +182,10 @@ export function ComputeSetupModal({
   spinningSandbox: boolean;
   sandboxStatus: { tone: "ok" | "error" | "info"; text: string } | null;
   onSpinSandbox: () => Promise<EnsureSandboxResponse | null>;
+  onStartCloudComputer?: (computerId: string, computerName: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const [startingComputerId, setStartingComputerId] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalBehavior(open, onClose, dialogRef);
   if (!open) return null;
@@ -336,13 +339,37 @@ export function ComputeSetupModal({
             </p>
             {cloudComputers.length > 0 && (
               <div className={styles.targetList}>
-                {cloudComputers.map((c) => (
-                  <div key={c.id} className={styles.targetRow}>
-                    <span className={c.online ? styles.dotOn : styles.dotOff} />
-                    <span className={styles.targetName}>{c.name}</span>
-                    <span className={styles.targetMeta}>{c.online ? "Running" : c.status || "Stopped"}</span>
-                  </div>
-                ))}
+                {cloudComputers.map((c) => {
+                  const canStart = !c.online && (c.status === "stopped" || c.status === "paused") && Boolean(onStartCloudComputer);
+                  const isStartingThis = startingComputerId === c.id;
+                  return (
+                    <div key={c.id} className={styles.targetRow}>
+                      <span className={c.online ? styles.dotOn : styles.dotOff} />
+                      <span className={styles.targetName}>{c.name}</span>
+                      {canStart ? (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          style={{ padding: "2px 9px", fontSize: "12px", minHeight: "26px" }}
+                          disabled={startingComputerId !== null}
+                          onClick={async () => {
+                            if (!onStartCloudComputer) return;
+                            setStartingComputerId(c.id);
+                            try {
+                              await onStartCloudComputer(c.id, c.name);
+                            } finally {
+                              setStartingComputerId(null);
+                            }
+                          }}
+                        >
+                          {isStartingThis ? "Starting…" : "Start"}
+                        </button>
+                      ) : (
+                        <span className={styles.targetMeta}>{c.online ? "Running" : c.status || "Stopped"}</span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
             <div className={styles.inlineActions}>

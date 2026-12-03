@@ -2312,3 +2312,262 @@ test('agent self-scheduling validates ISO dates fail-closed and honors set_proac
   const patchBad = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'spam' });
   assert.equal(patchBad.status, 400);
 });
+
+test('durable background tasks checkpoint past 6 tool rounds via alarm continuation and deliver final result', async (t) => {
+  const computePayloads = [];
+  let workerCalls = 0;
+  let mainCalls = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        if (body.action === 'list_targets') {
+          return {
+            body: {
+              canUseCloudSandbox: true,
+              canUseHomeComputer: false,
+              targets: [
+                {
+                  id: '44444444-4444-4444-8444-444444444444',
+                  kind: 'cloud_computer',
+                  name: 'Ubuntu Box',
+                  online: true,
+                  status: 'running',
+                },
+              ],
+            },
+          };
+        }
+        return { body: { ok: true, status: 'ready' } };
+      }
+      const sysPrompt = body.messages?.[0]?.content ?? '';
+      const isWorker = sysPrompt.includes('focused background worker');
+      if (!isWorker) {
+        mainCalls += 1;
+        if (mainCalls === 1) {
+          return {
+            body: {
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [{
+                    id: 'disp-1',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Deep 7-step audit',
+                        instructions: 'Inspect targets repeatedly until verified.',
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return reply('Sent a durable worker out to run the 7-step audit.');
+      }
+      workerCalls += 1;
+      if (workerCalls <= 7) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: `step-${workerCalls}`,
+                  type: 'function',
+                  function: {
+                    name: 'list_computers',
+                    arguments: '{}',
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Finished all 7 durable rounds across the alarm checkpoint.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Run a deep 7-step audit on my cloud box',
+  });
+  assert.equal(sent.status, 200);
+
+  let finalTask = null;
+  for (let i = 0; i < 45; i++) {
+    const res = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+    finalTask = res.body.tasks[0];
+    if (finalTask && finalTask.status === 'completed') break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  assert.equal(finalTask?.status, 'completed');
+  assert.equal(workerCalls, 8);
+  assert.equal(computePayloads.length, 7);
+  assert.match(finalTask.result, /Finished all 7 durable rounds/);
+});
+
+test('GBrain read cache reuses memory_brief across rapid turns, trims oversized briefs, and invalidates immediately on remember', async (t) => {
+  const brainTools = [];
+  let briefVersion = 1;
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      BRAIN_BRIDGE_URL: 'https://brain.example.test/api/internal/lite-brain',
+    },
+    script: (host, body) => {
+      if (host === 'brain.example.test') {
+        const toolName = body.rpc.params.name;
+        brainTools.push(toolName);
+        if (toolName === 'memory_brief') {
+          const bigBrief = `Brief v${briefVersion}\n` + 'Line item about project context.\n'.repeat(200);
+          return {
+            body: {
+              optedIn: true,
+              backend: 'gbrain',
+              rpc: { result: { content: [{ type: 'text', text: bigBrief }] } },
+            },
+          };
+        }
+        if (toolName === 'memory_remember') {
+          briefVersion += 1;
+          return {
+            body: {
+              optedIn: true,
+              backend: 'gbrain',
+              rpc: { result: { content: [{ type: 'text', text: 'saved' }] } },
+            },
+          };
+        }
+      }
+      turn += 1;
+      const sys = body.messages?.[0]?.content ?? '';
+      assert.ok(sys.includes('memory brief trimmed for speed'), 'oversized brief must be compacted');
+      if (turn === 2) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'mem-1',
+                  type: 'function',
+                  function: {
+                    name: 'remember',
+                    arguments: JSON.stringify({ title: 'Pref', note: 'Prefers concise updates' }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (turn === 4) {
+        assert.ok(sys.includes('Brief v2'), 'cache must invalidate immediately after remember');
+      }
+      return reply(`Turn ${turn} ok.`);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'First msg' });
+  await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Remember this' });
+  await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Third msg' });
+
+  // Turn 1 fetched memory_brief; Turn 2 reused cache then called memory_remember; Turn 3 fetched fresh memory_brief!
+  assert.deepEqual(brainTools, ['memory_brief', 'memory_remember', 'memory_brief']);
+});
+
+test('start_cloud_computer, start_background_job, and check_background_job sign and forward to lite-compute bridge', async (t) => {
+  const computePayloads = [];
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        if (body.action === 'start_cloud_computer') {
+          return { body: { ok: true, status: 'ready', target: { id: '44444444-4444-4444-8444-444444444444', kind: 'cloud_computer', online: true } } };
+        }
+        if (body.action === 'start_detached_job') {
+          return { body: { ok: true, jobId: 'job-0123456789abcdef', targetKind: 'cloud_computer', targetId: body.targetId, pid: 9012, status: 'running' } };
+        }
+        if (body.action === 'poll_detached_job') {
+          return { body: { ok: true, jobId: body.jobId, state: 'finished', exitCode: 0, output: 'Build green\n', truncated: false } };
+        }
+      }
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'c1',
+                    type: 'function',
+                    function: {
+                      name: 'start_cloud_computer',
+                      arguments: JSON.stringify({ computerId: '44444444-4444-4444-8444-444444444444' }),
+                    },
+                  },
+                  {
+                    id: 'c2',
+                    type: 'function',
+                    function: {
+                      name: 'start_background_job',
+                      arguments: JSON.stringify({
+                        targetKind: 'cloud_computer',
+                        targetId: '44444444-4444-4444-8444-444444444444',
+                        argv: ['npm', 'run', 'build'],
+                        workdir: '/workspace',
+                      }),
+                    },
+                  },
+                  {
+                    id: 'c3',
+                    type: 'function',
+                    function: {
+                      name: 'check_background_job',
+                      arguments: JSON.stringify({
+                        targetKind: 'cloud_computer',
+                        targetId: '44444444-4444-4444-8444-444444444444',
+                        jobId: 'job-0123456789abcdef',
+                      }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Woke your cloud box and the background build finished green.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Wake my cloud box and run a background build',
+  });
+  assert.equal(sent.status, 200);
+  assert.deepEqual(
+    computePayloads.map((p) => p.action),
+    ['start_cloud_computer', 'start_detached_job', 'poll_detached_job'],
+  );
+  assert.equal(computePayloads[1].workdir, '/workspace');
+  assert.equal(computePayloads[2].jobId, 'job-0123456789abcdef');
+});

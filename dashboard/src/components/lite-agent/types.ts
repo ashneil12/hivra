@@ -101,6 +101,7 @@ export interface BackgroundTask {
   title: string;
   status: "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
   approvalSummary: string | null;
+  progressText?: string | null;
   result: string | null;
 }
 

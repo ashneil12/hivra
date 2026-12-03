@@ -19,6 +19,7 @@ const mockReserveManagedGvisor = jest.fn();
 const mockCheckManagedGvisorAuthority = jest.fn();
 const mockLoadOwnedRow = jest.fn();
 const mockRunLinkedCommand = jest.fn();
+const mockWakeAgentForUserAction = jest.fn();
 
 jest.mock("@/lib/hivra/canonical-git-canary", () => ({
   isCanonicalGitCanaryDeployment: () => false,
@@ -82,6 +83,10 @@ jest.mock("@/lib/agent-links/store", () => ({
 jest.mock("@/lib/agent-links/exec", () => ({
   runLinkedCommand: (...args: unknown[]) => mockRunLinkedCommand(...args),
   execRefusalCopy: (reason: string) => `Refused: ${reason}`,
+}));
+
+jest.mock("@/lib/hivra/sleep-aware", () => ({
+  wakeAgentForUserAction: (...args: unknown[]) => mockWakeAgentForUserAction(...args),
 }));
 
 jest.mock("@/lib/supabase", () => ({
@@ -334,5 +339,118 @@ describe("POST /api/internal/lite-compute", () => {
       target: { id: SANDBOX_ID, kind: "gvisor_sandbox", online: true },
     });
     expect(mockReserveManagedGvisor).not.toHaveBeenCalled();
+  });
+
+  it("wakes a running/napping cloud computer and returns computer_stopped guidance for powered-off ones", async () => {
+    mockLoadOwnedRow.mockResolvedValueOnce({
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
+      name: "Ubuntu Desktop",
+      status: "running",
+      computer_substrate: "proxmox-kvm",
+    });
+    mockWakeAgentForUserAction.mockResolvedValueOnce({ ok: true, woke: true, cold: false });
+    const woke = await POST(signedReq({ action: "start_cloud_computer", computerId: CLOUD_VM_ID }));
+    expect(woke.status).toBe(200);
+    expect(await woke.json()).toMatchObject({
+      ok: true,
+      status: "ready",
+      target: { id: CLOUD_VM_ID, kind: "cloud_computer", online: true },
+    });
+    expect(mockWakeAgentForUserAction).toHaveBeenCalledWith(CLOUD_VM_ID, { waitMs: 25_000 });
+
+    mockLoadOwnedRow.mockResolvedValueOnce({
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
+      name: "Ubuntu Desktop",
+      status: "stopped",
+      computer_substrate: "proxmox-kvm",
+    });
+    const stopped = await POST(signedReq({ action: "start_cloud_computer", computerId: CLOUD_VM_ID }));
+    expect(stopped.status).toBe(409);
+    expect(await stopped.json()).toMatchObject({
+      ok: false,
+      code: "computer_stopped",
+      manageUrl: "/dashboard/computers",
+    });
+  });
+
+  it("starts and polls detached background jobs on cloud computers and rejects invalid job IDs", async () => {
+    mockLoadOwnedRow.mockResolvedValueOnce({
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
+      status: "running",
+      computer_substrate: "proxmox-kvm",
+    });
+    mockRunLinkedCommand.mockResolvedValueOnce({
+      status: "ran",
+      exitCode: 0,
+      stdout: Buffer.from("HIVRA_DETACHED_PID=4217\n"),
+      stderr: Buffer.alloc(0),
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: 18,
+    });
+    const started = await POST(
+      signedReq({
+        action: "start_detached_job",
+        targetKind: "cloud_computer",
+        targetId: CLOUD_VM_ID,
+        argv: ["npm", "test"],
+        workdir: "/workspace/app",
+      }),
+    );
+    expect(started.status).toBe(200);
+    const startJson = await started.json();
+    expect(startJson).toMatchObject({
+      ok: true,
+      targetKind: "cloud_computer",
+      targetId: CLOUD_VM_ID,
+      pid: 4217,
+      status: "running",
+    });
+    expect(startJson.jobId).toMatch(/^job-[0-9a-f]{16}$/);
+
+    const badPoll = await POST(
+      signedReq({
+        action: "poll_detached_job",
+        targetKind: "cloud_computer",
+        targetId: CLOUD_VM_ID,
+        jobId: "../etc/passwd",
+      }),
+    );
+    expect(badPoll.status).toBe(400);
+
+    mockLoadOwnedRow.mockResolvedValueOnce({
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
+      status: "running",
+      computer_substrate: "proxmox-kvm",
+    });
+    mockRunLinkedCommand.mockResolvedValueOnce({
+      status: "ran",
+      exitCode: 0,
+      stdout: Buffer.from("HIVRA_JOB_STATE=finished\nHIVRA_JOB_EXIT=0\n---HIVRA_JOB_LOG---\nAll 12 tests passed.\n"),
+      stderr: Buffer.alloc(0),
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: 14,
+    });
+    const polled = await POST(
+      signedReq({
+        action: "poll_detached_job",
+        targetKind: "cloud_computer",
+        targetId: CLOUD_VM_ID,
+        jobId: startJson.jobId,
+      }),
+    );
+    expect(polled.status).toBe(200);
+    expect(await polled.json()).toMatchObject({
+      ok: true,
+      jobId: startJson.jobId,
+      state: "finished",
+      exitCode: 0,
+      output: "All 12 tests passed.\n",
+    });
   });
 });

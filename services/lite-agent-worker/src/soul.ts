@@ -134,7 +134,7 @@ export function buildWorkerSystemPrompt(options: {
   }
   if (options.hasCompute) {
     tools.push(
-      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `run_command`, and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox; home computer commands and coding runs always queue an owner Approve button)",
+      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `start_cloud_computer` (wakes a napping cloud computer or sandbox), `run_command` (quick commands under 45s), `start_background_job` + `check_background_job` (long-running detached builds, test suites, or scripts on cloud computers/sandboxes that keep running across worker turns without timing out), and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox; home computer commands and coding runs always queue an owner Approve button)",
     );
   }
   if (options.hasApps) {

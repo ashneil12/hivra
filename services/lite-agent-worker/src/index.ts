@@ -19,7 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { BUBBLE_BREAK, sanitizeModelReply, splitIntoBubbles, toTelegramHtml } from "./bubbles";
-import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend } from "./brain";
+import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend, type BrainConfig } from "./brain";
 import {
   callManagedInferenceBridge,
   callManagedSearchBridge,
@@ -99,8 +99,16 @@ const MAX_NOTE_CHARS = 500;
 const HISTORY_MESSAGES = 30;
 const MAX_TOOL_ROUNDS = 3;
 const MAX_BACKGROUND_TOOL_ROUNDS = 6;
+const MAX_DURABLE_TASK_ROUNDS = 24;
+const TASK_RESUME_DELAY_MS = 2_000;
+const TASK_JOB_POLL_RESUME_DELAY_MS = 12_000;
+const MAX_TASK_STATE_BYTES = 180_000;
 const MAX_SEARCHES_PER_TURN = 2;
-const MAX_BACKGROUND_SEARCHES = 4;
+const MAX_BACKGROUND_SEARCHES = 8;
+const BRAIN_BRIEF_CACHE_TTL_MS = 15_000;
+const BRAIN_CACHE_TTL_MS = 90_000;
+const BRAIN_CACHE_MAX_ENTRIES = 32;
+const MAX_BRAIN_BRIEF_CHARS = 3200;
 const CHAT_TEMPERATURE = 0.78;
 const WORKER_TEMPERATURE = 0.45;
 const MODEL_TIMEOUT_MS = 60_000;
@@ -114,8 +122,16 @@ const encoder = new TextEncoder();
 function ensureColumn(
   sql: SqlStorage,
   table: "agents" | "messages" | "tasks",
-  column: "avatar_url" | "bubbles_json" | "attachments_json" | "actions_json" | "kind",
-  definition: "TEXT",
+  column:
+    | "avatar_url"
+    | "bubbles_json"
+    | "attachments_json"
+    | "actions_json"
+    | "kind"
+    | "state_json"
+    | "progress_text"
+    | "resume_at",
+  definition: "TEXT" | "INTEGER",
 ): void {
   const existing = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
   if (!existing.some((c) => c.name === column)) {
@@ -641,6 +657,72 @@ const COMPUTE_TOOLS = [
   {
     type: "function",
     function: {
+      name: "start_cloud_computer",
+      description:
+        "Wake a napping persistent Hivra Cloud computer or start a stopped gVisor sandbox. If the persistent computer is powered off or not provisioned yet, returns exact next-step guidance for the owner.",
+      parameters: {
+        type: "object",
+        properties: {
+          computerId: {
+            type: "string",
+            description: "Optional cloud computer or sandbox UUID from list_computers.",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "start_background_job",
+      description:
+        "Start a long-running detached command (builds, test suites, crawlers, data scripts) on a cloud computer or gVisor sandbox without hitting the 55s command timeout. Returns a jobId immediately; poll it with check_background_job.",
+      parameters: {
+        type: "object",
+        properties: {
+          targetId: { type: "string", description: "Target UUID from list_computers." },
+          targetKind: {
+            type: "string",
+            enum: ["cloud_computer", "gvisor_sandbox"],
+            description: "Cloud computer or gVisor sandbox.",
+          },
+          argv: {
+            type: "array",
+            items: { type: "string" },
+            description: "Command and arguments as an argv array, e.g. ['npm', 'test'] or ['bash', '-lc', 'python3 script.py'].",
+          },
+          workdir: { type: "string", description: "Optional working directory on the target machine." },
+        },
+        required: ["targetId", "targetKind", "argv"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "check_background_job",
+      description:
+        "Poll (or cancel) a detached background job previously started with start_background_job and read its latest log output.",
+      parameters: {
+        type: "object",
+        properties: {
+          targetId: { type: "string", description: "Target UUID from list_computers." },
+          targetKind: {
+            type: "string",
+            enum: ["cloud_computer", "gvisor_sandbox"],
+            description: "Cloud computer or gVisor sandbox.",
+          },
+          jobId: { type: "string", description: "Job ID returned by start_background_job (e.g. job-a1b2c3d4e5f60708)." },
+          tailLines: { type: "integer", description: "Number of recent log lines to return (10-200, default 80)." },
+          cancel: { type: "boolean", description: "Set true to terminate a still-running job." },
+        },
+        required: ["targetId", "targetKind", "jobId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "delegate_coding_agent",
       description:
         "Delegate a real coding task to Claude Code ('claude') or OpenAI Codex ('codex') CLI installed on a connected Hivra Cloud computer, gVisor sandbox, or the owner's home computer. Always call list_computers first to get a valid targetId and targetKind. Prefer running this from a background worker via dispatch_task so chat stays instant. Cloud computers and sandboxes execute directly; runs on a home computer always pause for the owner's explicit Approve click.",
@@ -1075,9 +1157,82 @@ export interface TaskView {
   instructions: string;
   status: TaskStatus;
   approvalSummary: string | null;
+  progressText: string | null;
   result: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface DurableTaskCheckpoint {
+  version: 1;
+  messages: ChatMessage[];
+  round: number;
+  searchRemaining: number;
+  allowWebSearch: boolean;
+  allowCompute: boolean;
+  actions: MessageAction[];
+}
+
+function trimMemoryBudget(text: string, maxChars = MAX_BRAIN_BRIEF_CHARS): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const lastNewline = slice.lastIndexOf("\n");
+  const cut = lastNewline >= Math.floor(maxChars * 0.6) ? slice.slice(0, lastNewline) : slice;
+  return `${cut.trimEnd()}\n…[memory brief trimmed for speed; call recall or memory_read for full details]`;
+}
+
+function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpoint | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<DurableTaskCheckpoint>;
+    if (
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.messages) ||
+      typeof parsed.round !== "number" ||
+      !Number.isInteger(parsed.round) ||
+      parsed.round < 0 ||
+      parsed.round >= MAX_DURABLE_TASK_ROUNDS
+    ) {
+      return null;
+    }
+    return {
+      version: 1,
+      messages: parsed.messages as ChatMessage[],
+      round: parsed.round,
+      searchRemaining:
+        typeof parsed.searchRemaining === "number" && Number.isFinite(parsed.searchRemaining)
+          ? Math.max(0, Math.trunc(parsed.searchRemaining))
+          : 0,
+      allowWebSearch: parsed.allowWebSearch !== false,
+      allowCompute: parsed.allowCompute !== false,
+      actions: sanitizeMessageActions(parsed.actions),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function serializeTaskCheckpoint(checkpoint: DurableTaskCheckpoint): string {
+  const working: DurableTaskCheckpoint = {
+    ...checkpoint,
+    messages: checkpoint.messages.map((m) => ({ ...m })),
+  };
+  let encoded = JSON.stringify(working);
+  if (encoded.length <= MAX_TASK_STATE_BYTES) return encoded;
+  // Shrink oldest middle tool outputs first while preserving system prompt, user task, and recent context.
+  for (let i = 2; i < working.messages.length - 4 && encoded.length > MAX_TASK_STATE_BYTES; i++) {
+    const msg = working.messages[i];
+    if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > 600) {
+      msg.content = `${msg.content.slice(0, 600)}\n…[earlier tool output compacted]`;
+      encoded = JSON.stringify(working);
+    }
+  }
+  while (working.messages.length > 6 && encoded.length > MAX_TASK_STATE_BYTES) {
+    working.messages.splice(2, 1);
+    encoded = JSON.stringify(working);
+  }
+  return encoded;
 }
 
 export interface FleetConfig {
@@ -1130,6 +1285,17 @@ export interface MessageView {
 
 export class LiteAgent extends DurableObject<Env> {
   private sql: SqlStorage;
+  private memoryStamp = 0;
+  private brainReadCache = new Map<
+    string,
+    {
+      stamp: number;
+      expiresAt: number;
+      optedIn: boolean;
+      backend: BrainBackend | null;
+      text: string;
+    }
+  >();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1150,6 +1316,9 @@ export class LiteAgent extends DurableObject<Env> {
       `CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT NOT NULL, kind TEXT, status TEXT NOT NULL, approval_summary TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     );
     ensureColumn(this.sql, "tasks", "kind", "TEXT");
+    ensureColumn(this.sql, "tasks", "state_json", "TEXT");
+    ensureColumn(this.sql, "tasks", "progress_text", "TEXT");
+    ensureColumn(this.sql, "tasks", "resume_at", "INTEGER");
     this.sql.exec(`CREATE INDEX IF NOT EXISTS tasks_created ON tasks (created_at DESC)`);
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS fleet_usage (member_id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (member_id, day))`,
@@ -1160,6 +1329,51 @@ export class LiteAgent extends DurableObject<Env> {
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS cron_runs (day TEXT PRIMARY KEY, count INTEGER NOT NULL)`,
     );
+  }
+
+  private invalidateBrainReadCache(): void {
+    this.memoryStamp += 1;
+    this.brainReadCache.clear();
+  }
+
+  private async cachedBrainRead(
+    brainConfig: BrainConfig,
+    owner: string,
+    agentId: string,
+    tool: "memory_brief" | "memory_recall" | "memory_read" | "memory_list" | "memory_zoom",
+    args: Record<string, unknown>,
+    ttlMs = BRAIN_CACHE_TTL_MS,
+  ): Promise<{ optedIn: boolean; backend: BrainBackend | null; text: string }> {
+    const cacheKey = `${owner}:${agentId}:${tool}:${JSON.stringify(args)}`;
+    const now = Date.now();
+    const hit = this.brainReadCache.get(cacheKey);
+    if (hit && hit.stamp === this.memoryStamp && hit.expiresAt > now) {
+      return { optedIn: hit.optedIn, backend: hit.backend, text: hit.text };
+    }
+    const stampBefore = this.memoryStamp;
+    const res = await callBrainBridge(brainConfig, {
+      account: owner,
+      agentId,
+      tool,
+      args,
+    });
+    const entry = {
+      optedIn: res.optedIn,
+      backend: res.optedIn ? (res.backend ?? "hivra_pg") : null,
+      text: res.optedIn ? extractBrainToolText(res.rpc) : "",
+    };
+    if (this.memoryStamp === stampBefore && res.optedIn) {
+      if (this.brainReadCache.size >= BRAIN_CACHE_MAX_ENTRIES) {
+        const oldestKey = this.brainReadCache.keys().next().value;
+        if (oldestKey !== undefined) this.brainReadCache.delete(oldestKey);
+      }
+      this.brainReadCache.set(cacheKey, {
+        ...entry,
+        stamp: stampBefore,
+        expiresAt: Date.now() + ttlMs,
+      });
+    }
+    return entry;
   }
 
   private get(key: string): string | null {
@@ -1327,7 +1541,10 @@ export class LiteAgent extends DurableObject<Env> {
     if (patch.discord !== undefined) this.set("discord_config", patch.discord ? JSON.stringify(patch.discord) : null);
     if (patch.webhook !== undefined) this.set("webhook_config", patch.webhook ? JSON.stringify(patch.webhook) : null);
     if (patch.fleet !== undefined) this.set("fleet_config", patch.fleet ? JSON.stringify(patch.fleet) : null);
-    if (patch.deleteNote !== undefined) this.sql.exec(`DELETE FROM notes WHERE id = ?`, patch.deleteNote);
+    if (patch.deleteNote !== undefined) {
+      this.sql.exec(`DELETE FROM notes WHERE id = ?`, patch.deleteNote);
+      this.invalidateBrainReadCache();
+    }
     if (patch.proactiveMode !== undefined) {
       await this.rearmNextAlarm();
     }
@@ -1386,6 +1603,7 @@ export class LiteAgent extends DurableObject<Env> {
   /** Wipes every row this agent holds. */
   async destroy(owner: string): Promise<void> {
     this.assertOwner(owner);
+    this.invalidateBrainReadCache();
     await this.ctx.storage.deleteAll();
   }
 
@@ -1468,10 +1686,11 @@ export class LiteAgent extends DurableObject<Env> {
         instructions: string;
         status: TaskStatus;
         approval_summary: string | null;
+        progress_text: string | null;
         result: string | null;
         created_at: string;
         updated_at: string;
-      }>(`SELECT id, session_id, title, instructions, status, approval_summary, result, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 50`)
+      }>(`SELECT id, session_id, title, instructions, status, approval_summary, progress_text, result, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 50`)
       .toArray()
       .map((r) => ({
         id: r.id,
@@ -1480,6 +1699,7 @@ export class LiteAgent extends DurableObject<Env> {
         instructions: r.instructions,
         status: r.status,
         approvalSummary: r.approval_summary,
+        progressText: r.progress_text,
         result: r.result,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
@@ -1495,10 +1715,11 @@ export class LiteAgent extends DurableObject<Env> {
         instructions: string;
         status: TaskStatus;
         approval_summary: string | null;
+        progress_text: string | null;
         result: string | null;
         created_at: string;
         updated_at: string;
-      }>(`SELECT id, session_id, title, instructions, status, approval_summary, result, created_at, updated_at FROM tasks WHERE id = ?`, taskId)
+      }>(`SELECT id, session_id, title, instructions, status, approval_summary, progress_text, result, created_at, updated_at FROM tasks WHERE id = ?`, taskId)
       .toArray()[0];
     if (!row) throw new HttpError(404, "task_not_found");
     return {
@@ -1508,6 +1729,7 @@ export class LiteAgent extends DurableObject<Env> {
       instructions: row.instructions,
       status: row.status,
       approvalSummary: row.approval_summary,
+      progressText: row.progress_text,
       result: row.result,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -1650,26 +1872,37 @@ export class LiteAgent extends DurableObject<Env> {
     allowCompute = true,
   ): Promise<void> {
     const existing = this.sql
-      .exec<{ session_id: string; title: string; instructions: string; kind: string | null; status: TaskStatus }>(
-        `SELECT session_id, title, instructions, kind, status FROM tasks WHERE id = ?`,
+      .exec<{
+        session_id: string;
+        title: string;
+        instructions: string;
+        kind: string | null;
+        status: TaskStatus;
+        state_json: string | null;
+      }>(
+        `SELECT session_id, title, instructions, kind, status, state_json FROM tasks WHERE id = ?`,
         taskId,
       )
       .toArray()[0];
     if (!existing || existing.status === "cancelled") return;
 
+    const checkpoint = parseTaskCheckpoint(existing.state_json);
+    const effectiveAllowSearch = checkpoint ? checkpoint.allowWebSearch : allowWebSearch;
+    const effectiveAllowCompute = checkpoint ? checkpoint.allowCompute : allowCompute;
+
     const owner = this.get("owner") ?? "";
     const hasSearch =
-      allowWebSearch &&
+      effectiveAllowSearch &&
       this.ownKey() === null &&
       resolveSearchConfig(this.env) !== null &&
       Boolean(owner);
     const hasCompute =
-      allowCompute &&
+      effectiveAllowCompute &&
       resolveComputeConfig(this.env) !== null &&
       Boolean(owner) &&
       Boolean(this.get("agent_id"));
     const hasApps =
-      allowCompute &&
+      effectiveAllowCompute &&
       resolveAppsConfig(this.env) !== null &&
       Boolean(owner) &&
       Boolean(this.get("agent_id"));
@@ -1698,14 +1931,27 @@ export class LiteAgent extends DurableObject<Env> {
       "offer_quick_replies",
       "suggest_app_connect",
       ...(hasSearch ? ["web_search"] : []),
-      ...(hasCompute ? ["list_computers", "ensure_sandbox", "run_command", "delegate_coding_agent"] : []),
+      ...(hasCompute
+        ? [
+            "list_computers",
+            "ensure_sandbox",
+            "start_cloud_computer",
+            "run_command",
+            "start_background_job",
+            "check_background_job",
+            "delegate_coding_agent",
+          ]
+        : []),
       ...(hasApps ? ["list_connected_apps", "search_app_tools", "run_app_action"] : []),
     ]);
-    const workerActions: MessageAction[] = [];
-    const searchBudget = { remaining: MAX_BACKGROUND_SEARCHES, limit: MAX_BACKGROUND_SEARCHES };
+    const workerActions: MessageAction[] = checkpoint ? [...checkpoint.actions] : [];
+    const searchBudget = {
+      remaining: checkpoint ? checkpoint.searchRemaining : MAX_BACKGROUND_SEARCHES,
+      limit: MAX_BACKGROUND_SEARCHES,
+    };
     const startedAt = new Date().toISOString();
     this.sql.exec(
-      `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+      `UPDATE tasks SET status = 'running', resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
       startedAt,
       taskId,
     );
@@ -1765,7 +2011,7 @@ export class LiteAgent extends DurableObject<Env> {
         if (res.status !== 200 || res.body.ok !== true) {
           const errMsg = typeof res.body.error === "string" ? res.body.error : `Command failed (${res.status})`;
           this.sql.exec(
-            `UPDATE tasks SET status = 'failed', result = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+            `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
             errMsg,
             doneAt,
             taskId,
@@ -1781,7 +2027,7 @@ export class LiteAgent extends DurableObject<Env> {
         const combined = [hint, stdout, stderr ? `stderr:\n${stderr}` : ""].filter(Boolean).join("\n\n") || `(exit ${exitCode}, no output)`;
         const summary = combined.slice(0, 4000);
         this.sql.exec(
-          `UPDATE tasks SET status = 'completed', result = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+          `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
           summary,
           doneAt,
           taskId,
@@ -1797,25 +2043,58 @@ export class LiteAgent extends DurableObject<Env> {
       const agentName = this.get("name") || "your agent";
       const vibe = normalizeAgentVibe(this.get("vibe"));
       const persona = this.get("persona") ?? "";
-      const messages: ChatMessage[] = [
-        {
-          role: "system",
-          content: buildWorkerSystemPrompt({
-            name: agentName,
-            vibe,
-            persona,
-            hasSearch,
-            hasCompute,
-            hasApps,
-            hasMemory: true,
-          }),
-        },
-        { role: "user", content: `Task: ${existing.title}\n\n${existing.instructions}` },
-      ];
+      const messages: ChatMessage[] = checkpoint
+        ? checkpoint.messages
+        : [
+            {
+              role: "system",
+              content: buildWorkerSystemPrompt({
+                name: agentName,
+                vibe,
+                persona,
+                hasSearch,
+                hasCompute,
+                hasApps,
+                hasMemory: true,
+              }),
+            },
+            { role: "user", content: `Task: ${existing.title}\n\n${existing.instructions}` },
+          ];
       let resultText = "All set on that task.";
-      for (let round = 0; round <= MAX_BACKGROUND_TOOL_ROUNDS; round++) {
+      const startRound = checkpoint ? checkpoint.round : 0;
+      const chunkEndRound = Math.min(MAX_DURABLE_TASK_ROUNDS, startRound + MAX_BACKGROUND_TOOL_ROUNDS);
+      let pausedForContinuation = false;
+
+      for (let round = startRound; round <= chunkEndRound; round++) {
         if (this.isTaskCancelled(taskId)) return;
-        const allowTools = workerToolDefs.length > 0 && round < MAX_BACKGROUND_TOOL_ROUNDS;
+        const atDurableLimit = round >= MAX_DURABLE_TASK_ROUNDS;
+        const atChunkBoundary = round === chunkEndRound && !atDurableLimit;
+        if (atChunkBoundary) {
+          const nextCheckpoint = serializeTaskCheckpoint({
+            version: 1,
+            messages,
+            round,
+            searchRemaining: searchBudget.remaining,
+            allowWebSearch: effectiveAllowSearch,
+            allowCompute: effectiveAllowCompute,
+            actions: workerActions,
+          });
+          const resumeAt = Date.now() + TASK_RESUME_DELAY_MS;
+          const progress = `Step ${round}/${MAX_DURABLE_TASK_ROUNDS} · Continuing…`;
+          this.sql.exec(
+            `UPDATE tasks SET state_json = ?, progress_text = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+            nextCheckpoint,
+            progress,
+            resumeAt,
+            new Date().toISOString(),
+            taskId,
+          );
+          await this.rearmNextAlarm();
+          pausedForContinuation = true;
+          break;
+        }
+
+        const allowTools = workerToolDefs.length > 0 && !atDurableLimit;
         const choice = await callModel(
           provider,
           messages,
@@ -1831,7 +2110,15 @@ export class LiteAgent extends DurableObject<Env> {
           break;
         }
         messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
-        const isLastToolRound = round === MAX_BACKGROUND_TOOL_ROUNDS - 1;
+        const isLastDurableToolRound = round === MAX_DURABLE_TASK_ROUNDS - 1;
+        let waitingOnDetachedJob = false;
+        const primaryToolName = choice.toolCalls[0]?.function.name ?? "tool";
+        this.sql.exec(
+          `UPDATE tasks SET progress_text = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+          `Step ${round + 1}/${MAX_DURABLE_TASK_ROUNDS} · ${primaryToolName.replace(/_/g, " ")}`,
+          new Date().toISOString(),
+          taskId,
+        );
         for (let idx = 0; idx < choice.toolCalls.length; idx++) {
           if (this.isTaskCancelled(taskId)) return;
           const call = choice.toolCalls[idx];
@@ -1849,16 +2136,46 @@ export class LiteAgent extends DurableObject<Env> {
                 pendingActions: workerActions,
               })
             : `error: tool ${call.function.name} is not available to background workers`;
-          if (isLastToolRound && idx === choice.toolCalls.length - 1) {
+          if (
+            (call.function.name === "start_background_job" && toolResult.includes('"status":"running"')) ||
+            (call.function.name === "check_background_job" && toolResult.includes('"state":"running"'))
+          ) {
+            waitingOnDetachedJob = true;
+          }
+          if (isLastDurableToolRound && idx === choice.toolCalls.length - 1) {
             toolResult += "\n\n[Final tool round finished. Write your final natural reply directly to the owner now without calling any more tools.]";
           }
           messages.push({ role: "tool", tool_call_id: call.id, content: toolResult });
         }
+        if (waitingOnDetachedJob && !isLastDurableToolRound) {
+          const nextCheckpoint = serializeTaskCheckpoint({
+            version: 1,
+            messages,
+            round: round + 1,
+            searchRemaining: searchBudget.remaining,
+            allowWebSearch: effectiveAllowSearch,
+            allowCompute: effectiveAllowCompute,
+            actions: workerActions,
+          });
+          const resumeAt = Date.now() + TASK_JOB_POLL_RESUME_DELAY_MS;
+          this.sql.exec(
+            `UPDATE tasks SET state_json = ?, progress_text = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+            nextCheckpoint,
+            `Step ${round + 1}/${MAX_DURABLE_TASK_ROUNDS} · Waiting on cloud job…`,
+            resumeAt,
+            new Date().toISOString(),
+            taskId,
+          );
+          await this.rearmNextAlarm();
+          pausedForContinuation = true;
+          break;
+        }
       }
+      if (pausedForContinuation) return;
       if (this.isTaskCancelled(taskId)) return;
       const doneAt = new Date().toISOString();
       this.sql.exec(
-        `UPDATE tasks SET status = 'completed', result = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+        `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
         resultText,
         doneAt,
         taskId,
@@ -1872,7 +2189,7 @@ export class LiteAgent extends DurableObject<Env> {
       const failureCode = httpErr ? httpErr.code : "task_failed";
       console.warn(JSON.stringify({ event: "lite_background_task_failed", taskId, code: failureCode, error: String(error) }));
       this.sql.exec(
-        `UPDATE tasks SET status = 'failed', result = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+        `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
         failureCode,
         doneAt,
         taskId,
@@ -1912,7 +2229,11 @@ export class LiteAgent extends DurableObject<Env> {
       return task;
     }
     const now = new Date().toISOString();
-    this.sql.exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, now, taskId);
+    this.sql.exec(
+      `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ?`,
+      now,
+      taskId,
+    );
     return this.getTaskOrThrow(taskId);
   }
 
@@ -1980,16 +2301,18 @@ export class LiteAgent extends DurableObject<Env> {
     let brainBackend: BrainBackend | null = null;
     if (brainConfig && agentId) {
       try {
-        const res = await callBrainBridge(brainConfig, {
-          account: owner,
+        const res = await this.cachedBrainRead(
+          brainConfig,
+          owner,
           agentId,
-          tool: "memory_brief",
-          args: { limit: 12 },
-        });
+          "memory_brief",
+          { limit: 12 },
+          BRAIN_BRIEF_CACHE_TTL_MS,
+        );
         if (res.optedIn) {
           brainBackend = res.backend ?? "hivra_pg";
           this.set("brain_backend", brainBackend);
-          brainBrief = extractBrainToolText(res.rpc);
+          brainBrief = trimMemoryBudget(res.text);
         } else {
           this.set("brain_backend", "");
         }
@@ -2027,7 +2350,7 @@ export class LiteAgent extends DurableObject<Env> {
           ]
         : []),
       allowCompute && resolveComputeConfig(this.env)
-        ? "Compute, sandboxes, and coding agents: you and your background workers can call `list_computers`, `ensure_sandbox` (auto-starts a gVisor Linux sandbox on paid plans), `run_command`, and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI on a connected computer or sandbox). For multi-step scripts, builds, sandbox setup, or coding delegation, prefer `dispatch_task` so a worker handles it while you keep chatting. Cloud computers and sandboxes execute directly; commands and coding runs on a home computer always pause for the owner's Approve click. If a paid plan is required for a cloud sandbox, explain plainly how they can upgrade or connect their own computer."
+        ? "Compute, sandboxes, and coding agents: you and your background workers can call `list_computers`, `ensure_sandbox` (auto-starts a gVisor Linux sandbox on paid plans), `start_cloud_computer` (wakes a napping persistent cloud computer or sandbox), `run_command` (quick commands under 45s), `start_background_job` + `check_background_job` (detached long-running builds/scripts that keep running across worker turns without hitting the 55s timeout), and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI on a connected computer or sandbox). For multi-step scripts, builds, sandbox setup, or coding delegation, prefer `dispatch_task` so a durable background worker handles it while you keep chatting. Cloud computers and sandboxes execute directly; commands and coding runs on a home computer always pause for the owner's Approve click. If a paid plan is required for a cloud sandbox, explain plainly how they can upgrade or connect their own computer."
         : allowWebSearch
           ? "You cannot run code or operate a full desktop computer directly here. If asked, say so plainly and suggest giving the agent a computer on Hivra."
           : "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
@@ -2046,8 +2369,8 @@ export class LiteAgent extends DurableObject<Env> {
     ];
     if (sessionId) {
       const recentTasks = this.sql
-        .exec<{ id: string; title: string; status: TaskStatus; updated_at: string }>(
-          `SELECT id, title, status, updated_at FROM tasks WHERE session_id = ? ORDER BY CASE WHEN status IN ('queued', 'running', 'awaiting_approval') THEN 0 ELSE 1 END, updated_at DESC LIMIT 8`,
+        .exec<{ id: string; title: string; status: TaskStatus; progress_text: string | null; updated_at: string }>(
+          `SELECT id, title, status, progress_text, updated_at FROM tasks WHERE session_id = ? ORDER BY CASE WHEN status IN ('queued', 'running', 'awaiting_approval') THEN 0 ELSE 1 END, updated_at DESC LIMIT 8`,
           sessionId,
         )
         .toArray();
@@ -2063,7 +2386,12 @@ export class LiteAgent extends DurableObject<Env> {
         lines.push("", "Background workers in this chat (check before answering status questions):");
         for (const t of relevant) {
           const safeTitle = t.title.replace(/[\r\n]+/g, " ").replace(/"/g, "'").slice(0, 80);
-          const note = t.status === "awaiting_approval" ? " (needs owner Approve click)" : "";
+          const note =
+            t.status === "awaiting_approval"
+              ? " (needs owner Approve click)"
+              : t.status === "running" && t.progress_text
+                ? ` (${t.progress_text.replace(/[\r\n]+/g, " ").slice(0, 80)})`
+                : "";
           lines.push(`- [${t.status}] id=${t.id} "${safeTitle}"${note}`);
         }
       }
@@ -2202,7 +2530,7 @@ export class LiteAgent extends DurableObject<Env> {
       }
       const now = new Date().toISOString();
       this.sql.exec(
-        `UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ? AND session_id = ?`,
+        `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND session_id = ?`,
         now,
         taskId,
         ctx.sessionId,
@@ -2243,6 +2571,100 @@ export class LiteAgent extends DurableObject<Env> {
         return JSON.stringify(res.body);
       } catch (error) {
         return `error: failed to spin up cloud sandbox (${String(error)})`;
+      }
+    }
+
+    if (call.function.name === "start_cloud_computer") {
+      if (!ctx.allowCompute) return "error: computer tools are disabled on external webhook channels";
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return JSON.stringify({ ok: false, error: "computer_bridge_not_configured" });
+      const computerId = typeof args.computerId === "string" && args.computerId.trim() ? args.computerId.trim() : undefined;
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          payload: { action: "start_cloud_computer", ...(computerId ? { computerId } : {}) },
+        });
+        if (res.body?.ok === true) ctx.onSideEffect?.();
+        return JSON.stringify(res.body);
+      } catch (error) {
+        return `error: failed to wake cloud computer (${String(error)})`;
+      }
+    }
+
+    if (call.function.name === "start_background_job") {
+      if (!ctx.allowCompute) return "error: computer tools are disabled on external webhook channels";
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return "error: computer bridge is not configured";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetKind =
+        args.targetKind === "cloud_computer" || args.targetKind === "gvisor_sandbox"
+          ? args.targetKind
+          : "";
+      const argv = Array.isArray(args.argv)
+        ? args.argv.filter((a): a is string => typeof a === "string" && a.length > 0)
+        : [];
+      const workdir = typeof args.workdir === "string" && args.workdir.trim() ? args.workdir.trim() : undefined;
+      if (!targetId || !targetKind || argv.length === 0) {
+        return "error: targetId, targetKind ('cloud_computer' or 'gvisor_sandbox'), and non-empty argv are required";
+      }
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          payload: {
+            action: "start_detached_job",
+            targetKind,
+            targetId,
+            argv,
+            ...(workdir ? { workdir } : {}),
+          },
+        });
+        if (res.body?.ok === true) ctx.onSideEffect?.();
+        return JSON.stringify(res.body);
+      } catch (error) {
+        return `error: failed to start background job (${String(error)})`;
+      }
+    }
+
+    if (call.function.name === "check_background_job") {
+      if (!ctx.allowCompute) return "error: computer tools are disabled on external webhook channels";
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return "error: computer bridge is not configured";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetKind =
+        args.targetKind === "cloud_computer" || args.targetKind === "gvisor_sandbox"
+          ? args.targetKind
+          : "";
+      const jobId = typeof args.jobId === "string" ? args.jobId.trim() : "";
+      const tailLines =
+        typeof args.tailLines === "number" && Number.isFinite(args.tailLines)
+          ? Math.min(200, Math.max(10, Math.trunc(args.tailLines)))
+          : undefined;
+      const cancel = args.cancel === true;
+      if (!targetId || !targetKind || !jobId) {
+        return "error: targetId, targetKind ('cloud_computer' or 'gvisor_sandbox'), and jobId are required";
+      }
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          payload: {
+            action: "poll_detached_job",
+            targetKind,
+            targetId,
+            jobId,
+            ...(tailLines !== undefined ? { tailLines } : {}),
+            ...(cancel ? { cancel: true } : {}),
+          },
+        });
+        if (cancel && res.body?.ok === true) ctx.onSideEffect?.();
+        return JSON.stringify(res.body);
+      } catch (error) {
+        return `error: failed to check background job (${String(error)})`;
       }
     }
 
@@ -2587,53 +3009,45 @@ export class LiteAgent extends DurableObject<Env> {
                 ...(pinned !== undefined ? { pinned } : {}),
               },
             });
+            this.invalidateBrainReadCache();
             return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
           }
           if (call.function.name === "recall") {
             const query = typeof args.query === "string" ? args.query.trim() : "";
             if (!query) return "error: query is empty";
             const limit = Number.isInteger(args.limit) ? Math.min(25, Math.max(1, Number(args.limit))) : undefined;
-            const res = await callBrainBridge(brainConfig, {
-              account: owner,
-              agentId,
-              tool: "memory_recall",
-              args: { query, ...(limit ? { limit } : {}) },
+            const res = await this.cachedBrainRead(brainConfig, owner, agentId, "memory_recall", {
+              query,
+              ...(limit ? { limit } : {}),
             });
-            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+            return res.optedIn ? res.text : "error: shared memory is not enabled";
           }
           if (call.function.name === "memory_read") {
             const slug = typeof args.slug === "string" ? args.slug.trim() : "";
             if (!slug) return "error: slug is required";
             const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
-            const res = await callBrainBridge(brainConfig, {
-              account: owner,
-              agentId,
-              tool: "memory_read",
-              args: { slug, ...(source ? { source } : {}) },
+            const res = await this.cachedBrainRead(brainConfig, owner, agentId, "memory_read", {
+              slug,
+              ...(source ? { source } : {}),
             });
-            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+            return res.optedIn ? res.text : "error: shared memory is not enabled";
           }
           if (call.function.name === "memory_list") {
             const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
             const limit = Number.isInteger(args.limit) ? Math.min(50, Math.max(1, Number(args.limit))) : undefined;
-            const res = await callBrainBridge(brainConfig, {
-              account: owner,
-              agentId,
-              tool: "memory_list",
-              args: { ...(source ? { source } : {}), ...(limit ? { limit } : {}) },
+            const res = await this.cachedBrainRead(brainConfig, owner, agentId, "memory_list", {
+              ...(source ? { source } : {}),
+              ...(limit ? { limit } : {}),
             });
-            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+            return res.optedIn ? res.text : "error: shared memory is not enabled";
           }
           if (call.function.name === "zoom") {
             const nodeId = typeof args.id === "string" || typeof args.id === "number" ? String(args.id).trim() : "";
             if (!nodeId) return "error: id is required";
-            const res = await callBrainBridge(brainConfig, {
-              account: owner,
-              agentId,
-              tool: "memory_zoom",
-              args: { node_id: nodeId },
+            const res = await this.cachedBrainRead(brainConfig, owner, agentId, "memory_zoom", {
+              node_id: nodeId,
             });
-            return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
+            return res.optedIn ? res.text : "error: shared memory is not enabled";
           }
           if (call.function.name === "forget") {
             const slug = typeof args.slug === "string" ? args.slug.trim() : "";
@@ -2645,6 +3059,7 @@ export class LiteAgent extends DurableObject<Env> {
               tool: "memory_forget",
               args: { slug, ...(source ? { source } : {}) },
             });
+            this.invalidateBrainReadCache();
             return res.optedIn ? extractBrainToolText(res.rpc) : "error: shared memory is not enabled";
           }
         } catch (error) {
@@ -3287,8 +3702,13 @@ export class LiteAgent extends DurableObject<Env> {
     const nextSchedule = this.sql
       .exec<{ next_run_at: number }>(`SELECT MIN(next_run_at) AS next_run_at FROM schedules WHERE enabled = 1`)
       .toArray()[0]?.next_run_at;
+    const nextTaskResume = this.sql
+      .exec<{ next_resume_at: number }>(
+        `SELECT MIN(resume_at) AS next_resume_at FROM tasks WHERE status = 'running' AND resume_at IS NOT NULL`,
+      )
+      .toArray()[0]?.next_resume_at;
     const nextProactive = this.nextProactiveWakeMs();
-    const candidates = [nextSchedule, nextProactive].filter(
+    const candidates = [nextSchedule, nextTaskResume, nextProactive].filter(
       (n): n is number => typeof n === "number" && Number.isFinite(n),
     );
     if (candidates.length > 0) {
@@ -3666,6 +4086,33 @@ export class LiteAgent extends DurableObject<Env> {
     const owner = this.get("owner");
     if (!owner) return;
     const now = Date.now();
+    const dueTasks = this.sql
+      .exec<{ id: string; state_json: string | null }>(
+        `SELECT id, state_json FROM tasks WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
+        now,
+      )
+      .toArray();
+    if (dueTasks.length > 0) {
+      const provider = this.resolveProviders(owner, this.ownKey())[0];
+      for (const task of dueTasks) {
+        this.sql.exec(`UPDATE tasks SET resume_at = NULL WHERE id = ?`, task.id);
+        const ckpt = parseTaskCheckpoint(task.state_json);
+        if (!provider || !ckpt) {
+          this.sql.exec(
+            `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
+            provider ? "checkpoint_corrupted" : "no_model_configured",
+            new Date().toISOString(),
+            task.id,
+          );
+          continue;
+        }
+        try {
+          await this.executeBackgroundTask(task.id, provider, ckpt.allowWebSearch, ckpt.allowCompute);
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "lite_durable_task_alarm_failed", taskId: task.id, error: String(error) }));
+        }
+      }
+    }
     const dailyMessages = intSetting(this.env.LITE_DAILY_MESSAGES, 20, 0, 100_000);
     const dailyCronLimit = this.storedDailyCronLimit();
     const due = this.sql

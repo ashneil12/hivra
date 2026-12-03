@@ -815,6 +815,39 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     }
   }, [agent, spinningSandbox, refreshAgent]);
 
+  const handleStartCloudComputer = useCallback(
+    async (computerId: string, computerName: string) => {
+      setSandboxStatus({ tone: "info", text: `Starting ${computerName}…` });
+      try {
+        const res = await fetch(`/api/hivra/agents/${encodeURIComponent(computerId)}/action`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "start" }),
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        if (!res.ok) {
+          setSandboxStatus({
+            tone: "error",
+            text: data.error || data.message || `Could not start ${computerName}.`,
+          });
+          return;
+        }
+        setSandboxStatus({
+          tone: "ok",
+          text: `${computerName} is starting up — it usually takes 20–40 seconds to come online.`,
+        });
+        await refreshAgent().catch(() => {});
+      } catch (e) {
+        setSandboxStatus({
+          tone: "error",
+          text: (e as Error).message || `Could not reach Hivra to start ${computerName}.`,
+        });
+      }
+    },
+    [refreshAgent],
+  );
+
   const confirmDeleteAgent = useCallback(async () => {
     if (!agent || deletingAgent) return;
     setDeletingAgent(true);
@@ -1757,7 +1790,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                         {t.status === "awaiting_approval"
                           ? t.approvalSummary || "Waiting for your approval"
                           : t.status === "running"
-                            ? "Worker running in the background · keep chatting"
+                            ? t.progressText
+                              ? `${t.progressText} · keep chatting`
+                              : "Worker running in the background · keep chatting"
                             : "Worker starting · keep chatting"}
                       </small>
                     </div>
@@ -2082,6 +2117,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           spinningSandbox={spinningSandbox}
           sandboxStatus={sandboxStatus}
           onSpinSandbox={handleSpinSandbox}
+          onStartCloudComputer={handleStartCloudComputer}
           onClose={() => setComputeModalOpen(false)}
         />
       )}
