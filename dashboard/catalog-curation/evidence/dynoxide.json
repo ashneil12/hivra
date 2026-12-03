@@ -1,0 +1,132 @@
+{
+  "slug": "dynoxide",
+  "checkedAt": "2026-12-02T23:30:11.907Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nubo-db/dynoxide is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nubo-db/dynoxide",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nubo-db/dynoxide:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nubo-db/dynoxide:latest",
+        "digest": "sha256:208ffde7b89a7205916fa59d38e8f1cd759bcb7e5d103a054e7d245a94845779",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-dynoxide-lyxq5s",
+        "hostPort": 3949,
+        "image": "ghcr.io/nubo-db/dynoxide:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dynoxide-lyxq5s",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3949:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dynoxide-lyxq5s-data:/data",
+          "ghcr.io/nubo-db/dynoxide:latest"
+        ],
+        "pullStdout": "latest: Pulling from nubo-db/dynoxide\n442e704ae2a0: Pulling fs layer\n57d7a7b2b2ac: Pulling fs layer\n57d7a7b2b2ac: Verifying Checksum\n57d7a7b2b2ac: Download complete\n442e704ae2a0: Download complete\n442e704ae2a0: Pull complete\n57d7a7b2b2ac: Pull complete\nDigest: sha256:208ffde7b89a7205916fa59d38e8f1cd759bcb7e5d103a054e7d245a94845779\nStatus: Downloaded newer image for ghcr.io/nubo-db/dynoxide:latest\nghcr.io/nubo-db/dynoxide:latest\n",
+        "runStdout": "a6bd78eeecac3074ccddf4c3d6d8b727d34325c5c8fcfc755df572797d03b0fe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.512MiB / 7.747GiB",
+        "memBytes": 3682599
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dynoxide-lyxq5s",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59567,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "healthy: dynamodb.us-east-1.amazonaws.com ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<UnknownOperationException/>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3682599,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

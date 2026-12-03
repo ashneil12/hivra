@@ -1,0 +1,157 @@
+{
+  "slug": "murmur",
+  "checkedAt": "2026-12-02T23:41:19.567Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "getumbrel/murmur is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "getumbrel/murmur",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "murmur",
+            "ref": "ghcr.io/getumbrel/murmur:0.15",
+            "digest": "sha256:b5ab2667df239d0d0da21cb3f5fe52cd2ab0631543e754e16c8ab6b97a15456a",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64",
+              "unknown/unknown",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "hermes",
+            "ref": "ghcr.io/getumbrel/hermes-agent-umbrel:v0.23.5",
+            "digest": "sha256:16d0aeb93e0289de7050cf5de2d405aeaa0083d94794309d8fefe1d4ff548734",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64",
+              "unknown/unknown",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 2.3s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-murmur-wbsh08",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-murmur-tHSJdC/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-murmur-tHSJdC/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-murmur-tHSJdC/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "6fa72c63a6b2",
+            "memUsage": "28.38MiB / 7.747GiB",
+            "memBytes": 29758587
+          },
+          {
+            "id": "c97e572cd335",
+            "memUsage": "125.1MiB / 7.747GiB",
+            "memBytes": 131176858
+          }
+        ],
+        "memBytes": 160935445
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-murmur-wbsh08-hermes-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-murmur-wbsh08-murmur-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51033,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content\" />\n    <meta name=\"theme-color\" content=\"#fbfbfa\" media=\"(prefers-color-scheme: light)\" />\n    <meta name=\"theme-color\" content=\"#0b0b0c\" media=\"(prefers-color-scheme: dark)\" />\n    <meta name=\"color-s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CpImXzmi.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content\" />\n    <meta name=\"theme-color\" content=\"#fbfbfa\" media=\"(prefers-color-scheme: light)\" />\n    <meta "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 153.5MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 160935445,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

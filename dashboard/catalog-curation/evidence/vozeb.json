@@ -1,0 +1,136 @@
+{
+  "slug": "vozeb",
+  "checkedAt": "2026-12-02T23:39:37.487Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "csyqlz/vozeb is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "csyqlz/vozeb",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/csyqlz/vozeb:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/csyqlz/vozeb:latest",
+        "digest": "sha256:adb23ad246c2d1c56c32a146b8c266356412c2430a5e856e94424aa5fc985462",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-vozeb-faskmm",
+        "hostPort": 3987,
+        "image": "ghcr.io/csyqlz/vozeb:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-vozeb-faskmm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3987:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-vozeb-faskmm-vozeb-data:/app/web/.data",
+          "ghcr.io/csyqlz/vozeb:latest"
+        ],
+        "pullStdout": "877fb: Pull complete\n4bc834702693: Pull complete\n1bc538ee5093: Pull complete\n4183cd5e93fd: Pull complete\n24dd8fd72916: Pull complete\n347b056ae070: Pull complete\n2981016af58d: Pull complete\ndb0f547a1c07: Pull complete\n9cffa7bb3844: Pull complete\n5214dfd70868: Pull complete\n2015c59b67c6: Pull complete\nb00f89d19002: Pull complete\nDigest: sha256:adb23ad246c2d1c56c32a146b8c266356412c2430a5e856e94424aa5fc985462\nStatus: Downloaded newer image for ghcr.io/csyqlz/vozeb:latest\nghcr.io/csyqlz/vozeb:latest\n",
+        "runStdout": "66cab9e55bc722e923c455aa190ea7090c06cf4bf74dd275a8bd0d2bfedae49c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "60.74MiB / 7.747GiB",
+        "memBytes": 63690506
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-vozeb-faskmm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49950,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"zh-CN\" class=\"font-sans\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0x~osl3usqwbe.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/16z4_cpc08v01.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriorit",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/0yhk~g0piaqju.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"zh-CN\" class=\"font-sans\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0x~osl3usqwbe.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/s"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 60.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 63690506,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

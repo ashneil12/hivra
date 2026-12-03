@@ -1,0 +1,136 @@
+{
+  "slug": "ardour",
+  "checkedAt": "2026-12-02T23:25:04.363Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-ardour is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-ardour",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/ardour:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/ardour:latest",
+        "digest": "sha256:15376ebdbcb88924e6e0e9a2de66a934165efd3c018603f0ac7f07b977c3870a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ardour-s9x4gg",
+        "hostPort": 3878,
+        "image": "lscr.io/linuxserver/ardour:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ardour-s9x4gg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3878:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ardour-s9x4gg-config:/config",
+          "lscr.io/linuxserver/ardour:latest"
+        ],
+        "pullStdout": "194040ce5a35: Verifying Checksum\n194040ce5a35: Download complete\n194040ce5a35: Pull complete\ncf6093603b9d: Pull complete\n160628b89455: Pull complete\n68e9f4ab3f70: Pull complete\nda2dad89206a: Pull complete\n72a60076a58f: Pull complete\n93e145d7ed29: Pull complete\n3e274c701e1f: Pull complete\n4c3be5e781d8: Pull complete\nDigest: sha256:15376ebdbcb88924e6e0e9a2de66a934165efd3c018603f0ac7f07b977c3870a\nStatus: Downloaded newer image for lscr.io/linuxserver/ardour:latest\nlscr.io/linuxserver/ardour:latest\n",
+        "runStdout": "254f1beff9aea6deb1a7cf585a5bd2556a38c5f692cc566fb52c5f294f0ad683",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "303.1MiB / 7.747GiB",
+        "memBytes": 317823386
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ardour-s9x4gg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54755,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.30.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 303.1MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 317823386,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

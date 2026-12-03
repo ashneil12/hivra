@@ -1,0 +1,140 @@
+{
+  "slug": "vodmax",
+  "checkedAt": "2026-12-02T23:45:48.649Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "silirim/VodMax is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "silirim/VodMax",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/silirim/vodmax:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/silirim/vodmax:latest",
+        "digest": "sha256:b60245cdde591eab016f479f41d01ccf69d0634b851388b514d5ad59f402b053",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-vodmax-xu1tzi",
+        "hostPort": 4014,
+        "image": "ghcr.io/silirim/vodmax:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-vodmax-xu1tzi",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4014:8095",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-vodmax-xu1tzi-vodmax-data:/var/lib/vodmax",
+          "-v",
+          "hivra-verify-vodmax-xu1tzi-media:/srv/media",
+          "ghcr.io/silirim/vodmax:latest"
+        ],
+        "pullStdout": "lling fs layer\n37d9bcf8734d: Pulling fs layer\n37d9bcf8734d: Verifying Checksum\n37d9bcf8734d: Download complete\n9d85c5e59bfa: Verifying Checksum\n9d85c5e59bfa: Download complete\ne6f83c56012c: Verifying Checksum\ne6f83c56012c: Download complete\ne6f83c56012c: Pull complete\n9d85c5e59bfa: Pull complete\n37d9bcf8734d: Pull complete\nDigest: sha256:b60245cdde591eab016f479f41d01ccf69d0634b851388b514d5ad59f402b053\nStatus: Downloaded newer image for ghcr.io/silirim/vodmax:latest\nghcr.io/silirim/vodmax:latest\n",
+        "runStdout": "cea8aff42fa3bec09dab7a062a79bca8dc4ba348da94c20959cc0e78f69dd3a3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.59MiB / 7.747GiB",
+        "memBytes": 17395876
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-vodmax-xu1tzi",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55211,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"it\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>VodMax</title>\n<link rel=\"icon\" href=\"favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"preload\" href=\"fonts/InterVariable.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n<script src=\"look.js?v=32c7b90cea2f96bc\"></script>\n<link rel=\"stylesheet\" href=\"ui.css?v=b4b02",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/look.js?v=32c7b90cea2f96bc",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17395876,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

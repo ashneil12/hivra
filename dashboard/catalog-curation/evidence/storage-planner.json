@@ -1,0 +1,138 @@
+{
+  "slug": "storage-planner",
+  "checkedAt": "2026-12-02T23:46:33.627Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "buildthehomelab/storage-planner is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "buildthehomelab/storage-planner",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/buildthehomelab/storage-planner:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/buildthehomelab/storage-planner:main",
+        "digest": "sha256:52dd7f75faeada913e2f790faf8ecd75204fb57ffd4daa1b2ba66fc3be4cc621",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-storage-planner-ygc90q",
+        "hostPort": 4017,
+        "image": "ghcr.io/buildthehomelab/storage-planner:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-storage-planner-ygc90q",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4017:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-storage-planner-ygc90q-data:/data",
+          "ghcr.io/buildthehomelab/storage-planner:main"
+        ],
+        "pullStdout": "plete\n4589a4eb24c4: Pull complete\n20c031388bd2: Pull complete\n7aecfeb09502: Pull complete\nf810d9b9429b: Pull complete\nccaa10814838: Pull complete\n17afdf80e267: Pull complete\nd096da8a0279: Pull complete\ndf05f55c7235: Verifying Checksum\ndf05f55c7235: Download complete\ndf05f55c7235: Pull complete\nDigest: sha256:52dd7f75faeada913e2f790faf8ecd75204fb57ffd4daa1b2ba66fc3be4cc621\nStatus: Downloaded newer image for ghcr.io/buildthehomelab/storage-planner:main\nghcr.io/buildthehomelab/storage-planner:main\n",
+        "runStdout": "2ef87b0ec384f603633269aeeb5dbc0b8136c62df87499fe614e4f880d062500",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "100.4MiB / 7.747GiB",
+        "memBytes": 105277030
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-storage-planner-ygc90q",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56192,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--y05GFbmQlrXjjOGz2_iIy--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/0a86735c6520d94f-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/_next/static/media/437e5f23c97e320c-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link r",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-c023c6e3521b1417.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><!--y05GFbmQlrXjjOGz2_iIy--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/0a86735c6520d94f-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href="
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 100.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 105277030,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

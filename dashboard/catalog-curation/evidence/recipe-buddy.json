@@ -1,0 +1,142 @@
+{
+  "slug": "recipe-buddy",
+  "checkedAt": "2026-12-03T00:11:37.560Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "georgegebbett/recipe-buddy is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "georgegebbett/recipe-buddy",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/georgegebbett/recipe-buddy:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/georgegebbett/recipe-buddy:latest",
+        "digest": "sha256:0e36e0e5023b03952c030891e224ede578bb34d6865e52b430e4063ea71ac64e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 5.3s",
+      "evidence": {
+        "container": "hivra-verify-recipe-buddy-06pgke",
+        "hostPort": 4078,
+        "image": "ghcr.io/georgegebbett/recipe-buddy:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-recipe-buddy-06pgke",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4078:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-recipe-buddy-06pgke-rb-data:/home/node/app/data",
+          "ghcr.io/georgegebbett/recipe-buddy:latest"
+        ],
+        "pullStdout": "6dcbb: Pull complete\n73fb2cce0f87: Pull complete\n807a1c2ee8b6: Pull complete\n93dc53826508: Pull complete\necf099d2d8d9: Pull complete\nd273019c1cab: Pull complete\n4accbe20d11f: Pull complete\n11aa5516e70e: Pull complete\nc74a9516be65: Pull complete\n29d699b49cae: Pull complete\nc1c81d128ac6: Pull complete\nDigest: sha256:0e36e0e5023b03952c030891e224ede578bb34d6865e52b430e4063ea71ac64e\nStatus: Downloaded newer image for ghcr.io/georgegebbett/recipe-buddy:latest\nghcr.io/georgegebbett/recipe-buddy:latest\n",
+        "runStdout": "8dc7747a6da45844afe6857bfed02948b53e84a5e5f12bdef869a8938cf6fe6b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 5.3,
+          "attempts": 3
+        },
+        "memUsage": "61.04MiB / 7.747GiB",
+        "memBytes": 64005079
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-recipe-buddy-06pgke",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53408,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/7dc0ef8105ed99fe.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/webpack-5e15ed03c9088f1b.js\"/><script src=\"/_next/static/chunks/7f586deb-6dbbfef03ca4fd27.js\" async",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/7f586deb-6dbbfef03ca4fd27.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/7dc0ef8105ed99fe.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 61.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 64005079,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

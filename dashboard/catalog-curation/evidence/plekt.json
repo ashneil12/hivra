@@ -1,0 +1,139 @@
+{
+  "slug": "plekt",
+  "checkedAt": "2026-12-02T23:57:32.520Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Lasikiewicz/plekt is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Lasikiewicz/plekt",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lasikiewicz/plekt:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lasikiewicz/plekt:latest",
+        "digest": "sha256:5caa7549018f646b6627bd59bf261cc1ce9f5260c03cef93689892068f615e52",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 13.8s",
+      "evidence": {
+        "container": "hivra-verify-plekt-s780vj",
+        "hostPort": 4051,
+        "image": "ghcr.io/lasikiewicz/plekt:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-plekt-s780vj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4051:5055",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-plekt-s780vj-data:/data",
+          "ghcr.io/lasikiewicz/plekt:latest"
+        ],
+        "pullStdout": "l complete\n79690abe5cd4: Pull complete\nd6162e3f6884: Pull complete\n6511da655e7e: Pull complete\nf332226e8514: Pull complete\ne2a7c977c2a5: Pull complete\n10031760e8b5: Pull complete\ne9a96b4bc955: Pull complete\n993a75db13f4: Pull complete\n7ef48811f262: Pull complete\n2de1768c0d3a: Pull complete\n6e4f6083f4a4: Pull complete\nDigest: sha256:5caa7549018f646b6627bd59bf261cc1ce9f5260c03cef93689892068f615e52\nStatus: Downloaded newer image for ghcr.io/lasikiewicz/plekt:latest\nghcr.io/lasikiewicz/plekt:latest\n",
+        "runStdout": "38257dc0b45b08faa0be688998e4a217548a820542f2a2e852c7c49d24479fd1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 13.8,
+          "attempts": 7
+        },
+        "memUsage": "97.91MiB / 7.747GiB",
+        "memBytes": 102666076
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-plekt-s780vj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 404",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62873,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>Plekt</title>\n    <link rel=\"icon\" href=\"/icon-192.png?v=20261009a\" type=\"image/png\" media=\"(prefers-color-scheme: light)\" />\n    <link rel=\"icon\" href=\"/icon-192-dark.png?v=20261009a\" type=\"image/png\" media=\"(prefers-color-scheme: dark)\" />\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-boot.js?v=<redacted-ip>.0",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/",
+          "status": 404,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /</pre>\n</body>\n</html>\n"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 97.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 102666076,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

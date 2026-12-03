@@ -1,0 +1,131 @@
+{
+  "slug": "freecad-web",
+  "checkedAt": "2026-12-03T00:05:48.674Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Virtastic/freecad-web is LGPL-2.1",
+      "evidence": {
+        "archived": false,
+        "full_name": "Virtastic/freecad-web",
+        "spdx_id": "LGPL-2.1"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/virtastic/freecad-web:1.0.9 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/virtastic/freecad-web:1.0.9",
+        "digest": "sha256:5a7bf0466414d5e3637841ba315b4b34d932c8c6af2db29ac231737316bc86fb",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-freecad-web-kyna8j",
+        "hostPort": 4063,
+        "image": "ghcr.io/virtastic/freecad-web:1.0.9",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-freecad-web-kyna8j",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4063:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-freecad-web-kyna8j-data:/data",
+          "ghcr.io/virtastic/freecad-web:1.0.9"
+        ],
+        "pullStdout": "lete\n60518e977bca: Pull complete\n5f3f208207cd: Pull complete\n8906e105d421: Pull complete\n93be51fb024b: Pull complete\ncb14c4515572: Pull complete\nbeaa05e594d6: Pull complete\n4131bd912480: Pull complete\nbafd11d68db8: Pull complete\n1470fd0a3676: Pull complete\ncc5a9a0e77e3: Pull complete\n02faf688cab5: Pull complete\nDigest: sha256:5a7bf0466414d5e3637841ba315b4b34d932c8c6af2db29ac231737316bc86fb\nStatus: Downloaded newer image for ghcr.io/virtastic/freecad-web:1.0.9\nghcr.io/virtastic/freecad-web:1.0.9\n",
+        "runStdout": "98e98b7e22ba6fa2d453a2515bc1ea87086da31231ed2f9da764b80875679f11",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "27.84MiB / 7.747GiB",
+        "memBytes": 29192356
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-freecad-web-kyna8j",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49621,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>FreeCAD in your browser - the full CAD app compiled to WebAssembly</title><link rel=\"icon\" href=\"/icon-192.png\">\n<!-- SPDX-License-Identifier: LGPL-2.1-or-later -->\n<!-- Copyright (c) Virtastic -->\n<meta name=\"description\" content=\"Run FreeCAD in your browser - the real parametric CAD application, with its Qt interface, the OpenCASC",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 27.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29192356,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

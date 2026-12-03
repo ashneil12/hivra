@@ -1,0 +1,136 @@
+{
+  "slug": "compress-lol",
+  "checkedAt": "2026-12-03T00:07:32.117Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sowahq/compress.lol is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sowahq/compress.lol",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sowahq/compress.lol:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sowahq/compress.lol:latest",
+        "digest": "sha256:3a42cd196bd07499cb36f8145aeed78df91f81fcc3f8c4d27d14a84f1d6a49b8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.5s",
+      "evidence": {
+        "container": "hivra-verify-compress-lol-c6alim",
+        "hostPort": 4072,
+        "image": "ghcr.io/sowahq/compress.lol:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-compress-lol-c6alim",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4072:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-compress-lol-c6alim-data:/data",
+          "ghcr.io/sowahq/compress.lol:latest"
+        ],
+        "pullStdout": "ac0262: Download complete\n6680b19ad074: Verifying Checksum\n6680b19ad074: Download complete\na9986cd6f37d: Pull complete\n6680b19ad074: Pull complete\nd4a23e25aa71: Pull complete\ne2f4a003057d: Pull complete\n806df463a93b: Pull complete\n2b73823a1fff: Pull complete\n7244cbac0262: Pull complete\n78f2e86dedc2: Pull complete\nDigest: sha256:3a42cd196bd07499cb36f8145aeed78df91f81fcc3f8c4d27d14a84f1d6a49b8\nStatus: Downloaded newer image for ghcr.io/sowahq/compress.lol:latest\nghcr.io/sowahq/compress.lol:latest\n",
+        "runStdout": "3a3336436dcadcf4c01d7654b95f7f78d9680d055371d9496b7142fdb92412a6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.5,
+          "attempts": 2
+        },
+        "memUsage": "29.73MiB / 7.747GiB",
+        "memBytes": 31174164
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-compress-lol-c6alim",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50743,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t\n\t\t<link href=\"./_app/immutable/assets/0.C22Bakg-.css\" rel=\"stylesheet\">\n\t\t<link href=\"./_app/immutable/assets/compressor.CV-KWLNP.css\" rel=\"stylesheet\"><!--[--><link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\"/> <link rel=\"icon\" href=\"/favicon.s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.C22Bakg-.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t\n\t\t<link href=\"./_app/immutable/assets/0.C22Bakg-.css\" rel=\"stylesheet\"><!--[--><link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\"/> <link rel=\"ico"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 31174164,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

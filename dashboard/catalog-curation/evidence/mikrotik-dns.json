@@ -1,0 +1,136 @@
+{
+  "slug": "mikrotik-dns",
+  "checkedAt": "2026-12-02T23:21:39.109Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "publi0/mikrotik-dns is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "publi0/mikrotik-dns",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/publi0/mikrotik-dns:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/publi0/mikrotik-dns:latest",
+        "digest": "sha256:5763b27a4b888d6a8431279b2cde6b3ac96b5db2a615d8649932fbf771bd1b5a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.5s",
+      "evidence": {
+        "container": "hivra-verify-mikrotik-dns-v5qijs",
+        "hostPort": 3866,
+        "image": "ghcr.io/publi0/mikrotik-dns:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mikrotik-dns-v5qijs",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3866:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mikrotik-dns-v5qijs-data:/data",
+          "ghcr.io/publi0/mikrotik-dns:latest"
+        ],
+        "pullStdout": "latest: Pulling from publi0/mikrotik-dns\nDigest: sha256:5763b27a4b888d6a8431279b2cde6b3ac96b5db2a615d8649932fbf771bd1b5a\nStatus: Image is up to date for ghcr.io/publi0/mikrotik-dns:latest\nghcr.io/publi0/mikrotik-dns:latest\n",
+        "runStdout": "b96ba22fa3a32b1013916691e6414e1de0e9c7a44e797b35721b9e7a5f708e28",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.5,
+          "attempts": 4
+        },
+        "memUsage": "135.8MiB / 7.747GiB",
+        "memBytes": 142396621
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mikrotik-dns-v5qijs",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51892,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/028c0d39d2e8f589-s.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/_next/static/media/5b01f339abf2f1a5.p.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-02e68ad867977e98.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css/6ad9841b43ad2bc9.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/css/dd495c1814b32d76.css\" data-prec"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 135.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 142396621,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

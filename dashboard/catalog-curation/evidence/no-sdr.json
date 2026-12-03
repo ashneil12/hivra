@@ -1,0 +1,136 @@
+{
+  "slug": "no-sdr",
+  "checkedAt": "2026-12-02T23:46:02.397Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gbozo/no-sdr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "gbozo/no-sdr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gbozo/no-sdr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gbozo/no-sdr:latest",
+        "digest": "sha256:92a81e5065b7a4ea40dd485d3004fbd0dc6881236323bc01acdcb9e879456b56",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-no-sdr-mvrnst",
+        "hostPort": 4015,
+        "image": "ghcr.io/gbozo/no-sdr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-no-sdr-mvrnst",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4015:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-no-sdr-mvrnst-config:/app/config",
+          "ghcr.io/gbozo/no-sdr:latest"
+        ],
+        "pullStdout": "4e329afe3b: Pull complete\n7617a9b7093b: Verifying Checksum\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4faa8d6893c8: Verifying Checksum\n4faa8d6893c8: Download complete\n4faa8d6893c8: Pull complete\n3bc1cd2d5e5a: Pull complete\nf2b36b85f539: Pull complete\n7617a9b7093b: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:92a81e5065b7a4ea40dd485d3004fbd0dc6881236323bc01acdcb9e879456b56\nStatus: Downloaded newer image for ghcr.io/gbozo/no-sdr:latest\nghcr.io/gbozo/no-sdr:latest\n",
+        "runStdout": "8ba89c12862a26d787aadcbac569132e08ad45d4d5614743dc5fa8c8de8d94eb",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "27.68MiB / 7.747GiB",
+        "memBytes": 29024584
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-no-sdr-mvrnst",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55419,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>NO-SDR</title>\n  <meta name=\"description\" content=\"NO-SDR is a multi-user WebSDR for RTL-SDR and other SDR hardware, with live spectrum and waterfall, FM/AM/SSB/CW demodulation, digital-mode decoding and signal analysis.\" />\n  <meta nam",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-R-YGjsDH.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>NO-SDR</title>\n  <meta name=\"description\" content=\"NO-SDR is a multi-user WebSDR for RTL-SDR and other SDR hardware, with live spectrum "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 27.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29024584,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
