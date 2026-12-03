@@ -183,17 +183,41 @@ function pack(vector: number[]): Uint8Array {
   return new Uint8Array(packed.buffer);
 }
 
-function cosine(a: Int8Array, b: Int8Array): number {
-  if (a.length !== b.length) return 0;
+function invNormOf(v: Int8Array): number {
+  let sum = 0;
+  for (let i = 0; i < v.length; i += 1) sum += v[i] * v[i];
+  return sum > 0 ? 1 / Math.sqrt(sum) : 0;
+}
+
+function cosineWithNorms(a: Int8Array, invNormA: number, b: Int8Array, invNormB: number): number {
+  if (a.length !== b.length || !invNormA || !invNormB) return 0;
   let dot = 0;
-  let na = 0;
-  let nb = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    dot += a[i] * b[i];
-    na += a[i] * a[i];
-    nb += b[i] * b[i];
+  for (let i = 0; i < a.length; i += 1) dot += a[i] * b[i];
+  return dot * invNormA * invNormB;
+}
+
+function insertTopK(top: { id: string; score: number }[], id: string, score: number, k: number): void {
+  if (top.length < k) {
+    top.push({ id, score });
+    for (let i = top.length - 1; i > 0 && top[i].score > top[i - 1].score; i -= 1) {
+      const tmp = top[i];
+      top[i] = top[i - 1];
+      top[i - 1] = tmp;
+    }
+    return;
   }
-  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+  if (score <= top[k - 1].score) return;
+  top[k - 1] = { id, score };
+  for (let i = k - 1; i > 0 && top[i].score > top[i - 1].score; i -= 1) {
+    const tmp = top[i];
+    top[i] = top[i - 1];
+    top[i - 1] = tmp;
+  }
+}
+
+interface VectorEntry {
+  vec: Int8Array;
+  invNorm: number;
 }
 
 const asInt8 = (blob: ArrayBuffer): Int8Array => new Int8Array(blob);
@@ -312,6 +336,49 @@ export class MemoryStore extends DurableObject<Env> {
 
   private pending = { read: 0, written: 0 };
   private tally: Record<string, number> = {};
+  private vecLoaded = false;
+  private vecByProject = new Map<string, Map<string, VectorEntry>>();
+  private projectByVecId = new Map<string, string>();
+
+  private ensureVectorIndex(): void {
+    if (this.vecLoaded) return;
+    const rows = this.run<{ id: string; project: string; vec: ArrayBuffer }>(
+      'SELECT id, project, vec FROM memories WHERE valid_to IS NULL AND vec IS NOT NULL',
+    );
+    this.vecByProject.clear();
+    this.projectByVecId.clear();
+    for (const row of rows) {
+      this.indexVector(row.id, row.project, asInt8(row.vec));
+    }
+    this.vecLoaded = true;
+  }
+
+  private indexVector(id: string, project: string, vec: Int8Array): void {
+    let bucket = this.vecByProject.get(project);
+    if (!bucket) {
+      bucket = new Map();
+      this.vecByProject.set(project, bucket);
+    }
+    bucket.set(id, { vec, invNorm: invNormOf(vec) });
+    this.projectByVecId.set(id, project);
+  }
+
+  private unindexVector(id: string): void {
+    const project = this.projectByVecId.get(id);
+    if (project === undefined) return;
+    this.projectByVecId.delete(id);
+    const bucket = this.vecByProject.get(project);
+    if (bucket) {
+      bucket.delete(id);
+      if (bucket.size === 0) this.vecByProject.delete(project);
+    }
+  }
+
+  private clearVectorIndex(): void {
+    this.vecLoaded = false;
+    this.vecByProject.clear();
+    this.projectByVecId.clear();
+  }
 
   private count(name: string, by: number): void {
     if (by) this.tally[name] = (this.tally[name] ?? 0) + by;
@@ -398,6 +465,7 @@ export class MemoryStore extends DurableObject<Env> {
     await this.ctx.storage.deleteAll();
     this.prepare();
     this.windows.clear();
+    this.clearVectorIndex();
   }
 
   // -- memory
@@ -422,8 +490,43 @@ export class MemoryStore extends DurableObject<Env> {
         throw new Refusal(403, 'memory_full', 'This memory is full. Forget some memories or upgrade for more room.');
       }
 
-      const vectors = await embed(this.env, cleaned.map((item) => item.text));
-      if (vectors) this.count('embed_tokens', cleaned.reduce((sum, item) => sum + tokens(item.text), 0));
+      // Compute digests and filter existing/in-batch duplicates BEFORE calling
+      // embed() so duplicate saves incur zero AI latency and zero embed tokens.
+      const digests = await Promise.all(
+        cleaned.map(async (item) => hex(await crypto.subtle.digest('SHA-256', encoder.encode(`${item.project}\n${item.text}`))).slice(0, 24)),
+      );
+      const uniqueDigests = [...new Set(digests)];
+      const existingByDigest = new Map<string, string>();
+      if (uniqueDigests.length > 0) {
+        const existingRows = this.run<{ id: string; digest: string }>(
+          `SELECT id, digest FROM memories WHERE valid_to IS NULL AND digest IN (${uniqueDigests.map(() => '?').join(',')})`,
+          ...uniqueDigests,
+        );
+        for (const row of existingRows) {
+          if (!existingByDigest.has(row.digest)) existingByDigest.set(row.digest, row.id);
+        }
+      }
+      const seenBatchDigests = new Set<string>();
+      const embedIndices: number[] = [];
+      const embedTexts: string[] = [];
+      for (let i = 0; i < cleaned.length; i += 1) {
+        const d = digests[i];
+        if (existingByDigest.has(d) || seenBatchDigests.has(d)) continue;
+        seenBatchDigests.add(d);
+        embedIndices.push(i);
+        embedTexts.push(cleaned[i].text);
+      }
+
+      const rawVectors = embedTexts.length > 0 ? await embed(this.env, embedTexts) : [];
+      const vectorByIndex = new Map<number, number[]>();
+      if (rawVectors && embedTexts.length > 0) {
+        this.count('embed_tokens', embedTexts.reduce((sum, text) => sum + tokens(text), 0));
+        embedIndices.forEach((origIdx, pos) => vectorByIndex.set(origIdx, rawVectors[pos]));
+      }
+      const hasMeaningSearch = rawVectors !== null;
+      if (hasMeaningSearch && embedTexts.length > 0) {
+        this.ensureVectorIndex();
+      }
       const replaceAbove = Number(this.env.MEMORY_REPLACE_ABOVE) || 0.97;
       const now = Date.now();
       let next = this.logLength();
@@ -442,31 +545,30 @@ export class MemoryStore extends DurableObject<Env> {
           return [row.id];
         });
 
-      const digests = await Promise.all(
-        cleaned.map(async (item) => hex(await crypto.subtle.digest('SHA-256', encoder.encode(`${item.project}\n${item.text}`))).slice(0, 24)),
-      );
       cleaned.forEach((item, index) => {
-        const [same] = this.run<{ id: string }>('SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1', digests[index]);
-        if (same) {
-          const replaced = retireNamed(item.replaces, item.project, same.id);
-          saved.push(replaced.length ? { id: same.id, duplicate: true, replaced } : { id: same.id, duplicate: true });
+        const sameId = existingByDigest.get(digests[index]);
+        if (sameId) {
+          const replaced = retireNamed(item.replaces, item.project, sameId);
+          saved.push(replaced.length ? { id: sameId, duplicate: true, replaced } : { id: sameId, duplicate: true });
           return;
         }
         const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
-        const vec = vectors ? pack(vectors[index]) : null;
+        const rawVec = vectorByIndex.get(index);
+        const vec = rawVec ? pack(rawVec) : null;
         const replaced: string[] = [];
         const close: { id: string; score: number }[] = [];
+        let mine: Int8Array | null = null;
         if (vec) {
-          const mine = asInt8(vec.buffer as ArrayBuffer);
-          const others = this.run<{ id: string; vec: ArrayBuffer }>(
-            'SELECT id, vec FROM memories WHERE valid_to IS NULL AND project = ? AND vec IS NOT NULL',
-            item.project,
-          );
-          for (const other of others) {
-            const score = cosine(mine, asInt8(other.vec));
-            // Only a near word-for-word restatement is replaced without asking.
-            if (score >= replaceAbove) replaced.push(other.id);
-            else if (score >= SIMILAR_ABOVE) close.push({ id: other.id, score });
+          mine = asInt8(vec.buffer as ArrayBuffer);
+          const mineInvNorm = invNormOf(mine);
+          const bucket = this.vecByProject.get(item.project);
+          if (bucket) {
+            for (const [otherId, other] of bucket.entries()) {
+              const score = cosineWithNorms(mine, mineInvNorm, other.vec, other.invNorm);
+              // Only a near word-for-word restatement is replaced without asking.
+              if (score >= replaceAbove) replaced.push(otherId);
+              else if (score >= SIMILAR_ABOVE) close.push({ id: otherId, score });
+            }
           }
         }
         this.run(
@@ -481,6 +583,10 @@ export class MemoryStore extends DurableObject<Env> {
           digests[index],
           next,
         );
+        existingByDigest.set(digests[index], id);
+        if (mine && this.vecLoaded) {
+          this.indexVector(id, item.project, mine);
+        }
         // Every second memory completes a pair that can now be summarised.
         if (next % 2 === 1) this.run('INSERT OR IGNORE INTO todo (lo, hi) VALUES (?, ?)', next - 1, next);
         next += 1;
@@ -513,7 +619,7 @@ export class MemoryStore extends DurableObject<Env> {
         ? 'Nothing was replaced. Some older memories look similar (see "similar"). If the new one makes any of them out of date, call remember again with the same text and "replaces" set to their numbers ("n"). If they are simply different facts, do nothing.'
         : undefined;
       const merges = key.project ? [] : this.dueMerges(next, 2);
-      return { ok: true, saved, meaningSearch: Boolean(vectors), hint, ...(merges.length ? { merges, upkeep: UPKEEP } : {}) };
+      return { ok: true, saved, meaningSearch: hasMeaningSearch, hint, ...(merges.length ? { merges, upkeep: UPKEEP } : {}) };
     } catch (error) {
       return refusalBody(error);
     } finally {
@@ -523,6 +629,7 @@ export class MemoryStore extends DurableObject<Env> {
 
   private retire(id: string, at: number, replacedBy: string | null): void {
     this.unsummarise(id);
+    this.unindexVector(id);
     this.run('DELETE FROM memories_fts WHERE rowid = (SELECT rowid FROM memories WHERE id = ?)', id);
     this.run('UPDATE memories SET valid_to = ?, replaced_by = ?, vec = NULL WHERE id = ? AND valid_to IS NULL', at, replacedBy, id);
     this.count('active', -1);
@@ -754,18 +861,23 @@ export class MemoryStore extends DurableObject<Env> {
       const vectors = await embed(this.env, [query]);
       if (vectors) {
         this.count('embed_tokens', tokens(query));
+        this.ensureVectorIndex();
         const mine = asInt8(pack(vectors[0]).buffer as ArrayBuffer);
-        const rows = project
-          ? this.run<{ id: string; vec: ArrayBuffer }>(
-              "SELECT id, vec FROM memories WHERE valid_to IS NULL AND vec IS NOT NULL AND project IN (?, '')",
-              project,
-            )
-          : this.run<{ id: string; vec: ArrayBuffer }>('SELECT id, vec FROM memories WHERE valid_to IS NULL AND vec IS NOT NULL');
-        rows
-          .map((row) => ({ id: row.id, score: cosine(mine, asInt8(row.vec)) }))
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 30)
-          .forEach((row, rank) => bump(row.id, rank, 1.2));
+        const mineInvNorm = invNormOf(mine);
+        const top: { id: string; score: number }[] = [];
+        const scanBucket = (bucket: Map<string, VectorEntry> | undefined) => {
+          if (!bucket) return;
+          for (const [id, entry] of bucket.entries()) {
+            insertTopK(top, id, cosineWithNorms(mine, mineInvNorm, entry.vec, entry.invNorm), 30);
+          }
+        };
+        if (project) {
+          scanBucket(this.vecByProject.get(project));
+          scanBucket(this.vecByProject.get(''));
+        } else {
+          for (const bucket of this.vecByProject.values()) scanBucket(bucket);
+        }
+        top.forEach((row, rank) => bump(row.id, rank, 1.2));
       }
 
       const results: Record<string, unknown>[] = [];
@@ -855,6 +967,7 @@ export class MemoryStore extends DurableObject<Env> {
       // Forgetting removes the words, not just the listing.
       for (const id of ids) {
         this.unsummarise(id);
+        this.unindexVector(id);
         this.run('DELETE FROM memories_fts WHERE rowid = (SELECT rowid FROM memories WHERE id = ?)', id);
         this.run('DELETE FROM memories WHERE id = ?', id);
         this.count('active', -1);

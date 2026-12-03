@@ -37,7 +37,7 @@ function fakeVector(text) {
   return vector;
 }
 
-async function worker(t, { embeddings = true, bindings = {} } = {}) {
+async function worker(t, { embeddings = true, bindings = {}, onEmbed } = {}) {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const compatibilityDate = config.match(/^compatibility_date\s*=\s*"([\d-]+)"/m)[1];
   const mf = new Miniflare(
@@ -59,6 +59,7 @@ async function worker(t, { embeddings = true, bindings = {} } = {}) {
       durableObjects: { MEMORY: { className: 'MemoryStore', useSQLite: true } },
       outboundService: async (request) => {
         const { input } = await request.json();
+        onEmbed?.(input);
         return Response.json({ data: input.map((text) => ({ embedding: fakeVector(text) })) });
       },
       log: new Log(LogLevel.NONE),
@@ -384,4 +385,40 @@ test('PEM private key scrubbing handles RSA/EC blocks and repeated BEGIN headers
   const elapsedMs = performance.now() - start;
   assert.equal(res.status, 200);
   assert.ok(elapsedMs < 500, `expected fast linear PEM scan, took ${elapsedMs}ms`);
+});
+
+test('skips embedding on exact duplicate batches and keeps in-memory vector recall in sync after forget', async (t) => {
+  let embedCalls = 0;
+  const { newKey, call } = await worker(t, { onEmbed: () => { embedCalls += 1; } });
+  const key = await newKey('ash');
+
+  const first = await (await call(key, 'POST', '/v1/remember', {
+    items: [
+      { text: 'alpha launch checklist for canary' },
+      { text: 'beta deploy checklist for staging' },
+    ],
+  })).json();
+  assert.equal(first.ok, true);
+  assert.equal(embedCalls, 1);
+  const alphaId = first.saved[0].id;
+
+  // Duplicate batch must skip embed() completely
+  const dup = await (await call(key, 'POST', '/v1/remember', {
+    items: [
+      { text: 'alpha launch checklist for canary' },
+      { text: 'beta deploy checklist for staging' },
+    ],
+  })).json();
+  assert.equal(dup.ok, true);
+  assert.equal(dup.saved.every((s) => s.duplicate === true), true);
+  assert.equal(embedCalls, 1, 'duplicate batch must not invoke embed()');
+
+  // Warm recall finds alpha semantically via in-memory vector index
+  const r1 = await (await call(key, 'POST', '/v1/recall', { query: 'alpha launch checklist' })).json();
+  assert.equal(r1.results[0].id, alphaId);
+
+  // Forget removes alpha from in-memory vector index too
+  await call(key, 'POST', '/v1/forget', { id: alphaId });
+  const r2 = await (await call(key, 'POST', '/v1/recall', { query: 'alpha launch checklist' })).json();
+  assert.equal(r2.results.some((r) => r.id === alphaId), false);
 });

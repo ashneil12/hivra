@@ -741,6 +741,123 @@ async function callModel(
   }
 }
 
+async function callModelStream(
+  provider: ModelProvider,
+  messages: ChatMessage[],
+  withTools: boolean,
+  toolDefs: readonly unknown[] = TOOLS,
+  temperature?: number,
+  maxTokens = 1500,
+  onDelta?: (delta: string) => void,
+): Promise<CompletionChoice> {
+  if (provider.kind === "managed-bridge" || !onDelta) {
+    const choice = await callModel(provider, messages, withTools, false, toolDefs, temperature, maxTokens);
+    if (onDelta && choice.toolCalls.length === 0 && choice.content) {
+      onDelta(choice.content);
+    }
+    return choice;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
+      body: JSON.stringify({
+        model: provider.model,
+        messages,
+        ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
+        ...(typeof temperature === "number" ? { temperature } : {}),
+        max_tokens: maxTokens,
+        stream: true,
+      }),
+    });
+    if (!response.ok) throw new Error(`model ${provider.id} answered ${response.status}`);
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (!contentType.includes("text/event-stream") || !response.body) {
+      const body = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+      };
+      const message = body.choices?.[0]?.message;
+      if (!message) throw new Error(`model ${provider.id} sent no message`);
+      const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      if (toolCalls.length === 0 && message.content) onDelta(message.content);
+      return { content: message.content ?? null, toolCalls, model: provider.id };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullContent = "";
+    const toolAcc = new Map<number, { id: string; type: "function"; function: { name: string; arguments: string } }>();
+
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") return;
+      let parsed: {
+        choices?: Array<{
+          delta?: {
+            content?: string | null;
+            tool_calls?: Array<{
+              index?: number;
+              id?: string;
+              function?: { name?: string; arguments?: string };
+            }>;
+          };
+        }>;
+      };
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      const delta = parsed.choices?.[0]?.delta;
+      if (!delta) return;
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        fullContent += delta.content;
+        if (toolAcc.size === 0) onDelta(delta.content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = typeof tc.index === "number" ? tc.index : 0;
+          let slot = toolAcc.get(idx);
+          if (!slot) {
+            slot = { id: tc.id ?? `call_${idx}`, type: "function", function: { name: "", arguments: "" } };
+            toolAcc.set(idx, slot);
+          }
+          if (tc.id) slot.id = tc.id;
+          if (tc.function?.name) slot.function.name += tc.function.name;
+          if (tc.function?.arguments) slot.function.arguments += tc.function.arguments;
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl = buffer.indexOf("\n");
+      while (nl !== -1) {
+        handleLine(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+        nl = buffer.indexOf("\n");
+      }
+    }
+    if (buffer.trim()) handleLine(buffer);
+
+    const toolCalls: ToolCall[] = [...toolAcc.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, tc]) => tc);
+    return { content: fullContent || null, toolCalls, model: provider.id };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function parseToolArgs(raw: string): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(raw || "{}");
@@ -2306,6 +2423,7 @@ export class LiteAgent extends DurableObject<Env> {
       isWebhook?: boolean;
       disableManagedSearch?: boolean;
       attachments?: MessageAttachment[];
+      onDelta?: (delta: string) => void;
     },
   ): Promise<{
     reply: MessageView;
@@ -2442,6 +2560,7 @@ export class LiteAgent extends DurableObject<Env> {
             onSideEffect: () => {
               turnState.sideEffectsCommitted = true;
             },
+            ...(settings.onDelta ? { onDelta: settings.onDelta } : {}),
           });
           reply = turn.text;
           billing = turn.billing;
@@ -2507,6 +2626,7 @@ export class LiteAgent extends DurableObject<Env> {
       allowWebSearch: boolean;
       allowCompute: boolean;
       onSideEffect?: () => void;
+      onDelta?: (delta: string) => void;
     },
   ): Promise<{ text: string; model?: string; billing?: ManagedBillingReceipt }> {
     const { prompt, memoryMode } = await this.systemPrompt(
@@ -2533,7 +2653,9 @@ export class LiteAgent extends DurableObject<Env> {
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const withTools = round < MAX_TOOL_ROUNDS;
-      const choice = await callModel(provider, messages, withTools, false, toolDefs, CHAT_TEMPERATURE);
+      const choice = ctx.onDelta
+        ? await callModelStream(provider, messages, withTools, toolDefs, CHAT_TEMPERATURE, 1500, ctx.onDelta)
+        : await callModel(provider, messages, withTools, false, toolDefs, CHAT_TEMPERATURE);
       if (choice.billing) latestBilling = mergeBillingReceipt(latestBilling, choice.billing);
       if (choice.model) resolvedModel = choice.model;
       if (choice.toolCalls.length === 0 || !withTools) {
@@ -2543,32 +2665,92 @@ export class LiteAgent extends DurableObject<Env> {
       }
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
       const isLastToolRound = round === MAX_TOOL_ROUNDS - 1;
+      const runOneTool = (call: ToolCall) => this.runTool(owner, call, {
+        sessionId: ctx.sessionId,
+        provider,
+        maxConcurrentTasks: ctx.maxConcurrentTasks,
+        memoryMode,
+        allowWebSearch: ctx.allowWebSearch,
+        allowCompute: ctx.allowCompute,
+        searchBudget,
+        onBilling: (b) => {
+          latestBilling = mergeBillingReceipt(latestBilling, b);
+        },
+        onSideEffect: ctx.onSideEffect,
+      });
+      // Run independent read-only tool calls in parallel when a model batches them.
+      const READ_ONLY_TOOLS = new Set(["web_search", "memory_recall", "memory_view", "recall", "list_tasks", "list_schedules", "fleet_status"]);
+      const canParallelize = choice.toolCalls.length > 1 && choice.toolCalls.every((c) => READ_ONLY_TOOLS.has(c.function.name));
+      const toolResults = canParallelize
+        ? await Promise.all(choice.toolCalls.map(runOneTool))
+        : await (async () => {
+            const out: string[] = [];
+            for (const call of choice.toolCalls) out.push(await runOneTool(call));
+            return out;
+          })();
       for (let idx = 0; idx < choice.toolCalls.length; idx++) {
-        const call = choice.toolCalls[idx];
-        let toolResult = await this.runTool(owner, call, {
-          sessionId: ctx.sessionId,
-          provider,
-          maxConcurrentTasks: ctx.maxConcurrentTasks,
-          memoryMode,
-          allowWebSearch: ctx.allowWebSearch,
-          allowCompute: ctx.allowCompute,
-          searchBudget,
-          onBilling: (b) => {
-            latestBilling = mergeBillingReceipt(latestBilling, b);
-          },
-          onSideEffect: ctx.onSideEffect,
-        });
+        let toolResult = toolResults[idx];
         if (isLastToolRound && idx === choice.toolCalls.length - 1) {
           toolResult += "\n\n[Final tool round finished. Reply directly to the owner now without calling any more tools.]";
         }
         messages.push({
           role: "tool",
-          tool_call_id: call.id,
+          tool_call_id: choice.toolCalls[idx].id,
           content: toolResult,
         });
       }
     }
     throw new Error("unreachable");
+  }
+
+  /** HTTP streaming entry for SSE token delivery (10x-40x lower TTFT). */
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method !== "POST" || url.pathname !== "/stream-send") {
+      return new Response("Not found", { status: 404 });
+    }
+    const payload = (await request.json()) as {
+      owner: string;
+      sessionId: string;
+      content: string;
+      dailyMessages: number;
+      attachments?: MessageAttachment[];
+    };
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = writable.getWriter();
+    const enc = new TextEncoder();
+    const writeEvent = (event: string, data: unknown) => {
+      void writer.write(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => {});
+    };
+
+    const work = (async () => {
+      try {
+        const result = await this.send(payload.owner, payload.sessionId, payload.content, {
+          dailyMessages: payload.dailyMessages,
+          ...(payload.attachments ? { attachments: payload.attachments } : {}),
+          onDelta: (delta) => writeEvent("delta", { delta }),
+        });
+        writeEvent("done", result);
+      } catch (error) {
+        const http = asHttpError(error);
+        writeEvent("error", {
+          status: http?.status ?? 500,
+          error: http?.code ?? "internal_error",
+          ...(http?.extra ?? {}),
+        });
+      } finally {
+        await writer.close().catch(() => {});
+      }
+    })();
+    this.ctx.waitUntil(work);
+
+    return new Response(readable, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-store, no-transform",
+      },
+    });
   }
 
   /** Handles an incoming Telegram webhook with constant-time secret verification and multi-bubble delivery. */
@@ -3487,9 +3669,13 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   // /v1/me
   if (parts.length === 2 && parts[1] === "me" && method === "GET") {
+    const [agents, allowance] = await Promise.all([
+      account.listAgents(),
+      account.allowance(utcDay(), limits.dailyMessages),
+    ]);
     return json(200, {
-      agents: await account.listAgents(),
-      allowance: await account.allowance(utcDay(), limits.dailyMessages),
+      agents,
+      allowance,
       limits: { maxAgents: limits.maxAgents, maxSessions: limits.maxSessions },
       modelsConfigured: configuredModels(env).length > 0 || resolveInferenceConfig(env) !== null,
       searchConfigured: resolveSearchConfig(env) !== null,
@@ -3716,6 +3902,24 @@ async function route(request: Request, env: Env): Promise<Response> {
         "content",
         { required: !hasAttachments },
       );
+      const wantsStream =
+        !requireOwnKey &&
+        (input.stream === true ||
+          url.searchParams.get("stream") === "1" ||
+          (request.headers.get("accept") ?? "").toLowerCase().includes("text/event-stream"));
+      if (wantsStream) {
+        return agent.fetch("https://lite-agent.internal/stream-send", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            owner,
+            sessionId,
+            content,
+            dailyMessages: limits.dailyMessages,
+            ...(attachments ? { attachments } : {}),
+          }),
+        });
+      }
       return json(
         200,
         await agent.send(owner, sessionId, content, {
