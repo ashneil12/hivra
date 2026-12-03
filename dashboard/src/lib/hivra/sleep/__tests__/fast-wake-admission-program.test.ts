@@ -1,7 +1,7 @@
 /** @jest-environment node */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -66,7 +66,7 @@ function addVm(
   }
 }
 
-function runFast(f: Fixture, args: string[], nproc = 8) {
+function runFast(f: Fixture, args: string[], nproc = 8, lxcInfoBin?: string) {
   return spawnSync(
     "python3",
     [
@@ -78,6 +78,7 @@ function runFast(f: Fixture, args: string[], nproc = 8) {
       "--intent-dir", f.intentDir,
       "--node", f.node,
       "--nproc", String(nproc),
+      ...(lxcInfoBin ? ["--lxc-info", lxcInfoBin] : []),
       ...args,
     ],
     { encoding: "utf8" },
@@ -234,6 +235,56 @@ describePy("FAST_WAKE_ADMISSION_PROGRAM", () => {
     // Stale .pid whose /proc cmdline does not match -id 102
     addVm(f, 102, "memory: 2048\ncores: 1\n", { pid: 5002, cmdlineArgs: ["/usr/bin/kvm", "-id", "999"] });
     expect(runFast(f, ["104", "2048", "2048", "1", "2048", "1", "1500", "1200", "0"]).status)
+      .toBe(FAST_WAKE_ADMISSION_FALLBACK_EXIT);
+  });
+
+  it("counts running local LXC containers, skips stopped ones, tolerates non-capacity pending keys, and falls back on capacity pending or ambiguous state", () => {
+    const fakeLxcInfo = path.join(f.dir, "fake-lxc-info");
+    writeFileSync(fakeLxcInfo, [
+      "#!/usr/bin/env python3",
+      "import json, os, sys",
+      "states = json.loads(open(os.path.join(os.path.dirname(__file__), 'lxc-states.json')).read())",
+      "ctid = sys.argv[sys.argv.index('-n') + 1]",
+      "st = states.get(ctid)",
+      "if st is None: sys.exit(1)",
+      "print(f'State:          {st}')",
+    ].join("\n") + "\n");
+    chmodSync(fakeLxcInfo, 0o755);
+    const setStates = (states: Record<string, string>) => {
+      writeFileSync(path.join(f.dir, "lxc-states.json"), JSON.stringify(states));
+    };
+
+    addVm(f, 101, "memory: 2048\ncores: 2\n[PENDING]\nboot: order=scsi0;ide2\n", { pid: 5001 });
+    addVm(f, 104, "memory: 2048\ncores: 1\n");
+    writeFileSync(path.join(f.lxcDir, "2100.conf"), "memory: 4096\ncores: 2\n[pve:pending]\nnameserver: 192.0.2.53\n");
+    writeFileSync(path.join(f.lxcDir, "2200.conf"), "memory: 2048\ncores: 4\ncpulimit: 1.5\n");
+    writeFileSync(path.join(f.lxcDir, "2300.conf"), "memory: 8192\ncores: 4\n");
+    writeVmlist(f, {
+      "101": { type: "qemu", node: f.node },
+      "104": { type: "qemu", node: f.node },
+      "2100": { type: "lxc", node: f.node },
+      "2200": { type: "lxc", node: f.node },
+      "2300": { type: "lxc", node: f.node },
+    });
+    setStates({ "2100": "RUNNING", "2200": "RUNNING", "2300": "STOPPED" });
+
+    const ok = runFast(f, ["104", "2048", "2048", "1", "2048", "1", "1500", "1200", "0"], 8, fakeLxcInfo);
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toContain("active_floor_mb=8192 active_max_mb=8192 active_max_cpu_milli=5500");
+
+    writeFileSync(path.join(f.lxcDir, "2100.conf"), "memory: 4096\ncores: 2\n[pve:pending]\nmemory: 8192\n");
+    expect(runFast(f, ["104", "2048", "2048", "1", "2048", "1", "1500", "1200", "0"], 8, fakeLxcInfo).status)
+      .toBe(FAST_WAKE_ADMISSION_FALLBACK_EXIT);
+
+    writeFileSync(path.join(f.lxcDir, "2100.conf"), "memory: 4096\ncores: 2\n[pve:pending]\ndelete: cpulimit\n");
+    expect(runFast(f, ["104", "2048", "2048", "1", "2048", "1", "1500", "1200", "0"], 8, fakeLxcInfo).status)
+      .toBe(FAST_WAKE_ADMISSION_FALLBACK_EXIT);
+
+    writeFileSync(path.join(f.lxcDir, "2100.conf"), "memory: 4096\ncores: 2\n");
+    setStates({ "2100": "FROZEN", "2200": "RUNNING", "2300": "STOPPED" });
+    expect(runFast(f, ["104", "2048", "2048", "1", "2048", "1", "1500", "1200", "0"], 8, fakeLxcInfo).status)
+      .toBe(FAST_WAKE_ADMISSION_FALLBACK_EXIT);
+    expect(runFast(f, ["104", "2048", "2048", "1", "2048", "1", "1500", "1200", "0"], 8, "/nonexistent/lxc-info").status)
       .toBe(FAST_WAKE_ADMISSION_FALLBACK_EXIT);
   });
 
