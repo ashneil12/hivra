@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes, randomInt } from "node:crypto";
 import dgram from "node:dgram";
 import os from "node:os";
+import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
 
 export const HIVRA_LAN_PROTOCOL = "hivra-lan-v1";
 export const HIVRA_MULTICAST_ADDR = "224.0.0.251";
@@ -52,12 +53,14 @@ function commandSucceeds(cmd, args) {
   }
 }
 
-export function collectLocalCapabilities({ lidClosedAwake = false } = {}) {
+export function collectLocalCapabilities({ lidClosedAwake = false, includeTools = true } = {}) {
   const platform = normalizePlatform(process.platform);
   const cpuCores = os.cpus().length;
   const memoryGb = Math.max(1, Math.round(os.totalmem() / (1024 ** 3)));
   const dockerAvailable = commandSucceeds("docker", ["--version"]);
   const wslAvailable = platform === "windows" ? commandSucceeds("wsl", ["--status"]) : false;
+  const installedTools = includeTools ? detectInstalledTools() : [];
+  const gpu = includeTools ? detectGpuInfo() : null;
 
   return {
     cpuCores,
@@ -65,6 +68,17 @@ export function collectLocalCapabilities({ lidClosedAwake = false } = {}) {
     dockerAvailable,
     wslAvailable,
     lidClosedAwake: Boolean(lidClosedAwake),
+    ...(installedTools.length > 0 ? { installedTools } : {}),
+    ...(gpu ? { gpu } : {}),
+  };
+}
+
+export async function collectLocalCapabilitiesAsync({ lidClosedAwake = false, fetchImpl = globalThis.fetch } = {}) {
+  const base = collectLocalCapabilities({ lidClosedAwake });
+  const localLlmRuntimes = await probeLocalLlmRuntimes({ fetchImpl });
+  return {
+    ...base,
+    ...(localLlmRuntimes.length > 0 ? { localLlmRuntimes } : {}),
   };
 }
 

@@ -11,6 +11,9 @@ interface LanHostCapabilities {
   sunshineAvailable?: boolean;
   sunshinePort?: number;
   screenCaptureAvailable?: boolean;
+  installedTools?: string[];
+  gpu?: { vendor: string; name: string; vramGb?: number | null };
+  localLlmRuntimes?: Array<{ name: string; port: number; models: string[] }>;
 }
 
 interface LanHostSettings {
@@ -19,6 +22,12 @@ interface LanHostSettings {
   allowScreenStream: boolean;
   allowAgents: boolean;
   lanDiscoverable: boolean;
+  agentIsolationMode?: "host" | "docker-subnet";
+  agentSubnetCidr?: string;
+  agentEgressPolicy?: "internet-no-lan" | "offline" | "lan-allowed";
+  workspaceRoot?: string;
+  maxAgentCpu?: number;
+  maxAgentMemoryGb?: number;
 }
 
 interface PairedLanHost {
@@ -48,9 +57,38 @@ interface DiscoveredHost {
   capabilities: LanHostCapabilities;
 }
 
+interface ConnectedCliKey {
+  id: string;
+  label: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+interface HostJobSummary {
+  id: string;
+  command: string;
+  status: string;
+  pid: number | null;
+  exitCode: number | null;
+  durationMs: number;
+}
+
 interface HostCommandRecord {
   id: string;
-  kind: "shell" | "screenshot" | "input" | "desktop_stream_info" | "power";
+  kind:
+    | "shell"
+    | "screenshot"
+    | "input"
+    | "desktop_stream_info"
+    | "power"
+    | "file_read"
+    | "file_write"
+    | "job_start"
+    | "job_status"
+    | "job_logs"
+    | "job_kill"
+    | "service_list";
   command: string;
   status: "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled";
   exitCode: number | null;
@@ -67,6 +105,12 @@ const DEFAULT_SETTINGS: LanHostSettings = {
   allowScreenStream: true,
   allowAgents: true,
   lanDiscoverable: true,
+  agentIsolationMode: "host",
+  agentSubnetCidr: "10.240.42.0/24",
+  agentEgressPolicy: "internet-no-lan",
+  workspaceRoot: "",
+  maxAgentCpu: 2,
+  maxAgentMemoryGb: 4,
 };
 
 const AGENT_PROMPT =
@@ -136,7 +180,12 @@ export function LanHostsSection() {
 
   // Active Remote Control workspace state
   const [activeHostId, setActiveHostId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"terminal" | "screen" | "settings">("terminal");
+  const [activeTab, setActiveTab] = useState<"terminal" | "jobs" | "screen" | "settings">("terminal");
+  const [jobInput, setJobInput] = useState("");
+  const [showCliKeys, setShowCliKeys] = useState(false);
+  const [cliKeys, setCliKeys] = useState<ConnectedCliKey[]>([]);
+  const [loadingCliKeys, setLoadingCliKeys] = useState(false);
+  const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
   const [commands, setCommands] = useState<HostCommandRecord[]>([]);
   const [shellInput, setShellInput] = useState("");
   const [sendingCommand, setSendingCommand] = useState(false);
@@ -199,7 +248,19 @@ export function LanHostsSection() {
     async (
       hostId: string,
       payload: {
-        kind: "shell" | "screenshot" | "input" | "desktop_stream_info" | "power";
+        kind:
+          | "shell"
+          | "screenshot"
+          | "input"
+          | "desktop_stream_info"
+          | "power"
+          | "file_read"
+          | "file_write"
+          | "job_start"
+          | "job_status"
+          | "job_logs"
+          | "job_kill"
+          | "service_list";
         command?: string;
         timeoutSeconds?: number;
       },
@@ -358,6 +419,57 @@ export function LanHostsSection() {
     } finally {
       setConnectingAgents(false);
     }
+  }
+
+  async function loadCliKeys() {
+    setLoadingCliKeys(true);
+    try {
+      const response = await fetch("/api/cli/sessions", { cache: "no-store" });
+      if (!response.ok) return;
+      const body = await response.json();
+      const data = body?.data ?? body;
+      if (Array.isArray(data?.sessions)) {
+        setCliKeys(data.sessions as ConnectedCliKey[]);
+      }
+    } catch {
+      // Transient fetch error.
+    } finally {
+      setLoadingCliKeys(false);
+    }
+  }
+
+  async function revokeCliKey(keyId: string) {
+    setRevokingKeyId(keyId);
+    setError(null);
+    try {
+      const response = await fetch(`/api/cli/sessions/${keyId}`, { method: "DELETE" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        setError(body?.error || "Could not revoke coding-agent key.");
+        return;
+      }
+      setCliKeys((prev) => prev.filter((k) => k.id !== keyId));
+      setMessage("Revoked coding-agent key immediately.");
+    } catch {
+      setError("Could not reach Hivra to revoke that key.");
+    } finally {
+      setRevokingKeyId(null);
+    }
+  }
+
+  async function submitBackgroundJob(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeHostId || !jobInput.trim()) return;
+    const cmd = jobInput.trim();
+    setJobInput("");
+    await queueCommand(activeHostId, {
+      kind: "job_start",
+      command: JSON.stringify({ command: cmd }),
+      timeoutSeconds: 30,
+    });
+    setTimeout(() => {
+      void queueCommand(activeHostId, { kind: "job_status", command: "{}", timeoutSeconds: 15 });
+    }, 600);
   }
 
   async function generateJoinCommand() {
@@ -599,6 +711,24 @@ export function LanHostsSection() {
           </button>
           <button
             type="button"
+            onClick={() => {
+              const next = !showCliKeys;
+              setShowCliKeys(next);
+              if (next) void loadCliKeys();
+            }}
+            style={{
+              padding: "8px 14px",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: "pointer",
+              border: "1px solid currentColor",
+              background: "transparent",
+            }}
+          >
+            {showCliKeys ? "Hide Connected Keys" : "Connected Keys"}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowCustomize((prev) => !prev)}
             style={{
               padding: "8px 14px",
@@ -731,6 +861,76 @@ export function LanHostsSection() {
               </div>
             </div>
           </details>
+        </div>
+      ) : null}
+
+      {showCliKeys ? (
+        <div
+          style={{
+            marginTop: 14,
+            padding: 14,
+            border: "1px solid var(--etched-border, rgba(0,0,0,0.16))",
+            background: "rgba(127,127,127,0.05)",
+            display: "grid",
+            gap: 8,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <strong>Connected Coding Agents &amp; CLI Keys ({cliKeys.length})</strong>
+            <button
+              type="button"
+              onClick={() => void loadCliKeys()}
+              disabled={loadingCliKeys}
+              style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+            >
+              {loadingCliKeys ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+          {cliKeys.length === 0 ? (
+            <p style={{ margin: 0, opacity: 0.72 }}>
+              No active CLI or coding-agent keys yet. Press Connect Coding Agents to link T3 Code, Claude Code, Codex, or Cursor.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: 6 }}>
+              {cliKeys.map((k) => (
+                <div
+                  key={k.id}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "8px 10px",
+                    border: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div>
+                    <strong>{k.label}</strong>
+                    <div style={{ fontSize: 11, opacity: 0.72 }}>
+                      Scopes: {k.scopes.join(", ")} · Last used: {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : "never"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void revokeCliKey(k.id)}
+                    disabled={revokingKeyId === k.id}
+                    style={{
+                      padding: "4px 10px",
+                      fontSize: 11,
+                      cursor: "pointer",
+                      border: "1px solid rgba(185,28,28,0.45)",
+                      color: "#b91c1c",
+                      background: "transparent",
+                    }}
+                  >
+                    {revokingKeyId === k.id ? "Revoking…" : "Revoke"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -1068,10 +1268,36 @@ export function LanHostsSection() {
                         {host.capabilities.memoryGb ? ` · ${host.capabilities.memoryGb} GB RAM` : ""}
                         {host.capabilities.dockerAvailable ? " · Docker" : ""}
                         {host.capabilities.lidClosedAwake ? " · Lid-closed awake" : ""}
+                      {host.capabilities.gpu ? ` · ${host.capabilities.gpu.name}${host.capabilities.gpu.vramGb ? ` (${host.capabilities.gpu.vramGb} GB)` : ""}` : ""}
+                      {host.capabilities.localLlmRuntimes && host.capabilities.localLlmRuntimes.length > 0
+                        ? ` · Local AI: ${host.capabilities.localLlmRuntimes.map((r) => `${r.name}${r.models.length ? ` (${r.models.length} models)` : ""}`).join(", ")}`
+                        : ""}
+                      {host.capabilities.installedTools && host.capabilities.installedTools.length > 0
+                        ? ` · Tools: ${host.capabilities.installedTools.slice(0, 6).join(", ")}`
+                        : ""}
                         {host.lanAddresses[0] ? ` · ${host.lanAddresses[0]}` : ""}
                       </div>
                     </div>
-                    <div style={{ display: "flex", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={savingSettings}
+                        onClick={() => {
+                          const currentlyAllowed = (host.settings ?? DEFAULT_SETTINGS).allowAgents;
+                          void saveHostSettings(host.id, { allowAgents: !currentlyAllowed });
+                        }}
+                        style={{
+                          padding: "6px 10px",
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          border: "1px solid currentColor",
+                          opacity: (host.settings ?? DEFAULT_SETTINGS).allowAgents ? 0.85 : 1,
+                          background: "transparent",
+                        }}
+                      >
+                        {(host.settings ?? DEFAULT_SETTINGS).allowAgents ? "Pause Agents" : "Resume Agents"}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -1121,7 +1347,7 @@ export function LanHostsSection() {
                       }}
                     >
                       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-                        {(["terminal", "screen", "settings"] as const).map((tab) => (
+                        {(["terminal", "jobs", "screen", "settings"] as const).map((tab) => (
                           <button
                             key={tab}
                             type="button"
@@ -1129,6 +1355,8 @@ export function LanHostsSection() {
                               setActiveTab(tab);
                               if (tab === "screen") {
                                 void queueCommand(host.id, { kind: "screenshot", timeoutSeconds: 20 });
+                              } else if (tab === "jobs") {
+                                void queueCommand(host.id, { kind: "job_status", command: "{}", timeoutSeconds: 15 });
                               }
                             }}
                             style={{
@@ -1143,9 +1371,11 @@ export function LanHostsSection() {
                           >
                             {tab === "terminal"
                               ? "Terminal & Commands"
-                              : tab === "screen"
-                                ? "Desktop Screen"
-                                : "Host Settings"}
+                              : tab === "jobs"
+                                ? "Jobs & Services"
+                                : tab === "screen"
+                                  ? "Desktop Screen"
+                                  : "Host Settings"}
                           </button>
                         ))}
                       </div>
@@ -1219,6 +1449,142 @@ export function LanHostsSection() {
                         </div>
                       ) : null}
 
+                      {activeTab === "jobs" ? (
+                        <div style={{ display: "grid", gap: 10, fontSize: 12 }}>
+                          <form onSubmit={submitBackgroundJob} style={{ display: "flex", gap: 8 }}>
+                            <input
+                              type="text"
+                              aria-label="Background job command"
+                              placeholder="Start async job (e.g. npm run build, pytest, or ollama serve)"
+                              value={jobInput}
+                              onChange={(e) => setJobInput(e.target.value)}
+                              style={{ flex: 1, padding: "7px 10px", fontSize: 12, fontFamily: "monospace" }}
+                            />
+                            <button
+                              type="submit"
+                              disabled={sendingCommand || !jobInput.trim()}
+                              style={{ padding: "7px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+                            >
+                              Start Job
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sendingCommand}
+                              onClick={() => void queueCommand(host.id, { kind: "job_status", command: "{}", timeoutSeconds: 15 })}
+                              style={{ padding: "7px 12px", fontSize: 12, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+                            >
+                              Refresh
+                            </button>
+                          </form>
+                          {(() => {
+                            const statusCmd = commands.find(
+                              (c) => c.kind === "job_status" && c.status === "completed" && Array.isArray(c.resultJson?.jobs),
+                            );
+                            const jobs = (statusCmd?.resultJson?.jobs as HostJobSummary[] | undefined) ?? [];
+                            if (jobs.length === 0) {
+                              return <p style={{ margin: 0, opacity: 0.72 }}>No background jobs reported yet.</p>;
+                            }
+                            return (
+                              <div style={{ display: "grid", gap: 6 }}>
+                                {jobs.map((j) => (
+                                  <div
+                                    key={j.id}
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "space-between",
+                                      alignItems: "center",
+                                      gap: 8,
+                                      padding: "8px 10px",
+                                      border: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
+                                      flexWrap: "wrap",
+                                    }}
+                                  >
+                                    <div>
+                                      <code>{j.id}</code> · <strong>{j.status}</strong> · <code>{j.command}</code>
+                                    </div>
+                                    <div style={{ display: "flex", gap: 6 }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => void queueCommand(host.id, { kind: "job_logs", command: JSON.stringify({ jobId: j.id, tailLines: 200 }), timeoutSeconds: 15 })}
+                                        style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+                                      >
+                                        Tail Logs
+                                      </button>
+                                      {j.status === "running" ? (
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            await queueCommand(host.id, { kind: "job_kill", command: JSON.stringify({ jobId: j.id }), timeoutSeconds: 15 });
+                                            setTimeout(() => {
+                                              void queueCommand(host.id, { kind: "job_status", command: "{}", timeoutSeconds: 15 });
+                                            }, 400);
+                                          }}
+                                          style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}
+                                        >
+                                          Kill
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                          {(() => {
+                            const logsCmd = commands.find(
+                              (c) => c.kind === "job_logs" && (c.status === "completed" || c.status === "failed"),
+                            );
+                            if (!logsCmd) return null;
+                            const logJob = logsCmd.resultJson?.job as { id?: string; status?: string } | undefined;
+                            const logText = [logsCmd.stdout, logsCmd.stderr].filter(Boolean).join("\n").trim();
+                            return (
+                              <div style={{ border: "1px solid var(--etched-border, rgba(0,0,0,0.12))", padding: 10, display: "grid", gap: 6 }}>
+                                <div style={{ fontWeight: 600 }}>
+                                  Job Logs {logJob?.id ? `(${logJob.id} · ${logJob.status ?? ""})` : ""}
+                                </div>
+                                <pre style={{ margin: 0, maxHeight: 220, overflow: "auto", fontSize: 11, whiteSpace: "pre-wrap", fontFamily: "monospace" }}>
+                                  {logText || "(no output yet)"}
+                                </pre>
+                              </div>
+                            );
+                          })()}
+                          <div style={{ borderTop: "1px solid var(--etched-border, rgba(0,0,0,0.12))", paddingTop: 10, display: "grid", gap: 8 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <div style={{ fontWeight: 600 }}>Listening Local Services (AI & Dev Ports)</div>
+                              <button
+                                type="button"
+                                disabled={sendingCommand}
+                                onClick={() => void queueCommand(host.id, { kind: "service_list", command: "{}", timeoutSeconds: 15 })}
+                                style={{ padding: "5px 10px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}
+                              >
+                                Scan Listening Services
+                              </button>
+                            </div>
+                            {(() => {
+                              const svcCmd = commands.find(
+                                (c) => c.kind === "service_list" && c.status === "completed" && Array.isArray(c.resultJson?.services),
+                              );
+                              const services = (svcCmd?.resultJson?.services as Array<{ port: number; bindAddress: string; pid?: number | null; process?: string | null; label?: string | null }> | undefined) ?? [];
+                              if (services.length === 0) {
+                                return <p style={{ margin: 0, opacity: 0.72 }}>Click Scan Listening Services to discover Ollama, LM Studio, vLLM, or dev servers on this host.</p>;
+                              }
+                              return (
+                                <div style={{ display: "grid", gap: 4 }}>
+                                  {services.map((s) => (
+                                    <div
+                                      key={`${s.bindAddress}:${s.port}:${s.pid ?? ""}`}
+                                      style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 8px", border: "1px solid var(--etched-border, rgba(0,0,0,0.1))", fontFamily: "monospace", fontSize: 11 }}
+                                    >
+                                      <span>:{s.port} ({s.bindAddress})</span>
+                                      <span>{s.label || s.process || "service"}{s.pid ? ` · pid ${s.pid}` : ""}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      ) : null}
                       {activeTab === "screen" ? (
                         <div style={{ display: "grid", gap: 10 }}>
                           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1310,7 +1676,7 @@ export function LanHostsSection() {
                       ) : null}
 
                       {activeTab === "settings" ? (
-                        <div style={{ display: "grid", gap: 8, fontSize: 12 }}>
+                        <div style={{ display: "grid", gap: 10, fontSize: 12 }}>
                           {(
                             [
                               ["lidClosedAwake", "Keep awake with lid closed on AC power"],
@@ -1333,6 +1699,87 @@ export function LanHostsSection() {
                               </label>
                             );
                           })}
+                          <div
+                            style={{
+                              marginTop: 4,
+                              paddingTop: 10,
+                              borderTop: "1px solid var(--etched-border, rgba(0,0,0,0.12))",
+                              display: "grid",
+                              gap: 8,
+                            }}
+                          >
+                            <strong>Agent Subnet &amp; Workspace Isolation</strong>
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Execution Isolation</span>
+                                <select
+                                  aria-label="Execution Isolation"
+                                  value={(host.settings ?? DEFAULT_SETTINGS).agentIsolationMode ?? "host"}
+                                  disabled={savingSettings}
+                                  onChange={(e) =>
+                                    saveHostSettings(host.id, {
+                                      agentIsolationMode: e.target.value as "host" | "docker-subnet",
+                                    })
+                                  }
+                                  style={{ padding: "5px 8px", fontSize: 12 }}
+                                >
+                                  <option value="host">Host shell (workspace jail optional)</option>
+                                  <option value="docker-subnet">Dedicated Docker Agent Subnet (isolated)</option>
+                                </select>
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Subnet Egress Policy</span>
+                                <select
+                                  aria-label="Subnet Egress Policy"
+                                  value={(host.settings ?? DEFAULT_SETTINGS).agentEgressPolicy ?? "internet-no-lan"}
+                                  disabled={savingSettings}
+                                  onChange={(e) =>
+                                    saveHostSettings(host.id, {
+                                      agentEgressPolicy: e.target.value as "internet-no-lan" | "offline" | "lan-allowed",
+                                    })
+                                  }
+                                  style={{ padding: "5px 8px", fontSize: 12 }}
+                                >
+                                  <option value="internet-no-lan">Internet only (block home LAN &amp; metadata)</option>
+                                  <option value="offline">Offline / air-gapped (--network=none)</option>
+                                  <option value="lan-allowed">Allow LAN egress</option>
+                                </select>
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Agent Subnet CIDR (/24)</span>
+                                <input
+                                  type="text"
+                                  aria-label="Agent Subnet CIDR"
+                                  defaultValue={(host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr ?? "10.240.42.0/24"}
+                                  disabled={savingSettings}
+                                  onBlur={(e) => {
+                                    const val = e.target.value.trim();
+                                    if (val && val !== (host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr) {
+                                      void saveHostSettings(host.id, { agentSubnetCidr: val });
+                                    }
+                                  }}
+                                  style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                                />
+                              </label>
+                              <label style={{ display: "grid", gap: 4 }}>
+                                <span style={{ opacity: 0.78 }}>Workspace Root Jail (optional path)</span>
+                                <input
+                                  type="text"
+                                  aria-label="Workspace Root Jail"
+                                  placeholder="/srv/hivra-workspaces"
+                                  defaultValue={(host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? ""}
+                                  disabled={savingSettings}
+                                  onBlur={(e) => {
+                                    const val = e.target.value.trim();
+                                    if (val !== ((host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? "")) {
+                                      void saveHostSettings(host.id, { workspaceRoot: val });
+                                    }
+                                  }}
+                                  style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                                />
+                              </label>
+                            </div>
+                          </div>
                         </div>
                       ) : null}
                     </div>

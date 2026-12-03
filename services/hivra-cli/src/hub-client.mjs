@@ -370,6 +370,50 @@ export class HubClient {
     return match;
   }
 
+  async launchCloudComputer({ name, type = "linux-terminal", cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+    const body = {
+      name,
+      type,
+      cpu: Number(cpu),
+      ram: Number(ram),
+      ...(targetId ? { targetId } : {}),
+      launchRequestId: launchRequestId || crypto.randomUUID(),
+    };
+    const res = await this.request("/api/cli/computers", {
+      method: "POST",
+      body,
+      timeoutMs,
+    });
+    return res?.data ?? res;
+  }
+
+  async inspectCloudComputer(nameOrId) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`);
+    return res?.data ?? res;
+  }
+
+  async mutateCloudComputer(nameOrId, { action, cpu, ramGb, timeoutMs = 120_000 } = {}) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    if (action === "delete") {
+      const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`, {
+        method: "DELETE",
+        timeoutMs,
+      });
+      return { computer, ...(res?.data ?? res) };
+    }
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`, {
+      method: "PATCH",
+      body: {
+        action,
+        ...(cpu !== undefined ? { cpu: Number(cpu) } : {}),
+        ...(ramGb !== undefined ? { ramGb: Number(ramGb) } : {}),
+      },
+      timeoutMs,
+    });
+    return { computer, result: res?.data?.result ?? res?.result ?? res };
+  }
+
   async execOnCloudComputer(nameOrId, { argv, command, timeoutMs = 120_000 } = {}) {
     const computer = await this.resolveCloudComputer(nameOrId);
     const body = Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") };
@@ -416,6 +460,80 @@ export class HubClient {
   async listHostCommands(hostId, limit = 20) {
     const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?limit=${limit}`);
     return res?.data?.commands ?? res?.commands ?? [];
+  }
+
+  async readHostFile(hostNameOrId, remotePath, { waitMs = 30_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "file_read",
+      command: JSON.stringify({ path: String(remotePath || "").trim() }),
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async writeHostFile(hostNameOrId, remotePath, contentBufferOrBase64, { waitMs = 30_000 } = {}) {
+    const contentBase64 = Buffer.isBuffer(contentBufferOrBase64)
+      ? contentBufferOrBase64.toString("base64")
+      : String(contentBufferOrBase64 || "");
+    return this.execOnHost(hostNameOrId, {
+      kind: "file_write",
+      command: JSON.stringify({ path: String(remotePath || "").trim(), contentBase64 }),
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async listCliSessions() {
+    const res = await this.request("/api/cli/sessions");
+    return res?.data ?? res;
+  }
+
+  async revokeCliSession(sessionId) {
+    const res = await this.request(`/api/cli/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    });
+    return res?.data ?? res;
+  }
+
+  async startHostJob(hostNameOrId, { command, cwd, env = {}, waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_start",
+      command: JSON.stringify({ command, ...(cwd ? { cwd } : {}), ...(Object.keys(env).length ? { env } : {}) }),
+      cwd,
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async listHostJobs(hostNameOrId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, { kind: "job_status", command: "{}", timeoutSeconds: 15, waitMs });
+  }
+
+  async getHostJobLogs(hostNameOrId, jobId, { tailLines = 200, waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_logs",
+      command: JSON.stringify({ jobId, tailLines }),
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
+  async killHostJob(hostNameOrId, jobId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_kill",
+      command: JSON.stringify({ jobId }),
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
+  async listHostServices(hostNameOrId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "service_list",
+      command: "{}",
+      timeoutSeconds: 15,
+      waitMs,
+    });
   }
 
   async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, waitMs = 30_000 } = {}) {

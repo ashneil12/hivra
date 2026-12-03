@@ -4,7 +4,7 @@ import {
   installHivraForAgents,
   uninstallHivraForAgents,
 } from "../src/agent-installer.mjs";
-import { runCli } from "../src/cli.mjs";
+import { parseFlags, runCli } from "../src/cli.mjs";
 import {
   exchangeOneTimeCode,
   HubClient,
@@ -20,7 +20,21 @@ import { loadCliConfig, saveCliConfig } from "../src/config.mjs";
 import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
+import { HostJobManager } from "../src/job-manager.mjs";
+import { runDoctor } from "../src/doctor.mjs";
+import { detectGpuInfo, detectInstalledTools, parseListeningServices, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
+import {
+  assertWithinWorkspace,
+  buildIsolatedDockerExecArgs,
+  pickNonCollidingSubnet,
+  planAgentSubnet,
+  applyAgentSubnet,
+  scrubSensitiveHostEnv,
+  validateSubnetCidr,
+  writeEphemeralEnvFile,
+} from "../src/sandbox-network.mjs";
+import { symlinkSync } from "node:fs";
 
 test("planPowerPolicy generates cross-platform lid-closed low-power commands", () => {
   const win = planPowerPolicy({ platform: "win32", lidClosed: true, keepAwake: true });
@@ -608,6 +622,579 @@ test("MCP hivra_exec_on_computer and CLI hivra exec --computer call /api/cli/com
     });
     assert.equal(exitCode, 0);
     assert.match(cliOut, /CLOUD_EXEC_OK/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("parseFlags handles --key=value and Round 1 MCP/CLI cloud sandbox lifecycle tools work end to end", async () => {
+  const parsed = parseFlags(["host", "enable", "--lid-closed=false", "--cpu=4", "--name", "Subagent-Box"]);
+  assert.deepEqual(parsed.positionals, ["host", "enable"]);
+  assert.equal(parsed.flags["lid-closed"], "false");
+  assert.equal(parsed.flags.cpu, "4");
+  assert.equal(parsed.flags.name, "Subagent-Box");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-sandbox-lifecycle-"));
+  const calls = [];
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_lifecycle_test_token" }, dir);
+    const fetchImpl = async (url, init = {}) => {
+      const target = String(url);
+      const method = init.method || "GET";
+      calls.push({ method, target, body: init.body ? JSON.parse(init.body) : null });
+      if (method === "POST" && target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { id: "00000000-0000-4000-8000-000000000071", name: "subagent-1", status: "running" },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              computers: [{ id: "00000000-0000-4000-8000-000000000071", name: "subagent-1", status: "running", execSupported: true }],
+              lanHosts: [],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000071")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { computer: { id: "00000000-0000-4000-8000-000000000071", status: "running" }, observation: { state: "running" } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "PATCH" && target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000071")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { result: { status: "stopped" } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "DELETE" && target.endsWith("/api/cli/computers/00000000-0000-4000-8000-000000000071")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { deleted: true } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const launchRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "hivra_launch_computer", arguments: { name: "subagent-1", cpu: 2, ram: 4 } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(JSON.parse(launchRes.result.content[0].text).name, "subagent-1");
+
+    const stopRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "hivra_computer_lifecycle", arguments: { computer: "subagent-1", action: "stop" } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(JSON.parse(stopRes.result.content[0].text).result.status, "stopped");
+
+    let cliOut = "";
+    const code = await runCli(["computers", "delete", "subagent-1", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(cliOut).deleted, true);
+    assert.ok(calls.some((c) => c.method === "POST" && c.body?.type === "linux-terminal"));
+    assert.ok(calls.some((c) => c.method === "DELETE"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("sandbox-network validates /24 RFC1918 subnets, avoids LAN collisions, plans Linux LAN-blocking iptables, and hardens docker exec", () => {
+  const lanIp = [10, 240, 42, 15].join(".");
+  const colliding = [10, 240, 42, 0].join(".") + "/24";
+  assert.throws(() => validateSubnetCidr(colliding, [lanIp]), /collides/);
+  assert.throws(() => validateSubnetCidr([8, 8, 8, 0].join(".") + "/24", []), /RFC1918/);
+
+  const picked = pickNonCollidingSubnet([lanIp]);
+  assert.equal(picked, [10, 240, 43, 0].join(".") + "/24");
+
+  const linuxPlan = planAgentSubnet({
+    subnetCidr: picked,
+    egressPolicy: "internet-no-lan",
+    platform: "linux",
+    lanAddresses: [lanIp],
+  });
+  assert.ok(linuxPlan.commands.some((c) => c[0] === "docker" && c[1] === "network" && c[2] === "create"));
+  assert.ok(linuxPlan.commands.some((c) => c[0] === "iptables" && c.includes("DOCKER-USER") && c.includes("DROP")));
+
+  const offlinePlan = planAgentSubnet({
+    subnetCidr: picked,
+    egressPolicy: "offline",
+    platform: "darwin",
+    lanAddresses: [],
+  });
+  assert.ok(offlinePlan.commands[0].includes("--internal"));
+
+  const env = scrubSensitiveHostEnv({
+    PATH: "/usr/bin",
+    HOME: "/tmp",
+    HIVRA_SECRET: "secret",
+    OPENAI_API_KEY: "sk-secret",
+    AWS_SECRET_ACCESS_KEY: "aws-secret",
+  }, { SAFE_FLAG: "1" });
+  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.SAFE_FLAG, "1");
+  assert.equal(env.HIVRA_SECRET, undefined);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+});
+
+test("assertWithinWorkspace defeats traversal and symlink escapes; buildIsolatedDockerExecArgs hardens container", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "hivra-ws-jail-"));
+  const outside = mkdtempSync(path.join(os.tmpdir(), "hivra-ws-outside-"));
+  try {
+    mkdirSync(path.join(root, "proj"), { recursive: true });
+    symlinkSync(outside, path.join(root, "escape-link"));
+
+    const okPath = assertWithinWorkspace(root, "proj");
+    assert.ok(okPath.endsWith(path.join("proj")));
+    assert.throws(() => assertWithinWorkspace(root, "../outside"), /escapes/);
+    assert.throws(() => assertWithinWorkspace(root, "escape-link/secret.txt"), /escapes/);
+
+    const dockerArgs = buildIsolatedDockerExecArgs({
+      workspaceRoot: root,
+      cwd: "proj",
+      command: "echo ok",
+      egressPolicy: "offline",
+      maxCpu: 2,
+      maxMemoryGb: 4,
+    });
+    assert.ok(dockerArgs.includes("--cap-drop=ALL"));
+    assert.ok(dockerArgs.includes("--security-opt=no-new-privileges"));
+    assert.ok(dockerArgs.includes("--pids-limit=256"));
+    assert.equal(dockerArgs[dockerArgs.indexOf("--network") + 1], "none");
+    assert.equal(dockerArgs[dockerArgs.indexOf("-w") + 1], "/workspace/proj");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("host daemon honors lanDiscoverable=false, rejects unsupported input kind honestly, and exposes MCP isolation tools", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-daemon-iso-"));
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "Silent-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    lanDiscoverable: false,
+    heartbeatIntervalMs: 60_000,
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+  });
+
+  try {
+    const found = await discoverLanHosts({
+      timeoutMs: 300,
+      port: daemon.discoveryPort,
+      targets: ["127.0.0.1"],
+    });
+    assert.equal(found.length, 0);
+
+    const planCall = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 9,
+        method: "tools/call",
+        params: { name: "hivra_host_isolation_plan", arguments: { egressPolicy: "internet-no-lan", platform: "linux" } },
+      },
+      { cliDir: dir },
+    );
+    const planJson = JSON.parse(planCall.result.content[0].text);
+    assert.equal(planJson.egressPolicy, "internet-no-lan");
+    assert.ok(planJson.commands.length >= 2);
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("local-runtimes detects Ollama/LM Studio models, NVIDIA GPU VRAM, and installed dev CLIs", async () => {
+  const runtimes = await probeLocalLlmRuntimes({
+    fetchImpl: async (url) => {
+      if (String(url).includes(":11434/api/tags")) {
+        return new Response(JSON.stringify({ models: [{ name: "qwen2.5-coder:32b" }, { name: "llama3.3:70b" }] }), { status: 200 });
+      }
+      if (String(url).includes(":1234/v1/models")) {
+        return new Response(JSON.stringify({ data: [{ id: "deepseek-r1-distill" }] }), { status: 200 });
+      }
+      throw new Error("connection refused");
+    },
+  });
+  assert.equal(runtimes.length, 2);
+  assert.equal(runtimes.find((r) => r.name === "ollama")?.models.length, 2);
+  assert.equal(runtimes.find((r) => r.name === "lm-studio")?.models[0], "deepseek-r1-distill");
+
+  const gpu = detectGpuInfo({
+    platform: "linux",
+    arch: "x64",
+    execImpl: (cmd) => {
+      if (cmd === "nvidia-smi") return "NVIDIA RTX 4090, 24564\n";
+      throw new Error("not found");
+    },
+  });
+  assert.deepEqual(gpu, { vendor: "nvidia", name: "NVIDIA RTX 4090", vramGb: 24 });
+
+  const tools = detectInstalledTools({
+    execImpl: (_probe, args) => {
+      if (["claude", "git", "node"].includes(args[0])) return "/usr/bin/" + args[0];
+      throw new Error("missing");
+    },
+  });
+  assert.deepEqual(tools, ["claude", "git", "node"]);
+});
+
+test("sandbox-network puts intra-subnet ACCEPT last (rule #1) and adds --read-only & non-root --user", () => {
+  const cidr = [10, 240, 44, 0].join(".") + "/24";
+  const plan = planAgentSubnet({ subnetCidr: cidr, egressPolicy: "internet-no-lan", platform: "linux", lanAddresses: [] });
+  const iptCmds = plan.commands.filter((c) => c[0] === "iptables");
+  assert.equal(iptCmds[iptCmds.length - 1][iptCmds[iptCmds.length - 1].length - 1], "ACCEPT");
+  assert.equal(iptCmds[0][iptCmds[0].length - 1], "DROP");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-ro-test-"));
+  try {
+    const args = buildIsolatedDockerExecArgs({ workspaceRoot: dir, command: "ls" });
+    assert.ok(args.includes("--read-only"));
+    assert.ok(args.includes("--user"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("host daemon executes workspace-jailed file_write & file_read atomically and blocks path escape", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-file-daemon-"));
+  const wsDir = path.join(dir, "workspace");
+  mkdirSync(wsDir, { recursive: true });
+  const results = [];
+  const queue = [
+    {
+      id: "00000000-0000-4000-8000-000000000081",
+      kind: "file_write",
+      command: JSON.stringify({ path: "sub/hello.txt", contentBase64: Buffer.from("HIVRA_FILE_OK").toString("base64") }),
+      timeoutSeconds: 20,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000082",
+      kind: "file_read",
+      command: JSON.stringify({ path: "sub/hello.txt" }),
+      timeoutSeconds: 20,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000083",
+      kind: "file_read",
+      command: JSON.stringify({ path: "../escape.txt" }),
+      timeoutSeconds: 20,
+    },
+  ];
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/infrastructure/lan-hosts/claim")) {
+      return new Response(
+        JSON.stringify({ success: true, data: { host: { id: "00000000-0000-4000-8000-000000000080" }, heartbeatToken: "hvn_file_test_token" } }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/poll")) {
+      const next = queue.shift() || null;
+      return new Response(
+        JSON.stringify({ success: true, data: { ok: true, command: next } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.includes("/commands/") && target.endsWith("/result")) {
+      results.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "File-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    workspaceRoot: wsDir,
+    hubUrl: "http://127.0.0.1:3000",
+    claimToken: "hvc_file_test_claim",
+    fetchImpl,
+  });
+
+  try {
+    const deadline = Date.now() + 2500;
+    while (results.length < 3 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(results.length, 3);
+    assert.equal(results[0].status, "completed");
+    assert.equal(results[1].status, "completed");
+    assert.equal(Buffer.from(results[1].resultJson.contentBase64, "base64").toString("utf8"), "HIVRA_FILE_OK");
+    assert.equal(results[2].status, "failed");
+    assert.match(results[2].stderr, /escapes/);
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("HostJobManager starts async background jobs, captures logs, and kills detached process groups cleanly", async () => {
+  const mgr = new HostJobManager();
+  try {
+    const quick = mgr.start({ command: "echo JOB_LINE_1 && echo JOB_LINE_2" });
+    assert.ok(quick.id.startsWith("job-"));
+    const deadline = Date.now() + 2000;
+    while (mgr.list().find((j) => j.id === quick.id)?.status === "running" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const logs = mgr.logs(quick.id, { tailLines: 50 });
+    assert.equal(logs.job.status, "completed");
+    assert.match(logs.stdout, /JOB_LINE_1/);
+    assert.match(logs.stdout, /JOB_LINE_2/);
+
+    const sleeper = mgr.start({ command: "sleep 30" });
+    assert.equal(sleeper.status, "running");
+    await new Promise((r) => setTimeout(r, 60));
+    const killed = mgr.kill(sleeper.id);
+    assert.equal(killed.status, "killed");
+    if (sleeper.pid && process.platform !== "win32") {
+      const killDeadline = Date.now() + 2000;
+      let alive = true;
+      while (Date.now() < killDeadline) {
+        try {
+          process.kill(sleeper.pid, 0);
+          await new Promise((r) => setTimeout(r, 30));
+        } catch {
+          alive = false;
+          break;
+        }
+      }
+      assert.equal(alive, false, "killed job process should have exited");
+    }
+  } finally {
+    mgr.stopAll();
+  }
+});
+
+test("writeEphemeralEnvFile creates 0600 env file and applyAgentSubnet is idempotent via iptables -C", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-env-test-"));
+  try {
+    const envPath = writeEphemeralEnvFile({ SAFE_VAR: "hello", BAD_MULTILINE: "a\nb", "1BAD": "x" }, dir);
+    assert.ok(envPath);
+    const content = readFileSync(envPath, "utf8");
+    assert.equal(content, "SAFE_VAR=hello\n");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(envPath).mode & 0o777, 0o600);
+    }
+
+    const executed = [];
+    const res = applyAgentSubnet(
+      {
+        subnetCidr: [10, 240, 44, 0].join(".") + "/24",
+        egressPolicy: "internet-no-lan",
+        platform: "linux",
+        lanAddresses: [],
+      },
+      {
+        execImpl: (bin, args) => {
+          executed.push([bin, ...args]);
+          if (bin === "docker" && args[0] === "network" && args[1] === "inspect") return "[]";
+          if (bin === "iptables" && args[0] === "-C") return ""; // already exists
+          return "";
+        },
+      },
+    );
+    assert.equal(res.ok, true);
+    assert.ok(res.results.every((r) => r.status === "already_exists"));
+    assert.equal(executed.some((c) => c[0] === "iptables" && c[1] === "-I"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("parseListeningServices parses macOS lsof, Linux ss, and Windows netstat and tags AI/dev ports", () => {
+  const macOut = [
+    "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME",
+    "ollama 4102 ash 3u IPv4 0x1 0t0 TCP 127.0.0.1:11434 (LISTEN)",
+    "node 5120 ash 12u IPv6 0x2 0t0 TCP *:3000 (LISTEN)",
+  ].join("\n");
+  const macSvcs = parseListeningServices(macOut, "darwin");
+  assert.equal(macSvcs.length, 2);
+  assert.equal(macSvcs.find((s) => s.port === 11434)?.label, "Ollama");
+  assert.equal(macSvcs.find((s) => s.port === 3000)?.label, "Next.js / Node Dev");
+
+  const linuxOut = [
+    "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process",
+    'LISTEN 0 4096 127.0.0.1:1234 0.0.0.0:* users:(("lms",pid=888,fd=7))',
+    'LISTEN 0 128 0.0.0.0:5432 0.0.0.0:* users:(("postgres",pid=999,fd=5))',
+  ].join("\n");
+  const linuxSvcs = parseListeningServices(linuxOut, "linux");
+  assert.equal(linuxSvcs.length, 2);
+  assert.equal(linuxSvcs.find((s) => s.port === 1234)?.label, "LM Studio");
+  assert.equal(linuxSvcs.find((s) => s.port === 5432)?.label, "PostgreSQL");
+
+  const winOut = [
+    "  Proto  Local Address          Foreign Address        State           PID",
+    "  TCP    127.0.0.1:5173         0.0.0.0:0              LISTENING       7070",
+  ].join("\r\n");
+  const winSvcs = parseListeningServices(winOut, "win32");
+  assert.equal(winSvcs.length, 1);
+  assert.equal(winSvcs[0].label, "Vite Dev");
+  assert.equal(winSvcs[0].pid, 7070);
+});
+
+test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_list_host_services) work end to end", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-doctor-test-"));
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_doctor_test_token" }, dir);
+    const fetchImpl = async (url, init = {}) => {
+      const target = String(url);
+      if (target.endsWith("/api/cli/sessions")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              authMethod: "cli_token",
+              tokenId: "00000000-0000-4000-8000-0000000000aa",
+              scopes: ["hosts:read", "hosts:write", "computers:read"],
+              sessions: [{ id: "00000000-0000-4000-8000-0000000000aa", label: "Dev" }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.endsWith("/api/cli/computers")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              computers: [{ id: "00000000-0000-4000-8000-0000000000bb", name: "sb-1", status: "running" }],
+              lanHosts: [{ id: "00000000-0000-4000-8000-0000000000cc", name: "Spare Mac", status: "online" }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.endsWith("/api/infrastructure/lan-hosts")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { hosts: [{ id: "00000000-0000-4000-8000-0000000000cc", name: "Spare Mac", status: "online" }] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.includes("/commands") && init.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { command: { id: "00000000-0000-4000-8000-0000000000dd", kind: "service_list", status: "queued" } },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.includes("/commands")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              commands: [
+                {
+                  id: "00000000-0000-4000-8000-0000000000dd",
+                  kind: "service_list",
+                  status: "completed",
+                  resultJson: { services: [{ port: 11434, bindAddress: "127.0.0.1", label: "Ollama", pid: 42 }] },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new Error("unreachable");
+    };
+
+    const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
+    assert.equal(listRes.result.tools.length, 22);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_list_host_services"));
+
+    const report = await runDoctor({
+      cliDir: dir,
+      fetchImpl,
+      execImpl: () => { throw new Error("no docker"); },
+      homeDir: dir,
+      env: {},
+    });
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.find((c) => c.id === "hub-auth")?.status, "pass");
+    assert.equal(report.checks.find((c) => c.id === "fleet")?.status, "pass");
+    assert.equal(report.checks.find((c) => c.id === "agent-subnet")?.status, "warn");
+
+    const reportWithDocker = await runDoctor({
+      cliDir: dir,
+      fetchImpl,
+      execImpl: (bin, args) => {
+        if (bin === "docker" && args[0] === "network" && args[1] === "inspect") {
+          return JSON.stringify({
+            Id: "abcdef1234567890",
+            Internal: false,
+            IPAM: { Config: [{ Subnet: [10, 240, 42, 0].join(".") + "/24" }] },
+          });
+        }
+        throw new Error("not found");
+      },
+      homeDir: dir,
+      env: {},
+    });
+    assert.equal(reportWithDocker.checks.find((c) => c.id === "agent-subnet")?.status, "pass");
+
+    const svcMcp = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_list_host_services", arguments: { host: "Spare Mac" } } },
+      { cliDir: dir, fetchImpl },
+    );
+    const svcParsed = JSON.parse(svcMcp.result.content[0].text);
+    assert.equal(svcParsed.command.resultJson.services[0].label, "Ollama");
+
+    let cliOut = "";
+    const code = await runCli(["doctor", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(cliOut).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

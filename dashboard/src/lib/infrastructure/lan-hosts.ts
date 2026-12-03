@@ -23,20 +23,54 @@ export const LanHostCapabilitiesSchema = z
     sunshineAvailable: z.boolean().optional(),
     sunshinePort: z.number().int().min(1).max(65535).optional(),
     screenCaptureAvailable: z.boolean().optional(),
+    installedTools: z.array(z.string().trim().min(1).max(40)).max(32).optional(),
+    gpu: z.object({
+      vendor: z.string().trim().min(1).max(32),
+      name: z.string().trim().min(1).max(120),
+      vramGb: z.number().min(0).max(4096).nullable().optional(),
+    }).strict().optional(),
+    localLlmRuntimes: z.array(z.object({
+      name: z.string().trim().min(1).max(32),
+      port: z.number().int().min(1).max(65535),
+      models: z.array(z.string().trim().min(1).max(120)).max(25).default([]),
+    }).strict()).max(8).optional(),
   })
   .strict();
+
+const RFC1918_SUBNET_24_REGEX = /^(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.0\/24$/;
+
+const LanHostSettingsFields = {
+  lidClosedAwake: z.boolean(),
+  allowRemoteCommands: z.boolean(),
+  allowScreenStream: z.boolean(),
+  allowAgents: z.boolean(),
+  lanDiscoverable: z.boolean(),
+  agentIsolationMode: z.enum(["host", "docker-subnet"]),
+  agentSubnetCidr: z.string().regex(RFC1918_SUBNET_24_REGEX, "Use an RFC1918 /24 subnet CIDR like 10.240.42.0/24."),
+  agentEgressPolicy: z.enum(["internet-no-lan", "offline", "lan-allowed"]),
+  workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL."),
+  maxAgentCpu: z.number().min(0.5).max(64),
+  maxAgentMemoryGb: z.number().min(0.5).max(256),
+};
 
 export const LanHostSettingsSchema = z
   .object({
-    lidClosedAwake: z.boolean().default(true),
-    allowRemoteCommands: z.boolean().default(true),
-    allowScreenStream: z.boolean().default(true),
-    allowAgents: z.boolean().default(true),
-    lanDiscoverable: z.boolean().default(true),
+    lidClosedAwake: LanHostSettingsFields.lidClosedAwake.default(true),
+    allowRemoteCommands: LanHostSettingsFields.allowRemoteCommands.default(true),
+    allowScreenStream: LanHostSettingsFields.allowScreenStream.default(true),
+    allowAgents: LanHostSettingsFields.allowAgents.default(true),
+    lanDiscoverable: LanHostSettingsFields.lanDiscoverable.default(true),
+    agentIsolationMode: LanHostSettingsFields.agentIsolationMode.default("host"),
+    agentSubnetCidr: LanHostSettingsFields.agentSubnetCidr.default("10.240.42.0/24"),
+    agentEgressPolicy: LanHostSettingsFields.agentEgressPolicy.default("internet-no-lan"),
+    workspaceRoot: LanHostSettingsFields.workspaceRoot.default(""),
+    maxAgentCpu: LanHostSettingsFields.maxAgentCpu.default(2),
+    maxAgentMemoryGb: LanHostSettingsFields.maxAgentMemoryGb.default(4),
   })
   .strict();
 
-export const LanHostSettingsPatchSchema = LanHostSettingsSchema.partial().strict();
+// Built from default-free fields so Zod v4 .partial() never injects default values into omitted keys.
+export const LanHostSettingsPatchSchema = z.object(LanHostSettingsFields).partial().strict();
 
 export type LanHostSettings = z.infer<typeof LanHostSettingsSchema>;
 
@@ -46,6 +80,12 @@ export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
   allowScreenStream: true,
   allowAgents: true,
   lanDiscoverable: true,
+  agentIsolationMode: "host",
+  agentSubnetCidr: "10.240.42.0/24",
+  agentEgressPolicy: "internet-no-lan",
+  workspaceRoot: "",
+  maxAgentCpu: 2,
+  maxAgentMemoryGb: 4,
 };
 
 export const LanHostCommandKindSchema = z.enum([
@@ -54,6 +94,13 @@ export const LanHostCommandKindSchema = z.enum([
   "input",
   "desktop_stream_info",
   "power",
+  "file_read",
+  "file_write",
+  "job_start",
+  "job_status",
+  "job_logs",
+  "job_kill",
+  "service_list",
 ]);
 
 export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
@@ -61,11 +108,15 @@ export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
 export const LanHostCommandCreateSchema = z
   .object({
     kind: LanHostCommandKindSchema.default("shell"),
-    command: z.string().max(4096).default(""),
+    command: z.string().max(393_216).default(""),
     cwd: z.string().trim().max(512).optional(),
     timeoutSeconds: z.number().int().min(5).max(300).default(60),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) => v.kind === "file_write" || v.command.length <= 16_384,
+    "Command payload exceeds 16 KB limit (only file_write allows up to 384 KB).",
+  );
 
 export const LanHostCommandResultSchema = z
   .object({
@@ -598,8 +649,32 @@ export async function claimLanHostWithToken(
 }
 
 
-function mapCommandRow(row: Record<string, unknown>): LanHostCommandSummary {
+export function redactHostCommandPayload(kind: string, command: string): { command: string; redacted: boolean } {
+  if (kind !== "job_start" || !command || !command.trim().startsWith("{")) {
+    return { command, redacted: false };
+  }
+  try {
+    const parsed = JSON.parse(command) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || !parsed.env || typeof parsed.env !== "object") {
+      return { command, redacted: false };
+    }
+    const envKeys = Object.keys(parsed.env as Record<string, unknown>);
+    if (envKeys.length === 0) return { command, redacted: false };
+    const rest: Record<string, unknown> = { ...parsed };
+    delete rest.env;
+    rest.envRedactedKeys = envKeys;
+    return { command: JSON.stringify(rest), redacted: true };
+  } catch {
+    return { command, redacted: false };
+  }
+}
+
+function mapCommandRow(
+  row: Record<string, unknown>,
+  options: { redactSecrets?: boolean } = {},
+): LanHostCommandSummary {
   const kindParsed = LanHostCommandKindSchema.safeParse(row.kind);
+  const kind = kindParsed.success ? kindParsed.data : "shell";
   const rawStatus = String(row.status ?? "queued");
   const status =
     rawStatus === "running" ||
@@ -609,12 +684,17 @@ function mapCommandRow(row: Record<string, unknown>): LanHostCommandSummary {
     rawStatus === "cancelled"
       ? rawStatus
       : "queued";
+  const rawCommand = String(row.command ?? "");
+  const command =
+    options.redactSecrets === false
+      ? rawCommand
+      : redactHostCommandPayload(kind, rawCommand).command;
 
   return {
     id: String(row.id),
     hostNodeId: String(row.host_node_id),
-    kind: kindParsed.success ? kindParsed.data : "shell",
-    command: String(row.command ?? ""),
+    kind,
+    command,
     cwd: typeof row.cwd === "string" ? row.cwd : null,
     timeoutSeconds: typeof row.timeout_seconds === "number" ? row.timeout_seconds : 60,
     status,
@@ -676,6 +756,7 @@ export async function queueLanHostCommand(
   userId: string,
   hostId: string,
   input: z.infer<typeof LanHostCommandCreateSchema>,
+  options?: { isAgentCaller?: boolean },
 ): Promise<LanHostCommandSummary> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
 
@@ -697,7 +778,18 @@ export async function queueLanHostCommand(
   const parsedSettings = LanHostSettingsSchema.safeParse(hostRow.settings ?? {});
   const settings = parsedSettings.success ? parsedSettings.data : DEFAULT_LAN_HOST_SETTINGS;
 
-  if (input.kind === "shell" && !settings.allowRemoteCommands) {
+  if (options?.isAgentCaller && !settings.allowAgents) {
+    throw new Error("Coding-agent access is paused on this host (enable allowAgents in Host Settings).");
+  }
+  if (
+    (input.kind === "shell" ||
+      input.kind === "file_read" ||
+      input.kind === "file_write" ||
+      input.kind === "job_start" ||
+      input.kind === "job_kill" ||
+      input.kind === "service_list") &&
+    !settings.allowRemoteCommands
+  ) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
   }
   if ((input.kind === "screenshot" || input.kind === "input") && !settings.allowScreenStream) {
@@ -814,11 +906,21 @@ export async function pollLanHostCommand(
     return { ok: true, hostId, settings, command: null };
   }
 
+  const claimedRow = claimed as Record<string, unknown>;
+  const scrubbed = redactHostCommandPayload(String(claimedRow.kind ?? ""), String(claimedRow.command ?? ""));
+  if (scrubbed.redacted) {
+    void supabaseAdmin
+      .from("hivra_host_commands")
+      .update({ command: scrubbed.command })
+      .eq("id", nextId)
+      .then(() => undefined, () => undefined);
+  }
+
   return {
     ok: true,
     hostId,
     settings,
-    command: mapCommandRow(claimed as Record<string, unknown>),
+    command: mapCommandRow(claimedRow, { redactSecrets: false }),
   };
 }
 

@@ -43,14 +43,32 @@ pub struct DiscoveredLanHost {
     pub capabilities: HostCapabilities,
 }
 
+fn default_true() -> bool { true }
+fn default_isolation_mode() -> String { "host".to_string() }
+fn default_subnet_cidr() -> String { "10.240.42.0/24".to_string() }
+fn default_egress_policy() -> String { "internet-no-lan".to_string() }
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HostSettings {
+    #[serde(default = "default_true")]
     pub lid_closed_awake: bool,
+    #[serde(default = "default_true")]
     pub allow_remote_commands: bool,
+    #[serde(default = "default_true")]
     pub allow_screen_stream: bool,
+    #[serde(default = "default_true")]
     pub allow_agents: bool,
+    #[serde(default = "default_true")]
     pub lan_discoverable: bool,
+    #[serde(default = "default_isolation_mode")]
+    pub agent_isolation_mode: String,
+    #[serde(default = "default_subnet_cidr")]
+    pub agent_subnet_cidr: String,
+    #[serde(default = "default_egress_policy")]
+    pub agent_egress_policy: String,
+    #[serde(default)]
+    pub workspace_root: String,
 }
 
 impl Default for HostSettings {
@@ -61,6 +79,10 @@ impl Default for HostSettings {
             allow_screen_stream: true,
             allow_agents: true,
             lan_discoverable: true,
+            agent_isolation_mode: default_isolation_mode(),
+            agent_subnet_cidr: default_subnet_cidr(),
+            agent_egress_policy: default_egress_policy(),
+            workspace_root: String::new(),
         }
     }
 }
@@ -581,13 +603,43 @@ fn collect_capabilities(lid_closed_awake: bool) -> HostCapabilities {
     } else {
         false
     };
+    let memory_gb = detect_system_memory_gb();
     HostCapabilities {
         cpu_cores,
-        memory_gb: 8,
+        memory_gb,
         docker_available,
         wsl_available,
         lid_closed_awake,
     }
+}
+
+fn detect_system_memory_gb() -> u64 {
+    #[cfg(target_os = "linux")]
+    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+        for line in meminfo.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                if let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                    return ((kb as f64) / (1024.0 * 1024.0)).round().max(1.0) as u64;
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(out) = Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
+        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+            return ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round().max(1.0) as u64;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
+        .output()
+    {
+        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+            return ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round().max(1.0) as u64;
+        }
+    }
+    8
 }
 
 struct ActiveHostMode {

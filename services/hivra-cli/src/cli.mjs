@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { runDoctor } from "./doctor.mjs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
@@ -15,20 +17,34 @@ import {
 import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, discoverLanHosts } from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
+import {
+  applyAgentSubnet,
+  DEFAULT_AGENT_NETWORK_NAME,
+  inspectAgentSubnet,
+  pickNonCollidingSubnet,
+  planAgentSubnet,
+} from "./sandbox-network.mjs";
 
-function parseFlags(argv) {
+export function parseFlags(argv) {
   const positionals = [];
   const flags = {};
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token.startsWith("--")) {
-      const key = token.slice(2);
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) {
-        flags[key] = true;
+      const body = token.slice(2);
+      const eqIdx = body.indexOf("=");
+      if (eqIdx !== -1) {
+        const key = body.slice(0, eqIdx);
+        flags[key] = body.slice(eqIdx + 1);
       } else {
-        flags[key] = next;
-        i += 1;
+        const key = body;
+        const next = argv[i + 1];
+        if (!next || next.startsWith("--")) {
+          flags[key] = true;
+        } else {
+          flags[key] = next;
+          i += 1;
+        }
       }
     } else {
       positionals.push(token);
@@ -59,18 +75,29 @@ function helpText() {
     "  hivra agents install [--hub <url> --code <hvx_...>] [--agent t3-code,claude-code,codex,cursor,windsurf,antigravity|all] [--config <path>] [--dry-run] [--json]",
     "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
     "  hivra status [--json]",
+    "  hivra doctor [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
     "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
     "  hivra host disable [--restore-power] [--dry-run] [--json]",
     "  hivra host status [--json]",
+    "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
     "  hivra hosts list [--json]",
     "  hivra hosts pair <lan-ip> --code <CODE> [--port 41235] [--name <name>] [--json]",
     "  hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]",
     "  hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]",
     "  hivra screen <host-name-or-id> [--json]",
+    "  hivra files read <host-name-or-id> <remote-path> [--out <local-file>] [--json]",
+    "  hivra files write <host-name-or-id> <local-file> <remote-path> [--json]",
+    "  hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2] [--json]",
+    "  hivra jobs list|logs|kill <host-name-or-id> [job-id] [--tail 200] [--json]",
+    "  hivra services [list] <host-name-or-id> [--json]",
+    "  hivra auth keys|revoke <key-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
     "  hivra computers list [--json]",
+    "  hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>] [--json]",
+    "  hivra computers inspect <name-or-id> [--json]",
+    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
     "  hivra mcp",
     "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity]",
   ].join("\n");
@@ -319,6 +346,11 @@ export async function runCli(
       applyPower: flags["no-power"] !== true,
       allowRemoteCommands: flags["no-commands"] !== true,
       allowScreenStream: flags["no-screen"] !== true,
+      lanDiscoverable: flags["lan"] !== "false",
+      agentIsolationMode: flags.isolation === "docker-subnet" ? "docker-subnet" : "host",
+      ...(typeof flags.subnet === "string" ? { agentSubnetCidr: flags.subnet } : {}),
+      ...(typeof flags.egress === "string" ? { agentEgressPolicy: flags.egress } : {}),
+      ...(typeof flags.workspace === "string" ? { workspaceRoot: flags.workspace } : {}),
       hubUrl,
       claimToken,
     });
@@ -368,6 +400,29 @@ export async function runCli(
       lines: [restored.dryRun ? "DRY RUN  Would restore power settings." : "READY  Host Mode power settings restored."],
     });
     return 0;
+  }
+
+  if (cmd === "host" && sub === "subnet") {
+    const action = positionals[2] || "status";
+    const networkName = typeof flags.network === "string" ? flags.network : DEFAULT_AGENT_NETWORK_NAME;
+    const subnetCidr = typeof flags.cidr === "string" ? flags.cidr : pickNonCollidingSubnet();
+    const egressPolicy = typeof flags.egress === "string" ? flags.egress : "internet-no-lan";
+    if (action === "status") {
+      const info = inspectAgentSubnet({ networkName });
+      emit(info, { json, stdout });
+      return 0;
+    }
+    if (action === "plan") {
+      const plan = planAgentSubnet({ networkName, subnetCidr, egressPolicy });
+      emit(plan, { json, stdout });
+      return 0;
+    }
+    if (action === "apply") {
+      const applied = applyAgentSubnet({ networkName, subnetCidr, egressPolicy });
+      emit(applied, { json, stdout });
+      return applied.ok ? 0 : 1;
+    }
+    throw new Error("Usage: hivra host subnet <plan|apply|status>");
   }
 
   if (cmd === "host" && sub === "status") {
@@ -449,6 +504,148 @@ export async function runCli(
     return res.command?.exitCode === 0 ? 0 : 1;
   }
 
+  if (cmd === "files") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (sub === "read") {
+      const targetHost = positionals[2];
+      const remotePath = positionals[3];
+      if (!targetHost || !remotePath) {
+        throw new Error("Usage: hivra files read <host-name-or-id> <remote-path> [--out <local-file>] [--json]");
+      }
+      const res = await client.readHostFile(targetHost, remotePath);
+      const b64 = res.command?.resultJson?.contentBase64;
+      if (typeof flags.out === "string" && typeof b64 === "string") {
+        fs.writeFileSync(flags.out, Buffer.from(b64, "base64"));
+      }
+      if (json) {
+        emit(res, { json: true, stdout });
+      } else if (typeof b64 === "string" && typeof flags.out !== "string") {
+        stdout.write(Buffer.from(b64, "base64").toString("utf8"));
+      } else if (res.command?.stderr) {
+        stderr.write(`${res.command.stderr}\n`);
+      }
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "write") {
+      const targetHost = positionals[2];
+      const localPath = positionals[3];
+      const remotePath = positionals[4];
+      if (!targetHost || !localPath || !remotePath) {
+        throw new Error("Usage: hivra files write <host-name-or-id> <local-file> <remote-path> [--json]");
+      }
+      const buf = fs.readFileSync(localPath);
+      const res = await client.writeHostFile(targetHost, remotePath, buf);
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    throw new Error("Usage: hivra files <read|write> ...");
+  }
+
+  if (cmd === "jobs") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (sub === "start") {
+      const targetHost = positionals[2];
+      const command = positionals.slice(3).join(" ").trim();
+      if (!targetHost || !command) {
+        throw new Error("Usage: hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2]");
+      }
+      const env = {};
+      if (typeof flags["env-from"] === "string") {
+        for (const varName of flags["env-from"].split(",").map((s) => s.trim()).filter(Boolean)) {
+          if (process.env[varName] !== undefined) env[varName] = process.env[varName];
+        }
+      }
+      const res = await client.startHostJob(targetHost, {
+        command,
+        cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
+        env,
+      });
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "list" || sub === "status") {
+      const targetHost = positionals[2];
+      if (!targetHost) throw new Error("Usage: hivra jobs list <host-name-or-id>");
+      const res = await client.listHostJobs(targetHost);
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "logs") {
+      const targetHost = positionals[2];
+      const jobId = positionals[3];
+      if (!targetHost || !jobId) throw new Error("Usage: hivra jobs logs <host-name-or-id> <job-id> [--tail 200]");
+      const res = await client.getHostJobLogs(targetHost, jobId, { tailLines: Number(flags.tail || 200) });
+      if (json) {
+        emit(res, { json: true, stdout });
+      } else {
+        if (res.command?.stdout) stdout.write(res.command.stdout);
+        if (res.command?.stderr) stderr.write(res.command.stderr);
+      }
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    if (sub === "kill") {
+      const targetHost = positionals[2];
+      const jobId = positionals[3];
+      if (!targetHost || !jobId) throw new Error("Usage: hivra jobs kill <host-name-or-id> <job-id>");
+      const res = await client.killHostJob(targetHost, jobId);
+      emit(res, { json, stdout });
+      return res.command?.status === "completed" ? 0 : 1;
+    }
+    throw new Error("Usage: hivra jobs <start|list|logs|kill> ...");
+  }
+
+  if (cmd === "doctor") {
+    const report = await runDoctor({ cliDir: stateDir, fetchImpl });
+    if (json) {
+      emit(report, { json: true, stdout });
+    } else {
+      stdout.write(`Hivra Doctor: ${report.summary.passed} pass, ${report.summary.warned} warn, ${report.summary.failed} fail\n`);
+      for (const c of report.checks) {
+        const icon = c.status === "pass" ? "[PASS]" : c.status === "warn" ? "[WARN]" : "[FAIL]";
+        stdout.write(`${icon} ${c.name}: ${c.detail}\n`);
+        if (c.fix) stdout.write(`       Fix: ${c.fix}\n`);
+      }
+    }
+    return report.ok ? 0 : 1;
+  }
+
+  if (cmd === "services") {
+    const targetHost = sub === "list" ? positionals[2] : positionals[1];
+    if (!targetHost) throw new Error("Usage: hivra services [list] <host-name-or-id> [--json]");
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const res = await client.listHostServices(targetHost);
+    if (json) {
+      emit(res, { json: true, stdout });
+    } else {
+      const svcs = Array.isArray(res.command?.resultJson?.services) ? res.command.resultJson.services : [];
+      if (svcs.length === 0) {
+        stdout.write("No listening TCP services reported.\n");
+      } else {
+        for (const s of svcs) {
+          stdout.write(`:${s.port}  ${s.bindAddress}  ${s.label || s.process || "service"}${s.pid ? ` (pid ${s.pid})` : ""}\n`);
+        }
+      }
+    }
+    return res.command?.status === "completed" ? 0 : 1;
+  }
+
+  if (cmd === "auth") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "keys" || sub === "list") {
+      const data = await client.listCliSessions();
+      emit(data, { json, stdout });
+      return 0;
+    }
+    if (sub === "revoke") {
+      const keyId = positionals[2];
+      if (!keyId) throw new Error("Usage: hivra auth revoke <key-id>");
+      const res = await client.revokeCliSession(keyId);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra auth <keys|revoke>");
+  }
+
   if (cmd === "screen") {
     const targetHost = positionals[1];
     if (!targetHost) throw new Error("Usage: hivra screen <host-name-or-id> [--json]");
@@ -465,11 +662,46 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "computers" && sub === "list") {
+  if (cmd === "computers") {
     const client = new HubClient({ cliDir: stateDir, fetchImpl });
-    const all = await client.listAllComputersAndHosts();
-    emit({ count: all.computers.length, computers: all.computers, lanHostCount: all.lanHosts.length, lanHosts: all.lanHosts }, { json, stdout });
-    return 0;
+    if (!sub || sub === "list") {
+      const all = await client.listAllComputersAndHosts();
+      emit({ count: all.computers.length, computers: all.computers, lanHostCount: all.lanHosts.length, lanHosts: all.lanHosts }, { json, stdout });
+      return 0;
+    }
+    if (sub === "launch" || sub === "create") {
+      const name = typeof flags.name === "string" ? flags.name.trim() : positionals[2] || "";
+      if (!name) throw new Error("Usage: hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>]");
+      const res = await client.launchCloudComputer({
+        name,
+        type: typeof flags.type === "string" ? flags.type : "linux-terminal",
+        cpu: flags.cpu !== undefined ? Number(flags.cpu) : 2,
+        ram: flags.ram !== undefined ? Number(flags.ram) : 4,
+        targetId: typeof flags.target === "string" ? flags.target : undefined,
+        launchRequestId: typeof flags["request-id"] === "string" ? flags["request-id"] : undefined,
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (sub === "inspect") {
+      const target = positionals[2];
+      if (!target) throw new Error("Usage: hivra computers inspect <name-or-id>");
+      const res = await client.inspectCloudComputer(target);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (sub === "start" || sub === "stop" || sub === "resize" || sub === "delete") {
+      const target = positionals[2];
+      if (!target) throw new Error(`Usage: hivra computers ${sub} <name-or-id>`);
+      const res = await client.mutateCloudComputer(target, {
+        action: sub,
+        cpu: flags.cpu !== undefined ? Number(flags.cpu) : undefined,
+        ramGb: flags.ram !== undefined ? Number(flags.ram) : undefined,
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra computers <list|launch|inspect|start|stop|resize|delete>");
   }
 
   if (cmd === "mcp") {
