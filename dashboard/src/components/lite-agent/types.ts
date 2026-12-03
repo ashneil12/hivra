@@ -134,6 +134,7 @@ export interface LiteModelsCatalogResponse {
   managedPricingSource?: string;
   codex: {
     connected: boolean;
+    needsReconnect?: boolean;
     defaultModel: string;
     models: LiteCodexModelOption[];
     source: "live" | "curated";
