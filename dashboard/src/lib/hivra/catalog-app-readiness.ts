@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { HIVRA_BACKGROUND_HEADERS } from "@/lib/hivra/background-read";
 import { getCatalogAppManifest } from "@/lib/hivra/catalog-manifests";
@@ -97,7 +98,7 @@ async function probeDashboardAppEndpoint(
   const cleanToken = typeof apiToken === "string" ? apiToken.trim() : "";
   if (!cleanToken) return unreachable;
 
-  const cleanUrl = typeof chatUrl === "string" ? chatUrl.trim().replace(/\/+$/, "") : "";
+  const cleanUrl = typeof chatUrl === "string" ? trimTrailingSlashes(chatUrl.trim()) : "";
   if (!cleanUrl) return unreachable;
   let origin: URL;
   try {

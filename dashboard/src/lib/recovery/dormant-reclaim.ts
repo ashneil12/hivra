@@ -2,7 +2,7 @@ import "server-only";
 
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
-import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 import { removeInstanceDnsBestEffort } from "@/lib/services/cloudflare-dns";
 import {
   archiveProxmoxDormantInstance,
@@ -750,25 +750,13 @@ export async function runDormantReclaimSweep(
       continue;
     }
 
-    // Multi-lane paid entitlement guard: never reclaim an instance belonging to
-    // an active paying customer (Stripe, Apple IAP, Yearly Token, or Token Tier).
-    try {
-      const effectiveSub = await resolveEffectiveSubscription(candidate.user_id);
-      if (effectiveSub && effectiveSub.plan && effectiveSub.plan !== "free") {
-        skipped += 1;
-        log.info("dormant reclaim skipped paid-entitled user", {
-          source: LOG_SOURCE,
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          entitlementSource: effectiveSub.source,
-          entitlementPlan: effectiveSub.plan,
-        });
-        await deferCandidateInQueue({ candidate, nowIso, commit });
-        continue;
-      }
-    } catch {
-      // Fail closed on entitlement check failure: skip rather than risking a paying user's VM.
+    if (await hasAnyPaidEntitlement(candidate.user_id)) {
       skipped += 1;
+      log.info("dormant reclaim skipped paid-entitled user", {
+        source: LOG_SOURCE,
+        instanceId: candidate.id,
+        userId: candidate.user_id,
+      });
       await deferCandidateInQueue({ candidate, nowIso, commit });
       continue;
     }

@@ -7,6 +7,7 @@ export const runtime = "nodejs";
 // observations. Leave room for its bounded provider calls and finalization.
 export const maxDuration = 120;
 
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
@@ -210,9 +211,9 @@ async function maybeSeedBootstrap(
         purpose: "join",
         ttlSeconds: 900,
       });
-      const gatewayUrl = (
+      const gatewayUrl = trimTrailingSlashes(
         process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://hivra.cloud"
-      ).replace(/\/+$/, "");
+      );
       const linkRes = await seedBrainLinkOntoBox(
         {
           ip: (agent.ip as string | null) ?? null,

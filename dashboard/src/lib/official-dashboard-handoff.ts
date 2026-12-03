@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 // Existing instance sidecars reject login links more than 60s in the future.
 // Issue below that ceiling so normal Vercel-to-VM clock drift does not make a
@@ -16,13 +17,13 @@ function normalizeGatewayUrl(gatewayUrl: string): string {
     parsed.pathname = "";
     parsed.search = "";
     parsed.hash = "";
-    return parsed.toString().replace(/\/+$/, "");
+    return trimTrailingSlashes(parsed.toString());
   } catch {
     // Preserve the old failure mode for malformed URLs: the final URL
     // construction will throw, but still avoid changing non-URL strings here.
   }
 
-  return trimmed.replace(/\/+$/, "");
+  return trimTrailingSlashes(trimmed);
 }
 
 export function resolveOfficialDashboardGatewayUrl(params: {

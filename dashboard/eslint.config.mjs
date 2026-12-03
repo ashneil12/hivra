@@ -2,6 +2,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import reactPlugin from "eslint-plugin-react";
+import { hivraGuardsPlugin } from "./eslint-rules/hivra-guards.cjs";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -49,6 +50,7 @@ const eslintConfig = defineConfig([
   {
     plugins: {
       react: reactPlugin,
+      hivra: hivraGuardsPlugin,
     },
     settings: {
       react: {
@@ -67,7 +69,34 @@ const eslintConfig = defineConfig([
       // below upgrades server code (API routes + lib) to "error" since
       // those have been fully migrated.
       "no-console": "warn",
+      "hivra/no-polynomial-trim-regex": "error",
+      "hivra/no-html-script-regex": "error",
+      "hivra/no-url-substring-host-check": "error",
     }
+  },
+  {
+    files: [
+      "**/src/app/api/cron/**/*.ts",
+      "**/src/lib/recovery/**/*.ts",
+    ],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.ts",
+    ],
+    rules: {
+      "hivra/no-bypassed-payer-guard": "error",
+    },
+  },
+  {
+    files: [
+      "**/__tests__/**/*.ts",
+      "**/__tests__/**/*.tsx",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+    ],
+    rules: {
+      "hivra/no-unhygienic-test-fixtures": "error",
+    },
   },
   {
     files: ["**/*.cjs"],

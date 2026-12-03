@@ -1,6 +1,7 @@
 "use client";
 
 import { SignUp } from "@clerk/nextjs";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { usePathname } from "next/navigation";
 import { type ComponentProps, useId, useMemo, useState } from "react";
 import {
@@ -38,7 +39,7 @@ export default function HeardAboutSignUp({ fallbackRedirectUrl, forceRedirectUrl
     [heardAbout, other],
   );
 
-  const firstStep = !pathname || pathname.replace(/\/+$/, "") === "/sign-up";
+  const firstStep = !pathname || trimTrailingSlashes(pathname) === "/sign-up";
 
   return (
     <>

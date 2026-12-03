@@ -38,7 +38,26 @@ async function serverHtml(slug: string): Promise<string> {
 }
 
 /** The page's text with the tags removed, as a crawler reads it. */
-const textOf = (markup: string) => markup.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, "");
+function stripScripts(markup: string): string {
+  let out = "";
+  const lower = markup.toLowerCase();
+  let cursor = 0;
+  while (cursor < markup.length) {
+    const start = lower.indexOf("<script", cursor);
+    if (start === -1) {
+      out += markup.slice(cursor);
+      break;
+    }
+    out += markup.slice(cursor, start);
+    const closeIdx = lower.indexOf("</script", start);
+    if (closeIdx === -1) break;
+    const endTag = lower.indexOf(">", closeIdx);
+    cursor = endTag === -1 ? markup.length : endTag + 1;
+  }
+  return out;
+}
+
+const textOf = (markup: string) => stripScripts(markup).replace(/<[^>]+>/g, "");
 
 /** React escapes quotes and apostrophes in text; compare against the escaped form. */
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
@@ -192,7 +211,7 @@ describe("server HTML of /tools/tmux-cheat-sheet", () => {
   });
 
   it("never prints the capitalised operating-system name the copy rules ban", () => {
-    expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
+    expect(stripScripts(html)).not.toMatch(/\bWindows\b/);
   });
 });
 

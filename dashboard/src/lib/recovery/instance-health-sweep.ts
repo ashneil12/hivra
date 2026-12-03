@@ -1,10 +1,12 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { chunk } from "@/lib/array-utils";
 
 import { Agent } from "undici";
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { isPausedLifecycleState } from "@/lib/instance-lifecycle";
 import { log } from "@/lib/logger";
+import { hasHostnameSuffix } from "@/lib/string-utils";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isWebfreeBackend } from "@/lib/types/instance";
@@ -205,7 +207,7 @@ export async function probeInstanceGateway(input: {
   gatewayUrl: string;
 }): Promise<InstanceHealthProbeResult> {
   const start = performance.now();
-  const probeUrl = `${input.gatewayUrl.replace(/\/+$/, "")}/health`;
+  const probeUrl = `${trimTrailingSlashes(input.gatewayUrl)}/health`;
 
   // Default-protocol probe: Node fetch negotiates HTTP/2 over ALPN
   // when the server supports it, which is what real browsers do.
@@ -309,7 +311,7 @@ function getHetznerGatewayConfigIssue(
     return null;
   }
   const expectedGatewayUrl = canonicalHetznerGatewayUrl(ipv4Address);
-  if (row.gateway_url.replace(/\/+$/, "") === expectedGatewayUrl) {
+  if (trimTrailingSlashes(row.gateway_url) === expectedGatewayUrl) {
     return null;
   }
   return { expectedGatewayUrl };
@@ -836,7 +838,7 @@ export async function runInstanceHealthSweep(): Promise<InstanceHealthSweepResul
         if (
           result.tlsError &&
           row.infrastructure_provider === "proxmox" &&
-          result.gatewayUrl.includes(".agents.hermesos.cloud")
+          hasHostnameSuffix(result.gatewayUrl, ".agents.hermesos.cloud")
         ) {
           failed += 1;
           await reportOpsEvent({

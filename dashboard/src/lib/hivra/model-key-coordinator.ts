@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import "server-only";
 
 import { createHmac, randomUUID } from "node:crypto";
@@ -168,8 +169,8 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
       if (await store.operation(userId, agentId)) throw new ModelKeyError("pending_change");
       let baseUrl: string | null = null;
       try {
-        baseUrl = selection ? (selection.mode === "managed"
-          ? (deps.managedBaseUrl ?? getManagedVeniceProxyBaseUrl)() : VENICE_DIRECT_BASE_URL).replace(/\/+$/, "") : null;
+        baseUrl = selection ? trimTrailingSlashes(selection.mode === "managed"
+          ? (deps.managedBaseUrl ?? getManagedVeniceProxyBaseUrl)() : VENICE_DIRECT_BASE_URL) : null;
         // Validate all non-secret payload fields before generating a managed
         // credential or creating/granting anything in the owner's wallet.
         expectedGuestLlmReceipt({ target: recipient, operationId, expectedStateDigest: "0".repeat(64),
