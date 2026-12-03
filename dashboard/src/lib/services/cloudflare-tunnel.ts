@@ -61,19 +61,20 @@ export function getTunnelConfig(
 // One GET to /zones/<id> gives us both the account id (needed for the cfd_tunnel
 // endpoints) and the zone apex name (needed to pin box hostnames one label deep so
 // Universal SSL covers them). A DNS-scoped token can read this. Cached per process.
-let cachedAccountId = "";
-let cachedZoneName = "";
+const resolvedZoneCache = new Map<string, { accountId: string; name: string }>();
 async function resolveZone(cfg: CloudflareTunnelConfig): Promise<{ accountId: string; name: string }> {
-  if (cachedZoneName && (cfg.accountId || cachedAccountId)) {
-    return { accountId: cfg.accountId || cachedAccountId, name: cachedZoneName };
+  const cached = resolvedZoneCache.get(cfg.zoneId);
+  if (cached && (cfg.accountId || cached.accountId)) {
+    return { accountId: cfg.accountId || cached.accountId, name: cached.name };
   }
   const zone = await cf<{ name?: string; account?: { id?: string } }>(cfg, `/zones/${cfg.zoneId}`);
-  cachedZoneName = zone.name ?? "";
-  cachedAccountId = zone.account?.id ?? "";
-  if (!cachedZoneName) throw new Error("could not read Cloudflare zone name");
-  const accountId = cfg.accountId || cachedAccountId;
+  const name = zone.name ?? "";
+  const fetchedAccountId = zone.account?.id ?? "";
+  if (!name) throw new Error("could not read Cloudflare zone name");
+  const accountId = cfg.accountId || fetchedAccountId;
   if (!accountId) throw new Error("could not derive Cloudflare account id from zone");
-  return { accountId, name: cachedZoneName };
+  resolvedZoneCache.set(cfg.zoneId, { accountId, name });
+  return { accountId, name };
 }
 
 async function resolveAccountId(cfg: CloudflareTunnelConfig): Promise<string> {

@@ -1,0 +1,132 @@
+import "server-only";
+
+import { log } from "@/lib/logger";
+import { runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
+import {
+  buildStandbyDetachRollbackScript,
+  buildStandbyHotAttachWakeScript,
+  buildTwoDiskColdOffloadScript,
+  isSupportedUniversalRuntimeId,
+  parseStandbyRollbackReceipt,
+  parseStandbyWakeReceipt,
+  parseTwoDiskOffloadReceipt,
+  type StandbyHotAttachWakeInput,
+  type StandbyHotAttachWakeReceipt,
+  type TwoDiskColdOffloadInput,
+  type TwoDiskColdOffloadReceipt,
+} from "./standby-two-disk-kvm";
+
+const LOG_SOURCE = "standby-two-disk-orchestrator";
+const OFFLOAD_TIMEOUT_MS = 180_000;
+const WAKE_TIMEOUT_MS = 90_000;
+const ROLLBACK_TIMEOUT_MS = 60_000;
+
+/**
+ * Feature gate for the Universal Two-Disk Standby Hot-Attach Engine.
+ * Strictly off by default (merging is not launching); set
+ * HIVRA_TWO_DISK_STANDBY_ENABLED=1 on prepared canary hosts with universal
+ * standby KVM pools to enable 5-8s Tier-0 cold wakes instead of 110-300s
+ * full-disk restores.
+ */
+export function isTwoDiskStandbyEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = env.HIVRA_TWO_DISK_STANDBY_ENABLED?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+export function canUseTwoDiskStandby(agent: {
+  type?: unknown;
+  computer_substrate?: unknown;
+  status?: unknown;
+}): boolean {
+  if (agent.status === "deleted") return false;
+  const substrate = typeof agent.computer_substrate === "string" ? agent.computer_substrate : "proxmox-kvm";
+  if (substrate !== "proxmox-kvm") return false;
+  return isSupportedUniversalRuntimeId(agent.type);
+}
+
+export type TwoDiskOffloadOutcome =
+  | { ok: true; receipt: TwoDiskColdOffloadReceipt }
+  | { ok: false; reason: string; error: string };
+
+export async function executeTwoDiskColdOffload(
+  input: TwoDiskColdOffloadInput,
+  hostEnv: Record<string, string | undefined>,
+  deps: { runHostScript?: typeof runProxmoxHostScript } = {},
+): Promise<TwoDiskOffloadOutcome> {
+  const runHost = deps.runHostScript ?? runProxmoxHostScript;
+  const script = buildTwoDiskColdOffloadScript(input);
+  const res = await runHost(script, hostEnv, { timeoutMs: OFFLOAD_TIMEOUT_MS });
+  const receipt = parseTwoDiskOffloadReceipt(res.stdout ?? "");
+  if (!res.ok || !receipt || !receipt.ok) {
+    const error = receipt?.reason || res.error || res.stderr || "two-disk offload receipt missing";
+    log.warn("two-disk standby offload failed", {
+      source: LOG_SOURCE,
+      failureType: "two_disk_offload_failed",
+      agentId: input.agentId,
+      vmid: input.vmid,
+      errorMessage: error.slice(0, 300),
+    });
+    return { ok: false, reason: receipt ? "offload_rejected" : "receipt_missing", error };
+  }
+  return { ok: true, receipt };
+}
+
+export type StandbyHotAttachWakeOutcome =
+  | { ok: true; receipt: StandbyHotAttachWakeReceipt }
+  | { ok: false; reason: string; error: string; rolledBack: boolean };
+
+/**
+ * Hot-attach Tier-0 user state (scsi1) onto a pre-booted universal standby KVM,
+ * start the pinned runtime, and swap host ingress. Automatically executes the
+ * fenced detach rollback if attach/boot fails after touching the standby VM.
+ */
+export async function executeStandbyHotAttachWake(
+  input: StandbyHotAttachWakeInput,
+  hostEnv: Record<string, string | undefined>,
+  deps: { runHostScript?: typeof runProxmoxHostScript } = {},
+): Promise<StandbyHotAttachWakeOutcome> {
+  const runHost = deps.runHostScript ?? runProxmoxHostScript;
+  const script = buildStandbyHotAttachWakeScript(input);
+  const res = await runHost(script, hostEnv, { timeoutMs: WAKE_TIMEOUT_MS });
+  const receipt = parseStandbyWakeReceipt(res.stdout ?? "");
+  if (res.ok && receipt?.ok) {
+    return { ok: true, receipt };
+  }
+
+  const error = receipt?.reason || res.error || res.stderr || "standby hot-attach wake failed";
+  let rolledBack = false;
+  try {
+    const rollbackScript = buildStandbyDetachRollbackScript({
+      agentId: input.agentId,
+      standbyVmid: input.standbyVmid,
+      bindingTag: input.bindingTag,
+      storage: input.storage,
+      lvmVgName: input.lvmVgName,
+      stateMountPath: input.stateMountPath,
+      standbyPoolTag: input.standbyPoolTag,
+      operationId: input.operationId,
+    });
+    const rbRes = await runHost(rollbackScript, hostEnv, { timeoutMs: ROLLBACK_TIMEOUT_MS });
+    const rbReceipt = parseStandbyRollbackReceipt(rbRes.stdout ?? "");
+    rolledBack = Boolean(rbRes.ok && rbReceipt?.ok);
+  } catch (rbErr) {
+    log.error("standby hot-attach rollback threw", rbErr, {
+      source: LOG_SOURCE,
+      failureType: "two_disk_rollback_exception",
+      agentId: input.agentId,
+      standbyVmid: input.standbyVmid,
+    });
+  }
+
+  log.warn("standby hot-attach wake failed", {
+    source: LOG_SOURCE,
+    failureType: "two_disk_wake_failed",
+    agentId: input.agentId,
+    standbyVmid: input.standbyVmid,
+    rolledBack,
+    errorMessage: error.slice(0, 300),
+  });
+  return { ok: false, reason: receipt ? "wake_rejected" : "receipt_missing", error, rolledBack };
+}

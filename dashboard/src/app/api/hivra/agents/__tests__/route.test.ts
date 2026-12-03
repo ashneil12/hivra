@@ -1372,7 +1372,7 @@ describe("POST /api/hivra/agents", () => {
     }) as never);
 
     expect(response.status).toBe(201);
-    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(4);
+    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
     const readinessScript = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(readinessScript).toContain(
       `case "$OBSERVED_VERSION" in\n  ${PORTABLE_HIVRA_COMPATIBLE_PROXMOX_VERSIONS.map(version => `'${version}'`).join("|")}) ;;\n  *) echo "Hivra provisioner version mismatch" >&2; exit 1 ;;\nesac`,
@@ -1963,7 +1963,7 @@ describe("POST /api/hivra/agents", () => {
     expect(mockRunProxmoxHostScript.mock.calls[1][0]).toContain(
       "/var/lib/hivra/provision-operations/operation-",
     );
-    const cpuUnitsMutation = mockRunProxmoxHostScript.mock.calls[2][0];
+    const cpuUnitsMutation = mockRunProxmoxHostScript.mock.calls[1][0];
     expect(cpuUnitsMutation).toContain("/run/lock/hivra-allocation.lock");
     expect(cpuUnitsMutation).toMatch(/hivra-bind-[0-9a-f]{32}/);
     expect(cpuUnitsMutation).toMatch(/hivra-op-[0-9a-f]{32}/);
@@ -5256,12 +5256,12 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
     // beforeEach arms runProxmoxHostScript with exactly one launch's worth of
     // mockResolvedValueOnce results — re-arm for the second launch.
     mockRunProxmoxHostScript
+      .mockReset()
       .mockResolvedValueOnce({
         ok: true,
         stdout: 'HIVRA_PROVISION_RESULT {"vmid":201,"ip":"10.250.21.51"}\n',
       })
-      .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
-      .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
+      .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" });
     const second = await launch();
     expect(second.status).toBe(201);
     expect(
@@ -5411,7 +5411,7 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
     expect(firstRes.status).toBe(201);
     expect(mockCreateBoxTunnel).toHaveBeenCalledTimes(1);
     expect(mockGetReservedProxmoxVmidsForNode).toHaveBeenCalledTimes(1);
-    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
+    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(2);
   });
 });
 
