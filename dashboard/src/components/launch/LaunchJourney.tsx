@@ -27,6 +27,7 @@ import { parseLaunchTargetHandoff } from "@/components/dashboard/welcome/launch-
 import { useHermesWorkspaceReadiness } from "@/components/dashboard/welcome/useHermesWorkspaceReady";
 import { useAgentRunningReadiness } from "@/components/dashboard/welcome/useAgentRunningReadiness";
 import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";
+import { useInterval, useOncePerKey } from "@/hooks/primitives";
 import { ManagedVeniceDepositModal } from "@/components/billing/ManagedVeniceDepositModal";
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
 import { formatDigitalOceanBalance, listManagedSessions } from "@/lib/hivra/managed-session-client";
@@ -604,10 +605,7 @@ function elapsedSince(at: number, now: number): string {
  * It owns its own clock so the rest of the journey does not re-render each second. */
 function SentAgo({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  useInterval(() => setNow(Date.now()), 1000);
   return <>{elapsedSince(since, now)}</>;
 }
 
@@ -618,10 +616,9 @@ function FunnelMoment({ momentKey, event, properties }: {
   event: LaunchFunnelEvent;
   properties: Record<string, unknown>;
 }) {
-  useEffect(() => {
+  useOncePerKey(momentKey, () => {
     captureLaunchEventOnce(momentKey, event, properties);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the moment, not on each render's copy of its properties
-  }, [momentKey]);
+  });
   return null;
 }
 
@@ -850,12 +847,13 @@ export function LaunchJourney(
     () => (deferredCatalogQuery === catalogFilter.query ? catalogFilter : { ...catalogFilter, query: deferredCatalogQuery }),
     [catalogFilter, deferredCatalogQuery],
   );
-  const [catalogVisibleLimit, setCatalogVisibleLimit] = useState(48);
   const [aboutId, setAboutId] = useState<LaunchProfileId | null>(null);
   const catalogFilterKey = JSON.stringify(catalogFilter);
-  useEffect(() => {
-    setCatalogVisibleLimit(48);
-  }, [catalogFilterKey]);
+  const [catalogPagination, setCatalogPagination] = useState<{ key: string; limit: number }>({
+    key: catalogFilterKey,
+    limit: 48,
+  });
+  const catalogVisibleLimit = catalogPagination.key === catalogFilterKey ? catalogPagination.limit : 48;
   // Agent types by how many people use each, most first. Empty until it is read, and where nothing is known.
   const [useOrder, setUseOrder] = useState<readonly string[]>([]);
   const activeStage = resumeChoice ? "resume" : draft?.stage;
@@ -2458,7 +2456,7 @@ export function LaunchJourney(
           <button
             type="button"
             className="action-button"
-            onClick={() => setCatalogVisibleLimit((prev) => prev + 48)}
+            onClick={() => setCatalogPagination((prev) => ({ key: catalogFilterKey, limit: (prev.key === catalogFilterKey ? prev.limit : 48) + 48 }))}
             style={{ padding: "10px 20px", fontSize: 12 }}
           >
             Show more ({remainingOtherAgentTiles} more)

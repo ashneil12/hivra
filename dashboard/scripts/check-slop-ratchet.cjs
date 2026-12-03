@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const DASHBOARD_ROOT = path.resolve(__dirname, "..");
+const BASELINE_PATH = path.join(__dirname, "slop-ratchet-baseline.json");
+const MAX_NEW_FILE_LINES = 800;
+
+const TEST_PATH_RE = /(?:^|\/)(?:__tests__|__mocks__|e2e)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const EXEMPT_PATH_RE = /(?:^|\/)(?:hooks\/primitives|lib\/generated)(?:\/|$)/;
+const UI_PATH_RE = /^src\/(?:components|app)\//;
+const API_PATH_RE = /^src\/app\/api\//;
+
+function stripCommentsAndStrings(source) {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += quote;
+      i += 1;
+      while (i < len && source[i] !== quote) {
+        if (source[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      out += quote;
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function countMatches(text, regex) {
+  const m = text.match(regex);
+  return m ? m.length : 0;
+}
+
+function isUiFile(relPath) {
+  return UI_PATH_RE.test(relPath) && !API_PATH_RE.test(relPath);
+}
+
+function scanSourceMetrics(relPath, source) {
+  const codeOnly = stripCommentsAndStrings(source);
+  const lines = source.length === 0 ? 0 : source.split("\n").length;
+  const ui = isUiFile(relPath);
+  return {
+    useEffect: ui ? countMatches(codeOnly, /\buseEffect\s*\(/g) : 0,
+    rawTimers: ui
+      ? countMatches(
+          codeOnly,
+          /\b(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback)\s*\(/g
+        )
+      : 0,
+    eslintDisable: countMatches(source, /eslint-disable(?:-next-line|-line)?\b/g),
+    tsSuppress: countMatches(source, /@ts-(?:ignore|expect-error|nocheck)\b/g),
+    explicitAny: countMatches(codeOnly, /(?:\:\s*any\b|\bas\s+any\b)/g),
+    godFileLines: lines > MAX_NEW_FILE_LINES ? lines : 0,
+  };
+}
+
+function collectSourceFiles(dir, rootDir, acc = []) {
+  if (!fs.existsSync(dir)) return acc;
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name === ".next") continue;
+      collectSourceFiles(full, rootDir, acc);
+    } else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+      const rel = path.relative(rootDir, full).split(path.sep).join("/");
+      if (TEST_PATH_RE.test(rel) || EXEMPT_PATH_RE.test(rel)) continue;
+      acc.push({ full, rel });
+    }
+  }
+  return acc;
+}
+
+function scanWorkspace(dashboardRoot = DASHBOARD_ROOT) {
+  const srcRoot = path.join(dashboardRoot, "src");
+  const files = collectSourceFiles(srcRoot, dashboardRoot).sort((a, b) =>
+    a.rel.localeCompare(b.rel)
+  );
+  const metrics = {
+    useEffect: {},
+    rawTimers: {},
+    eslintDisable: {},
+    tsSuppress: {},
+    explicitAny: {},
+    godFileLines: {},
+  };
+  for (const { full, rel } of files) {
+    const source = fs.readFileSync(full, "utf8");
+    const m = scanSourceMetrics(rel, source);
+    for (const key of Object.keys(metrics)) {
+      if (m[key] > 0) {
+        metrics[key][rel] = m[key];
+      }
+    }
+  }
+  return metrics;
+}
+
+const REMEDIATION = {
+  useEffect:
+    'Derive state during render, run side effects in event handlers, or use a blessed primitive from "@/hooks/primitives" (usePolling, useManagedTimer, useStateMachine).',
+  rawTimers:
+    'Replace raw setTimeout/setInterval/rAF with useManagedTimer or usePolling from "@/hooks/primitives".',
+  eslintDisable:
+    "Fix the underlying lint issue instead of adding an eslint-disable suppression.",
+  tsSuppress:
+    "Model the types cleanly at the boundary instead of adding @ts-ignore/@ts-expect-error/@ts-nocheck.",
+  explicitAny:
+    "Use unknown + boundary parsing or a discriminated union instead of explicit any.",
+  godFileLines: `Extract pure state transitions, helpers, or subcomponents so files stay <= ${MAX_NEW_FILE_LINES} lines.`,
+};
+
+function evaluateRatchet(baseline, current) {
+  const violations = [];
+  const reductions = [];
+  const categories = Object.keys(REMEDIATION);
+
+  for (const category of categories) {
+    const baseMap = baseline?.[category] ?? {};
+    const currMap = current?.[category] ?? {};
+    const allFiles = new Set([...Object.keys(baseMap), ...Object.keys(currMap)]);
+
+    for (const file of [...allFiles].sort()) {
+      const allowed = baseMap[file] ?? 0;
+      const actual = currMap[file] ?? 0;
+      if (actual > allowed) {
+        violations.push({
+          category,
+          file,
+          allowed,
+          actual,
+          remediation: REMEDIATION[category],
+        });
+      } else if (actual < allowed) {
+        reductions.push({ category, file, allowed, actual });
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations, reductions };
+}
+
+function loadBaseline(baselinePath = BASELINE_PATH) {
+  if (!fs.existsSync(baselinePath)) {
+    return {
+      version: 1,
+      maxNewFileLines: MAX_NEW_FILE_LINES,
+      useEffect: {},
+      rawTimers: {},
+      eslintDisable: {},
+      tsSuppress: {},
+      explicitAny: {},
+      godFileLines: {},
+    };
+  }
+  return JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+}
+
+function sortKeys(obj) {
+  const out = {};
+  for (const key of Object.keys(obj).sort()) {
+    out[key] = obj[key];
+  }
+  return out;
+}
+
+function buildBaselinePayload(metrics) {
+  return {
+    version: 1,
+    maxNewFileLines: MAX_NEW_FILE_LINES,
+    useEffect: sortKeys(metrics.useEffect),
+    rawTimers: sortKeys(metrics.rawTimers),
+    eslintDisable: sortKeys(metrics.eslintDisable),
+    tsSuppress: sortKeys(metrics.tsSuppress),
+    explicitAny: sortKeys(metrics.explicitAny),
+    godFileLines: sortKeys(metrics.godFileLines),
+  };
+}
+
+function main(argv = process.argv.slice(2)) {
+  const isInit = argv.includes("--init");
+  const isWrite = argv.includes("--write");
+  const allowIncrease = argv.includes("--allow-increase");
+
+  const current = scanWorkspace(DASHBOARD_ROOT);
+
+  if (isInit) {
+    const payload = buildBaselinePayload(current);
+    fs.writeFileSync(BASELINE_PATH, JSON.stringify(payload, null, 2) + "\n", "utf8");
+    const totals = Object.fromEntries(
+      Object.keys(REMEDIATION).map((k) => [
+        k,
+        Object.values(payload[k]).reduce((sum, n) => sum + n, 0),
+      ])
+    );
+    console.log("Initialized slop-ratchet baseline:", JSON.stringify(totals));
+    return 0;
+  }
+
+  const baseline = loadBaseline(BASELINE_PATH);
+  const result = evaluateRatchet(baseline, current);
+
+  if (!result.ok && !(isWrite && allowIncrease)) {
+    console.error("FAIL slop-ratchet: new anti-pattern regressions detected:\n");
+    for (const v of result.violations) {
+      console.error(
+        `  [${v.category}] ${v.file}: ${v.actual} > ceiling ${v.allowed}\n    -> ${v.remediation}`
+      );
+    }
+    return 1;
+  }
+
+  if (isWrite) {
+    const payload = buildBaselinePayload(current);
+    fs.writeFileSync(BASELINE_PATH, JSON.stringify(payload, null, 2) + "\n", "utf8");
+    console.log(
+      `Updated slop-ratchet baseline (${result.reductions.length} file ceilings tightened).`
+    );
+    return 0;
+  }
+
+  if (result.reductions.length > 0) {
+    console.log(
+      `PASS slop-ratchet (${result.reductions.length} file ceilings improved — run "node scripts/check-slop-ratchet.cjs --write" to lock in the lower floor).`
+    );
+  } else {
+    console.log("PASS slop-ratchet: zero regressions across all guarded categories.");
+  }
+  return 0;
+}
+
+if (require.main === module) {
+  process.exit(main());
+}
+
+module.exports = {
+  BASELINE_PATH,
+  MAX_NEW_FILE_LINES,
+  REMEDIATION,
+  buildBaselinePayload,
+  evaluateRatchet,
+  isUiFile,
+  loadBaseline,
+  scanSourceMetrics,
+  scanWorkspace,
+  stripCommentsAndStrings,
+};

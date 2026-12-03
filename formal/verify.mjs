@@ -8,6 +8,10 @@ import {
   buildAttachWorkerLeaseModel,
   ATTACH_LEASE_HISTORICAL_MUTANTS,
 } from "./models/attach-worker-lease.mjs";
+import {
+  buildBillingCreditLedgerModel,
+  BILLING_CREDIT_HISTORICAL_MUTANTS,
+} from "./models/billing-credit-ledger.mjs";
 
 const SUITES = [
   {
@@ -19,6 +23,11 @@ const SUITES = [
     name: "attach-worker-lease",
     build: buildAttachWorkerLeaseModel,
     mutants: ATTACH_LEASE_HISTORICAL_MUTANTS,
+  },
+  {
+    name: "billing-credit-ledger",
+    build: buildBillingCreditLedgerModel,
+    mutants: BILLING_CREDIT_HISTORICAL_MUTANTS,
   },
 ];
 

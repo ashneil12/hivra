@@ -1,0 +1,418 @@
+{
+  "version": 1,
+  "description": "Canonical machine-readable map of Hivra user-facing surfaces, owning files, API routes, unit suites, and E2E verification entrypoints. Verified in CI by dashboard/scripts/check-feature-map.cjs.",
+  "features": [
+    {
+      "id": "home-marketing",
+      "name": "Homepage and Marketing Entry",
+      "surface": "public",
+      "risk": "normal",
+      "routes": [
+        "/",
+        "/about",
+        "/features",
+        "/why-hivra",
+        "/download"
+      ],
+      "apiRoutes": [
+        "/api/health"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/__tests__/homepage-structured-data.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/public.public.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Verify hero CTAs, OS download recommendations, and zero console/hydration errors."
+      ]
+    },
+    {
+      "id": "pricing-and-compare",
+      "name": "Pricing and Comparison Pages",
+      "surface": "public",
+      "risk": "normal",
+      "routes": [
+        "/pricing",
+        "/compare",
+        "/agents",
+        "/sandboxes"
+      ],
+      "apiRoutes": [
+        "/api/billing/plan-ladder"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/pricing/pricing-content.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/app/pricing/__tests__/page.test.tsx",
+        "dashboard/src/app/pricing/__tests__/pricing-table.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/public.public.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Verify tier prices match plan-ladder and comparison tables render SSR HTML."
+      ]
+    },
+    {
+      "id": "docs-and-status",
+      "name": "Public Docs, Changelog, and Status",
+      "surface": "public",
+      "risk": "tiny",
+      "routes": [
+        "/docs",
+        "/changelog",
+        "/status",
+        "/security",
+        "/roadmap",
+        "/tools"
+      ],
+      "apiRoutes": [
+        "/api/health"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/docs/page.tsx",
+        "dashboard/src/app/status/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/docs/__tests__/pages.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/public.public.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Verify docs index, public status page, and free tools render without 4xx/5xx."
+      ]
+    },
+    {
+      "id": "venice-landing",
+      "name": "Venice Partner Landing and Claim Handoff",
+      "surface": "public",
+      "risk": "high",
+      "routes": [
+        "/venice"
+      ],
+      "apiRoutes": [
+        "/api/billing/venice-promo",
+        "/api/billing/managed-venice/summary"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/venice/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/venice.public.spec.ts",
+        "dashboard/e2e/venice-claim.acceptance.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Never redeem live credits in automated checks; venice-claim runs with JS disabled for handoff proof."
+      ]
+    },
+    {
+      "id": "auth-sign-in",
+      "name": "Authentication and Sign-In Gate",
+      "surface": "public",
+      "risk": "high",
+      "routes": [
+        "/sign-in/[[...sign-in]]",
+        "/sign-up/[[...sign-up]]",
+        "/desktop/sign-in"
+      ],
+      "apiRoutes": [
+        "/api/health"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/sign-in/[[...sign-in]]/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/sign-in/[[...sign-in]]/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/clerk-standing-sign-in.offline.spec.ts"
+      ],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Never submit sign-up forms or create Clerk accounts; use standing QA account only."
+      ]
+    },
+    {
+      "id": "dashboard-home",
+      "name": "Dashboard Overview and Agents List",
+      "surface": "authenticated",
+      "risk": "normal",
+      "routes": [
+        "/dashboard",
+        "/dashboard/agents",
+        "/dashboard/computers",
+        "/dashboard/activity"
+      ],
+      "apiRoutes": [
+        "/api/hivra/agents",
+        "/api/instances"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/page.tsx",
+        "dashboard/src/components/dashboard/command-center/HivraAgentsPanel.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/components/dashboard/command-center/__tests__/HivraAgentsPanel.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/activity-canary.authed.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Sign in with standing Canary QA account; verify agent cards and activity feed load cleanly."
+      ]
+    },
+    {
+      "id": "launch-journey",
+      "name": "Agent and Catalog App Launch Flow",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/launch",
+        "/dashboard/templates",
+        "/dashboard/library"
+      ],
+      "apiRoutes": [
+        "/api/hivra/agents",
+        "/api/hivra/agent-launches/[requestId]"
+      ],
+      "owningFiles": [
+        "dashboard/src/components/launch/LaunchJourney.tsx",
+        "dashboard/src/lib/launch/contracts.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/components/launch/__tests__/LaunchJourney.test.tsx",
+        "dashboard/src/components/launch/__tests__/LaunchJourney.catalog.test.tsx",
+        "dashboard/src/components/launch/__tests__/LaunchJourney.first-run.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/launch-sweep/first-run.offline.spec.ts",
+        "dashboard/e2e/onboarding-deploy.journey.spec.ts"
+      ],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Offline specs verify UI transitions; paid-infra launch sweeps require explicit LAUNCH_SWEEP=1."
+      ]
+    },
+    {
+      "id": "agent-chat-workspace",
+      "name": "Agent Chat and Workspace Shell",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/agent/[id]",
+        "/dashboard/chat",
+        "/dashboard/workspace"
+      ],
+      "apiRoutes": [
+        "/api/hivra/agents/[id]",
+        "/api/hivra/agents/[id]/action",
+        "/api/workspace/sessions"
+      ],
+      "owningFiles": [
+        "dashboard/src/components/hivra/HivraChat.tsx",
+        "dashboard/src/app/dashboard/agent/[id]/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/components/hivra/__tests__/HivraChat.test.tsx",
+        "dashboard/src/components/hivra/__tests__/HivraChat.gateway.test.tsx"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/workspace-canary.authed.spec.ts"
+      ],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Verify session restore, draft persistence, and streaming/wake handoff without leaking timers."
+      ]
+    },
+    {
+      "id": "remote-desktop",
+      "name": "Remote Desktop Streaming and Recovery",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/instances/[id]",
+        "/dashboard/instances/[id]/console"
+      ],
+      "apiRoutes": [
+        "/api/remote-desktop/sessions",
+        "/api/remote-desktop/sessions/authorize",
+        "/api/remote-desktop/sessions/renew"
+      ],
+      "owningFiles": [
+        "dashboard/src/components/hivra/HivraRemoteDesktop.tsx",
+        "dashboard/src/components/hivra/remote-desktop-recovery-machine.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/components/hivra/__tests__/HivraRemoteDesktop.test.tsx",
+        "dashboard/src/components/hivra/__tests__/remote-desktop-recovery-machine.test.ts"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/remote-desktop-canary.spec.ts"
+      ],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Verify reconnect backoff, controller conflict non-retry, and hidden-tab pause behavior."
+      ]
+    },
+    {
+      "id": "free-lite-agent",
+      "name": "Free Lite Agent Chat and Model Picker",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/free-agent"
+      ],
+      "apiRoutes": [
+        "/api/lite-agents/models",
+        "/api/lite-agents/chatgpt-auth"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/free-agent/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/lite-agents/__tests__/entitlement.test.ts",
+        "dashboard/src/lib/lite-agents/__tests__/managed-inference.test.ts",
+        "dashboard/src/lib/lite-agents/__tests__/coding-agent.test.ts"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/targeted-surfaces.vrt.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Verify model list, vibe selector, and zero unauthorized billing mutations."
+      ]
+    },
+    {
+      "id": "billing-and-wallet",
+      "name": "Billing, Subscriptions, Credits, and Wallet",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/billing",
+        "/dashboard/billing/activity",
+        "/dashboard/usage",
+        "/dashboard/wallet"
+      ],
+      "apiRoutes": [
+        "/api/billing/entitlements",
+        "/api/billing/usage",
+        "/api/billing/activity",
+        "/api/billing/subscribe"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/billing/page.tsx",
+        "dashboard/src/lib/services/stripe-webhook-service.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts",
+        "dashboard/src/lib/billing/__tests__/apple-stripe-lane-isolation.test.ts"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/trial-to-pro.spec.ts"
+      ],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Never execute real Stripe charges or top-ups; verify billing invariants via PGlite tests and formal credit model."
+      ]
+    },
+    {
+      "id": "shared-memory-and-settings",
+      "name": "Shared Memory, Vault, and Settings",
+      "surface": "authenticated",
+      "risk": "normal",
+      "routes": [
+        "/dashboard/memory",
+        "/dashboard/settings",
+        "/dashboard/settings/memory",
+        "/dashboard/settings/applications",
+        "/dashboard/vault"
+      ],
+      "apiRoutes": [
+        "/api/account/memory",
+        "/api/account/shared-memory",
+        "/api/settings/global"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/memory/page.tsx",
+        "dashboard/src/app/dashboard/settings/page.tsx"
+      ],
+      "unitTests": [],
+      "e2eSpecs": [
+        "dashboard/e2e/targeted-surfaces.vrt.spec.ts"
+      ],
+      "readOnlyExplorerSafe": true,
+      "verificationHints": [
+        "Read-only visit verifies settings and memory surfaces load without 5xx or hydration warnings."
+      ]
+    },
+    {
+      "id": "infrastructure-byo",
+      "name": "BYO Infrastructure and Own Server Connections",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/infrastructure",
+        "/your-cloud",
+        "/workspace-cloud"
+      ],
+      "apiRoutes": [
+        "/api/infrastructure/connections",
+        "/api/workspace-cloud/status"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/infrastructure/page.tsx",
+        "dashboard/src/lib/services/instance-service.ts"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/services/__tests__/instance-service.test.ts"
+      ],
+      "e2eSpecs": [
+        "dashboard/e2e/public.public.spec.ts"
+      ],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Never mutate live Proxmox/Hetzner connections in automated runs."
+      ]
+    },
+    {
+      "id": "operator-ops",
+      "name": "Operator Ops Console",
+      "surface": "operator",
+      "risk": "high",
+      "routes": [
+        "/dashboard/ops",
+        "/dashboard/ops/catalog",
+        "/dashboard/ops/margins",
+        "/dashboard/ops/releases"
+      ],
+      "apiRoutes": [
+        "/api/ops/events",
+        "/api/ops/flags",
+        "/api/ops/catalog-health"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/ops/page.tsx"
+      ],
+      "unitTests": [],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Operator-only surface; verify access gating rejects non-operator sessions."
+      ]
+    }
+  ]
+}
