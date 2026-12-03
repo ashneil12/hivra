@@ -183,6 +183,8 @@ export const DockerWebRuntimeSchema = z
     generatedSecrets: GeneratedSecretsSchema.optional(),
     modelEnv: ModelEnvBindingSchema.optional(),
     dropAllCaps: z.boolean().optional(),
+    seccompProfile: z.enum(["default", "userns"]).optional(),
+    shmSizeMb: z.number().int().min(64).max(2048).optional(),
     stopTimeoutSeconds: z.number().int().min(5).max(120).optional(),
     proxyMode: z.enum(["standard", "loopback-origin"]),
   })
@@ -272,6 +274,8 @@ export const DockerStackServiceSchema = z
     generatedSecrets: GeneratedSecretsSchema.optional(),
     volumes: z.array(DockerVolumeSchema).max(8).optional(),
     dropAllCaps: z.boolean().optional(),
+    seccompProfile: z.enum(["default", "userns"]).optional(),
+    shmSizeMb: z.number().int().min(64).max(2048).optional(),
     dependsOn: z.array(z.string().regex(STACK_SERVICE_NAME_RE)).max(5).optional(),
   })
   .strict();

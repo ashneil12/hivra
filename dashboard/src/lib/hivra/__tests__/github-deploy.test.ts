@@ -510,11 +510,13 @@ services:
       imageTag: "latest",
       containerPort: 8080,
       hostPort: GITHUB_APP_HOST_PORT,
+      seccompProfile: "userns",
+      shmSizeMb: 1024,
       stopTimeoutSeconds: 60,
       env: { OPENBOT_SETUP_PAGE_PORT: "8080" },
     });
-    expect(result.detection.warnings.some((w) => w.includes("extra Linux permissions or shared memory"))).toBe(true);
-    expect(result.detection.warnings.some((w) => w.includes("Ubuntu Desktop"))).toBe(true);
+    expect(result.suggestedResources).toEqual({ cpu: 2, ram: 4 });
+    expect(result.detection.warnings.some((w) => w.includes("extra Linux permissions or shared memory"))).toBe(false);
 
     const launchSpec = buildGitHubAppLaunchSpec(result.suggestedName, {
       sourceUrl: result.repo.htmlUrl,
@@ -695,6 +697,123 @@ services:
         licenseCategory: snippetRes.repo.licenseCategory,
         licenseAccepted: true,
         runtime: snippetRes.runtime!,
+      }),
+    );
+  });
+
+  test("detects userns seccomp, shm_size, stop_grace_period, and setup port for nightly-labs/openbot Compose and docker run", () => {
+    const repo = {
+      owner: "nightly-labs",
+      name: "openbot",
+      fullName: "nightly-labs/openbot",
+      htmlUrl: "https://github.com/nightly-labs/openbot",
+      description: "Self-hosted OpenBot server",
+      stars: 5000,
+      defaultBranch: "main",
+      archived: false,
+      licenseSpdx: "NOASSERTION",
+      licenseName: "Other",
+    };
+    const umbrelCompose = [
+      'version: "3.7"',
+      "services:",
+      "  app_proxy:",
+      "    environment:",
+      "      APP_HOST: __APP_ID___server_1",
+      "      APP_PORT: 8080",
+      "  server:",
+      "    image: ghcr.io/nightly-labs/openbot:__VERSION__@__DIGEST__",
+      "    restart: unless-stopped",
+      "    stop_grace_period: 1m",
+      '    shm_size: "1gb"',
+      "    security_opt:",
+      "      - seccomp=${APP_DATA_DIR}/seccomp.json",
+      "      - no-new-privileges:true",
+      "    volumes:",
+      "      - ${APP_DATA_DIR}/data:/data",
+      "    environment:",
+      '      OPENBOT_SETUP_PAGE_PORT: "8080"',
+    ].join("\n");
+
+    const composeRes = detectGitHubDeployment({
+      repo,
+      files: {
+        composeFiles: [{ path: "docker/umbrel/openbot/docker-compose.yml", content: umbrelCompose }],
+        readme: null,
+        dockerfile: null,
+      },
+    });
+    expect(composeRes.runtime).toMatchObject({
+      kind: "docker-web",
+      imageRepo: "ghcr.io/nightly-labs/openbot",
+      imageTag: "latest",
+      containerPort: 8080,
+      hostPort: GITHUB_APP_HOST_PORT,
+      seccompProfile: "userns",
+      shmSizeMb: 1024,
+      stopTimeoutSeconds: 60,
+      env: { OPENBOT_SETUP_PAGE_PORT: "8080" },
+    });
+    expect(composeRes.suggestedResources).toEqual({ cpu: 2, ram: 4 });
+    expect(composeRes.detection.warnings.some((w) => w.includes("extra Linux permissions"))).toBe(false);
+    validateWithPythonGuestRunner(
+      buildGitHubAppLaunchSpec(composeRes.suggestedName, {
+        sourceUrl: composeRes.repo.htmlUrl,
+        repoFullName: composeRes.repo.fullName,
+        licenseSpdx: composeRes.repo.licenseSpdx,
+        licenseCategory: composeRes.repo.licenseCategory,
+        licenseAccepted: true,
+        runtime: composeRes.runtime!,
+      }),
+    );
+
+    const dockerRunSnippet = [
+      "docker run -d --name openbot --restart unless-stopped \\",
+      "  --security-opt seccomp=seccomp.json --security-opt no-new-privileges:true \\",
+      "  --shm-size 1g --stop-timeout 60 \\",
+      "  -v openbot-data:/data \\",
+      "  ghcr.io/nightly-labs/openbot:latest",
+    ].join("\n");
+    const privCompose = [
+      "services:",
+      "  app:",
+      "    image: ghcr.io/example/priv-app:1.0",
+      "    privileged: true",
+      "    security_opt:",
+      "      - seccomp=unconfined",
+      "    ports:",
+      '      - "8080:8080"',
+    ].join("\n");
+    const privRes = detectGitHubDeployment({
+      repo: { ...repo, name: "priv-app", fullName: "example/priv-app", htmlUrl: "https://github.com/example/priv-app" },
+      files: { composeFiles: [{ path: "compose.yaml", content: privCompose }], readme: null, dockerfile: null },
+    });
+    expect(privRes.runtime).toMatchObject({ kind: "docker-web", seccompProfile: "userns" });
+    expect(privRes.detection.warnings.some((w) => w.includes("seccomp=unconfined"))).toBe(true);
+    expect(privRes.detection.warnings.some((w) => w.includes("extra Linux permissions or shared memory"))).toBe(true);
+
+    const runRes = detectFromUserSnippet(
+      { repo, files: { composeFiles: [], readme: null, dockerfile: null } },
+      dockerRunSnippet,
+    );
+    expect(runRes.runtime).toMatchObject({
+      kind: "docker-web",
+      imageRepo: "ghcr.io/nightly-labs/openbot",
+      imageTag: "latest",
+      containerPort: 8080,
+      seccompProfile: "userns",
+      shmSizeMb: 1024,
+      stopTimeoutSeconds: 60,
+      env: { OPENBOT_SETUP_PAGE_PORT: "8080" },
+    });
+    validateWithPythonGuestRunner(
+      buildGitHubAppLaunchSpec(runRes.suggestedName, {
+        sourceUrl: runRes.repo.htmlUrl,
+        repoFullName: runRes.repo.fullName,
+        licenseSpdx: runRes.repo.licenseSpdx,
+        licenseCategory: runRes.repo.licenseCategory,
+        licenseAccepted: true,
+        runtime: runRes.runtime!,
       }),
     );
   });

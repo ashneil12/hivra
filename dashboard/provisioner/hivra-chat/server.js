@@ -3689,9 +3689,11 @@ const CATALOG_APP_ENTRY = "/app";
 // answered those with the entry's 303, and a PUT redirected that way was
 // followed as a GET — the write never reached the app while its UI read the
 // root page's 200 as an upload success.
-const CATALOG_APP_GATEWAY_PATHS = OPENBOT_GATEWAY_PATHS.filter((p) => p !== OPENBOT_ENTRY);
+const CATALOG_APP_GATEWAY_PATHS = OPENBOT_GATEWAY_PATHS.filter((p) => p !== OPENBOT_ENTRY && p !== "/api/login");
+const CATALOG_APP_EXACT_GATEWAY_PATHS = ["/api/login/status", "/api/login/complete"];
 function catalogAppGatewayPath(u) {
-  return CATALOG_APP_GATEWAY_PATHS.some((prefix) => u === prefix || u.startsWith(prefix + "/"));
+  return CATALOG_APP_EXACT_GATEWAY_PATHS.includes(u)
+    || CATALOG_APP_GATEWAY_PATHS.some((prefix) => u === prefix || u.startsWith(prefix + "/"));
 }
 function catalogAppEntryPath(u) {
   return u === CATALOG_APP_ENTRY || u === CATALOG_APP_ENTRY + "/";

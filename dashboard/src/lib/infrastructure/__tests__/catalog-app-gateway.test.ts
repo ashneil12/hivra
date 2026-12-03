@@ -167,4 +167,41 @@ describe("catalog-app gateway /login routing", () => {
       { method: "GET", url: "/", body: "" },
     ]);
   });
+
+  it("proxies catalog app /api/login/* endpoints while keeping /api/login/status and /api/login/complete on the gateway", async () => {
+    const port = await boot();
+    hits = [];
+
+    const loginStatus = await request(port, "GET", "/api/login/status");
+    expect(loginStatus.status).toBe(200);
+    expect(loginStatus.json).toEqual({ loggedIn: true, email: null, sub: null });
+
+    const loginComplete = await request(port, "POST", "/api/login/complete", {});
+    expect(loginComplete.status).toBe(200);
+    expect(loginComplete.json).toEqual({ ok: true });
+    expect(hits).toEqual([]);
+
+    const loginStart = await request(port, "POST", "/api/login/start", "email=owner%40example.com");
+    expect(loginStart.status).toBe(200);
+    expect(loginStart.json.upstream).toBe(true);
+
+    const loginVerify = await request(port, "POST", "/api/login/verify", "code=123456");
+    expect(loginVerify.status).toBe(200);
+    expect(loginVerify.json.upstream).toBe(true);
+
+    const appStatus = await request(port, "GET", "/api/status");
+    expect(appStatus.status).toBe(200);
+    expect(appStatus.json.upstream).toBe(true);
+
+    const appRetry = await request(port, "POST", "/api/retry", "");
+    expect(appRetry.status).toBe(200);
+    expect(appRetry.json.upstream).toBe(true);
+
+    expect(hits.map((h) => ({ method: h.method, url: h.url }))).toEqual([
+      { method: "POST", url: "/api/login/start" },
+      { method: "POST", url: "/api/login/verify" },
+      { method: "GET", url: "/api/status" },
+      { method: "POST", url: "/api/retry" },
+    ]);
+  });
 });

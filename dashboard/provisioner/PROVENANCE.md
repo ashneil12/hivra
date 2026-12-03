@@ -114,3 +114,5 @@ Release `2026.12.02.3` widens the guest loopback catalog-app port range from `32
 Release `2026.12.02.4` hardens guest direct sign-in password hashing to salted `scrypt` (refusing legacy unsalted SHA-256 records), replaces `bearerAuthed` regex matching with linear parsing, and uses static terminal-session patterns and HTML5 script end-tag matching in `hivra-chat/server.js`.
 
 Release `2026.12.03.1` blocks all `*.env` secret files in `hivra-chat/guarded-files.cjs` and passes non-image Codex attachments via the prompt preamble instead of `-i` in `hivra-chat/server.js`.
+
+Release `2026.12.03.2` adds bounded `userns` seccomp profile and `shmSizeMb` support to `hivra-catalog-app.py` for containerized Electron/Chromium sandboxes, and narrows catalog-app `/api/login` gateway reservations in `hivra-chat/server.js` to exact `/api/login/status` and `/api/login/complete` so catalog apps own `/api/login/*` endpoints.

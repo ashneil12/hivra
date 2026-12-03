@@ -152,6 +152,7 @@ import {
   HIVRA_AGENT_VM_STORAGE_HEADROOM_GB,
   isCompatibleProxmoxProvisionerVersion,
   provisionerVersionMeetsRuntimeMinimum,
+  CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID,
   CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID,
   provisionerSupportsActivityTelemetry,
   provisionerSupportsHostCapacityAdmission,
@@ -276,7 +277,7 @@ const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
 function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: string | undefined, agentKind: string) {
   if (kind === "universal-base") {
-    return ["2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1"].includes(version ?? "")
+    return ["2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1", "2026.12.03.2"].includes(version ?? "")
       && ["catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon"].includes(agentKind);
   }
   if (kind === "agent-zero" || kind === "bux-dependencies") {
@@ -1332,12 +1333,22 @@ export async function launchHivraAgentForUser(
     // A Linux computer without a desktop is a new provisioner kind and placement
     // key, so a host bundle that predates it cannot run it by accident. Every
     // universal catalog manifest shares the single "catalog-app" placement key.
-    const compatibilityRuntimeId = headless ? "linux-server" : (catalogManifest || parsedGithubDeploySpec) ? "catalog-app" : type;
     const catalogAppSpec = catalogManifest
       ? buildCatalogAppLaunchSpec(catalogManifest)
       : parsedGithubDeploySpec
         ? buildGitHubAppLaunchSpec(name, parsedGithubDeploySpec)
         : null;
+    const usesContainerSandbox = Boolean(
+      catalogAppSpec && (
+        (catalogAppSpec.runtime.kind === "docker-web"
+          && (catalogAppSpec.runtime.seccompProfile !== undefined || catalogAppSpec.runtime.shmSizeMb !== undefined))
+        || (catalogAppSpec.runtime.kind === "docker-stack"
+          && catalogAppSpec.runtime.services.some(
+            (svc) => svc.seccompProfile !== undefined || svc.shmSizeMb !== undefined,
+          ))
+      ),
+    );
+    const compatibilityRuntimeId = headless ? "linux-server" : catalogAppSpec ? "catalog-app" : type;
     const desktopControlOrigin = type === "linux-desktop" ? activityControlOrigin() : null;
     if (type === "linux-desktop" && (!desktopControlOrigin || !isTunnelConfigured())) {
       return apiError(
@@ -1570,6 +1581,10 @@ export async function launchHivraAgentForUser(
           && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID)) {
           return apiError(`This server needs an update before ${def.name} can use Hivra credits. Prepare it again, or launch with native sign-in.`, 409);
         }
+        if (usesContainerSandbox
+          && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID)) {
+          return apiError(`This server needs an update before it can run ${launchLabel}. Prepare it again, then launch.`, 409);
+        }
         if (launchAdmission && !targetSupportsLaunchModelSettings(context.target, type)) {
           return apiError("This host needs the model-settings provisioner update before launch with an API key. Prepare it again, or launch with native sign-in.", 409);
         }
@@ -1678,7 +1693,11 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
             ...candidate,
             channel: managedProvisionerChannel,
             requirePinnedCatalogDigest: requiresPinnedCatalogDigest,
-            runtimeId: anthropicCredits ? CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID : compatibilityRuntimeId,
+            runtimeId: anthropicCredits
+              ? CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID
+              : usesContainerSandbox
+                ? CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID
+                : compatibilityRuntimeId,
             runtimeLabel: launchLabel,
             // Claude Code takes model settings only on Hivra credits; its native
             // sign-in launch does not need them.

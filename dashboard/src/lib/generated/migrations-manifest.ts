@@ -600,4 +600,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261203030200", name: "billing_isolation_and_slot_limits" },
   { version: "20261203030300", name: "fix_attach_worker_leases_and_guards" },
   { version: "20261203030400", name: "fix_encryption_rotation_first_boot_and_resize_fks" },
+  { version: "20261203072000", name: "provider_release_admission_2026_12_03_2" },
 ];

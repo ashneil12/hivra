@@ -269,6 +269,12 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
       volumes: [{ name: "data", mountPath }],
       ...(Object.keys(env).length > 0 ? { env } : {}),
       ...(generatedSecrets.length > 0 ? { generatedSecrets } : {}),
+      ...(inspected.runtime?.kind === "docker-web" && inspected.runtime.seccompProfile
+        ? { seccompProfile: inspected.runtime.seccompProfile }
+        : {}),
+      ...(inspected.runtime?.kind === "docker-web" && inspected.runtime.shmSizeMb !== undefined
+        ? { shmSizeMb: inspected.runtime.shmSizeMb }
+        : {}),
       ...(inspected.runtime?.kind === "docker-web" && inspected.runtime.stopTimeoutSeconds
         ? { stopTimeoutSeconds: inspected.runtime.stopTimeoutSeconds }
         : {}),
