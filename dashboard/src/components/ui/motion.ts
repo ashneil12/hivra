@@ -28,7 +28,22 @@ export const hermesMotion = {
       mass: 0.88,
     },
   },
+  tactile: {
+    coyoteHoverMs: 140,
+    coyoteSubmenuMs: 130,
+    coyoteUndoMs: 3000,
+    hitstopMs: 50,
+    impactMs: 260,
+  },
 };
+
+export function getHitstopMs(reduceMotion: boolean): number {
+  return reduceMotion ? 0 : hermesMotion.tactile.hitstopMs;
+}
+
+export function getImpactMs(reduceMotion: boolean): number {
+  return reduceMotion ? 0 : hermesMotion.tactile.impactMs;
+}
 
 type PresenceOptions = {
   offset?: number;

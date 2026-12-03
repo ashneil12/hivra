@@ -211,7 +211,7 @@ export function ComputerCatalogPage(
     );
     // Picking a computer for an agent: the ones that can take it come first.
     return addingAgent
-      ? [...matching].sort((a, b) => Number(attachChoice.eligible.has(b.id)) - Number(attachChoice.eligible.has(a.id)))
+      ? matching.toSorted((a, b) => Number(attachChoice.eligible.has(b.id)) - Number(attachChoice.eligible.has(a.id)))
       : matching;
   }, [hivraComputers, filter, query, addingAgent, attachChoice.eligible]);
   const noneCanTakeAgent = addingAgent && attachChoice.loaded && !loading && !loadError && attachChoice.eligible.size === 0;

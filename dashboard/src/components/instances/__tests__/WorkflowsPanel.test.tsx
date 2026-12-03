@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
+import { hermesMotion } from "@/components/ui/motion";
 import { WorkflowsPanel } from "@/components/instances/WorkflowsPanel";
 
 describe("WorkflowsPanel", () => {
@@ -147,5 +148,53 @@ describe("WorkflowsPanel", () => {
     // The list is empty but the workflows aren't gone — they're all recoverable.
     expect(screen.getByText(/every workflow is hidden/i)).toBeInTheDocument();
     expect(screen.getByTestId("workflow-hidden-toggle")).toHaveTextContent(/hidden \(4\)/i);
+  });
+
+  it("shows an inline coyote-time Undo strip on hide that restores immediately or auto-dismisses", () => {
+    jest.useFakeTimers();
+    try {
+      render(<WorkflowsPanel onRunWorkflow={() => true} />);
+      fireEvent.click(screen.getByTestId("workflow-hide-inbox-triage"));
+
+      const status = screen.getByTestId("workflow-hide-undo");
+      expect(status).toHaveAttribute("role", "status");
+      expect(status).toHaveTextContent('Hidden "Inbox triage + drafts"');
+
+      fireEvent.click(screen.getByTestId("workflow-hide-undo-btn"));
+      expect(screen.getByTestId("workflow-row-inbox-triage")).toBeInTheDocument();
+      expect(screen.queryByTestId("workflow-hide-undo")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId("workflow-hide-competitor-teardown"));
+      expect(screen.getByTestId("workflow-hide-undo")).toHaveTextContent('Hidden "Competitor teardown"');
+
+      act(() => {
+        jest.advanceTimersByTime(hermesMotion.tactile.coyoteUndoMs);
+      });
+      expect(screen.queryByTestId("workflow-hide-undo")).not.toBeInTheDocument();
+      expect(screen.getByTestId("workflow-hidden-toggle")).toHaveTextContent(/hidden \(1\)/i);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("wires hitstop, scent title, and polite live status onto the Run button", () => {
+    jest.useFakeTimers();
+    try {
+      render(<WorkflowsPanel onRunWorkflow={() => true} />);
+      const runBtn = screen.getByTestId("workflow-run-weekly-metrics-brief");
+      expect(runBtn).toHaveAttribute("title", "Send this workflow prompt to chat");
+
+      fireEvent.click(runBtn);
+      expect(runBtn).toHaveAttribute("data-hitstop", "true");
+      const liveText = screen.getByText("Sent to chat");
+      expect(liveText).toHaveAttribute("aria-live", "polite");
+
+      act(() => {
+        jest.advanceTimersByTime(hermesMotion.tactile.hitstopMs + 60);
+      });
+      expect(runBtn).not.toHaveAttribute("data-hitstop");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

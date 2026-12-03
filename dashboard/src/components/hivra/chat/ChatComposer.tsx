@@ -75,8 +75,11 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // The box grows with what is typed, up to its cap, and shrinks back.
+  // Fallback for browsers without CSS field-sizing: content.
   useEffect(() => {
+    if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content")) {
+      return;
+    }
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";

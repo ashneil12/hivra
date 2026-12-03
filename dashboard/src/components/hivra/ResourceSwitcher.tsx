@@ -157,7 +157,7 @@ function ResourceSwitcherTrigger({
         // The label replaces the visible copy, so the status rides along as
         // the description; narrow hosts also hide its word.
         aria-describedby={name && status ? statusId : undefined}
-        title={name ? `Switch from ${name}` : "Switch agent or computer"}
+        title={name ? `Switch from ${name} (⌘K)` : "Switch agent or computer (⌘K)"}
         onClick={toggle}
         className={variant === "sidebar" ? styles.sidebarSwitcher : styles.switcher}
       >
@@ -216,6 +216,14 @@ function ResourceSwitcherMenu({
   // The route carries a raw backing id while the fleet list speaks
   // source-qualified uids (`x-<id>`), so accept either or the menu opens with
   // nothing marked and no way to see where you are.
+  const prefetchedRef = useRef(new Set<string>());
+  const prefetchAgent = useCallback((agent: UnifiedAgent) => {
+    const href = recentHref(agent.uid, agentHref(agent));
+    if (prefetchedRef.current.has(href)) return;
+    prefetchedRef.current.add(href);
+    router.prefetch?.(href);
+  }, [router]);
+
   const matched = workspaceAgents.agents.find(
     (agent) => agent.uid === currentUid || agent.id === currentUid,
   );
@@ -230,6 +238,7 @@ function ResourceSwitcherMenu({
       hivraError={workspaceAgents.hivraError}
       anchorRef={triggerRef}
       recents={recents}
+      onPrefetch={prefetchAgent}
       onSelect={(agent) => {
         onClose();
         router.push(recentHref(agent.uid, agentHref(agent)));

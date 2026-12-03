@@ -22,16 +22,8 @@ import {
   platformTokenBalanceConfig,
 } from "@/lib/billing/token-holdings";
 import { getActiveHivraToken } from "@/lib/billing/token-registry";
-import { BankrTransferHttpError, submitBankrTransfer } from "@/lib/billing/bankr-withdraw";
-
-/**
- * Only an explicit 4xx from Bankr (other than a request timeout) proves the
- * transfer was refused before anything was broadcast. Any other throw leaves
- * the outcome unknown, so the withdrawal claim must stay held.
- */
-function transferRefusedBeforeSend(err: unknown): boolean {
-  return err instanceof BankrTransferHttpError && err.status >= 400 && err.status < 500 && err.status !== 408;
-}
+import { submitBankrTransfer } from "@/lib/billing/bankr-withdraw";
+import { createWithdrawalClaim, executeClaimedTransfer } from "@/lib/billing/bankr-instance-withdraw-claim";
 import {
   withdrawDestinationHeldMessage,
   withdrawDestinationHeldUntil,
@@ -39,8 +31,6 @@ import {
 import { log } from "@/lib/logger";
 
 type JsonRpcFetch = typeof fetch;
-
-type QueryError = { code?: string; message?: string; details?: string; hint?: string } | null;
 
 export type InstanceBankrWithdrawAsset = "HERMESOS" | "ETH" | "HIVRA";
 
@@ -58,17 +48,6 @@ interface JsonRpcResponse {
     message?: string;
   };
 }
-
-type ClaimTable = {
-  insert: (...args: unknown[]) => {
-    select: (...args: unknown[]) => {
-      single: () => Promise<{ data: unknown; error: QueryError }>;
-    };
-  };
-  update: (...args: unknown[]) => {
-    eq: (...args: unknown[]) => Promise<{ error: QueryError }>;
-  };
-};
 
 export interface InstanceBankrWithdrawResult {
   status:
@@ -100,10 +79,6 @@ export interface BaseWithdrawalToken {
   decimals: number;
 }
 
-function claimTable(db: SupabaseLike): ClaimTable {
-  return db.from("bankr_withdrawals") as ClaimTable;
-}
-
 /**
  * A destination saved within the cooldown cannot receive anything yet
  * (withdraw-destination-policy.ts). Checked before any claim, key or
@@ -117,44 +92,6 @@ function destinationHold(record: InstanceBankrWalletRecord): InstanceBankrWithdr
     availableAt: heldUntil.toISOString(),
     errorMessage: withdrawDestinationHeldMessage(heldUntil),
   };
-}
-
-function withdrawalClaimPayload(
-  params: {
-    userId: string;
-    amountRaw: string;
-    recipient: string;
-    chain: "base";
-    tokenSymbol: string;
-    tokenAddress: string | null;
-    tokenDecimals: number;
-  },
-  includeTokenMetadata: boolean
-) {
-  return {
-    user_id: params.userId,
-    status: "in_flight",
-    amount_raw: params.amountRaw,
-    recipient: params.recipient,
-    ...(includeTokenMetadata
-      ? {
-          chain: params.chain,
-          token_symbol: params.tokenSymbol,
-          token_address: params.tokenAddress,
-          token_decimals: params.tokenDecimals,
-        }
-      : {}),
-  };
-}
-
-function isWithdrawalClaimTokenSchemaDrift(error: QueryError): boolean {
-  if (!error) return false;
-  const text = `${error.message ?? ""} ${error.details ?? ""} ${error.hint ?? ""}`.toLowerCase();
-  return (
-    text.includes("bankr_withdrawals") &&
-    text.includes("schema cache") &&
-    ["chain", "token_symbol", "token_address", "token_decimals"].some((column) => text.includes(column))
-  );
 }
 
 function getBaseRpcUrl(env: Record<string, string | undefined> = process.env) {
@@ -221,144 +158,6 @@ async function fetchBaseEthBalance(params: {
   };
 }
 
-async function createWithdrawalClaim(params: {
-  userId: string;
-  amountRaw: string;
-  recipient: string;
-  chain: "base";
-  tokenSymbol: string;
-  tokenAddress: string | null;
-  tokenDecimals: number;
-  db: SupabaseLike | null | undefined;
-}): Promise<{ claimId: string | null; result?: InstanceBankrWithdrawResult }> {
-  // Fail closed if there's no DB client. The `bankr_withdrawals` in-flight
-  // claim row is the only cross-process double-withdraw guard (the in-memory
-  // lock in the route is per-container and useless across serverless
-  // instances). Returning `{ claimId: null }` here would let the caller fall
-  // through to submitBankrTransfer with NO lock — refuse instead, mirroring
-  // the user-wallet withdraw path (bankr-withdraw.ts).
-  if (!params.db) {
-    return {
-      claimId: null,
-      result: {
-        status: "transfer_failed",
-        errorMessage:
-          "Agent wallet withdraw is temporarily unavailable (database not configured).",
-      },
-    };
-  }
-
-  const { data, error } = await claimTable(params.db)
-    .insert(withdrawalClaimPayload(params, true))
-    .select("id")
-    .single();
-
-  if (!error) {
-    return { claimId: typeof (data as { id?: unknown } | null)?.id === "string" ? (data as { id: string }).id : null };
-  }
-
-  if (isWithdrawalClaimTokenSchemaDrift(error)) {
-    log.warn("withdrawal claim schema cache missing token columns; retrying legacy claim insert", {
-      source: "agent-wallet-withdraw",
-      failureType: "agent_wallet_withdraw_claim_schema_drift",
-      userId: params.userId,
-      tokenSymbol: params.tokenSymbol,
-      missingColumnError: error.message ?? null,
-    });
-
-    const legacy = await claimTable(params.db)
-      .insert(withdrawalClaimPayload(params, false))
-      .select("id")
-      .single();
-
-    if (!legacy.error) {
-      return {
-        claimId: typeof (legacy.data as { id?: unknown } | null)?.id === "string"
-          ? (legacy.data as { id: string }).id
-          : null,
-      };
-    }
-
-    if (legacy.error.code === "23505") {
-      return {
-        claimId: null,
-        result: {
-          status: "already_in_flight",
-          errorMessage: "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
-        },
-      };
-    }
-
-    return {
-      claimId: null,
-      result: {
-        status: "transfer_failed",
-        errorMessage: `Failed to record withdrawal claim: ${legacy.error.message ?? "unknown error"}`,
-      },
-    };
-  }
-
-  if (error.code === "23505") {
-    return {
-      claimId: null,
-      result: {
-        status: "already_in_flight",
-        errorMessage: "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
-      },
-    };
-  }
-
-  return {
-    claimId: null,
-    result: {
-      status: "transfer_failed",
-      errorMessage: `Failed to record withdrawal claim: ${error.message ?? "unknown error"}`,
-    },
-  };
-}
-
-async function finalizeWithdrawalClaim(params: {
-  claimId: string | null;
-  db: SupabaseLike | null | undefined;
-  status: "submitted" | "failed" | "cancelled";
-  txHash?: string | null;
-  errorMessage?: string | null;
-}) {
-  if (!params.db || !params.claimId) return;
-
-  const { error } = await claimTable(params.db)
-    .update({
-      status: params.status,
-      tx_hash: params.txHash ?? null,
-      error_message: params.errorMessage ?? null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", params.claimId);
-
-  if (error) {
-    // This update is the ONLY thing that frees the durable per-user in_flight
-    // lock (partial unique index uq_bankr_withdrawals_one_in_flight_per_user).
-    // supabase-js resolves (does not throw) on a query error, so a failed
-    // release was previously swallowed — silently wedging the user's withdraw
-    // lock forever (every later attempt 409s "already in progress"). Surface
-    // it loudly so ops can clear the stale claim. Do NOT throw: on the
-    // 'submitted' path the on-chain transfer already succeeded, and throwing
-    // would turn a completed withdrawal into a 500 (prompting a retry that
-    // then 409s). A TTL/on-chain reconciler to auto-clear stale in_flight rows
-    // is the recommended follow-up.
-    log.error(
-      "withdrawal claim release failed; in_flight lock may be stuck",
-      error,
-      {
-        source: "bankr-instance-withdraw",
-        failureType: "withdrawal_claim_release_failed",
-        claimId: params.claimId,
-        finalStatus: params.status,
-        txHash: params.txHash ?? null,
-      }
-    );
-  }
-}
 
 type WithdrawForInstanceParams = {
   instanceId: string;
@@ -367,6 +166,7 @@ type WithdrawForInstanceParams = {
   userId: string;
   expectedRecipient?: string;
   amountDisplay: string;
+  beforeTransfer?: (claimId: string) => Promise<void>;
   rpcUrl?: string;
   fetchImpl?: JsonRpcFetch;
   env?: Record<string, string | undefined>;
@@ -524,6 +324,7 @@ type WithdrawCoreParams = {
   now?: Date;
   amountDisplay: string;
   expectedRecipient?: string;
+  beforeTransfer?: (claimId: string) => Promise<void>;
   rpcUrl?: string;
   fetchImpl?: JsonRpcFetch;
   env?: Record<string, string | undefined>;
@@ -643,55 +444,30 @@ async function withdrawAssetCore(
   });
   if (claim.result) return claim.result;
 
-  let txHash: string | null;
-  try {
-    txHash = await submitBankrTransfer({
-      apiKey,
-      tokenAddress: asset.bankrTokenAddress,
-      recipientAddress: recipient,
-      amountDisplay,
-      ...(asset.isNativeToken ? { isNativeToken: true } : {}),
-      env: params.env,
-      fetchImpl: params.fetchImpl,
-    });
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    if (!transferRefusedBeforeSend(err)) {
-      // The transfer may already have reached Bankr: keep the in-flight claim
-      // held so a retry cannot send the funds a second time.
-      return {
-        status: "transfer_failed",
-        errorMessage: `Withdrawal pending verification: ${errorMessage}. Withdrawals stay locked until the outcome is confirmed; try again later.`,
-        amountRaw,
-        amountDisplay,
-        recipientAddress: recipient,
-      };
-    }
-    await finalizeWithdrawalClaim({
-      claimId: claim.claimId,
-      db,
-      status: "failed",
-      errorMessage,
-    });
-    return {
-      status: "transfer_failed",
-      errorMessage,
-      amountRaw,
-      amountDisplay,
-      recipientAddress: recipient,
-    };
-  }
-
-  await finalizeWithdrawalClaim({
+  const outcome = await executeClaimedTransfer({
     claimId: claim.claimId,
     db,
-    status: "submitted",
-    txHash,
+    userId: params.userId,
+    amountRaw,
+    amountDisplay,
+    recipient,
+    beforeTransfer: params.beforeTransfer,
+    submit: () =>
+      submitBankrTransfer({
+        apiKey,
+        tokenAddress: asset.bankrTokenAddress,
+        recipientAddress: recipient,
+        amountDisplay,
+        ...(asset.isNativeToken ? { isNativeToken: true } : {}),
+        env: params.env,
+        fetchImpl: params.fetchImpl,
+      }),
   });
+  if (!outcome.ok) return outcome.result;
 
   return {
     status: "submitted",
-    txHash,
+    txHash: outcome.txHash,
     amountRaw,
     amountDisplay,
     recipientAddress: recipient,
@@ -819,51 +595,27 @@ async function withdrawBaseTokenCore(
   });
   if (claim.result) return claim.result;
 
-  let txHash: string | null;
-  try {
-    txHash = await submitBankrTransfer({
-      apiKey,
-      tokenAddress: token.bankrTokenAddress,
-      recipientAddress: recipient,
-      amountDisplay,
-      ...(token.isNativeToken ? { isNativeToken: true } : {}),
-      env: params.env,
-      fetchImpl: params.fetchImpl,
-    });
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    if (!transferRefusedBeforeSend(err)) {
-      // The transfer may already have reached Bankr: keep the in-flight claim
-      // held so a retry cannot send the funds a second time.
-      return {
-        status: "transfer_failed",
-        errorMessage: `Withdrawal pending verification: ${errorMessage}. Withdrawals stay locked until the outcome is confirmed; try again later.`,
-        amountRaw,
-        amountDisplay,
-        recipientAddress: recipient,
-      };
-    }
-    await finalizeWithdrawalClaim({
-      claimId: claim.claimId,
-      db,
-      status: "failed",
-      errorMessage,
-    });
-    return {
-      status: "transfer_failed",
-      errorMessage,
-      amountRaw,
-      amountDisplay,
-      recipientAddress: recipient,
-    };
-  }
-
-  await finalizeWithdrawalClaim({
+  const outcome = await executeClaimedTransfer({
     claimId: claim.claimId,
     db,
-    status: "submitted",
-    txHash,
+    userId: params.userId,
+    amountRaw,
+    amountDisplay,
+    recipient,
+    beforeTransfer: params.beforeTransfer,
+    submit: () =>
+      submitBankrTransfer({
+        apiKey,
+        tokenAddress: token.bankrTokenAddress,
+        recipientAddress: recipient,
+        amountDisplay,
+        ...(token.isNativeToken ? { isNativeToken: true } : {}),
+        env: params.env,
+        fetchImpl: params.fetchImpl,
+      }),
   });
+  if (!outcome.ok) return outcome.result;
+  const txHash = outcome.txHash;
 
   const wallet = instanceBankrWalletPublicSummary(record);
   try {
@@ -903,6 +655,7 @@ export async function withdrawBaseTokenForInstance(params: {
   recipientAddress: string;
   amountDisplay: string;
   token: BaseWithdrawalToken;
+  beforeTransfer?: (claimId: string) => Promise<void>;
   rpcUrl?: string;
   fetchImpl?: JsonRpcFetch;
   env?: Record<string, string | undefined>;
@@ -913,6 +666,7 @@ export async function withdrawBaseTokenForInstance(params: {
     amountDisplay: params.amountDisplay,
     recipientAddress: params.recipientAddress,
     token: params.token,
+    beforeTransfer: params.beforeTransfer,
     rpcUrl: params.rpcUrl,
     fetchImpl: params.fetchImpl,
     env: params.env,
@@ -1016,6 +770,7 @@ export async function withdrawHermesTokensForInstance(
     userId: params.userId,
     amountDisplay: params.amountDisplay,
     expectedRecipient: params.expectedRecipient,
+    beforeTransfer: params.beforeTransfer,
     asset: "HERMESOS",
     rpcUrl: params.rpcUrl,
     fetchImpl: params.fetchImpl,
@@ -1036,6 +791,7 @@ export async function withdrawHivraTokensForInstance(
     userId: params.userId,
     amountDisplay: params.amountDisplay,
     expectedRecipient: params.expectedRecipient,
+    beforeTransfer: params.beforeTransfer,
     asset: "HIVRA",
     now: params.now,
     rpcUrl: params.rpcUrl,
@@ -1053,6 +809,7 @@ export async function withdrawBaseEthForInstance(
     userId: params.userId,
     amountDisplay: params.amountDisplay,
     expectedRecipient: params.expectedRecipient,
+    beforeTransfer: params.beforeTransfer,
     asset: "ETH",
     rpcUrl: params.rpcUrl,
     fetchImpl: params.fetchImpl,

@@ -148,3 +148,51 @@ it("sends nothing and cancels the claim when the hook throws", async () => {
   expect(fetchImpl.mock.calls.map(([url]) => url).filter((url) => !url.includes("/api-keys"))).toEqual([]);
   expect(mockClaimUpdates).toEqual([expect.objectContaining({ status: "cancelled", error_message: "hold not written" })]);
 });
+
+it("releases the in_flight claim as failed when mintScopedTransferApiKey returns 503", async () => {
+  const fetchImpl = jest.fn(async () => ({
+    ok: false,
+    status: 503,
+    text: async () => "service unavailable",
+  }));
+  const result = await withdrawAllHermesTokensForUser({
+    userId: "user_1",
+    destination: "verified_wallet",
+    fetchImpl: fetchImpl as never,
+  });
+  expect(result).toMatchObject({
+    status: "transfer_failed",
+    errorMessage: "Bankr API key mint failed status=503",
+  });
+  expect(result.transferMayHaveBeenSent).toBeUndefined();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(mockClaimUpdates).toEqual([
+    expect.objectContaining({
+      status: "failed",
+      error_message: "Bankr API key mint failed status=503",
+    }),
+  ]);
+});
+
+it("releases the in_flight claim as failed when mintScopedTransferApiKey throws a network error", async () => {
+  const fetchImpl = jest.fn(async () => {
+    throw new Error("ECONNRESET");
+  });
+  const result = await withdrawAllHermesTokensForUser({
+    userId: "user_1",
+    destination: "verified_wallet",
+    fetchImpl: fetchImpl as never,
+  });
+  expect(result).toMatchObject({
+    status: "transfer_failed",
+    errorMessage: "ECONNRESET",
+  });
+  expect(result.transferMayHaveBeenSent).toBeUndefined();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(mockClaimUpdates).toEqual([
+    expect.objectContaining({
+      status: "failed",
+      error_message: "ECONNRESET",
+    }),
+  ]);
+});

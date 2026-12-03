@@ -47,7 +47,7 @@ const POPULAR_ORDER = new Map<string, number>(
 );
 
 function sortApps(apps: CatalogApp[]): CatalogApp[] {
-  return [...apps].sort((a, b) => {
+  return apps.toSorted((a, b) => {
     const pa = POPULAR_ORDER.has(a.slug) ? (POPULAR_ORDER.get(a.slug) as number) : Number.POSITIVE_INFINITY;
     const pb = POPULAR_ORDER.has(b.slug) ? (POPULAR_ORDER.get(b.slug) as number) : Number.POSITIVE_INFINITY;
     if (pa !== pb) return pa - pb;

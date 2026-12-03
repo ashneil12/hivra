@@ -607,9 +607,7 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
     try {
       profiles = JSON.parse(rawJson);
     } catch (err) {
-      throw new Error(
-        `Failed to parse profile sync output: ${err instanceof Error ? err.message : String(err)}`
-      );
+      throw new Error(`Failed to parse profile sync output: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
 
     const { data: currentDbProfiles, error: currentDbProfilesError } = await supabaseAdmin!
@@ -894,7 +892,7 @@ EOF\n`;
       const { error: rollbackError } = await supabaseAdmin!.from("profiles").delete().eq("id", profile.id);
       if (rollbackError) {
         const reason = e instanceof Error ? e.message : String(e);
-        throw new Error(`Profile creation failed: ${reason}. Rollback failed to delete profile record.`);
+        throw new Error(`Profile creation failed: ${reason}. Rollback failed to delete profile record.`, { cause: e });
       }
       throw e;
     }

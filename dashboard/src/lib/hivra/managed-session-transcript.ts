@@ -140,10 +140,14 @@ function describeToolInput(source: Record<string, unknown> | null, depth = 0): s
   for (const key of ["command", "cmd"]) {
     const value = source[key];
     if (typeof value === "string" && value.trim()) return prettyCommand(value);
-    if (Array.isArray(value) && value.every((part) => typeof part === "string")) return prettyCommand(value.join(" "));
+    if (Array.isArray(value) && value.length > 0 && value.every((part) => typeof part === "string")) {
+      const joined = prettyCommand(value.join(" "));
+      if (joined) return joined;
+    }
   }
-  if (Array.isArray(source.argv) && source.argv.every((part) => typeof part === "string")) {
-    return prettyCommand((source.argv as string[]).join(" "));
+  if (Array.isArray(source.argv) && source.argv.length > 0 && source.argv.every((part) => typeof part === "string")) {
+    const joined = prettyCommand((source.argv as string[]).join(" "));
+    if (joined) return joined;
   }
   for (const key of ["file_path", "path", "filePath", "pattern", "query", "url"]) {
     const value = source[key];

@@ -130,18 +130,11 @@ export async function probeInstanceGateway(input: {
 
   let primaryError: Error | null = null;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-    let response: Response;
-    try {
-      response = await fetch(probeUrl, {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const response = await fetch(probeUrl, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
     return {
       instanceId: input.instanceId,
       gatewayUrl: input.gatewayUrl,
@@ -156,21 +149,14 @@ export async function probeInstanceGateway(input: {
 
   if (primaryError && looksLikeTlsError(primaryError)) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-      let h11Response: Response;
-      try {
-        h11Response = await fetch(probeUrl, {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          // @ts-expect-error: undici-specific dispatcher option not in
-          // the standard fetch type; runtime supports it on Node 18+.
-          dispatcher: getHttp11Dispatcher(),
-        });
-      } finally {
-        clearTimeout(timer);
-      }
+      const h11Response = await fetch(probeUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        // @ts-expect-error: undici-specific dispatcher option not in
+        // the standard fetch type; runtime supports it on Node 18+.
+        dispatcher: getHttp11Dispatcher(),
+      });
       if (h11Response.status < 500) {
         return {
           instanceId: input.instanceId,

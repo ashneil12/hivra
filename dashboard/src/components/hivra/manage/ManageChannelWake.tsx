@@ -45,6 +45,7 @@ function urlOf(agentId: string): string {
 
 export function ManageChannelWake({ agentId, disabled, onChanged }: { agentId: string; disabled: boolean; onChanged?: () => void }) {
   const [state, setState] = useState<{ agentId: string; setting: ChannelWakeSetting } | null>(null);
+  const [optimistic, setOptimistic] = useState<{ agentId: string; enabled: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,30 +64,34 @@ export function ManageChannelWake({ agentId, disabled, onChanged }: { agentId: s
   const setting = state?.agentId === agentId ? state.setting : null;
   if (!setting?.available) return null;
 
+  const checked = optimistic?.agentId === agentId ? optimistic.enabled : setting.enabled;
+
   const toggle = async () => {
     if (busy) return;
+    const nextEnabled = !checked;
     setBusy(true);
+    setOptimistic({ agentId, enabled: nextEnabled });
     setError(null);
     try {
       const r = await fetch(urlOf(agentId), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: !setting.enabled }),
+        body: JSON.stringify({ enabled: nextEnabled }),
       });
       const j = await readJson(r);
       if (!r.ok || j?.success !== true) {
         throw new Error(typeof j?.error === "string" && j.error ? j.error : "Could not save this setting.");
       }
       setState({ agentId, setting: settingOf(j.data) });
+      setOptimistic(null);
       onChanged?.();
     } catch (cause) {
+      setOptimistic(null);
       setError(cause instanceof Error ? cause.message : "Could not save this setting.");
     } finally {
       setBusy(false);
     }
   };
-
-  const checked = setting.enabled;
   return (
     <div style={{ display: "grid", gap: 6, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>

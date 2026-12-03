@@ -122,7 +122,7 @@ export function assertHetznerCreationReceiptMatchesObservation(
     action: { ...value.action, status: undefined },
     nextActions: value.nextActions.map((item) => ({
       ...item, status: undefined,
-      resources: [...item.resources].sort((a, b) => a.id.localeCompare(b.id)),
+      resources: item.resources.toSorted((a, b) => a.id.localeCompare(b.id)),
     })).sort((a, b) => a.id.localeCompare(b.id)),
   });
   if (JSON.stringify(identity(receipt)) !== JSON.stringify(identity(observed))) {

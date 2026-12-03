@@ -36,10 +36,9 @@ export function createWorkspaceBrowserBridge(computerId: string, boxOrigin: stri
   const pending = new Map<string, { resolve: (data: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   const status = (value: WorkspacePhase) => { phase = value; ports.status(value); };
   const revoke = (id: string) => {
-    const cancellation = new AbortController(), timeout = setTimeout(() => cancellation.abort(), 5000);
     void fetcher("/api/workspace/sessions", { method: "DELETE", credentials: "same-origin", cache: "no-store", redirect: "error",
-      keepalive: true, signal: cancellation.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: id }) })
-      .catch(() => undefined).finally(() => clearTimeout(timeout));
+      keepalive: true, signal: AbortSignal.timeout(5000), headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: id }) })
+      .catch(() => undefined);
   };
   function reset(notify: boolean) {
     attempt++; controller?.abort(); controller = null; clearTimeout(timer); clearTimeout(expiry);

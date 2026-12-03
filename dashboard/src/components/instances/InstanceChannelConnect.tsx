@@ -432,7 +432,7 @@ function CredentialField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onEnter();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) onEnter();
           }}
           spellCheck={false}
           // Browsers ignore "off" on password inputs; "new-password" keeps a

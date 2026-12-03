@@ -8,7 +8,9 @@
 // is worse than no ring. MonoCode's "Compact now" action is left out: the
 // agent CLI compacts on its own.
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
+import { hermesMotion } from "@/components/ui/motion";
+import { useHoverGrace } from "@/components/ui/tactile";
 import { contextRatio, contextTooltip, type ContextUsage } from "./contextUsage";
 import { Popover } from "./Popover";
 import styles from "./chat.module.css";
@@ -25,7 +27,7 @@ function ringClass(ratio: number): string {
 }
 
 export function ContextMeter({ usage }: { usage?: ContextUsage }) {
-  const [hovered, setHovered] = useState(false);
+  const hover = useHoverGrace({ closeDelayMs: hermesMotion.tactile.coyoteHoverMs });
   const root = useRef<HTMLSpanElement>(null);
   const ratio = contextRatio(usage);
   if (!usage || ratio === null) return null;
@@ -36,10 +38,10 @@ export function ContextMeter({ usage }: { usage?: ContextUsage }) {
       ref={root}
       className={styles.meter}
       data-context-meter
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={() => setHovered(true)}
-      onBlur={() => setHovered(false)}
+      onMouseEnter={() => hover.enter()}
+      onMouseLeave={hover.leave}
+      onFocus={() => hover.openNow()}
+      onBlur={hover.closeNow}
       tabIndex={0}
       role="img"
       aria-label={`${headline}, ${detail}`}
@@ -62,8 +64,16 @@ export function ContextMeter({ usage }: { usage?: ContextUsage }) {
           />
         ) : null}
       </svg>
-      {hovered ? (
-        <Popover anchor={root} side="top" align="end" className={styles.meterTip}>
+      {hover.open ? (
+        <Popover
+          anchor={root}
+          side="top"
+          align="end"
+          onDismiss={hover.closeNow}
+          onMouseEnter={() => hover.enter()}
+          onMouseLeave={hover.leave}
+          className={styles.meterTip}
+        >
           <div className={styles.meterHeadline}>{headline}</div>
           <div className={styles.meterDetail}>{detail}</div>
           <div className={styles.meterDetail}>Last reported by the agent</div>

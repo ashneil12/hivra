@@ -1,4 +1,5 @@
 import { BROWSER_SIDECAR_MIN_RAM_MB } from "@/lib/browser-sidecar/deployment-gate";
+import { buildProxmoxProvisionLockPrelude, type ProxmoxProvisionLockOptions } from "@/lib/services/proxmox/provision-lock";
 import { trimTrailingSlashes } from "@/lib/string-utils";
 import { DEFAULT_WAKE_ORIGIN } from "@/lib/services/caddy-wake-fallback";
 import type { InstanceBackend } from "@/lib/services/hetzner-instance-service";
@@ -564,6 +565,8 @@ fi
 echo "HERMES_TENANT_ISOLATION_READY"
 `;
 }
+export { buildProxmoxProvisionLockPrelude, type ProxmoxProvisionLockOptions };
+
 export function buildProxmoxProvisionScript(params: {
   instanceId: string;
   vmName: string;
@@ -677,24 +680,7 @@ set -euo pipefail
 # (qm -> kvm) inherit it, and POSIX file locks survive exec(2). Once any kvm
 # inherits the lock fd, the lock cannot be released until that VM exits, which
 # deadlocks every subsequent provision. mkdir leaves no fd behind.
-HERMES_PROXMOX_LOCK_DIR=/run/lock/hermes-proxmox-provision.lock.d
-HERMES_PROXMOX_LOCK_DEADLINE=$((SECONDS + 600))
-while ! mkdir "$HERMES_PROXMOX_LOCK_DIR" 2>/dev/null; do
-  if [ -d "$HERMES_PROXMOX_LOCK_DIR" ]; then
-    holder_pid="$(cat "$HERMES_PROXMOX_LOCK_DIR/pid" 2>/dev/null || true)"
-    if [ -n "$holder_pid" ] && ! kill -0 "$holder_pid" 2>/dev/null; then
-      rm -rf "$HERMES_PROXMOX_LOCK_DIR"
-      continue
-    fi
-  fi
-  if [ "$SECONDS" -ge "$HERMES_PROXMOX_LOCK_DEADLINE" ]; then
-    echo "Timed out waiting for hermes-proxmox provision lock" >&2
-    exit 1
-  fi
-  sleep 1
-done
-echo "$$" > "$HERMES_PROXMOX_LOCK_DIR/pid"
-trap 'rm -rf "$HERMES_PROXMOX_LOCK_DIR"' EXIT
+${buildProxmoxProvisionLockPrelude()}
 
 bash <<'HERMES_PROXMOX_LOCKED'
 set -euo pipefail

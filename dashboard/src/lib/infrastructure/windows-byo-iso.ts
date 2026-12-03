@@ -323,7 +323,7 @@ case "$FINAL" in /*) ;; *) exit 4;; esac
 mkdir -p -- "$TASK_ROOT" "$(dirname -- "$FINAL")"
 chmod 700 "$TASK_ROOT"
 exec 9>"$TASK_ROOT/start.lock"
-flock -x 9
+flock -x -w 60 9 || { echo iso-download-lock-timeout >&2; exit 11; }
 [ ! -e "$FINAL" ] || { echo iso-already-exists >&2; exit 5; }
 [ ! -e "$FINAL.hivra-source" ] || { echo iso-metadata-conflict >&2; exit 5; }
 [ ! -e "$STATUS" ] || exit 6
@@ -351,12 +351,12 @@ tmp="$STATUS.tmp.$$"
 printf '${WINDOWS_ISO_DOWNLOAD_PROTOCOL}\\tqueued\\t0\\t\\n' >"$tmp"
 chmod 600 "$tmp"
 mv -f "$tmp" "$STATUS"
-if ! systemd-run --quiet --collect --no-block --unit=hivra-winiso-download --property=RuntimeMaxSec=12h --setenv="HIVRA_FINAL=$FINAL" --setenv="HIVRA_EXPECTED_SIZE=$CONTENT_LENGTH" --setenv=${shellQuote(`HIVRA_SOURCE=${observedSource}`)} /bin/bash -c ${shellQuote(worker)}; then
+if ! systemd-run --quiet --collect --no-block --unit=hivra-winiso-download --property=RuntimeMaxSec=12h --setenv="HIVRA_FINAL=$FINAL" --setenv="HIVRA_EXPECTED_SIZE=$CONTENT_LENGTH" --setenv=${shellQuote(`HIVRA_SOURCE=${observedSource}`)} /bin/bash -c ${shellQuote(worker)} 9>&-; then
   rm -f -- "$REQUEST" "$STATUS" "$PART_PATH_FILE" "$ACTIVE"
   exit 7
 fi
 if ! printf '%s\\n' "$DIRECT_URL" | timeout 15s tee "$REQUEST" >/dev/null; then
-  systemctl stop hivra-winiso-download.service >/dev/null 2>&1 || true
+  systemctl stop hivra-winiso-download.service 9>&- >/dev/null 2>&1 || true
   rm -f -- "$REQUEST" "$STATUS" "$PART_PATH_FILE" "$ACTIVE"
   echo iso-fifo-timeout >&2
   exit 10
@@ -506,14 +506,14 @@ EOF
 }
 verify_iso || { echo iso-evidence-changed >&2; exit 4; }
 exec 9>/run/lock/hivra-windows-launch.lock
-flock -x 9
+flock -x -w 60 9 || { echo windows-launch-lock-timeout >&2; exit 11; }
 for config in /etc/pve/qemu-server/*.conf; do
   [ -f "$config" ] || continue
   tags=$(sed -n 's/^tags:[[:space:]]*//p' "$config")
-  case ";$tags;" in *\;${operationTag}\;*)
-    case ";$tags;" in *\;${agentTag}\;*) ;; *) exit 5;; esac
-    case ";$tags;" in *\;${bindingTag}\;*) ;; *) exit 5;; esac
-    case ";$tags;" in *\;${allocationTag}\;*) ;; *) exit 5;; esac
+  case ";$tags;" in *\\;${operationTag}\\;*)
+    case ";$tags;" in *\\;${agentTag}\\;*) ;; *) exit 5;; esac
+    case ";$tags;" in *\\;${bindingTag}\\;*) ;; *) exit 5;; esac
+    case ";$tags;" in *\\;${allocationTag}\\;*) ;; *) exit 5;; esac
     grep -Fxq ${shellQuote(`ide2: ${input.isoVolume},media=cdrom`)} "$config" || exit 5
     vmid=\${config##*/}; vmid=\${vmid%.conf}; printf 'HIVRA_WINDOWS_RESULT\\t%s\\n' "$vmid"; exit 0;;
   esac
@@ -526,16 +526,16 @@ done
 created=0
 cleanup() { status=$?; if [ "$status" -ne 0 ] && [ "$created" -eq 1 ]; then
   tags=$(qm config "$VMID" 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p' || true)
-  case ";$tags;" in *\;${operationTag}\;*\;${agentTag}\;*) qm stop "$VMID" --timeout 30 >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true;; esac
+  case ";$tags;" in *\\;${operationTag}\\;*\\;${agentTag}\\;*) qm stop "$VMID" --timeout 30 9>&- >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 9>&- >/dev/null 2>&1 || true;; esac
 fi; exit "$status"; }
 trap cleanup EXIT
 verify_iso || { echo iso-evidence-changed >&2; exit 4; }
 qm create "$VMID" --name ${shellQuote(input.name)} --ostype win11 --machine q35 --bios ovmf --cpu host --cores ${input.cpu} --memory ${memoryMb} --balloon 0 \\
   --efidisk0 ${shellQuote(`${context.runtime.storage}:1,efitype=4m,pre-enrolled-keys=1`)} --tpmstate0 ${shellQuote(`${context.runtime.storage}:1,version=v2.0`)} \\
   --sata0 ${shellQuote(`${context.runtime.storage}:${input.diskGb},discard=on,ssd=1`)} --ide2 ${shellQuote(`${input.isoVolume},media=cdrom`)} --boot ${shellQuote("order=ide2;sata0")} \\
-  --net0 ${shellQuote(`e1000,bridge=${context.runtime.bridge}`)} --vga virtio --tags ${shellQuote(`hivra;hivra-windows;${operationTag};${allocationTag};${agentTag};${bindingTag}`)} >/dev/null
+  --net0 ${shellQuote(`e1000,bridge=${context.runtime.bridge}`)} --vga virtio --tags ${shellQuote(`hivra;hivra-windows;${operationTag};${allocationTag};${agentTag};${bindingTag}`)} 9>&- >/dev/null
 created=1
-qm start "$VMID" >/dev/null
+qm start "$VMID" 9>&- >/dev/null
 printf 'HIVRA_WINDOWS_RESULT\\t%s\\n' "$VMID"
 trap - EXIT`;
 }
@@ -560,7 +560,7 @@ EOF
 [ "$MTIME" = "${input.mediaEvidence.modifiedAtSeconds}" ] || exit 4
 [ "$(printf '%s\\0%s\\0%s\\0%s\\0%s\\0%s' "$ISO_PATH" "$DEVICE" "$INODE" "$SIZE" "$MTIME" "$CTIME" | sha256sum | awk '{print $1}')" = ${shellQuote(input.mediaEvidence.fileIdentitySha256)} ] || exit 4
 exec 9>/run/lock/hivra-windows-launch.lock
-flock -x 9
+flock -x -w 60 9 || { echo windows-launch-lock-timeout >&2; exit 11; }
 found=''
 for config in /etc/pve/qemu-server/*.conf; do
   [ -f "$config" ] || continue
@@ -575,7 +575,7 @@ ${requiredTags.map(tag => `  printf '%s\\n' "$observed_tags" | tr ';' '\\n' | gr
 done
 [ -n "$found" ] || exit 7
 state=$(qm status "$found" 2>/dev/null | awk '{print $2}')
-case "$state" in running) ;; stopped) qm start "$found" >/dev/null;; *) exit 8;; esac
+case "$state" in running) ;; stopped) qm start "$found" 9>&- >/dev/null;; *) exit 8;; esac
 printf 'HIVRA_WINDOWS_RESULT\\t%s\\n' "$found"`;
 }
 

@@ -73,7 +73,7 @@ function firewall(raw: unknown, current: FirstBootFirewallScope, allowLegacySshO
   const f = parsed.data;
   const expected = firstBootFirewallRequest(current);
   const entries = (labels: Record<string, string>) => JSON.stringify(Object.entries(labels).sort(([a], [b]) => a.localeCompare(b)));
-  const ruleKey = (rule: { port: string; source_ips: string[] }) => `${rule.port}:${[...rule.source_ips].sort().join(",")}`;
+  const ruleKey = (rule: { port: string; source_ips: string[] }) => `${rule.port}:${rule.source_ips.toSorted().join(",")}`;
   const rules = f.rules.map(ruleKey).sort().join("|");
   const expectedRules = expected.rules.map(ruleKey).sort().join("|");
   const legacyRules = expected.rules.filter(rule => rule.port === "22").map(ruleKey).join("|");

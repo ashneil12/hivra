@@ -52,7 +52,13 @@ import { useRecordVisit } from "@/components/workspace/useRecordVisit";
 import { hermesRuntimeUid } from "@/lib/workspace/runtime-selection";
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
 
-import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { LoadingState } from "@/components/ui/LoadingState";
+import {
+  CONNECT_MODAL_OVERLAY_STYLE,
+  CONNECT_MODAL_PANEL_STYLE,
+  ConnectModalHeader,
+  InstanceStaleBanner,
+} from "./InstanceStaleBanner";
 interface Instance {
   id: string;
   name: string;
@@ -317,68 +323,6 @@ function CommandPanelSheet({ onClose, children }: { onClose: () => void; childre
 
 // Shared chrome for the Telegram and Channels connect modals. The panel caps
 // to the visible viewport (keyboard included) and keeps its close button in a
-// pinned header; under 640px the <style> in the page turns it into a sheet.
-const CONNECT_MODAL_OVERLAY_STYLE: React.CSSProperties = {
-  position: 'fixed',
-  top: 0,
-  left: 0,
-  right: 0,
-  height: 'var(--workspace-viewport-height, 100dvh)',
-  background: 'color-mix(in srgb, var(--overlay-bg) 78%, rgba(0,0,0,0.22))',
-  backdropFilter: 'blur(10px)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 9999,
-  boxSizing: 'border-box',
-  paddingTop: 'max(clamp(16px, 2.4vw, 30px), env(safe-area-inset-top, 0px))',
-  paddingRight: 'max(clamp(16px, 2.4vw, 30px), env(safe-area-inset-right, 0px))',
-  paddingBottom: 'max(clamp(16px, 2.4vw, 30px), env(safe-area-inset-bottom, 0px))',
-  paddingLeft: 'max(clamp(16px, 2.4vw, 30px), env(safe-area-inset-left, 0px))',
-};
-
-const CONNECT_MODAL_PANEL_STYLE: React.CSSProperties = {
-  position: 'relative',
-  display: 'flex',
-  flexDirection: 'column',
-  maxHeight: 'calc(var(--workspace-viewport-height, 100dvh) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
-  overflow: 'hidden',
-  boxSizing: 'border-box',
-  background: 'color-mix(in srgb, var(--bg-surface) 96%, transparent)',
-  border: '1px solid var(--etched-border)',
-  boxShadow: 'var(--hg-shadow-lg)',
-};
-
-function ConnectModalHeader({ title, onClose }: { title: string; onClose: () => void }) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-        flexShrink: 0,
-        padding: '0 0 0 16px',
-        background: 'var(--bg-surface)',
-        borderBottom: '1px solid var(--etched-border)',
-      }}
-    >
-      <span className="mono" style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.14em', color: 'var(--text-muted)' }}>
-        {title}
-      </span>
-      <button
-        type="button"
-        autoFocus
-        onClick={onClose}
-        aria-label="Close"
-        style={{ width: 44, height: 44, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderLeft: '1px solid var(--etched-border)', background: 'transparent', cursor: 'pointer', color: 'var(--text-muted)' }}
-      >
-        <X size={16} />
-      </button>
-    </div>
-  );
-}
-
 export default function InstanceDetailPage() {
   const { id } = useParams() as { id: string };
   const router = useRouter();
@@ -386,6 +330,7 @@ export default function InstanceDetailPage() {
   const [instance, setInstance] = useState<Instance | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryingStatus, setRetryingStatus] = useState(false);
   const [terminalVisible, setTerminalVisible] = useState(false);
   const [terminalMode] = useState<"shell" | "tui">("shell");
   const [explorerVisible, setExplorerVisible] = useState(false);
@@ -949,11 +894,11 @@ export default function InstanceDetailPage() {
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, height: "100%" }}>
-      <ThinkingOrb state="searching" size={32} />
+      <LoadingState label="Opening your agent…" compact />
     </div>
   );
 
-  if (error || !instance) return (
+  if (!instance) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, height: "100%", padding: 16, boxSizing: "border-box" }}>
       <div data-testid="instance-load-error" style={{ display: "grid", gap: 14, border: "1px solid var(--hg-bad)", background: "color-mix(in srgb, var(--hg-bad) 8%, transparent)", padding: 20, width: "min(480px, 100%)", boxSizing: "border-box" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -1115,6 +1060,17 @@ export default function InstanceDetailPage() {
             below) so it can never push the chat off a short phone screen, and
             the activation nudge moves below any system alert. */}
         <div className="instance-chat-banner-stack" style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+
+        {error ? (
+          <InstanceStaleBanner
+            error={error}
+            retrying={retryingStatus}
+            onRetry={() => {
+              setRetryingStatus(true);
+              void fetchInstance(false).finally(() => setRetryingStatus(false));
+            }}
+          />
+        ) : null}
 
         {/* STORAGE USAGE BANNER — read-only disk warning (>=80% amber, >=95% red).
             Keyed on the real hermes_instances id, which IS sampled into

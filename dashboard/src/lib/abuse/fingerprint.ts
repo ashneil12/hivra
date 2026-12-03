@@ -62,20 +62,14 @@ export async function verifyRequest(
 
   let response: Response;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      response = await fetch(url, {
-        method: "GET",
-        signal: controller.signal,
-        headers: {
-          "Auth-API-Key": apiKey,
-          Accept: "application/json",
-        },
-      });
-    } finally {
-      clearTimeout(timeout);
-    }
+    response = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: {
+        "Auth-API-Key": apiKey,
+        Accept: "application/json",
+      },
+    });
   } catch (err) {
     log.warn("fingerprint request failed", {
       source: LOG_SOURCE,
