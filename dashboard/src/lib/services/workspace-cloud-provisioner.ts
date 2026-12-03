@@ -141,7 +141,7 @@ echo "[wc] injecting API key + clearing baked provider key + restarting gateway"
 # provider key. We deliberately leave API_SERVER_MODEL_NAME (the model id, not a
 # secret) so the gateway still starts and /health stays green; the provider key
 # being blank just means requests fail until the user connects.
-if ! "\${GUEST_SSH[@]}" "sed -i 's|^API_SERVER_KEY=.*|API_SERVER_KEY=\${KEY}|; s|^OPENROUTER_API_KEY=.*|OPENROUTER_API_KEY=|' /home/hermes/.hermes/.env && sudo systemctl restart hermes-gateway && echo INJECT_OK" </dev/null 2>&1; then
+if ! printf '%s' '${b64(p.apiKey)}' | "\${GUEST_SSH[@]}" 'umask 077 && KEY_VAL="$(base64 -d)" && python3 -c "import os, re, sys; p=\"/home/hermes/.hermes/.env\"; k=sys.argv[1]; s=open(p).read() if os.path.exists(p) else \"\"; s=re.sub(r\"^API_SERVER_KEY=.*\", lambda _: \"API_SERVER_KEY=\"+k, s, flags=re.M); s=re.sub(r\"^OPENROUTER_API_KEY=.*\", \"OPENROUTER_API_KEY=\", s, flags=re.M); fd=os.open(p+\".tmp\", os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW, 0o600); os.write(fd, s.encode()); os.close(fd); os.replace(p+\".tmp\", p)" "$KEY_VAL" && sudo systemctl restart hermes-gateway && echo INJECT_OK' 2>&1; then
   echo "[wc] FAIL key injection/restart returned non-zero"; exit 23
 fi
 

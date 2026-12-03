@@ -1933,6 +1933,11 @@ function resolveInfrastructureProviderForUser(userId: string): "hetzner" | "prox
   return "proxmox";
 }
 
+const singleLineSchemaString = () =>
+  z.string().refine((value) => !/[\r\n\0]/.test(value), {
+    message: "Value must not contain newlines or null bytes",
+  });
+
 export const CreateInstanceSchema = z.object({
   name: z
     .string()
@@ -1944,11 +1949,11 @@ export const CreateInstanceSchema = z.object({
     .refine((value) => !/[\n\r\0]/.test(value), {
       message: "Name must not contain newlines or null bytes",
     }),
-  provider: z.string().default("openrouter"),
-  apiKey: z.string().optional().default(""),
-  vaultKeyId: z.string().optional(),
-  honchoVaultKeyId: z.string().optional(),
-  model: z.string().optional().default(""),
+  provider: singleLineSchemaString().default("openrouter"),
+  apiKey: singleLineSchemaString().optional().default(""),
+  vaultKeyId: singleLineSchemaString().optional(),
+  honchoVaultKeyId: singleLineSchemaString().optional(),
+  model: singleLineSchemaString().optional().default(""),
   // Storage object key for a migration archive. Traversal segments and
   // control bytes are rejected here; ownership against the authenticated
   // user is enforced in createInstance via isOwnedMigrationStoragePath (the
@@ -1970,10 +1975,10 @@ export const CreateInstanceSchema = z.object({
   honcho: z
     .object({
       enabled: z.boolean().optional().default(true),
-      apiKey: z.string().optional(),
-      baseUrl: z.string().optional(),
-      peerName: z.string().optional(),
-      aiPeer: z.string().optional(),
+      apiKey: singleLineSchemaString().optional(),
+      baseUrl: singleLineSchemaString().optional(),
+      peerName: singleLineSchemaString().optional(),
+      aiPeer: singleLineSchemaString().optional(),
       memoryMode: z.enum(["hybrid", "honcho"]).optional().default("hybrid"),
       recallMode: z
         .enum(["hybrid", "context", "tools"])
@@ -1994,21 +1999,21 @@ export const CreateInstanceSchema = z.object({
       autoApproveToolCalls: z.boolean().optional().default(false),
       systemPrompt: z.string().optional(),
       browserProvider: z.string().optional().default("local"),
-      browserbaseApiKey: z.string().optional(),
-      browserbaseProjectId: z.string().optional(),
-      browserUseApiKey: z.string().optional(),
-      tavilyApiKey: z.string().optional(),
-      exaApiKey: z.string().optional(),
+      browserbaseApiKey: singleLineSchemaString().optional(),
+      browserbaseProjectId: singleLineSchemaString().optional(),
+      browserUseApiKey: singleLineSchemaString().optional(),
+      tavilyApiKey: singleLineSchemaString().optional(),
+      exaApiKey: singleLineSchemaString().optional(),
       webUseGateway: z.boolean().optional(),
       imageGenUseGateway: z.boolean().optional(),
       ttsUseGateway: z.boolean().optional(),
       browserUseGateway: z.boolean().optional(),
       fallbackModels: z.string().optional(),
-      subagentModel: z.string().optional(),
-      subagentApiKey: z.string().optional(),
+      subagentModel: singleLineSchemaString().optional(),
+      subagentApiKey: singleLineSchemaString().optional(),
       mountPersistentSource: z.boolean().optional().default(false),
       enableRootAccess: z.boolean().optional().default(false),
-      customLlmBaseUrl: z.string().optional(),
+      customLlmBaseUrl: singleLineSchemaString().optional(),
     })
     .prefault({}),
   managedVenice: z
