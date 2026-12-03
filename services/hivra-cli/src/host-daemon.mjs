@@ -1165,7 +1165,11 @@ export async function startHostDaemon({
       } catch {
         // Ignore already closed.
       }
-      await new Promise((resolve) => httpServer.close(() => resolve()));
+      await new Promise((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeIdleConnections?.();
+        httpServer.closeAllConnections?.();
+      });
       if (powerResult.child && !powerResult.child.killed) {
         try {
           powerResult.child.kill("SIGTERM");

@@ -494,4 +494,21 @@ describe("/api/cli/* routes", () => {
     );
     expect(resumeRes.status).toBe(200);
   });
+
+  it("blocks cli_token scope escalation on POST /api/cli/auth/exchange-code (session required)", async () => {
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:read"],
+    });
+    const res = await postExchangeCode(
+      new NextRequest("https://hivra.cloud/api/cli/auth/exchange-code", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_readonly" },
+        body: JSON.stringify({ label: "Escalated" }),
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(mockCreateCliExchangeCode).not.toHaveBeenCalled();
+  });
 });

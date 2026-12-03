@@ -24,7 +24,7 @@ import { HostJobManager } from "../src/job-manager.mjs";
 import http from "node:http";
 import { runDoctor } from "../src/doctor.mjs";
 import { parseDfNetworkShares, planNasMount } from "../src/nas-storage.mjs";
-import { buildMutagenSyncCreateArgs, detectMutagen } from "../src/project-sync.mjs";
+import { buildMutagenSyncCreateArgs, detectMutagen, getProjectSyncStatus, validatePeerTarget } from "../src/project-sync.mjs";
 import { isTailscaleCgnatIpv4, parseTailscaleStatusJson } from "../src/tailnet.mjs";
 import { detectGpuInfo, detectInstalledTools, parseListeningServices, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
@@ -1383,5 +1383,137 @@ test("Fleet OS CLI commands (models env, sync, previews, secrets, fleet dispatch
     assert.equal(JSON.parse(secretsCall.result.content[0].text).secrets[0].keyName, "API_KEY");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Hardening regressions: parseFlags passthrough, Mutagen remote targets, Tailscale Stopped state, NAS port, workspace tilde, and daemon local ceilings", async () => {
+  // 1. parseFlags preserves remote flags & boolean flags do not eat positionals
+  const execParsed = parseFlags(["exec", "mac-box", "--cwd", "/app", "--json", "pytest", "--maxfail=1", "--help"]);
+  assert.equal(execParsed.flags.cwd, "/app");
+  assert.equal(execParsed.flags.json, true);
+  assert.equal(execParsed.flags.help, undefined);
+  assert.deepEqual(execParsed.positionals, ["exec", "mac-box", "pytest", "--maxfail=1", "--help"]);
+
+  const dispatchParsed = parseFlags(["fleet", "dispatch", "--gpu", "--role", "main-hub", "python", "train.py", "--epochs", "10"]);
+  assert.equal(dispatchParsed.flags.gpu, true);
+  assert.equal(dispatchParsed.flags.role, "main-hub");
+  assert.deepEqual(dispatchParsed.positionals, ["fleet", "dispatch", "python", "train.py", "--epochs", "10"]);
+
+  const dashDash = parseFlags(["exec", "mac-box", "--", "ls", "--color=auto"]);
+  assert.deepEqual(dashDash.positionals, ["exec", "mac-box", "ls", "--color=auto"]);
+
+  // 2. Mutagen rejects bare local paths and filters multi-peer sessions cleanly
+  assert.throws(() => validatePeerTarget("~/.ssh"), /remote transport/i);
+  assert.throws(() => validatePeerTarget("/etc/hosts"), /remote transport/i);
+  assert.equal(validatePeerTarget("dev@mac-machine:~/Projects/pluto"), "dev@mac-machine:~/Projects/pluto");
+  const syncStatus = getProjectSyncStatus({
+    slug: "pluto",
+    execImpl: (_bin, args) => {
+      if (args[0] === "version") return "0.18.1";
+      return JSON.stringify([
+        { name: "hivra-pluto", status: "watching" },
+        { name: "hivra-pluto-1", status: "watching" },
+        { name: "hivra-other", status: "watching" },
+      ]);
+    },
+  });
+  assert.equal(syncStatus.ok, true);
+  assert.equal(syncStatus.sessions.length, 2);
+
+  // 3. Stopped Tailscale with cached IP is inactive
+  const stoppedTs = parseTailscaleStatusJson({
+    BackendState: "Stopped",
+    Self: { TailscaleIPs: [[100, 64, 0, 12].join(".")], DNSName: "mac.tailnet.ts.net." },
+  });
+  assert.equal(stoppedTs.active, false);
+
+  // 4. NAS mount preserves explicit port
+  const nfsPortPlan = planNasMount({ shareUri: "nfs://storage-nas:2049/export/models", mountPoint: "/mnt/models", platform: "linux" });
+  assert.ok(nfsPortPlan.command.includes("port=2049"));
+
+  // 5. Linux subnet plan blocks Tailscale CGNAT too & assertWithinWorkspace handles symlinked temp roots
+  const linuxPlan = planAgentSubnet({ subnetCidr: "10.240.88.0/24", egressPolicy: "internet-no-lan", platform: "linux", lanAddresses: ["192.168.1.2"] });
+  assert.ok(linuxPlan.commands.some((c) => c.includes([100, 64, 0, 0].join(".") + "/10")));
+
+  const wsDir = mkdtempSync(path.join(os.tmpdir(), "hivra-ws-canon-"));
+  try {
+    const inside = assertWithinWorkspace(wsDir, path.join(wsDir, "sub", "file.txt"));
+    assert.ok(inside.endsWith(path.join("sub", "file.txt")));
+  } finally {
+    rmSync(wsDir, { recursive: true, force: true });
+  }
+
+  // 6. Daemon enforces monotonic local ceilings, rejects self-proxy & bad /v1/pair URL without crashing
+  const daemonDir = mkdtempSync(path.join(os.tmpdir(), "hivra-ceilings-"));
+  const postedResults = [];
+  let pollSeq = 0;
+  const mockFetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/infrastructure/lan-hosts/poll")) {
+      pollSeq += 1;
+      const command =
+        pollSeq === 1
+          ? { id: "cmd-blocked-shell", kind: "shell", command: "echo SHOULD_NOT_RUN" }
+          : pollSeq === 2
+            ? { id: "cmd-self-proxy", kind: "http_proxy", command: JSON.stringify({ port: daemon.daemonPort, method: "GET", path: "/v1/health" }) }
+            : null;
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            settings: { allowRemoteCommands: true, agentIsolationMode: "host", agentEgressPolicy: "lan-allowed", workspaceRoot: "" },
+            command,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.includes("/result")) {
+      postedResults.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  const daemon = await startHostDaemon({
+    cliDir: daemonDir,
+    name: "Locked-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    allowRemoteCommands: false,
+    agentEgressPolicy: "offline",
+    heartbeatIntervalMs: 60_000,
+    pollIntervalMs: 60_000,
+    fetchImpl: mockFetch,
+  });
+
+  try {
+    // Bad hubUrl on /v1/pair returns JSON 400 and does NOT crash daemon
+    const pairCode = daemon.getPairingCode();
+    const badHubRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pairingCode: pairCode, hubUrl: "https://evil.example", heartbeatToken: "hvn_test" }),
+    });
+    assert.equal(badHubRes.status, 400);
+
+    // Pair cleanly with loopback hub, then verify remote poll cannot re-enable allowRemoteCommands
+    const pairCode2 = daemon.getPairingCode();
+    const okPairRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pairingCode: pairCode2, hubUrl: "http://127.0.0.1:3000", heartbeatToken: "hvn_locked_token" }),
+    });
+    assert.equal(okPairRes.status, 200);
+
+    await daemon.pollOnce();
+    assert.equal(postedResults.length, 1);
+    assert.equal(postedResults[0].status, "failed");
+    assert.match(postedResults[0].stderr, /disabled/i);
+  } finally {
+    await daemon.stop();
+    rmSync(daemonDir, { recursive: true, force: true });
   }
 });

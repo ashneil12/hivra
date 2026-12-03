@@ -7,6 +7,7 @@ const mockListPreviews = jest.fn();
 const mockCreatePreview = jest.fn();
 const mockProxyPreview = jest.fn();
 const mockListModels = jest.fn();
+const mockListGatewayModels = jest.fn();
 const mockRouteCompletion = jest.fn();
 const mockListSecrets = jest.fn();
 const mockUpsertSecret = jest.fn();
@@ -31,6 +32,7 @@ jest.mock("@/lib/infrastructure/fleet-os", () => {
     createFleetPreviewLink: (...args: unknown[]) => mockCreatePreview(...args),
     proxyFleetPreviewRequest: (...args: unknown[]) => mockProxyPreview(...args),
     listFleetModelAccounts: (...args: unknown[]) => mockListModels(...args),
+    listFleetGatewayModels: (...args: unknown[]) => mockListGatewayModels(...args),
     routeFleetChatCompletion: (...args: unknown[]) => mockRouteCompletion(...args),
     listFleetSecrets: (...args: unknown[]) => mockListSecrets(...args),
     upsertFleetSecret: (...args: unknown[]) => mockUpsertSecret(...args),
@@ -41,8 +43,10 @@ jest.mock("@/lib/infrastructure/fleet-os", () => {
 
 import { GET as getProjects, POST as postProject } from "../projects/route";
 import { GET as getPreviews } from "../previews/route";
-import { GET as getPreviewProxy } from "../previews/[id]/proxy/route";
+import { GET as getPreviewProxy, HEAD as headPreviewProxy, POST as postPreviewProxy } from "../previews/[id]/proxy/route";
 import { POST as postCompletions } from "../models/completions/route";
+import { POST as postV1ChatCompletions } from "../models/v1/chat/completions/route";
+import { GET as getV1Models } from "../models/v1/models/route";
 import { GET as getSecrets, POST as postSecret } from "../secrets/route";
 import { GET as getServices } from "../services/route";
 import { POST as postDispatch } from "../dispatch/route";
@@ -146,5 +150,64 @@ describe("/api/infrastructure/fleet/* routes", () => {
         )
       ).status,
     ).toBe(201);
+  });
+
+  it("supports OpenAI SDK /v1/chat/completions + /v1/models and preview proxy 204/HEAD/POST", async () => {
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["models:use"] });
+    mockListGatewayModels.mockResolvedValueOnce([{ id: "gpt-5", object: "model", owned_by: "openai" }]);
+    const modelsRes = await getV1Models(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/models/v1/models", {
+        headers: { authorization: "Bearer hvu_test" },
+      }),
+    );
+    expect(modelsRes.status).toBe(200);
+    const modelsJson = await modelsRes.json();
+    expect(modelsJson.object).toBe("list");
+    expect(modelsJson.data[0].id).toBe("gpt-5");
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["models:use"] });
+    mockRouteCompletion.mockResolvedValueOnce({
+      completion: { id: "c2", choices: [{ message: { content: "sdk ok" } }] },
+      routedVia: { accountId: "a1", label: "Pool", provider: "openai" },
+      failoverAttempts: 1,
+    });
+    const v1CompRes = await postV1ChatCompletions(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/models/v1/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ model: "gpt-5", messages: [{ role: "user", content: "hi" }], user: "sdk-user" }),
+      }),
+    );
+    expect(v1CompRes.status).toBe(200);
+
+    // 204 No Content & HEAD & POST on preview proxy
+    const pid = "00000000-0000-4000-8000-000000000501";
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "session" });
+    mockProxyPreview.mockResolvedValueOnce({ statusCode: 204, contentType: "text/plain", body: Buffer.alloc(0) });
+    const res204 = await getPreviewProxy(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/fleet/previews/${pid}/proxy?path=/ping`),
+      { params: Promise.resolve({ id: pid }) },
+    );
+    expect(res204.status).toBe(204);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "session" });
+    mockProxyPreview.mockResolvedValueOnce({ statusCode: 200, contentType: "text/html", body: Buffer.from("ignored") });
+    const headRes = await headPreviewProxy(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/fleet/previews/${pid}/proxy?path=/`, { method: "HEAD" }),
+      { params: Promise.resolve({ id: pid }) },
+    );
+    expect(headRes.status).toBe(200);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["fleet:write"] });
+    mockProxyPreview.mockResolvedValueOnce({ statusCode: 201, contentType: "application/json", body: Buffer.from('{"ok":true}') });
+    const postRes = await postPreviewProxy(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/fleet/previews/${pid}/proxy?path=/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ hello: "world" }),
+      }),
+      { params: Promise.resolve({ id: pid }) },
+    );
+    expect(postRes.status).toBe(201);
   });
 });
