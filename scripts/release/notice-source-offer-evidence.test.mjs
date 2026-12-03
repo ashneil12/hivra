@@ -15,7 +15,7 @@ function component(name, license, { version = '1.0.0', identity = true, developm
     type: 'library',
     name,
     version,
-    purl: `pkg:npm/${encodeURIComponent(name).replace('%40', '%40').replace('%2F', '%2F')}@${version}`,
+    purl: `pkg:npm/${encodeURIComponent(name)}@${version}`,
     properties: [
       ...(development ? [{ name: 'cdx:npm:package:development', value: 'true' }] : []),
       ...(bundled ? [{ name: 'cdx:npm:package:bundled', value: 'true' }] : []),
