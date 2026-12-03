@@ -5,6 +5,8 @@ import { Camera, Check, Sparkles, Trash2 } from "lucide-react";
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { AGENT_PACKS } from "@/lib/lite-agents/packs";
+import { DEFAULT_AGENT_VIBE, type AgentVibe } from "@/lib/lite-agents/vibes";
+import { VibePicker } from "./VibePicker";
 import { prepareAvatarDataUrl } from "./attachments";
 import { avatarInitial, BUBBLE_ACCENTS, resolveBubbleAccent, type BubbleAccentKey } from "./bubble-theme";
 import { liteApi, type Agent } from "./types";
@@ -20,6 +22,7 @@ export function LiteAgentOnboarding({
   onCreated: (agent: Agent, accent: BubbleAccentKey) => void;
 }) {
   const [name, setName] = useState("");
+  const [vibe, setVibe] = useState<AgentVibe>(DEFAULT_AGENT_VIBE);
   const [persona, setPersona] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
@@ -52,6 +55,7 @@ export function LiteAgentOnboarding({
     try {
       const { agent } = await liteApi<{ agent: Agent }>("POST", "/agents", {
         name: name.trim(),
+        vibe,
         persona: persona.trim(),
         ...(avatarUrl ? { avatarUrl } : {}),
         seedWelcome: true,
@@ -133,6 +137,7 @@ export function LiteAgentOnboarding({
                 onClick={() => {
                   setSelectedPackId(pack.id);
                   setName(pack.defaultName);
+                  setVibe(pack.vibe);
                   setPersona(pack.persona);
                 }}
                 title={pack.tagline}
@@ -155,16 +160,22 @@ export function LiteAgentOnboarding({
               />
             </label>
 
+            <VibePicker
+              value={vibe}
+              hint="Writes like a real person with a backbone by default. Pick how you want it to come across:"
+              onChange={setVibe}
+            />
+
             <label className={styles.field}>
               <span>
-                How should it talk to you? <span className={styles.fieldOptional}>Optional</span>
+                Extra instructions <span className={styles.fieldOptional}>Optional</span>
               </span>
               <textarea
                 className={styles.textarea}
                 value={persona}
                 onChange={(e) => setPersona(e.target.value)}
                 maxLength={4000}
-                placeholder="Warm, sharp, and brief. Help me plan my mornings and keep track of open loops."
+                placeholder="Help me plan my mornings, challenge weak ideas, and keep track of open loops."
               />
             </label>
 

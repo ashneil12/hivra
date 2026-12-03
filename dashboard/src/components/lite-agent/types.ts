@@ -1,3 +1,7 @@
+import type { AgentVibe } from "@/lib/lite-agents/vibes";
+
+export type { AgentVibe };
+
 export interface Allowance {
   day: string;
   used: number;
@@ -42,6 +46,7 @@ export interface Agent {
   id: string;
   name: string;
   avatarUrl?: string | null;
+  vibe?: AgentVibe;
   persona: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
@@ -132,6 +137,7 @@ export const ERRORS: Record<string, string> = {
   agent_limit: "You've reached the agent limit for your current plan.",
   session_limit: "This agent has reached its chat limit. Delete an old chat to start a fresh one.",
   avatar_invalid: "Choose a PNG, JPEG, WebP, or GIF image for your agent's photo.",
+  vibe_invalid: "Choose a valid personality vibe.",
   attachment_invalid: "One of your attachments couldn't be read. Try a smaller image or text file.",
   too_many_attachments: "You can attach up to 4 files per message.",
   body_too_large: "That upload is too large. Try smaller images or fewer files.",

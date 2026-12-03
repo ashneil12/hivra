@@ -2779,3 +2779,102 @@
   font-size: 12.5px;
   color: rgba(255, 255, 255, 0.84);
 }
+
+
+.vibeFieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.vibeLegend {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lite-ink);
+}
+
+.vibeHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--lite-sub);
+}
+
+.vibeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.detailsPanel .vibeGrid {
+  grid-template-columns: 1fr;
+}
+
+.vibeCard {
+  appearance: none;
+  text-align: left;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--lite-hair-strong);
+  background: color-mix(in srgb, var(--lite-in-bg) 52%, transparent);
+  color: var(--lite-ink);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.vibeCard:hover:not(:disabled):not([data-selected="true"]) {
+  border-color: color-mix(in srgb, var(--lite-bubble-bg) 55%, var(--lite-hair-strong));
+  background: color-mix(in srgb, var(--lite-bubble-bg) 8%, var(--lite-in-bg));
+}
+
+.vibeCard[data-selected="true"] {
+  border-color: var(--lite-bubble-bg);
+  background: color-mix(in srgb, var(--lite-bubble-bg) 12%, var(--lite-stage-bg));
+}
+
+.vibeCard:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+}
+
+.vibeCard:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.vibeCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lite-ink);
+}
+
+.vibeCard[data-selected="true"] .vibeCardHead svg {
+  color: var(--lite-bubble-bg);
+  flex-shrink: 0;
+}
+
+.vibeCardDesc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--lite-sub);
+}
+
+.vibeCard[data-selected="true"] .vibeCardDesc,
+.vibeCard:hover:not(:disabled) .vibeCardDesc {
+  color: color-mix(in srgb, var(--lite-ink) 80%, transparent);
+}
+
+@media (max-width: 480px) {
+  .vibeGrid {
+    grid-template-columns: 1fr;
+  }
+}

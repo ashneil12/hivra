@@ -99,4 +99,38 @@ describe("POST /api/internal/lite-inference", () => {
       maxTokens: 512,
     });
   });
+
+  it("forwards explicit temperature when provided by lite-agent-worker", async () => {
+    mockRunInference.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: {
+        model: "deepseek-v4-1-flash",
+        choices: [{ message: { role: "assistant", content: "Done." } }],
+      },
+    });
+    const body = JSON.stringify({
+      messages: [{ role: "user", content: "work" }],
+      max_tokens: 1500,
+      temperature: 0.45,
+    });
+    const headers = liteSignatureHeaders(
+      SECRET,
+      "POST",
+      LITE_INFERENCE_CALLBACK_PATH,
+      "user_alice",
+      body,
+      Date.now(),
+      LITE_INFERENCE_SIGNATURE_VERSION,
+    );
+    const res = await POST(
+      new Request("https://canary.hermesos.cloud/api/internal/lite-inference", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hivra-agent": AGENT_ID, ...headers },
+        body,
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(mockRunInference).toHaveBeenCalledWith(expect.objectContaining({ temperature: 0.45 }));
+  });
 });
