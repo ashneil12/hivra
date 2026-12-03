@@ -44,10 +44,8 @@ export class HostJobManager {
     const id = `job-${randomUUID().slice(0, 12)}`;
     const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
 
-    let spawnBin;
-    let spawnArgs;
+    let child;
     let spawnCwd;
-    let spawnEnv;
     let tempEnvFile = null;
     let containerName = null;
 
@@ -55,8 +53,7 @@ export class HostJobManager {
       containerName = `hivra-${id}`;
       tempEnvFile = writeEphemeralEnvFile(envVars, os.tmpdir());
       try {
-        spawnBin = "docker";
-        spawnArgs = buildIsolatedDockerExecArgs({
+        const dockerArgs = buildIsolatedDockerExecArgs({
           workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
           cwd,
           command: cleanCmd,
@@ -67,8 +64,11 @@ export class HostJobManager {
           envFilePath: tempEnvFile,
           containerName,
         });
-        spawnCwd = undefined;
-        spawnEnv = process.env;
+        child = spawn("docker", dockerArgs, {
+          env: process.env,
+          detached: process.platform !== "win32",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
       } catch (err) {
         if (tempEnvFile) {
           try { rmSync(tempEnvFile, { force: true }); } catch {}
@@ -78,17 +78,15 @@ export class HostJobManager {
       }
     } else {
       spawnCwd = workspaceRoot ? assertWithinWorkspace(workspaceRoot, cwd || "") : (cwd || undefined);
-      spawnBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-      spawnArgs = process.platform === "win32" ? ["/C", cleanCmd] : ["-lc", cleanCmd];
-      spawnEnv = scrubSensitiveHostEnv(process.env, envVars);
+      const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+      const shellArgs = process.platform === "win32" ? ["/C", cleanCmd] : ["-lc", cleanCmd];
+      child = spawn(shellBin, shellArgs, {
+        cwd: spawnCwd,
+        env: scrubSensitiveHostEnv(process.env, envVars),
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
     }
-
-    const child = spawn(spawnBin, spawnArgs, {
-      cwd: spawnCwd,
-      env: spawnEnv,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
 
     const job = {
       id,
