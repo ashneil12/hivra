@@ -92,11 +92,6 @@
       "reason": "Persistence test against a real Playwright-launched Chromium (RUN_INTEGRATION=1). The browser-sidecar workflow runs the unit suite and sandbox-checks real Chromium in the built image, but not this test yet."
     },
     {
-      "path": "apps/macos/HivraMac/Tests/",
-      "category": "not-in-ci",
-      "reason": "XCTest suite for the macOS app; needs a macOS runner job (swift test), which no workflow has yet."
-    },
-    {
       "path": "contracts/test/",
       "category": "not-in-ci",
       "reason": "Foundry test for the payment router; needs forge plus the forge-std and OpenZeppelin libraries, which no workflow installs yet."

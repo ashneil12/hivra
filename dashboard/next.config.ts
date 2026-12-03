@@ -213,10 +213,6 @@ const nextConfig: NextConfig = {
     // included: the operator route, the convergence cron, and the operator
     // desktop prepare (it syncs the Canary bundle first). Without these,
     // tracing ships a partial bundle with no dotfile and every sync fails.
-    "/api/ops/hivra/remote-desktop-guest": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-    ],
     "/api/cron/sync-managed-provisioner-bundles": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
@@ -225,13 +221,6 @@ const nextConfig: NextConfig = {
     "/api/cron/progress-agent-attachments": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
-    ],
-    // Provisioner bundle export and remote-desktop capability probe routes read
-    // the reviewed provisioner files and release manifests at runtime.
-    "/api/ops/hivra/provisioner-bundle": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-      "./provisioner-releases/**/*",
     ],
     "/api/hivra/agents/*/remote-desktop": [
       "./provisioner/**/*",
@@ -248,27 +237,6 @@ const nextConfig: NextConfig = {
     "/api/infrastructure/home-connector/install": ["./bootstrap/home-connector/*"],
     // The local bridge's installer carries the bridge program and the connector module it imports.
     "/api/hivra/bridge/install": ["./bootstrap/local-bridge/*"],
-    // The four documents the token geo-policy applies to are not public files:
-    // each handler reads its full and token-free copy, staged by
-    // scripts/stage-litepaper.mjs, and picks one by the viewer's country
-    // (src/lib/compliance/token-geo-documents.ts). A handler without its files
-    // answers 500, so each one must carry them.
-    "/LITEPAPER.md": [
-      "./.generated/litepaper/full/LITEPAPER.md",
-      "./.generated/litepaper/restricted/LITEPAPER.md",
-    ],
-    "/WHITEPAPER.md": [
-      "./.generated/litepaper/full/WHITEPAPER.md",
-      "./.generated/litepaper/restricted/WHITEPAPER.md",
-    ],
-    "/TOKENOMICS.md": [
-      "./.generated/litepaper/full/TOKENOMICS.md",
-      "./.generated/litepaper/restricted/TOKENOMICS.md",
-    ],
-    "/docs/litepaper/index.html": [
-      "./.generated/litepaper/full/litepaper.html",
-      "./.generated/litepaper/restricted/litepaper.html",
-    ],
   },
   async redirects() {
     return [

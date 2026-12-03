@@ -22,7 +22,7 @@ import {
   MONEY_BACK_GUARANTEE,
   PLAN_DISPLAY,
 } from "@/lib/blog/plan-facts";
-import { HOSTED_SIZES, SELF_HOST_SOURCE_URL } from "@/app/pricing/pricing-content";
+import { HOSTED_SIZES, SELF_HOST_SOURCE_URL } from "@/lib/pricing-facts";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
 import { PUBLIC_START_HREF } from "@/lib/public-start";
 

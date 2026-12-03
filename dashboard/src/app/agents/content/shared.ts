@@ -6,7 +6,7 @@
 // (resizeFloor, BROWSER_ADD). fill() throws on a token it does not know, so a typo cannot
 // reach a page.
 
-import { SELF_HOST_SOURCE_URL } from "@/app/pricing/pricing-content";
+import { SELF_HOST_SOURCE_URL } from "@/lib/pricing-facts";
 import {
   ENTRY_PLAN_SIZE,
   HOSTED_COMPUTE_NEEDS_PLAN,

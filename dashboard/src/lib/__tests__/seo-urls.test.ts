@@ -3,7 +3,7 @@ import { PRODUCT_FACTS_CHECKED } from "@/lib/compare/products/checked";
 import { HOSTED_COMPETITORS, hostedComparisonPath } from "@/lib/compare/hosted-competitors";
 import { getPublicBlogArticles } from "@/lib/blog-data";
 import { AGENT_PAGES_LAST_MODIFIED, AGENT_SEO_SLUGS } from "@/lib/hivra/agent-seo-catalog";
-import { PRICES_AS_OF } from "@/app/pricing/pricing-content";
+import { PRICES_AS_OF } from "@/lib/pricing-facts";
 import { dayToDate, PAGE_LAST_MODIFIED, TOOL_PAGE_LAST_MODIFIED, type PageLastModifiedKey } from "../seo-lastmod";
 import { TOOL_ENTRIES } from "@/lib/tools/tool-catalog";
 import { CUTOVER_LAST_MODIFIED, getSiteUrls, SITE_URL } from "../seo-urls";
