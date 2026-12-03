@@ -31,10 +31,11 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
   const rawId = params?.id;
   const agentId = Array.isArray(rawId) ? rawId[0] : (rawId as string | undefined);
   const [skills, setSkills] = useState<BoxSkill[] | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const mountedRef = useRef(true);
+  const removingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -55,18 +56,33 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
 
   const commitRemove = useCallback(
     async (s: BoxSkill) => {
+      if (removingIdsRef.current.has(s.id)) return;
+      removingIdsRef.current.add(s.id);
       if (mountedRef.current) {
         setRemoveError(null);
-        setRemoving(s.id);
+        setRemovingIds(new Set(removingIdsRef.current));
       }
-      const res = await deleteBoxSkill(boxUrl, s.id, token);
-      if (!mountedRef.current) return;
-      if (!res.ok) {
-        setRemoveError(res.error || `Could not remove "${s.name}" from this computer.`);
-      } else {
-        setSkills((prev) => (prev ? prev.filter((x) => x.id !== s.id) : prev));
+      try {
+        const res = await deleteBoxSkill(boxUrl, s.id, token);
+        if (!mountedRef.current) return;
+        if (!res.ok) {
+          setRemoveError(res.error || `Could not remove "${s.name}" from this computer.`);
+        } else {
+          setSkills((prev) => (prev ? prev.filter((x) => x.id !== s.id) : prev));
+        }
+      } catch (cause) {
+        if (!mountedRef.current) return;
+        setRemoveError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : `Could not remove "${s.name}" from this computer.`,
+        );
+      } finally {
+        removingIdsRef.current.delete(s.id);
+        if (mountedRef.current) {
+          setRemovingIds(new Set(removingIdsRef.current));
+        }
       }
-      setRemoving(null);
     },
     [boxUrl, token],
   );
@@ -78,16 +94,17 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
     commitNow: commitRemoveNow,
   } = useGraceCommit<BoxSkill>({
     delayMs: hermesMotion.tactile.coyoteUndoMs,
+    flushOnUnmount: false,
     onCommit: commitRemove,
   });
 
   const remove = useCallback(
     (s: BoxSkill) => {
-      if (removing) return;
+      if (removingIdsRef.current.has(s.id)) return;
       setRemoveError(null);
       scheduleRemove(s);
     },
-    [removing, scheduleRemove],
+    [scheduleRemove],
   );
 
   return (
@@ -155,6 +172,7 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
             </button>
             <button
               type="button"
+              disabled={removingIds.has(pendingRemove.id)}
               onClick={commitRemoveNow}
               style={{
                 border: "1px solid var(--hg-bad)",
@@ -164,7 +182,7 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
                 minHeight: 34,
                 fontSize: 12,
                 fontWeight: 600,
-                cursor: "pointer",
+                cursor: removingIds.has(pendingRemove.id) ? "default" : "pointer",
               }}
             >
               Remove now
@@ -200,6 +218,7 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))", gap: 12 }}>
           {skills.map((s) => {
             const isPending = pendingRemove?.id === s.id;
+            const isRemoving = removingIds.has(s.id);
             return (
             <div key={s.id} style={{ border: "1px solid var(--hg-stroke)", borderRadius: 14, background: "var(--hg-glass)", backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", boxShadow: "var(--hg-glass-edge), var(--hg-shadow-sm)", padding: 16, display: "grid", gap: 8, minWidth: 0, opacity: isPending ? 0.48 : 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -208,13 +227,14 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
                 <button
                   type="button"
                   onClick={() => remove(s)}
-                  disabled={removing === s.id || isPending}
+                  disabled={isRemoving || isPending}
+                  aria-busy={isRemoving || undefined}
                   aria-label="Remove skill"
                   title="Remove skill"
                   className="skill-remove"
-                  style={{ border: "1px solid var(--etched-border)", background: "transparent", color: "var(--hg-bad)", padding: "4px 6px", cursor: removing === s.id || isPending ? "default" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+                  style={{ border: "1px solid var(--etched-border)", background: "transparent", color: "var(--hg-bad)", padding: "4px 6px", cursor: isRemoving || isPending ? "default" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
                 >
-                  {removing === s.id ? <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} /> : <Trash2 size={12} />}
+                  {isRemoving ? <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} /> : <Trash2 size={12} />}
                 </button>
               </div>
               <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5, display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>

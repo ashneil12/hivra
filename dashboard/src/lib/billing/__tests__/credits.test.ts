@@ -202,11 +202,14 @@ function createMemoryDb() {
       },
       update: (patch: Record<string, unknown>) => {
         const filters: Record<string, unknown> = {};
+        const lteFilters: Array<[string, string]> = [];
         const query: {
           eq: jest.Mock;
+          lte: jest.Mock;
           then: Promise<{ error: null }>["then"];
         } = {} as {
           eq: jest.Mock;
+          lte: jest.Mock;
           then: Promise<{ error: null }>["then"];
         };
 
@@ -214,9 +217,18 @@ function createMemoryDb() {
           filters[column] = value;
           return query;
         });
+        query.lte = jest.fn((column: string, value: unknown) => {
+          lteFilters.push([column, String(value)]);
+          return query;
+        });
         query.then = (resolve, reject) => {
           for (const reservation of reservations) {
-            if (Object.entries(filters).every(([column, value]) => reservation[column] === value)) {
+            const eqMatch = Object.entries(filters).every(([column, value]) => reservation[column] === value);
+            const lteMatch = lteFilters.every(([column, bound]) => {
+              const raw = reservation[column];
+              return typeof raw === "string" && Date.parse(raw) <= Date.parse(bound);
+            });
+            if (eqMatch && lteMatch) {
               Object.assign(reservation, patch);
             }
           }
@@ -544,6 +556,95 @@ describe("credits billing domain", () => {
     );
 
     await expect(deriveReservedCreditBalance("user_1", db)).resolves.toBe(400);
+  });
+
+  it("transitions past-due active reservations to expired before inserting a new reservation", async () => {
+    const { db, reservations } = createMemoryDb();
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+
+    reservations.push(
+      {
+        id: "reservation_past",
+        user_id: "user_1",
+        account_id: "account_1",
+        amount_credits: 500,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "past_1",
+        expires_at: pastIso,
+      },
+      {
+        id: "reservation_future",
+        user_id: "user_1",
+        account_id: "account_1",
+        amount_credits: 100,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "future_1",
+        expires_at: futureIso,
+      },
+      {
+        id: "reservation_no_expiry",
+        user_id: "user_1",
+        account_id: "account_1",
+        amount_credits: 50,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "no_expiry_1",
+        expires_at: null,
+      },
+      {
+        id: "reservation_other_user_past",
+        user_id: "user_2",
+        account_id: "account_2",
+        amount_credits: 300,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "other_past_1",
+        expires_at: pastIso,
+      }
+    );
+
+    let activeAtUpsert: number | null = null;
+    const origFrom = db.from;
+    const wrappedDb = {
+      ...db,
+      from: (name: string) => {
+        const tbl = origFrom(name) as Record<string, unknown>;
+        if (name !== "credit_reservations") return tbl;
+        const origUpsert = tbl.upsert as (...args: unknown[]) => unknown;
+        return {
+          ...tbl,
+          upsert: (...args: unknown[]) => {
+            activeAtUpsert = reservations
+              .filter((r) => r.user_id === "user_1" && r.status === "active")
+              .reduce((sum, r) => sum + Number(r.amount_credits), 0);
+            return origUpsert(...args);
+          },
+        };
+      },
+    };
+
+    const created = await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 400,
+        reason: "compute_hour_buffer",
+        referenceId: "fresh_1",
+        expiresAt: futureIso,
+      },
+      wrappedDb
+    );
+
+    expect(created.status).toBe("active");
+    // Mirrors Postgres BEFORE INSERT trigger enforce_credit_reservation_balance():
+    // expired row was transitioned out of status='active' before the upsert ran.
+    expect(activeAtUpsert).toBe(150);
+    expect(reservations.find((r) => r.id === "reservation_past")?.status).toBe("expired");
+    expect(reservations.find((r) => r.id === "reservation_future")?.status).toBe("active");
+    expect(reservations.find((r) => r.id === "reservation_no_expiry")?.status).toBe("active");
+    expect(reservations.find((r) => r.id === "reservation_other_user_past")?.status).toBe("active");
   });
 
   it("does not resurrect a released or captured reservation on delayed retry", async () => {

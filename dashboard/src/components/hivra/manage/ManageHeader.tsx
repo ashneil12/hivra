@@ -46,20 +46,19 @@ export function ManageHeader({
   const [draft, setDraft] = useState(name);
   const [optimisticName, setOptimisticName] = useState<string | null>(null);
   const [prevName, setPrevName] = useState(name);
-  const [prevError, setPrevError] = useState(error);
   const [prevRenaming, setPrevRenaming] = useState(renaming);
 
   if (name !== prevName) {
     setPrevName(name);
     if (optimisticName !== null) setOptimisticName(null);
-  }
-  if (error !== prevError) {
-    setPrevError(error);
-    if (error && !renaming && optimisticName !== null) setOptimisticName(null);
+  } else if (optimisticName !== null && name === optimisticName) {
+    setOptimisticName(null);
   }
   if (renaming !== prevRenaming) {
     setPrevRenaming(renaming);
-    if (!renaming && error && optimisticName !== null) setOptimisticName(null);
+    if (prevRenaming && !renaming && Boolean(error) && optimisticName !== null) {
+      setOptimisticName(null);
+    }
   }
 
   const displayName = optimisticName ?? name;

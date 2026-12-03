@@ -336,6 +336,51 @@ describe("reserveRateLimit", () => {
     expect(reserveRateLimit("reserve_once", { limit: 2, windowMs: 60_000 }).success).toBe(true);
     expect(reserveRateLimit("reserve_once", { limit: 2, windowMs: 60_000 }).success).toBe(false);
   });
+
+  test("records cooldown when a slow run settles succeeded after maxInFlightMs without disturbing inFlightSlots", () => {
+    const bounded = { limit: 1, windowMs: 15 * 60_000, maxInFlightMs: 5 * 60_000 };
+    const slow = reserveRateLimit("reserve_late_success", bounded);
+    if (!slow.success) throw new Error("expected a reservation");
+
+    // Past maxInFlightMs so the in-flight slot expires before settle() runs.
+    now += 6 * 60_000;
+    slow.settle("succeeded");
+    // Double settle must be a no-op and must not push the cooldown further out.
+    now += 30_000;
+    slow.settle("succeeded");
+
+    expect(reserveRateLimit("reserve_late_success", bounded)).toEqual({
+      success: false,
+      retryAfterMs: 15 * 60_000 - 30_000,
+      inFlight: false,
+      reason: "recent_success",
+    });
+
+    now += 15 * 60_000 - 30_000 + 1;
+    expect(reserveRateLimit("reserve_late_success", bounded).success).toBe(true);
+  });
+
+  test("still counts late failed settlements after maxInFlightMs toward failureLimit without double-decrementing count", () => {
+    const bounded = { limit: 1, windowMs: 15 * 60_000, maxInFlightMs: 2 * 60_000, failureLimit: 2 };
+    const first = reserveRateLimit("reserve_late_fail", bounded);
+    if (!first.success) throw new Error("expected first reservation");
+
+    now += 3 * 60_000;
+    first.settle("failed");
+    // Double settle must not increment failures twice.
+    first.settle("failed");
+
+    const second = reserveRateLimit("reserve_late_fail", bounded);
+    if (!second.success) throw new Error("expected second reservation");
+    now += 3 * 60_000;
+    second.settle("failed");
+
+    expect(reserveRateLimit("reserve_late_fail", bounded)).toMatchObject({
+      success: false,
+      inFlight: false,
+      reason: "repeated_failures",
+    });
+  });
 });
 
 describe("failure budget", () => {

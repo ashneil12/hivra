@@ -209,20 +209,24 @@ export function useImpactFrame(tone: ImpactTone = "ok", reduceMotionOverride?: b
 export interface GraceCommitOptions<T> {
   delayMs?: number;
   onCommit: (item: T) => void | Promise<void>;
+  flushOnUnmount?: boolean;
 }
 
 export function useGraceCommit<T>({
   delayMs = hermesMotion.tactile.coyoteUndoMs,
   onCommit,
+  flushOnUnmount = true,
 }: GraceCommitOptions<T>) {
   const [pending, setPending] = useState<T | null>(null);
   const pendingRef = useRef<T | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onCommitRef = useRef(onCommit);
+  const flushOnUnmountRef = useRef(flushOnUnmount);
 
   useEffect(() => {
     onCommitRef.current = onCommit;
-  }, [onCommit]);
+    flushOnUnmountRef.current = flushOnUnmount;
+  }, [onCommit, flushOnUnmount]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -278,7 +282,7 @@ export function useGraceCommit<T>({
       }
       const leftover = pendingRef.current;
       pendingRef.current = null;
-      if (leftover !== null) {
+      if (leftover !== null && flushOnUnmountRef.current) {
         void onCommitRef.current(leftover);
       }
     };

@@ -158,6 +158,50 @@ describe("ManageSleepSettings", () => {
     expect(sleepToggle).not.toHaveAttribute("aria-busy");
   });
 
+  it("keeps concurrent Sleep when idle and Keep awake saves isolated when they resolve out of order", async () => {
+    let resolvePolicy!: (val: { sleep_policy: "off" | "full"; always_on: boolean }) => void;
+    let resolveAlwaysOn!: (val: { sleep_policy: "off" | "full"; always_on: boolean }) => void;
+    let resolveAlwaysOnOff!: (val: { sleep_policy: "off" | "full"; always_on: boolean }) => void;
+    mockSave
+      .mockImplementationOnce(() => new Promise((res) => { resolvePolicy = res; }))
+      .mockImplementationOnce(() => new Promise((res) => { resolveAlwaysOn = res; }))
+      .mockImplementationOnce(() => new Promise((res) => { resolveAlwaysOnOff = res; }));
+
+    render(<ManageSleepSettings agent={agent({ sleep_policy: "off", always_on: false })} onChanged={jest.fn()} />);
+    const sleepToggle = screen.getByRole("switch", { name: "Sleep when idle" });
+    const keepAwakeToggle = screen.getByRole("switch", { name: "Keep awake" });
+
+    fireEvent.click(sleepToggle);
+    expect(sleepToggle).toHaveAttribute("aria-checked", "true");
+    expect(sleepToggle).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.click(keepAwakeToggle);
+    expect(keepAwakeToggle).toHaveAttribute("aria-checked", "true");
+    expect(keepAwakeToggle).toHaveAttribute("aria-busy", "true");
+
+    // Second request (Keep awake) resolves first with a stale sleep_policy.
+    resolveAlwaysOn({ sleep_policy: "off", always_on: true });
+    await waitFor(() => expect(keepAwakeToggle).not.toHaveAttribute("aria-busy"));
+    expect(keepAwakeToggle).toHaveAttribute("aria-checked", "true");
+    expect(sleepToggle).toHaveAttribute("aria-busy", "true");
+
+    // First request (Sleep when idle) resolves second with a stale always_on.
+    resolvePolicy({ sleep_policy: "full", always_on: false });
+    await waitFor(() => expect(sleepToggle).not.toHaveAttribute("aria-busy"));
+    expect(keepAwakeToggle).toHaveAttribute("aria-checked", "true");
+    expect(sleepToggle).toBeDisabled();
+
+    // Toggling Keep awake off reveals that saved sleep_policy="full" was preserved, not clobbered.
+    fireEvent.click(keepAwakeToggle);
+    expect(keepAwakeToggle).toHaveAttribute("aria-checked", "false");
+    expect(sleepToggle).toHaveAttribute("aria-checked", "true");
+
+    resolveAlwaysOnOff({ sleep_policy: "full", always_on: false });
+    await waitFor(() => expect(keepAwakeToggle).not.toHaveAttribute("aria-busy"));
+    expect(keepAwakeToggle).toHaveAttribute("aria-checked", "false");
+    expect(sleepToggle).toHaveAttribute("aria-checked", "true");
+  });
+
   it("uses no dashes in its copy", () => {
     const { container } = render(<ManageSleepSettings agent={agent()} onChanged={jest.fn()} />);
     expect(container.textContent).not.toMatch(/[-–—]/);

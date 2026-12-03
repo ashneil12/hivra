@@ -129,18 +129,27 @@ export async function startComputerExport(userId: string, agentId: string, passp
     throw new ComputerExportError("Start the computer and wait for its current operation to finish.", 409);
   }
   const nowMs = Date.now();
-  const since = new Date(nowMs - settings.cooldownHours * 3_600_000).toISOString();
-  const recent = await supabaseAdmin!.from("hivra_computer_exports")
+  const running = await supabaseAdmin!.from("hivra_computer_exports")
     .select("id,status,created_at,object_key,upload_id")
-    .eq("agent_id", agentId).gte("created_at", since).neq("status", "failed").limit(10);
-  if (recent.error) throw new ComputerExportError("Export history is unavailable.", 503);
+    .eq("agent_id", agentId).eq("status", "running").limit(10);
+  if (running.error) throw new ComputerExportError("Export history is unavailable.", 503);
   let blocking = false;
-  for (const existing of recent.data ?? []) {
-    if (existing.status === "running" && nowMs - Date.parse(String(existing.created_at)) > EXPORT_TIMEOUT_MS) {
+  for (const existing of running.data ?? []) {
+    if (nowMs - Date.parse(String(existing.created_at)) > EXPORT_TIMEOUT_MS) {
       await failExport(bucket, existing, "The export took too long and was stopped.");
       continue;
     }
     blocking = true;
+  }
+  if (!blocking && settings.cooldownHours > 0) {
+    const since = new Date(nowMs - settings.cooldownHours * 3_600_000).toISOString();
+    const recent = await supabaseAdmin!.from("hivra_computer_exports")
+      .select("id,status,created_at,object_key,upload_id")
+      .eq("agent_id", agentId).gte("created_at", since).neq("status", "failed").limit(10);
+    if (recent.error) throw new ComputerExportError("Export history is unavailable.", 503);
+    if ((recent.data ?? []).length > 0) {
+      blocking = true;
+    }
   }
   if (blocking) {
     throw new ComputerExportError("This computer was exported recently. Use that download, or try again later.", 429);

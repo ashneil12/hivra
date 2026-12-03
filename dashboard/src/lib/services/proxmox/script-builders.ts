@@ -574,14 +574,12 @@ export function buildProxmoxProvisionLockPrelude(options: {
   const lockDir = options.lockDir ?? "/run/lock/hermes-proxmox-provision.lock.d";
   const deadlineSeconds = options.deadlineSeconds ?? 600;
   const missingPidGraceSeconds = options.missingPidGraceSeconds ?? 30;
-  const staleTtlSeconds = options.staleTtlSeconds ?? 900;
   const pollIntervalSeconds = options.pollIntervalSeconds ?? 1;
   const lockDirLiteral = options.lockDir ? shQuote(lockDir) : lockDir;
   return `HERMES_PROXMOX_LOCK_DIR=${lockDirLiteral}
 HERMES_PROXMOX_LOCK_REAP_GUARD="$HERMES_PROXMOX_LOCK_DIR.reaping"
 HERMES_PROXMOX_LOCK_DEADLINE=$((SECONDS + ${deadlineSeconds}))
 HERMES_PROXMOX_LOCK_MISSING_PID_GRACE=${missingPidGraceSeconds}
-HERMES_PROXMOX_LOCK_STALE_TTL=${staleTtlSeconds}
 HERMES_PROXMOX_LOCK_OWNER="$$-$(date +%s)-\${RANDOM:-0}"
 hermes_lock_mtime() {
   stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf ''
@@ -606,7 +604,7 @@ hermes_lock_is_stale() {
   if ! kill -0 "$holder_pid" 2>/dev/null; then
     return 0
   fi
-  [ "$dir_age" -ge "$HERMES_PROXMOX_LOCK_STALE_TTL" ]
+  return 1
 }
 hermes_lock_release() {
   local current_pid current_owner reap_pid
@@ -621,6 +619,9 @@ hermes_lock_release() {
   fi
 }
 trap 'hermes_lock_release' EXIT
+trap 'hermes_lock_release; exit 143' TERM
+trap 'hermes_lock_release; exit 130' INT
+trap 'hermes_lock_release; exit 129' HUP
 while ! mkdir "$HERMES_PROXMOX_LOCK_DIR" 2>/dev/null; do
   if hermes_lock_is_stale; then
     if mkdir "$HERMES_PROXMOX_LOCK_REAP_GUARD" 2>/dev/null; then
@@ -635,18 +636,27 @@ while ! mkdir "$HERMES_PROXMOX_LOCK_DIR" 2>/dev/null; do
     else
       reap_pid="$(cat "$HERMES_PROXMOX_LOCK_REAP_GUARD/pid" 2>/dev/null || true)"
       reap_mtime="$(hermes_lock_mtime "$HERMES_PROXMOX_LOCK_REAP_GUARD")"
-      if [ -n "$reap_pid" ] && ! kill -0 "$reap_pid" 2>/dev/null; then
-        rm -rf "$HERMES_PROXMOX_LOCK_REAP_GUARD"
-      else
-        case "$reap_mtime" in
-          ''|*[!0-9]*) ;;
-          *)
-            if [ $(( $(date +%s) - reap_mtime )) -ge "$HERMES_PROXMOX_LOCK_MISSING_PID_GRACE" ]; then
-              rm -rf "$HERMES_PROXMOX_LOCK_REAP_GUARD"
+      case "$reap_pid" in
+        ''|*[!0-9]*)
+          case "$reap_mtime" in
+            ''|*[!0-9]*) ;;
+            *)
+              if [ $(( $(date +%s) - reap_mtime )) -ge "$HERMES_PROXMOX_LOCK_MISSING_PID_GRACE" ]; then
+                if mv "$HERMES_PROXMOX_LOCK_REAP_GUARD" "$HERMES_PROXMOX_LOCK_REAP_GUARD.old.$$" 2>/dev/null; then
+                  rm -rf "$HERMES_PROXMOX_LOCK_REAP_GUARD.old.$$"
+                fi
+              fi
+              ;;
+          esac
+          ;;
+        *)
+          if ! kill -0 "$reap_pid" 2>/dev/null; then
+            if mv "$HERMES_PROXMOX_LOCK_REAP_GUARD" "$HERMES_PROXMOX_LOCK_REAP_GUARD.old.$$" 2>/dev/null; then
+              rm -rf "$HERMES_PROXMOX_LOCK_REAP_GUARD.old.$$"
             fi
-            ;;
-        esac
-      fi
+          fi
+          ;;
+      esac
     fi
   fi
   if [ "$SECONDS" -ge "$HERMES_PROXMOX_LOCK_DEADLINE" ]; then

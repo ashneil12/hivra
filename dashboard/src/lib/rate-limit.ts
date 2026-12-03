@@ -176,16 +176,19 @@ export function reserveRateLimit(identifier: string, config: ReservationRateLimi
       if (!current) return;
       const settledAt = Date.now();
       pruneExpiredInFlight(current, settledAt);
-      if (!current.inFlightSlots?.delete(slotToken)) {
-        return;
-      }
+      const wasActive = Boolean(current.inFlightSlots?.delete(slotToken));
       if (outcome === "succeeded") {
         current.lastReset = settledAt;
         current.failures = 0;
         current.failureWindowStart = undefined;
+        if (!wasActive) {
+          current.count = Math.max(current.count, 1);
+        }
         return;
       }
-      current.count = Math.max(0, current.count - 1);
+      if (wasActive) {
+        current.count = Math.max(0, current.count - 1);
+      }
       if (current.failureWindowStart === undefined || settledAt - current.failureWindowStart > config.windowMs) {
         current.failures = 0;
         current.failureWindowStart = settledAt;

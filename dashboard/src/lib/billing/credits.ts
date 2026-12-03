@@ -48,6 +48,7 @@ type DbChain = {
 type DbUpdateFilter = {
   eq: (...args: unknown[]) => DbUpdateFilter;
   is: (...args: unknown[]) => DbUpdateFilter;
+  lte: (...args: unknown[]) => DbUpdateFilter;
   then: Promise<{ error: QueryError }>["then"];
 };
 
@@ -435,6 +436,19 @@ export async function createCreditReservation(
   const client = requireDb(db);
   const account = await ensureCreditAccount(params.userId, client);
   const now = new Date().toISOString();
+  const { error: expireError } = await table(client, "credit_reservations")
+    .update({
+      status: "expired",
+      updated_at: now,
+    })
+    .eq("user_id", params.userId)
+    .eq("status", "active")
+    .lte("expires_at", now);
+
+  if (expireError) {
+    throw new Error(expireError.message || "Failed to expire stale credit reservations");
+  }
+
   const query = table(client, "credit_reservations").upsert(
     {
       user_id: params.userId,

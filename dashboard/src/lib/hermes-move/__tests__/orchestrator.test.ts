@@ -457,6 +457,90 @@ describe("lease and idempotency", () => {
     expect(w.calls).not.toContain("old:start:pack:64");
     expect(w.moves.get(id)!.lease_until).toBe(new Date(w.clock + 20 * 60_000).toISOString());
   });
+
+  it("aborts stepFinish before relinkWalletToAgent and storage.remove when lease is lost during VM shutdown", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+    await toPacking(deps, id);
+    w.oldJobs.pack = status("done", { parts: PARTS, counts: COUNTS, managedModel: false, totalBytes: 10 });
+    await advanceMove(id, deps);
+    w.oldJobs.upload = status("done", {});
+    await advanceMove(id, deps);
+    w.newJobs.unpack = status("done", { counts: COUNTS, gateway: "running" });
+    await advanceMove(id, deps);
+    expect(w.moves.get(id)!.state).toBe("finishing");
+
+    const stolenLease = new Date(w.clock + 20 * 60_000).toISOString();
+    const origShutdown = deps.shutdownOldVm;
+    deps.shutdownOldVm = async (inst) => {
+      const res = await origShutdown(inst);
+      w.moves.get(id)!.lease_until = stolenLease;
+      return res;
+    };
+
+    const result = await advanceMove(id, deps);
+    expect(w.wallet).toBe("instance");
+    expect(w.calls).not.toContain("wallet->agent");
+    expect(w.removed).toEqual([]);
+    expect(w.moves.get(id)).toMatchObject({ state: "finishing", lease_until: stolenLease });
+    expect(result?.state).toBe("finishing");
+  });
+
+  it("aborts startPack failure cleanup before restoring instance or deleting new computer when lease was lost", async () => {
+    const { w, deps } = makeWorld();
+    w.oldStartOk.pack = false;
+    const { id } = await begin(deps);
+    await advanceMove(id, deps); // launching/starting
+
+    const stolenLease = new Date(w.clock + 20 * 60_000).toISOString();
+    const origSshOld = deps.sshOld;
+    deps.sshOld = async (inst, cmd, timeoutMs) => {
+      const res = await origSshOld(inst, cmd, timeoutMs);
+      w.moves.get(id)!.lease_until = stolenLease;
+      return res;
+    };
+
+    await advanceMove(id, deps);
+    expect(w.instance.status).toBe("stopped");
+    expect(w.deleted).toEqual([]);
+    expect(w.moves.get(id)).toMatchObject({ state: "launching", lease_until: stolenLease });
+  });
+
+  it("aborts finishUndo before relinkWalletToInstance and deleteNewComputer when lease was lost", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+    await toPacking(deps, id);
+    w.oldJobs.pack = status("done", { parts: PARTS, counts: COUNTS, managedModel: false, totalBytes: 10 });
+    await advanceMove(id, deps);
+    w.oldJobs.upload = status("done", {});
+    await advanceMove(id, deps);
+    w.newJobs.unpack = status("done", { counts: COUNTS, gateway: "running" });
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    expect(w.moves.get(id)!.state).toBe("done");
+
+    await undoMove({ userId: USER, agentId: "agent-1" }, deps);
+    w.newJobs["stop-new-gateway"] = status("done");
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    w.oldJobs["restart-old"] = status("done");
+    await advanceMove(id, deps);
+    expect(w.moves.get(id)!.step).toBe("undo-cleanup");
+
+    const stolenLease = new Date(w.clock + 20 * 60_000).toISOString();
+    const origPatchInstance = deps.store.patchInstance;
+    deps.store.patchInstance = async (instId, patch) => {
+      await origPatchInstance(instId, patch);
+      w.moves.get(id)!.lease_until = stolenLease;
+    };
+
+    await advanceMove(id, deps);
+    expect(w.wallet).toBe("agent");
+    expect(w.deleted).toEqual([]);
+    expect(w.moves.get(id)).toMatchObject({ state: "undoing", step: "undo-cleanup", lease_until: stolenLease });
+  });
 });
 
 describe("failure paths", () => {

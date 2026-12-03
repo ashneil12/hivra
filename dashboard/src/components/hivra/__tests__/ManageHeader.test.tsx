@@ -56,4 +56,64 @@ describe("ManageHeader optimistic rename", () => {
     rejectRename(new Error("Rename failed"));
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Old Name"));
   });
+
+  it("keeps the optimistic name across unrelated parent re-renders that pass a fresh JSX error node", () => {
+    const onRename = jest.fn();
+    const { rerender } = render(
+      <ManageHeader
+        {...baseProps}
+        onRename={onRename}
+        error={<div role="alert">Previous error</div>}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Rename/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Next Name" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Name" }), { key: "Enter" });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Next Name");
+
+    // Unrelated parent re-render allocates a brand new JSX element for error before renaming finishes.
+    rerender(
+      <ManageHeader
+        {...baseProps}
+        onRename={onRename}
+        renaming={false}
+        error={<div role="alert">Previous error</div>}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Next Name");
+
+    // Parent flips renaming to true, then re-renders again with another fresh error JSX element.
+    rerender(
+      <ManageHeader
+        {...baseProps}
+        onRename={onRename}
+        renaming={true}
+        disabled={true}
+        error={<div role="alert">Previous error</div>}
+      />,
+    );
+    rerender(
+      <ManageHeader
+        {...baseProps}
+        onRename={onRename}
+        renaming={true}
+        disabled={true}
+        error={<div role="alert">Previous error</div>}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Next Name");
+
+    // Only when renaming transitions true -> false with an error does optimisticName roll back.
+    rerender(
+      <ManageHeader
+        {...baseProps}
+        onRename={onRename}
+        renaming={false}
+        disabled={false}
+        error={<div role="alert">Rename failed</div>}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Old Name");
+  });
 });

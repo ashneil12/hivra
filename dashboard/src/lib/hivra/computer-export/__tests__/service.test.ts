@@ -144,14 +144,14 @@ function makeFakeSupabase(opts: {
                 single: async () => {
                   if (opts.insertThrow) throw opts.insertThrow;
                   if (opts.insertError) return { data: null, error: opts.insertError };
-                  const row: ExportRecord = {
+                  const row = {
                     byte_count: null,
                     sha256: null,
                     failure: null,
                     completed_at: null,
                     created_at: new Date().toISOString(),
-                    ...(value as unknown as ExportRecord),
-                  };
+                    ...(value as Partial<ExportRecord>),
+                  } as ExportRecord;
                   exports.push(row);
                   return { data: { ...row }, error: null };
                 },
@@ -265,6 +265,48 @@ describe("computer export service", () => {
       ENABLED_SETTINGS.bucket,
       `exports/${AGENT_ID}/${EXPORT_ID}.tar.gpg`,
       "upload-stale-1",
+    );
+    expect(db.exports.find((r) => r.id === EXPORT_ID)?.status).toBe("failed");
+  });
+
+  it("reaps a stale >12h running export even when cooldownHours is 0", async () => {
+    const staleCreatedAt = new Date(Date.now() - 13 * 3_600_000).toISOString();
+    const db = makeFakeSupabase({
+      exports: [{
+        id: EXPORT_ID,
+        user_id: USER_ID,
+        agent_id: AGENT_ID,
+        object_key: `exports/${AGENT_ID}/${EXPORT_ID}.tar.gpg`,
+        upload_id: "upload-stale-zero-cooldown",
+        part_size: 64 * 1024 * 1024,
+        part_limit: 32,
+        status: "running",
+        byte_count: null,
+        sha256: null,
+        failure: null,
+        created_at: staleCreatedAt,
+        completed_at: null,
+        expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      }],
+    });
+    supabaseMockHolder.current = db;
+    mockRunProxmoxHostScriptWithStdin.mockResolvedValue({
+      ok: true,
+      stdout: `${COMPUTER_EXPORT_PREFIX}${JSON.stringify({ ok: true })}\n`,
+      stderr: "",
+    });
+
+    const created = await startComputerExport(USER_ID, AGENT_ID, "a very strong passphrase", {
+      ...ENABLED_SETTINGS,
+      cooldownHours: 0,
+    });
+
+    expect(created.status).toBe("running");
+    expect(created.id).not.toBe(EXPORT_ID);
+    expect(mockAbortMultipartUpload).toHaveBeenCalledWith(
+      ENABLED_SETTINGS.bucket,
+      `exports/${AGENT_ID}/${EXPORT_ID}.tar.gpg`,
+      "upload-stale-zero-cooldown",
     );
     expect(db.exports.find((r) => r.id === EXPORT_ID)?.status).toBe("failed");
   });

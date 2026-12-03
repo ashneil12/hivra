@@ -63,14 +63,15 @@ function Switch({ checked, label, disabled, busy, onToggle }: {
  */
 export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; onChanged: () => void }) {
   const view = agentSleepView(agent);
-  const [saved, setSaved] = useState<{ agentId: string; policy: AgentSleepPolicy | null; alwaysOn: boolean } | null>(null);
+  const [saved, setSaved] = useState<{ agentId: string; policy?: AgentSleepPolicy | null; alwaysOn?: boolean } | null>(null);
   const [optimisticSleep, setOptimisticSleep] = useState<{ agentId: string; policy?: AgentSleepPolicy | null; alwaysOn?: boolean } | null>(null);
   const [optimisticTelegram, setOptimisticTelegram] = useState<{ agentId: string; enabled: boolean } | null>(null);
   const [savingSwitches, setSavingSwitches] = useState<SavingSwitches>({ policy: false, always_on: false, telegram: false });
   const [actionBusy, setActionBusy] = useState<ActionBusy>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const sleepReqRef = useRef(0);
+  const policyReqRef = useRef(0);
+  const alwaysOnReqRef = useRef(0);
   const [telegram, setTelegram] = useState<{ agentId: string; setting: TelegramWakeSetting } | null>(null);
   useEffect(() => {
     if (!telegramWakeUiEnabled()) return;
@@ -84,9 +85,9 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
 
   const own = saved?.agentId === agent.id ? saved : null;
   const optSleep = optimisticSleep?.agentId === agent.id ? optimisticSleep : null;
-  const policy = optSleep?.policy !== undefined ? optSleep.policy : own ? own.policy : agent.sleep_policy ?? null;
+  const policy = optSleep?.policy !== undefined ? optSleep.policy : own?.policy !== undefined ? own.policy : agent.sleep_policy ?? null;
   const holderSeat = agent.seat_funding === "holder";
-  const storedAlwaysOn = optSleep?.alwaysOn !== undefined ? optSleep.alwaysOn : own ? own.alwaysOn : agent.always_on;
+  const storedAlwaysOn = optSleep?.alwaysOn !== undefined ? optSleep.alwaysOn : own?.alwaysOn !== undefined ? own.alwaysOn : agent.always_on;
   const alwaysOn = !holderSeat && storedAlwaysOn === true;
   const sleepWhenIdle = holderSeat ? storedAlwaysOn === false && (policy === "full" || policy === "t1") : policy === "full";
   const telegramChecked = optimisticTelegram?.agentId === agent.id ? optimisticTelegram.enabled : Boolean(telegramSetting?.enabled);
@@ -94,37 +95,50 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
 
   const save = async (which: "policy" | "always_on", patch: { sleep_policy?: "off" | "full"; always_on?: boolean }) => {
     if (savingSwitches[which] || actionBusy !== null) return;
-    const reqId = ++sleepReqRef.current;
+    const reqRef = which === "policy" ? policyReqRef : alwaysOnReqRef;
+    const reqId = ++reqRef.current;
+    const targetAgentId = agent.id;
+    const clearHolderAlwaysOn = which === "policy" && holderSeat;
     setSavingSwitches((prev) => ({ ...prev, [which]: true }));
     setOptimisticSleep((prev) => ({
-      agentId: agent.id,
-      ...(prev?.agentId === agent.id ? prev : {}),
+      agentId: targetAgentId,
+      ...(prev?.agentId === targetAgentId ? prev : {}),
       ...(patch.sleep_policy !== undefined ? { policy: patch.sleep_policy } : {}),
       ...(patch.always_on !== undefined ? { alwaysOn: patch.always_on } : {}),
       ...(holderSeat && patch.sleep_policy === "full" ? { alwaysOn: false } : {}),
     }));
     setError(null);
     setNote(null);
-    try {
-      const result = await saveAgentSleepSettings(agent.id, patch);
-      if (sleepReqRef.current === reqId) {
-        setSaved({ agentId: agent.id, policy: result.sleep_policy, alwaysOn: result.always_on });
-        setOptimisticSleep(null);
-      }
-      onChanged();
-    } catch (cause) {
+    const clearOptimisticField = () => {
       setOptimisticSleep((prev) => {
-        if (!prev || prev.agentId !== agent.id) return null;
+        if (!prev || prev.agentId !== targetAgentId) return prev;
         const next = { ...prev };
         if (which === "policy") {
           delete next.policy;
-          if (holderSeat) delete next.alwaysOn;
+          if (clearHolderAlwaysOn) delete next.alwaysOn;
         } else {
           delete next.alwaysOn;
         }
         return next.policy === undefined && next.alwaysOn === undefined ? null : next;
       });
-      setError(cause instanceof Error ? cause.message : "Could not save this setting.");
+    };
+    try {
+      const result = await saveAgentSleepSettings(targetAgentId, patch);
+      if (reqRef.current === reqId) {
+        setSaved((prev) => {
+          const base = prev?.agentId === targetAgentId ? prev : { agentId: targetAgentId };
+          return which === "policy"
+            ? { ...base, policy: result.sleep_policy, ...(clearHolderAlwaysOn ? { alwaysOn: result.always_on } : {}) }
+            : { ...base, alwaysOn: result.always_on };
+        });
+        clearOptimisticField();
+      }
+      onChanged();
+    } catch (cause) {
+      if (reqRef.current === reqId) {
+        clearOptimisticField();
+        setError(cause instanceof Error ? cause.message : "Could not save this setting.");
+      }
     } finally {
       setSavingSwitches((prev) => ({ ...prev, [which]: false }));
     }
