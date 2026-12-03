@@ -1,6 +1,7 @@
 import "server-only";
 
 import { execRefusalCopy, runLinkedCommand } from "@/lib/agent-links/exec";
+import { linkTarget } from "@/lib/agent-links/eligibility";
 import { loadOwnedRow } from "@/lib/agent-links/store";
 import { decryptSecret } from "@/lib/crypto";
 import { randomUUID } from "node:crypto";
@@ -31,11 +32,11 @@ export {
   type LiteComputeTargetsResult,
 } from "./compute-targets";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_ARGV_ITEMS = 32;
-const MAX_ARG_CHARS = 4096;
+export const MAX_ARG_CHARS = 4096;
 const MAX_ARGV_BYTES = 16 * 1024;
-const MAX_TOOL_OUTPUT_CHARS = 8000;
+export const MAX_TOOL_OUTPUT_CHARS = 8000;
 const HOME_TIMEOUT_SECONDS = 30;
 const HOME_MAX_TIMEOUT_SECONDS = 75;
 const CLOUD_DEFAULT_TIMEOUT_SECONDS = 45;
@@ -55,7 +56,7 @@ export type LiteComputeExecResult =
     }
   | { ok: false; status: number; error: string };
 
-function validateArgv(raw: unknown): string[] | null {
+export function validateComputeArgv(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_ARGV_ITEMS) return null;
   let totalBytes = 0;
   const out: string[] = [];
@@ -68,10 +69,14 @@ function validateArgv(raw: unknown): string[] | null {
   return out;
 }
 
-function truncateText(text: string): { value: string; truncated: boolean } {
+const validateArgv = validateComputeArgv;
+
+export function truncateComputeOutput(text: string): { value: string; truncated: boolean } {
   if (text.length <= MAX_TOOL_OUTPUT_CHARS) return { value: text, truncated: false };
   return { value: text.slice(0, MAX_TOOL_OUTPUT_CHARS) + "\n...[truncated]", truncated: true };
 }
+
+const truncateText = truncateComputeOutput;
 
 export async function execLiteGvisorSandbox(
   ownerId: string,
@@ -122,9 +127,11 @@ export async function execLiteGvisorSandbox(
   }
 }
 
-function shellQuote(arg: string): string {
+export function shellQuoteArg(arg: string): string {
   return `'${arg.replace(/'/g, "'\\''")}'`;
 }
+
+const shellQuote = shellQuoteArg;
 
 export async function execLiteCloudComputer(
   ownerId: string,
@@ -144,6 +151,13 @@ export async function execLiteCloudComputer(
     const row = await loadOwnedRow(ownerId, computerId);
     if (!row) {
       return { ok: false, status: 404, error: "computer_not_found" };
+    }
+    if (row.computer_substrate === "gvisor") {
+      return { ok: false, status: 400, error: "target_kind_mismatch" };
+    }
+    const side = linkTarget(row);
+    if (!side.ok || side.lane !== "proxmox") {
+      return { ok: false, status: 400, error: "unsupported_target" };
     }
     const command = argv.map(shellQuote).join(" ");
     const timeoutSeconds =
@@ -480,3 +494,4 @@ async function ensureLiteCloudSandboxInner(
     };
   }
 }
+

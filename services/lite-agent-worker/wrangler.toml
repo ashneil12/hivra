@@ -41,3 +41,4 @@ INFERENCE_BRIDGE_URL = "https://canary.hermesos.cloud/api/internal/lite-inferenc
 SEARCH_BRIDGE_URL = "https://canary.hermesos.cloud/api/internal/lite-search"
 COMPUTE_BRIDGE_URL = "https://canary.hermesos.cloud/api/internal/lite-compute"
 NOTIFY_BRIDGE_URL = "https://canary.hermesos.cloud/api/internal/lite-notify"
+APPS_BRIDGE_URL = "https://canary.hermesos.cloud/api/internal/lite-apps"

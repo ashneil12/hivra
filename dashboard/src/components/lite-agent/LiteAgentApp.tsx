@@ -5,24 +5,31 @@ import {
   ArrowUp,
   Bell,
   Brain,
-  Check,
   Clock,
   Cpu,
   FileText,
   ImagePlus,
   KeyRound,
-  MessageSquare,
+  Layers,
+  Mic,
+  MicOff,
   MoreHorizontal,
   Palette,
   PanelLeft,
   Paperclip,
+  Phone,
   Plus,
   Send,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 
+import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import {
+  useComposioConnect,
+  useComposioConnectedApps,
+  useComposioKey,
+} from "@/lib/composio/use-composio-connect";
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import {
   attachmentPayloadSize,
@@ -38,9 +45,24 @@ import {
   ImageLightboxModal,
 } from "./LiteAgentModals";
 import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
-import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
+import {
+  ActiveTasksBanner,
+  AllowanceLine,
+  FirstWinCard,
+  mergePolledMessages,
+  MessageActionsBlock,
+  PendingAttachmentsStrip,
+  TypingBubble,
+} from "./LiteAgentMessageActions";
+import { LiteAgentRail } from "./LiteAgentRail";
 import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
+import { LiteAgentVoiceCallModal, useVoiceCallController } from "./LiteAgentVoiceCallModal";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
+import {
+  isSpeechRecognitionSupported,
+  startSpeechRecognition,
+  type SpeechSession,
+} from "./voice";
 import {
   avatarInitial,
   computeMessageRunMeta,
@@ -54,84 +76,18 @@ import {
 } from "./bubble-theme";
 import {
   STARTER_PROMPTS,
-  formatUsdFromMicro,
   liteApi,
   type Agent,
   type Allowance,
   type BackgroundTask,
   type DrawerTab,
   type EnsureSandboxResponse,
-  type EntitlementSummary,
   type Me,
   type Message,
   type MessageAttachment,
   type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
-
-function numericMessageId(id: number | string): number | null {
-  if (typeof id === "number" && Number.isFinite(id)) return id;
-  if (typeof id === "string" && /^\d+$/.test(id)) return Number(id);
-  return null;
-}
-
-function mergePolledMessages(prev: Message[], serverList: Message[]): Message[] {
-  const prevServerIds = new Set<number>();
-  let maxPrevServerId = 0;
-  for (const m of prev) {
-    const nid = numericMessageId(m.id);
-    if (nid !== null) {
-      prevServerIds.add(nid);
-      if (nid > maxPrevServerId) maxPrevServerId = nid;
-    }
-  }
-
-  let maxIncomingServerId = 0;
-  for (const m of serverList) {
-    const nid = numericMessageId(m.id);
-    if (nid !== null && nid > maxIncomingServerId) maxIncomingServerId = nid;
-  }
-
-  if (maxPrevServerId > maxIncomingServerId) {
-    return prev;
-  }
-
-  const merged = serverList.map((m) => {
-    const nid = numericMessageId(m.id);
-    const isFreshAssistant =
-      m.role === "assistant" && nid !== null && nid > maxPrevServerId && !prevServerIds.has(nid);
-    return isFreshAssistant ? { ...m, animate: true } : m;
-  });
-
-  const newServerUsers = serverList.filter((m) => {
-    const nid = numericMessageId(m.id);
-    return m.role === "user" && nid !== null && nid > maxPrevServerId;
-  });
-
-  const pendingLocal = prev.filter((m) => {
-    if (!String(m.id).startsWith("pending-")) return false;
-    const alreadyPersisted = newServerUsers.some(
-      (srv) =>
-        srv.content.trim() === m.content.trim() &&
-        (srv.attachments?.length ?? 0) === (m.attachments?.length ?? 0),
-    );
-    return !alreadyPersisted;
-  });
-
-  return pendingLocal.length > 0 ? [...merged, ...pendingLocal] : merged;
-}
-
-function TypingBubble({ agentName }: { agentName: string }) {
-  return (
-    <div className={styles.typingWrap}>
-      <div className={styles.typing} role="status" aria-label={`${agentName} is typing`}>
-        <span />
-        <span />
-        <span />
-      </div>
-    </div>
-  );
-}
 
 function BubbleGroup({
   message,
@@ -140,6 +96,15 @@ function BubbleGroup({
   followedBySameRole,
   showSender,
   instantReplies,
+  isLatestAssistant,
+  sending,
+  composioHasKey,
+  connectedAppSlugs,
+  launchingAppSlug,
+  connectedChannels,
+  onQuickReply,
+  onConnectApp,
+  onConnectChannel,
   onBubbleRevealed,
   onOpenImage,
 }: {
@@ -149,6 +114,15 @@ function BubbleGroup({
   followedBySameRole: boolean;
   showSender: boolean;
   instantReplies: boolean;
+  isLatestAssistant?: boolean;
+  sending?: boolean;
+  composioHasKey?: boolean;
+  connectedAppSlugs?: ReadonlySet<string>;
+  launchingAppSlug?: string | null;
+  connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  onQuickReply?: (text: string) => void;
+  onConnectApp?: (slug: string, label: string) => void;
+  onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
   onBubbleRevealed?: () => void;
   onOpenImage?: (img: { name: string; dataUrl: string }) => void;
 }) {
@@ -242,63 +216,22 @@ function BubbleGroup({
         );
       })}
       {stillTyping && <TypingBubble agentName={agentName} />}
+      {!stillTyping && message.role === "assistant" && message.actions && message.actions.length > 0 && (
+        <MessageActionsBlock
+          actions={message.actions}
+          isLatestAssistant={isLatestAssistant}
+          sending={sending}
+          composioHasKey={composioHasKey}
+          connectedAppSlugs={connectedAppSlugs}
+          launchingAppSlug={launchingAppSlug}
+          connectedChannels={connectedChannels}
+          onQuickReply={onQuickReply}
+          onConnectApp={onConnectApp}
+          onConnectChannel={onConnectChannel}
+        />
+      )}
     </div>
   );
-}
-
-function AllowanceLine({
-  allowance,
-  ownKey,
-  modelProvider,
-  preferredModel,
-  entitlement,
-}: {
-  allowance: Allowance | null;
-  ownKey: boolean;
-  modelProvider?: "managed" | "codex";
-  preferredModel?: string | null;
-  entitlement?: EntitlementSummary;
-}) {
-  if (ownKey) return <span>Using your own model key</span>;
-  if (modelProvider === "codex") {
-    return <span>ChatGPT · {formatFriendlyModelLabel(preferredModel || "gpt-6.2-sol")}</span>;
-  }
-  const explicitFrontier =
-    Boolean(preferredModel) &&
-    preferredModel !== "auto" &&
-    preferredModel !== "deepseek-v4-1-flash";
-  if (entitlement) {
-    if (explicitFrontier) {
-      const modelLabel = formatFriendlyModelLabel(preferredModel);
-      if (entitlement.managedVeniceAvailableMicroUsd > 0) {
-        return (
-          <span>
-            {modelLabel} · Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})
-          </span>
-        );
-      }
-      return <span>{modelLabel} needs Hivra credits. Add credits in Billing or switch to Auto.</span>;
-    }
-    const starter = entitlement.starterAllowance;
-    const starterDailyReady =
-      starter.remainingDailyMicroUsd === undefined || starter.remainingDailyMicroUsd > 0;
-    if (starter.remainingMicroUsd > 0 && starterDailyReady) {
-      if (starter.claimed && starter.remainingMicroUsd < 1_000_000) {
-        return <span>Starter credits included ({formatUsdFromMicro(starter.remainingMicroUsd)} left)</span>;
-      }
-      return <span>Starter credits included</span>;
-    }
-    if (entitlement.managedVeniceAvailableMicroUsd > 0) {
-      return <span>Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})</span>;
-    }
-    if (starter.claimed && starter.remainingMicroUsd > 0 && starter.remainingDailyMicroUsd === 0) {
-      return <span>Starter pace limit reached for today. Resets tomorrow, or add credits in Billing.</span>;
-    }
-    return <span>No Hivra credits left. Add credits in Billing or use your own key.</span>;
-  }
-  if (!allowance) return null;
-  const left = Math.max(allowance.limit - allowance.used, 0);
-  return <span>{left} starter replies left today</span>;
 }
 
 export function LiteAgentApp({ explicitInference = false }: { explicitInference?: boolean }) {
@@ -344,6 +277,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [sandboxStatus, setSandboxStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
   const [limitModalOpen, setLimitModalOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ name: string; dataUrl: string } | null>(null);
+  const [highlightAppSlug, setHighlightAppSlug] = useState<string | null>(null);
+  const [firstWinDismissed, setFirstWinDismissed] = useState(false);
+
+  const composioKey = useComposioKey();
+  const composioConnect = useComposioConnect();
+  const composioConnectedApps = useComposioConnectedApps();
 
   const managedAttempt = useRef<{ id: string; sessionId: string; content: string } | null>(null);
   const localNewSessionsRef = useRef<Set<string>>(new Set());
@@ -361,6 +300,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const headerMenuBtnRef = useRef<HTMLButtonElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const voiceEndCallRef = useRef<() => void>(() => {});
+  const voiceOpenRef = useRef(false);
 
   const agentId = agent?.id ?? null;
 
@@ -368,6 +309,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      dictationSessionRef.current?.abort();
+      dictationSessionRef.current = null;
+      voiceEndCallRef.current();
     };
   }, []);
 
@@ -425,6 +369,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         if (seq !== selectSeqRef.current) return;
         const switchedAgent = activeContextRef.current.agentId !== full.id;
         if (switchedAgent) {
+          dictationSessionRef.current?.abort();
+          dictationSessionRef.current = null;
+          setDictating(false);
+          voiceEndCallRef.current();
           localNewSessionsRef.current.clear();
           composerEpochRef.current += 1;
           setMessages([]);
@@ -533,7 +481,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (deleteModalOpen || computeModalOpen || limitModalOpen || lightboxImage) return;
+      if (deleteModalOpen || computeModalOpen || limitModalOpen || lightboxImage || voiceOpenRef.current) return;
       if (headerMenuOpen) {
         setHeaderMenuOpen(false);
         headerMenuBtnRef.current?.focus();
@@ -666,6 +614,39 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setSpinningSandbox(false);
     }
   }, [agent, spinningSandbox, refreshAgent]);
+
+  const handleStartCloudComputer = useCallback(
+    async (computerId: string, computerName: string) => {
+      setSandboxStatus({ tone: "info", text: `Starting ${computerName}…` });
+      try {
+        const res = await fetch(`/api/hivra/agents/${encodeURIComponent(computerId)}/action`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "start" }),
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        if (!res.ok) {
+          setSandboxStatus({
+            tone: "error",
+            text: data.error || data.message || `Could not start ${computerName}.`,
+          });
+          return;
+        }
+        setSandboxStatus({
+          tone: "ok",
+          text: `${computerName} is starting up — it usually takes 20–40 seconds to come online.`,
+        });
+        await refreshAgent().catch(() => {});
+      } catch (e) {
+        setSandboxStatus({
+          tone: "error",
+          text: (e as Error).message || `Could not reach Hivra to start ${computerName}.`,
+        });
+      }
+    },
+    [refreshAgent],
+  );
 
   const confirmDeleteAgent = useCallback(async () => {
     if (!agent || deletingAgent) return;
@@ -820,6 +801,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const newChat = async () => {
     if (!agentId || creatingSession || loadingMessages) return;
+    if (dictationSessionRef.current) stopDictation(true);
     setChatError(null);
     setPlusMenuOpen(false);
     collapseMobileRail();
@@ -879,11 +861,77 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     (draft.trim() || (canAttach && pendingAttachments.length > 0)) && canSend && !sending,
   );
 
-  const sendText = async (rawContent: string, overrideAttachments?: MessageAttachment[]) => {
-    if (!agent) return;
+  const [dictating, setDictating] = useState(false);
+  const dictationSessionRef = useRef<SpeechSession | null>(null);
+  const dictationPrefixRef = useRef("");
+
+  const stopDictation = useCallback((abort = false) => {
+    const active = dictationSessionRef.current;
+    dictationSessionRef.current = null;
+    if (active) {
+      if (abort) active.abort();
+      else active.stop();
+    }
+    setDictating(false);
+  }, []);
+
+  const toggleDictation = useCallback(() => {
+    if (dictating) {
+      stopDictation(false);
+      return;
+    }
+    if (!isSpeechRecognitionSupported()) {
+      setChatError("Voice dictation needs Chrome, Safari, or Edge.");
+      return;
+    }
+    setChatError(null);
+    dictationPrefixRef.current = draftRef.current.trim();
+    const session = startSpeechRecognition({
+      continuous: true,
+      onStart: () => setDictating(true),
+      onInterim: (spoken) => {
+        const prefix = dictationPrefixRef.current;
+        setDraft(prefix ? `${prefix} ${spoken}` : spoken);
+      },
+      onFinal: (spoken) => {
+        const prefix = dictationPrefixRef.current;
+        setDraft(prefix ? `${prefix} ${spoken}` : spoken);
+      },
+      onError: (_code, message) => {
+        if (message) setChatError(message);
+        dictationSessionRef.current = null;
+        setDictating(false);
+      },
+      onEnd: () => {
+        dictationSessionRef.current = null;
+        setDictating(false);
+      },
+    });
+    if (!session) {
+      setChatError("Voice dictation needs Chrome, Safari, or Edge.");
+      return;
+    }
+    dictationSessionRef.current = session;
+    setDictating(true);
+  }, [dictating, stopDictation]);
+
+  useWindowEvent(
+    "pagehide",
+    () => {
+      if (dictationSessionRef.current) stopDictation(true);
+    },
+    dictating,
+  );
+
+  const sendText = async (
+    rawContent: string,
+    overrideAttachments?: MessageAttachment[],
+  ): Promise<Message | null> => {
+    if (!agent) return null;
+    if (dictationSessionRef.current) stopDictation(true);
     const content = rawContent.trim();
     const attachmentsToSend = canAttach ? (overrideAttachments ?? pendingAttachments) : [];
-    if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return;
+    if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return null;
     const startAgentId = agent.id;
     setChatError(null);
     setSending(true);
@@ -951,6 +999,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setTasks(nextTasksRes.tasks);
         }
       }
+      return result.reply;
     } catch (e) {
       const err = e as Error & {
         code?: string;
@@ -977,10 +1026,19 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       if (err.data?.allowance) setAllowance(err.data.allowance);
       if (err.data?.starterAllowance) handleBilling({ starterAllowance: err.data.starterAllowance });
       if (stillOnSession) setChatError(err.message);
+      return null;
     } finally {
       setSending(false);
     }
   };
+
+  const voiceCall = useVoiceCallController({
+    canSend,
+    onSendVoiceMessage: (spoken) => sendText(spoken, []),
+    onOpenChange: (isOpen) => {
+      voiceOpenRef.current = isOpen;
+    },
+  });
 
   const runMeta = useMemo(() => computeMessageRunMeta(messages, sending), [messages, sending]);
 
@@ -1067,10 +1125,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const hasAnyComputer = allTargets.length > 0;
   const atAgentLimit = me.agents.length >= me.limits.maxAgents;
 
-  const openDrawer = (tab: DrawerTab) => {
+  const openDrawer = (tab: DrawerTab, options?: { keepHighlight?: boolean }) => {
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     collapseMobileRail();
+    if (!options?.keepHighlight) setHighlightAppSlug(null);
     setDrawerTab(tab);
   };
 
@@ -1078,6 +1137,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     collapseMobileRail();
+    setHighlightAppSlug(null);
     setDrawerTab((cur) => (cur === tab ? null : tab));
   };
 
@@ -1090,9 +1150,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   };
 
   const startCreating = () => {
+    if (dictationSessionRef.current) stopDictation(true);
+    voiceCall.endCall();
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     setDrawerTab(null);
+    setHighlightAppSlug(null);
     collapseMobileRail();
     if (atAgentLimit) {
       setLimitModalOpen(true);
@@ -1122,148 +1185,39 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         />
       )}
 
-      <aside
-        id="lite-agent-rail"
-        className={styles.rail}
-        data-collapsed={railCollapsed ? "true" : "false"}
-        aria-hidden={railCollapsed || undefined}
-        aria-label="Personal agent navigation"
-      >
-        <button
-          type="button"
-          className={styles.agentEntry}
-          aria-current="page"
-          onClick={() => openDrawer("agent")}
-        >
-          <span className={styles.agentEntryAvatar} aria-hidden="true">
-            {agent.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
-            ) : (
-              agentInitial
-            )}
-          </span>
-          <span className={styles.agentEntryMeta}>
-            <strong>{agent.name}</strong>
-            <small>Personal agent</small>
-          </span>
-        </button>
-
-        <div className={styles.agentSwitcherRow}>
-          {me.agents.length > 1 && (
-            <select
-              aria-label="Switch personal agent"
-              className={styles.agentSelect}
-              value={agent.id}
-              disabled={sending}
-              onChange={(e) => void selectAgent(e.target.value)}
-            >
-              {me.agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            className={styles.railRowBtn}
-            style={{ width: me.agents.length > 1 ? "auto" : "100%" }}
-            onClick={startCreating}
-          >
-            <span className={styles.railRowLeft}>
-              <Plus size={14} aria-hidden="true" />
-              <span>New agent</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">
-              {me.agents.length}/{me.limits.maxAgents}
-            </span>
-          </button>
-        </div>
-
-        <div className={styles.sessionList}>
-          <span className={styles.railSectionLabel}>Chats</span>
-          <button type="button" className={styles.railRowBtn} disabled={sending} onClick={() => void newChat()}>
-            <span className={styles.railRowLeft}>
-              <Plus size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>New chat</span>
-            </span>
-          </button>
-          {visibleSessions.map((session) => (
-            <div key={session.id} className={styles.sessionItemRow}>
-              <button
-                type="button"
-                className={styles.railRowBtn}
-                disabled={sending}
-                data-active={session.id === sessionId ? "true" : "false"}
-                onClick={() => {
-                  if (session.id !== sessionId) {
-                    if (sessionId) localNewSessionsRef.current.delete(sessionId);
-                    setMessages([]);
-                    setChatError(null);
-                    setSessionId(session.id);
-                  }
-                  collapseMobileRail();
-                }}
-              >
-                <span className={styles.railRowLeft}>
-                  <MessageSquare size={13} aria-hidden="true" />
-                  <span className={styles.railRowTitle}>{session.title}</span>
-                </span>
-              </button>
-              {visibleSessions.length > 1 && (
-                <button
-                  type="button"
-                  className={styles.sessionDeleteBtn}
-                  aria-label={`Delete chat ${session.title}`}
-                  title="Delete chat"
-                  disabled={sending || deletingSessionId === session.id}
-                  onClick={() => void deleteChatSession(session.id)}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div className={styles.railFooter}>
-          <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("checkins")}>
-            <span className={styles.railRowLeft}>
-              <Clock size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Check-ins</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">{enabledSchedulesCount}</span>
-          </button>
-          <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("channels")}>
-            <span className={styles.railRowLeft}>
-              <Send size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Connect</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">
-              {connectedChannels.length > 0
-                ? connectedChannels[0]
-                : onlineTargets.length > 0
-                  ? `${onlineTargets.length} ready`
-                  : ""}
-            </span>
-          </button>
-          <button type="button" className={styles.railRowBtn} onClick={() => openDrawer("agent")}>
-            <span className={styles.railRowLeft}>
-              <Palette size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Name and bubbles</span>
-            </span>
-          </button>
-          {!hasAnyComputer && (
-            <button type="button" className={styles.railRowBtn} onClick={openComputeModal}>
-              <span className={styles.railRowLeft}>
-                <Cpu size={14} aria-hidden="true" />
-                <span className={styles.railRowTitle}>Give it a computer</span>
-              </span>
-            </button>
-          )}
-        </div>
-      </aside>
+      <LiteAgentRail
+        me={me}
+        agent={agent}
+        agentInitial={agentInitial}
+        railCollapsed={railCollapsed}
+        sending={sending}
+        sessionId={sessionId}
+        visibleSessions={visibleSessions}
+        deletingSessionId={deletingSessionId}
+        enabledSchedulesCount={enabledSchedulesCount}
+        composioHasKey={composioKey.hasKey}
+        composioAppsCount={composioConnectedApps.apps.size}
+        connectedChannels={connectedChannels}
+        onlineTargetsCount={onlineTargets.length}
+        hasAnyComputer={hasAnyComputer}
+        onSelectAgent={(id) => void selectAgent(id)}
+        onStartCreating={startCreating}
+        onNewChat={() => void newChat()}
+        onSelectSession={(nextId) => {
+          if (nextId !== sessionId) {
+            if (dictationSessionRef.current) stopDictation(true);
+            if (sessionId) localNewSessionsRef.current.delete(sessionId);
+            setMessages([]);
+            setChatError(null);
+            setSessionId(nextId);
+          }
+          collapseMobileRail();
+        }}
+        onDeleteSession={(id) => void deleteChatSession(id)}
+        onOpenDrawer={openDrawer}
+        onToggleDrawer={toggleDrawer}
+        onOpenComputeModal={openComputeModal}
+      />
 
       <section className={styles.conversation}>
         <header className={styles.header}>
@@ -1312,6 +1266,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             <button
               type="button"
               className={styles.glassCircleBtn}
+              aria-label="Start voice call"
+              data-active={voiceCall.open ? "true" : "false"}
+              onClick={() => {
+                if (dictationSessionRef.current) stopDictation(true);
+                setHeaderMenuOpen(false);
+                setPlusMenuOpen(false);
+                voiceEndCallRef.current = voiceCall.endCall;
+                voiceCall.startCall();
+              }}
+            >
+              <Phone size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={styles.glassCircleBtn}
               aria-label="Settings"
               aria-expanded={drawerTab !== null}
               data-active={drawerTab !== null ? "true" : "false"}
@@ -1350,6 +1319,17 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 <span>Daily check-ins</span>
               </span>
               <span className={styles.menuItemMeta}>{enabledSchedulesCount}</span>
+            </button>
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("apps")}>
+              <span className={styles.menuItemLeft}>
+                <Layers size={15} />
+                <span>Apps (Composio)</span>
+              </span>
+              {composioKey.hasKey && (
+                <span className={styles.menuItemMeta}>
+                  {composioConnectedApps.apps.size > 0 ? composioConnectedApps.apps.size : "Linked"}
+                </span>
+              )}
             </button>
             <button type="button" className={styles.menuItem} onClick={() => openDrawer("channels")}>
               <span className={styles.menuItemLeft}>
@@ -1421,6 +1401,22 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     ))}
                   </div>
                 )}
+                {!explicitInference &&
+                  !firstWinDismissed &&
+                  (connectedChannels.length === 0 || !composioKey.hasKey) && (
+                    <FirstWinCard
+                      agentName={agent.name}
+                      connectedChannels={connectedChannels}
+                      composioHasKey={composioKey.hasKey}
+                      connectedAppsCount={composioConnectedApps.apps.size}
+                      onDismiss={() => setFirstWinDismissed(true)}
+                      onOpenChannels={() => openDrawer("channels")}
+                      onOpenApps={() => {
+                        setHighlightAppSlug(null);
+                        openDrawer("apps");
+                      }}
+                    />
+                  )}
               </div>
             )}
 
@@ -1442,6 +1438,32 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     followedBySameRole={meta?.followedBySameRole ?? false}
                     showSender={meta?.showSender ?? false}
                     instantReplies={prefs.instantReplies}
+                    isLatestAssistant={idx === messages.length - 1 && msg.role === "assistant"}
+                    sending={sending}
+                    composioHasKey={composioKey.hasKey}
+                    connectedAppSlugs={composioConnectedApps.apps}
+                    launchingAppSlug={composioConnect.launching}
+                    connectedChannels={{
+                      telegram: Boolean(agent.channels?.telegramConnected),
+                      whatsapp: Boolean(agent.channels?.whatsappConnected),
+                      discord: Boolean(agent.channels?.discordConnected),
+                    }}
+                    onQuickReply={(text) => void sendText(text, [])}
+                    onConnectApp={(slug, label) => {
+                      if (!composioKey.hasKey) {
+                        setHighlightAppSlug(label || slug);
+                        openDrawer("apps", { keepHighlight: true });
+                        return;
+                      }
+                      void composioConnect.launch(slug).then((res) => {
+                        if (!res.ok) {
+                          setChatError(res.message || `Couldn't start ${label} connection.`);
+                        }
+                      });
+                    }}
+                    onConnectChannel={(ch) => {
+                      openDrawer(ch === "push" ? "checkins" : "channels");
+                    }}
                     onBubbleRevealed={scrollToEnd}
                     onOpenImage={setLightboxImage}
                   />
@@ -1481,49 +1503,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             </div>
           )}
 
-          {activeTasks.length > 0 && (
-            <div className={styles.decisionStack}>
-              {activeTasks.map((t) => (
-                <div key={t.id} className={styles.taskCard}>
-                  <div className={styles.taskCardMain}>
-                    <span className={styles.taskCardIcon} aria-hidden="true">
-                      {t.status === "awaiting_approval" ? (
-                        <Cpu size={16} />
-                      ) : (
-                        <ThinkingOrb state="working" size={18} />
-                      )}
-                    </span>
-                    <div className={styles.taskCardCopy}>
-                      <strong>{t.title}</strong>
-                      <small>
-                        {t.status === "awaiting_approval"
-                          ? t.approvalSummary || "Waiting for your approval"
-                          : t.status === "running"
-                            ? "Worker running in the background · keep chatting"
-                            : "Worker starting · keep chatting"}
-                      </small>
-                    </div>
-                  </div>
-                  <div className={styles.taskCardActions}>
-                    {t.status === "awaiting_approval" ? (
-                      <>
-                        <button type="button" className={styles.taskApproveBtn} disabled={busyTaskId === t.id} onClick={() => void actOnTask(t.id, "approve")}>
-                          <Check size={13} /> Approve
-                        </button>
-                        <button type="button" className={styles.taskNeutralBtn} disabled={busyTaskId === t.id} onClick={() => void actOnTask(t.id, "deny")}>
-                          Deny
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" className={styles.taskNeutralBtn} disabled={busyTaskId === t.id} onClick={() => void actOnTask(t.id, "cancel")}>
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <ActiveTasksBanner
+            tasks={activeTasks}
+            busyTaskId={busyTaskId}
+            onActOnTask={(taskId, action) => void actOnTask(taskId, action)}
+          />
 
           <input
             ref={imageInputRef}
@@ -1557,32 +1541,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           >
             {chatError && <p className={styles.composerError} role="alert">{chatError}</p>}
 
-            {pendingAttachments.length > 0 && (
-              <div className={styles.pendingStrip} aria-label="Attached files">
-                {pendingAttachments.map((att, idx) => (
-                  <div key={`${att.name}-${idx}`} className={styles.pendingChip}>
-                    {att.kind === "image" ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={att.dataUrl} alt={att.name} className={styles.pendingThumb} />
-                    ) : (
-                      <FileText size={14} aria-hidden="true" />
-                    )}
-                    <span className={styles.pendingName}>{att.name}</span>
-                    {att.sizeBytes ? (
-                      <span className={styles.pendingSize}>{formatBytes(att.sizeBytes)}</span>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={styles.pendingRemoveBtn}
-                      aria-label={`Remove ${att.name}`}
-                      onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            <PendingAttachmentsStrip
+              attachments={pendingAttachments}
+              onRemove={(idx) => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+            />
 
             {explicitInference && (
               <label className={styles.explicitModeRow}>
@@ -1723,6 +1685,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                   placeholder={`Message ${agent.name}...`}
                 />
                 <button
+                  type="button"
+                  aria-label={dictating ? "Stop voice dictation" : "Dictate message"}
+                  aria-pressed={dictating}
+                  className={styles.micBtn}
+                  data-recording={dictating ? "true" : "false"}
+                  onClick={toggleDictation}
+                >
+                  {dictating ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+                </button>
+                <button
                   type="submit"
                   aria-label="Send"
                   className={styles.sendBtn}
@@ -1790,13 +1762,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           onRefreshAgent={refreshAgent}
           onSchedulesChanged={() => loadSchedules(agent.id)}
           onOpenComputeModal={openComputeModal}
+          highlightAppSlug={highlightAppSlug}
+          onAppsChanged={() => {
+            composioKey.refresh();
+            composioConnectedApps.refresh();
+          }}
           onSpinSandbox={handleSpinSandbox}
           spinningSandbox={spinningSandbox}
           onRequestDelete={() => {
             setDeleteError(null);
             setDeleteModalOpen(true);
           }}
-          onClose={() => setDrawerTab(null)}
+          onClose={() => {
+            setHighlightAppSlug(null);
+            setDrawerTab(null);
+          }}
         />
       )}
 
@@ -1819,6 +1799,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           spinningSandbox={spinningSandbox}
           sandboxStatus={sandboxStatus}
           onSpinSandbox={handleSpinSandbox}
+          onStartCloudComputer={handleStartCloudComputer}
           onClose={() => setComputeModalOpen(false)}
         />
       )}
@@ -1834,6 +1815,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       )}
 
       {lightboxImage && <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />}
+
+      <LiteAgentVoiceCallModal
+        controller={voiceCall}
+        agentName={agent.name}
+        agentAvatarUrl={agent.avatarUrl}
+      />
     </div>
   );
 }

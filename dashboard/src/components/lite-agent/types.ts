@@ -38,6 +38,24 @@ export interface ComputeTarget {
   status?: string;
 }
 
+export type ProactiveMode = "on" | "quiet" | "off";
+
+export type MessageAction =
+  | { type: "quick_replies"; options: string[] }
+  | {
+      type: "connect_app";
+      slug: string;
+      label: string;
+      status: "not_connected" | "connected" | "needs_composio_key";
+      reason?: string;
+    }
+  | {
+      type: "connect_channel";
+      channel: "telegram" | "whatsapp" | "discord" | "push";
+      label: string;
+      reason?: string;
+    };
+
 export type MessageAttachment =
   | { kind: "image"; name: string; mimeType: string; dataUrl: string; sizeBytes?: number }
   | { kind: "text"; name: string; mimeType: string; textContent: string; sizeBytes?: number };
@@ -52,6 +70,7 @@ export interface Agent {
   ownKeyModel: string | null;
   modelProvider?: "managed" | "codex";
   preferredModel?: string | null;
+  proactiveMode?: ProactiveMode;
   sharedMemoryConnected?: boolean;
   sharedMemoryBackend?: "gbrain" | "hivra_pg" | "memory_worker" | null;
   compute?: {
@@ -82,6 +101,7 @@ export interface BackgroundTask {
   title: string;
   status: "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
   approvalSummary: string | null;
+  progressText?: string | null;
   result: string | null;
 }
 
@@ -104,11 +124,12 @@ export interface Message {
   content: string;
   bubbles?: string[];
   attachments?: MessageAttachment[];
+  actions?: MessageAction[];
   createdAt?: string;
   animate?: boolean;
 }
 
-export type DrawerTab = "agent" | "channels" | "checkins" | "credits";
+export type DrawerTab = "agent" | "apps" | "channels" | "checkins" | "credits";
 
 export interface LiteManagedModelOption {
   id: string;
@@ -171,6 +192,7 @@ export const ERRORS: Record<string, string> = {
   session_limit: "This agent has reached its chat limit. Delete an old chat to start a fresh one.",
   avatar_invalid: "Choose a PNG, JPEG, WebP, or GIF image for your agent's photo.",
   vibe_invalid: "Choose a valid personality vibe.",
+  proactive_mode_invalid: "Choose On, Quiet, or Off for proactive nudges.",
   codex_auth_required: "Sign in with ChatGPT in Settings → Credits before chatting with ChatGPT models.",
   codex_reauth_required: "Your ChatGPT session expired. Reconnect in Settings → Credits to keep using GPT-6.2.",
   codex_rate_limited: "Your ChatGPT plan hit a temporary rate limit. Wait a moment or switch models in Settings.",
