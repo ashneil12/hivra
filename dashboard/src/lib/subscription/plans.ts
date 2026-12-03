@@ -54,7 +54,9 @@ export const PLANS = {
     price: 999, // $9.99/mo in cents
     yearlyPrice: 7900, // $79.00/yr in cents
     get stripePriceId(): string { return process.env.STRIPE_OPERATOR_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_OPERATOR_PRICE_ID = v; },
     get stripeYearlyPriceId(): string { return process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID = v; },
     description: "Run up to 8 pooled agents with 40 GB SSD storage for real workloads",
     tagline: "prove it works.",
     maxAgents: AGENT_SLOTS.operator,
@@ -89,7 +91,9 @@ export const PLANS = {
     price: 1999, // $19.99/mo in cents
     yearlyPrice: 14900, // $149.00/yr in cents
     get stripePriceId(): string { return process.env.STRIPE_FLEET_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_FLEET_PRICE_ID = v; },
     get stripeYearlyPriceId(): string { return process.env.STRIPE_FLEET_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_FLEET_YEARLY_PRICE_ID = v; },
     description: "Run up to 16 pooled agents with 100 GB SSD storage and fleet controls",
     tagline: "this is where it scales.",
     popular: true,
@@ -120,7 +124,9 @@ export const PLANS = {
     price: 9900, // $99/mo in cents
     yearlyPrice: 95000, // $950/yr in cents
     get stripePriceId(): string { return process.env.STRIPE_COMMAND_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_COMMAND_PRICE_ID = v; },
     get stripeYearlyPriceId(): string { return process.env.STRIPE_COMMAND_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_COMMAND_YEARLY_PRICE_ID = v; },
     description: "Full-scale fleet operations — 16 vCPU / 32 GB / 320 GB SSD across up to 40 pooled agents",
     tagline: "fleet-scale operations.",
     maxAgents: AGENT_SLOTS.command,
