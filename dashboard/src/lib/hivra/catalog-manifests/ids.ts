@@ -1,4 +1,8 @@
-export const CATALOG_MANIFEST_APP_IDS = [
+// Lightweight catalog app identifier list and gateway constants.
+// Zero-dependency module safe for client bundles and edge/middleware code
+// without pulling in the 2.3+ MB manifest registry or Zod schemas.
+
+export const UNIVERSAL_CATALOG_IDS = [
   "nanobot", "zeroclaw", "picoclaw", "opencode", "goose", "openhands",
   "aider", "qwen-code", "anythingllm", "qdrant", "chroma", "ollama",
   "new-api", "gogs", "drawio", "excalidraw", "mermaid-live", "cyberchef",
@@ -169,4 +173,13 @@ export const CATALOG_MANIFEST_APP_IDS = [
   "slaanesh",
 ] as const;
 
-export const CATALOG_MANIFEST_APP_ID_SET: ReadonlySet<string> = new Set(CATALOG_MANIFEST_APP_IDS);
+export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];
+
+const UNIVERSAL_CATALOG_ID_SET: ReadonlySet<string> = new Set(UNIVERSAL_CATALOG_IDS);
+
+export function isCatalogAppId(id: unknown): id is UniversalCatalogAppId {
+  return typeof id === "string" && UNIVERSAL_CATALOG_ID_SET.has(id);
+}
+
+/** Default gateway entry path opened in the agent page's DashboardView iframe. */
+export const CATALOG_APP_GATEWAY_ENTRY = "/app/";
