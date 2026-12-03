@@ -317,9 +317,44 @@ function isMissingFingerprintColumnError(error: { message?: string | null } | nu
     return message.includes("ssh_host_fingerprint_sha256") && message.includes("does not exist");
 }
 
+const FINGERPRINT_CACHE_TTL_MS = 60_000;
+const FINGERPRINT_CACHE_MAX_ENTRIES = 512;
+const fingerprintCacheByClient = new WeakMap<
+    object,
+    Map<string, { value: ManagedFingerprintLookup; expiresAt: number }>
+>();
+
+function getFingerprintCache(): Map<string, { value: ManagedFingerprintLookup; expiresAt: number }> | null {
+    if (!supabaseAdmin) return null;
+    let map = fingerprintCacheByClient.get(supabaseAdmin as unknown as object);
+    if (!map) {
+        map = new Map();
+        fingerprintCacheByClient.set(supabaseAdmin as unknown as object, map);
+    }
+    return map;
+}
+
+export function clearManagedHostFingerprintCache(ip?: string): void {
+    if (ip) {
+        managedFingerprintCache.delete(ip);
+    } else {
+        managedFingerprintCache.clear();
+    }
+    const cache = getFingerprintCache();
+    if (!cache) return;
+    if (ip) cache.delete(ip);
+    else cache.clear();
+}
+
 export async function lookupManagedHostFingerprint(ip: string): Promise<ManagedFingerprintLookup> {
     if (!supabaseAdmin) {
         return { managed: false, fingerprint: null };
+    }
+
+    const cache = getFingerprintCache();
+    const cached = cache?.get(ip);
+    if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
     }
 
     const [{ data: hosts, error: hostError }, { data: instances, error: instanceError }] = await Promise.all([
@@ -377,15 +412,26 @@ export async function lookupManagedHostFingerprint(ip: string): Promise<ManagedF
     const hostFingerprint = hostRows
         ?.map((row) => row.ssh_host_fingerprint_sha256)
         .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+    const writeCache = (result: ManagedFingerprintLookup): ManagedFingerprintLookup => {
+        if (cache && result.fingerprint) {
+            if (cache.size >= FINGERPRINT_CACHE_MAX_ENTRIES) {
+                const oldest = cache.keys().next().value;
+                if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(ip, { value: result, expiresAt: Date.now() + FINGERPRINT_CACHE_TTL_MS });
+        }
+        return result;
+    };
+
     if (hostFingerprint) {
-        return { managed: true, fingerprint: normalizeHostFingerprint(hostFingerprint) };
+        return writeCache({ managed: true, fingerprint: normalizeHostFingerprint(hostFingerprint) });
     }
 
     const instanceFingerprint = instanceRows
         ?.map((row) => row.ssh_host_fingerprint_sha256)
         .find((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (instanceFingerprint) {
-        return { managed: true, fingerprint: normalizeHostFingerprint(instanceFingerprint) };
+        return writeCache({ managed: true, fingerprint: normalizeHostFingerprint(instanceFingerprint) });
     }
 
     const managed = hostRows.length > 0 || instanceRows.length > 0;
@@ -397,6 +443,7 @@ export async function persistManagedHostFingerprint(ip: string, fingerprint: str
         return;
     }
 
+    clearManagedHostFingerprintCache(ip);
     const normalized = normalizeHostFingerprint(fingerprint);
     const [hostResult, instanceResult] = await Promise.all([
         supabaseAdmin
@@ -439,6 +486,7 @@ export async function refreshManagedHostFingerprint(
         return null;
     }
 
+    clearManagedHostFingerprintCache(ip);
     const managedFingerprint = await lookupManaged(ip);
     if (!managedFingerprint.managed) {
         return null;
@@ -924,6 +972,7 @@ export async function sshExec(
                     settled = true;
                     if (timerObj.current !== undefined) clearTimeout(timerObj.current);
                     conn.destroy();
+                    clearManagedHostFingerprintCache(ip);
 
                     void (async () => {
                         try {

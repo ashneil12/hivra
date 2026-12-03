@@ -165,19 +165,25 @@ async function recordReleaseReport(
     .update(patch)
     .eq("id", instance.id)
     .is("deleted_at", null);
+  const hasOccurredAtBound =
+    !report.attemptStamp &&
+    Boolean(report.occurredAt && !Number.isNaN(Date.parse(report.occurredAt)));
   if (report.attemptStamp) {
     releaseWrite = releaseWrite.eq(
       "last_lifecycle_transition_at",
       report.attemptStamp,
     );
-  }
-  if (report.occurredAt && !Number.isNaN(Date.parse(report.occurredAt))) {
-    // Same bound the failed-state write applies: a report the box says
-    // happened before the current attempt stamped 'redeploying' cannot
-    // describe that attempt's release state.
+  } else if (hasOccurredAtBound && report.occurredAt) {
     releaseWrite = releaseWrite.lte("last_lifecycle_transition_at", report.occurredAt);
   }
-  const { error } = await releaseWrite;
+  const { data: releaseWrittenRows, error } = await releaseWrite.select("id");
+  // Mark stale_attempt only when an explicit attemptStamp CAS failed (avoids false positives
+  // on legacy reports where last_lifecycle_transition_at is NULL in Postgres).
+  const staleAttempt =
+    !error &&
+    Boolean(report.attemptStamp) &&
+    Array.isArray(releaseWrittenRows) &&
+    releaseWrittenRows.length === 0;
   if (error) {
     log.error("release report write failed", new Error("release_report_write_failed"), {
       source: "instance-update-status",
@@ -191,11 +197,9 @@ async function recordReleaseReport(
         instanceId: instance.id,
         userId: instance.user_id,
         kind,
-        // The release to judge. After a success the digest the box runs is the
-        // target. After a failure it is NOT: the box is back on the old image,
-        // so only an explicit target may be blamed.
         targetDigest: kind === "updated" ? (release.targetDigest ?? release.digest ?? null) : (release.targetDigest ?? null),
         detail: report.reason ?? report.detail ?? null,
+        staleAttempt,
       });
     } catch (err) {
       log.error("release outcome record failed", err instanceof Error ? err : new Error(String(err)), {

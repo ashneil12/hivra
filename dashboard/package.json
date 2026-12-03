@@ -4,7 +4,8 @@
   "license": "Apache-2.0",
   "private": true,
   "scripts": {
-    "dev": "NODE_OPTIONS='--max-old-space-size=4096' next dev --webpack",
+    "dev": "NODE_OPTIONS='--max-old-space-size=4096' next dev --turbopack",
+    "dev:webpack": "NODE_OPTIONS='--max-old-space-size=4096' next dev --webpack",
     "dev:live-auth": "bash scripts/dev-live-auth.sh",
     "dev:keepalive": "bash scripts/dev-keepalive.sh",
     "ops:sweep": "TS_NODE_TRANSPILE_ONLY=true TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' node -r ts-node/register/transpile-only -r tsconfig-paths/register scripts/ops-daily-sweep.ts",
@@ -159,6 +160,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "eslint-plugin-react": "^7.37.5",
+    "fast-check": "^4.11.0",
     "jest": "^29.7.0",
     "jest-environment-jsdom": "^29.7.0",
     "jest-environment-node": "^29.7.0",

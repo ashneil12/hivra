@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useManageSectionVisible } from "./ManageLayout";
 import styles from "./AgentModelSettings.module.css";
 
 type Channel = "command" | "files" | "console" | "screen" | "status" | "ssh";
@@ -43,11 +44,15 @@ function when(entry: AccessLogView["entries"][number]): string {
 /** Who connected into this computer, from its server's records. Renders nothing
  * unless the server offers it (NEXT_PUBLIC_HIVRA_ACCESS_LOG on). */
 export function AgentAccessLog({ agentId }: { agentId: string }) {
+  const visible = useManageSectionVisible();
+  const [opened, setOpened] = useState(visible);
+  if (visible && !opened) setOpened(true);
   const [view, setView] = useState<AccessLogView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSystems, setShowSystems] = useState(false);
 
   useEffect(() => {
+    if (!opened) return;
     const controller = new AbortController();
     (async () => {
       try {
@@ -57,13 +62,13 @@ export function AgentAccessLog({ agentId }: { agentId: string }) {
         if (response.status === 404) return;
         const json = await response.json().catch(() => null);
         if (!response.ok || json?.success !== true) throw new Error(typeof json?.error === "string" ? json.error : "The access log couldn't be loaded.");
-        if (!controller.signal.aborted) setView(json.data as AccessLogView);
+        if (!controller.signal.aborted) { setError(null); setView(json.data as AccessLogView); }
       } catch (cause) {
         if (!controller.signal.aborted) setError((cause as Error).message);
       }
     })();
     return () => controller.abort();
-  }, [agentId]);
+  }, [agentId, opened]);
 
   if (!view && !error) return null;
 

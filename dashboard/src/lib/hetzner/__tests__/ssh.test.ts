@@ -14,6 +14,7 @@ import { resolveProxmoxHostEnv, runProxmoxHostScript } from "@/lib/services/prox
 import * as sshModule from "@/lib/hetzner/ssh";
 
 const {
+  clearManagedHostFingerprintCache,
   ensureManagedHostFingerprint,
   lookupManagedHostFingerprint,
   persistManagedHostFingerprint,
@@ -44,6 +45,7 @@ function makeUpdateBuilder(result: QueryResult, needsNeq = false) {
 describe("SSH fingerprint schema compatibility", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    clearManagedHostFingerprintCache();
     delete process.env.PROXMOX_SSH_HOST;
     delete process.env.PROXMOX_PRIVATE_SUBNET_PREFIX;
     delete process.env.PROXMOX_VM_SSH_USER;
@@ -585,5 +587,36 @@ describe("SSH fingerprint schema compatibility", () => {
 
     expect(captureSpy).toHaveBeenCalledWith(ip, 20_000);
     expect(persistSpy).toHaveBeenCalledWith(ip, "b".repeat(64));
+  });
+});
+
+describe("lookupManagedHostFingerprint TTL cache", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearManagedHostFingerprintCache();
+  });
+
+  it("caches verified fingerprints and invalidates on clearManagedHostFingerprintCache", async () => {
+    const fromMock = supabaseAdmin!.from as jest.Mock;
+    fromMock.mockImplementation((table: string) => ({
+      select: jest.fn().mockReturnValue(
+        makeSelectBuilder(
+          table === "hermes_hosts"
+            ? { data: [{ id: "h1", ssh_host_fingerprint_sha256: "a".repeat(64) }], error: null }
+            : { data: [], error: null },
+          table === "hermes_instances",
+        ),
+      ),
+    }));
+
+    const first = await lookupManagedHostFingerprint("198.51.100.77");
+    const second = await lookupManagedHostFingerprint("198.51.100.77");
+    expect(first).toEqual({ managed: true, fingerprint: "a".repeat(64) });
+    expect(second).toEqual(first);
+    expect(fromMock).toHaveBeenCalledTimes(2); // 1 lookup (hosts + instances), 2nd served from cache
+
+    clearManagedHostFingerprintCache("198.51.100.77");
+    await lookupManagedHostFingerprint("198.51.100.77");
+    expect(fromMock).toHaveBeenCalledTimes(4);
   });
 });
