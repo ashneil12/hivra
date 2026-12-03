@@ -17,6 +17,7 @@ import {
   type HostScriptResult,
 } from "@/lib/services/proxmox-instance-service";
 import { HIVRA_SHARED_MEMORY_SKILL_MD } from "./brain-skill-content";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 // Zero-secret seeding for Hivra Shared Memory (`hivra-agent-link`).
 //
@@ -349,7 +350,7 @@ if (spec.runtime === "codex") {
       JSON.stringify(linkBin) +
       "\n" +
       'args = ["mcp"]\n';
-    text = text.replace(/\s+$/, "") + (text.trim() ? "\n\n" : "") + block;
+    text = text.trimEnd() + (text.trim() ? "\n\n" : "") + block;
   }
 
   atomicWrite(tomlPath, text.replace(/^\n+/, ""), 0o600);
@@ -385,7 +386,7 @@ if (spec.runtime === "hermes") {
       endMarker,
       "",
     ].join("\n");
-    text = text.replace(/\s+$/, "") + (text.trim() ? "\n\n" : "") + block;
+    text = text.trimEnd() + (text.trim() ? "\n\n" : "") + block;
   }
 
   atomicWrite(yamlPath, text.replace(/^\n+/, ""), 0o600);
@@ -564,7 +565,7 @@ export function buildBrainLinkSeedScript(input: BrainLinkSeedInput): string {
   if (op === "install" && input.joinNonce) {
     const joinSpecB64 = b64(
       JSON.stringify({
-        gatewayUrl: input.gatewayUrl.replace(/\/+$/, ""),
+        gatewayUrl: trimTrailingSlashes(input.gatewayUrl),
         orgId: input.orgId,
         principalId: input.principalId,
         nonce: input.joinNonce,

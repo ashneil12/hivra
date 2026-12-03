@@ -76,16 +76,51 @@ final class HivraHostModeManager: ObservableObject {
         }
     }
 
+    private func confirmNativeAction(title: String, message: String, confirmLabel: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: confirmLabel)
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     @discardableResult
     func handleDeepLink(_ url: URL) -> Bool {
         if let request = HivraHostDeepLinkParser.parse(url) {
             Task { @MainActor in
+                let hostLabel = request.name ?? identity.name
+                let caps = [
+                    request.settings.allowRemoteCommands ? "remote terminal commands" : nil,
+                    request.settings.allowScreenStream ? "desktop screen capture" : nil,
+                    request.settings.allowAgents ? "coding-agent access" : nil,
+                ].compactMap { $0 }.joined(separator: ", ")
+                let confirmed = confirmNativeAction(
+                    title: "Enable Hivra Host Mode?",
+                    message: "Pair \(hostLabel) with \(request.hubURL.absoluteString)?\n\nRequested permissions: \(caps.isEmpty ? "none" : caps).",
+                    confirmLabel: "Enable Host Mode"
+                )
+                guard confirmed else {
+                    statusMessage = "Host Mode pairing cancelled."
+                    return
+                }
                 await enableAndClaim(request)
             }
             return true
         }
         if let agentsReq = HivraHostDeepLinkParser.parseAgentsConnect(url) {
             Task { @MainActor in
+                let confirmed = confirmNativeAction(
+                    title: "Connect Coding Agents to Hivra?",
+                    message: "Sign in your local Hivra CLI (~/.hivra/cli.json) and add the Hivra MCP server for \(agentsReq.hubURL.absoluteString)?",
+                    confirmLabel: "Connect Agents"
+                )
+                guard confirmed else {
+                    statusMessage = "Coding-agent connection cancelled."
+                    return
+                }
                 await connectCodingAgents(agentsReq)
             }
             return true
@@ -284,9 +319,15 @@ final class HivraHostModeManager: ObservableObject {
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
             let decoded = try JSONDecoder().decode(HivraPollEnvelope.self, from: data)
             if let synced = decoded.data?.settings {
-                settings = synced
-                lidClosedAwake = synced.lidClosedAwake
-                identity.settings = synced
+                // Local safety toggles act as a hard ceiling: a remote hub can restrict
+                // permissions, never silently re-enable locally disabled execution or screen capture.
+                var clamped = synced
+                clamped.allowRemoteCommands = settings.allowRemoteCommands && synced.allowRemoteCommands
+                clamped.allowScreenStream = settings.allowScreenStream && synced.allowScreenStream
+                clamped.allowAgents = settings.allowAgents && synced.allowAgents
+                settings = clamped
+                lidClosedAwake = clamped.lidClosedAwake
+                identity.settings = clamped
                 saveIdentity()
             }
             if let cmd = decoded.data?.command {
@@ -430,8 +471,7 @@ final class HivraHostModeManager: ObservableObject {
         let cliFile = hivraDir.appendingPathComponent("cli.json")
         let cliPayload: [String: Any] = ["url": hubUrl, "token": token]
         let cliData = try JSONSerialization.data(withJSONObject: cliPayload, options: [.prettyPrinted, .sortedKeys])
-        try cliData.write(to: cliFile, options: .atomic)
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cliFile.path)
+        try Self.writePrivateFileAtomic(cliData, to: cliFile)
 
         let mcpEntry: [String: Any] = [
             "command": "npx",
@@ -613,12 +653,38 @@ final class HivraHostModeManager: ObservableObject {
         )
     }
 
+    private nonisolated static func writePrivateFileAtomic(_ data: Data, to url: URL) throws {
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).tmp.\(UUID().uuidString)")
+        let fd = Darwin.open(tmp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { Darwin.close(fd) }
+        try data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var written = 0
+            while written < rawBuf.count {
+                let n = Darwin.write(fd, base.advanced(by: written), rawBuf.count - written)
+                if n < 0 {
+                    unlink(tmp.path)
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                written += n
+            }
+        }
+        if Darwin.rename(tmp.path, url.path) != 0 {
+            let err = Int(errno)
+            unlink(tmp.path)
+            throw NSError(domain: NSPOSIXErrorDomain, code: err)
+        }
+    }
+
     private func saveIdentity() {
         let url = Self.identityFileURL()
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(identity) {
-            try? data.write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try? Self.writePrivateFileAtomic(data, to: url)
         }
     }
 

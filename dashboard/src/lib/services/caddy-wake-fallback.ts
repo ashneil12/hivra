@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 /**
  * Gateway auto-wake Phase 1: the per-box Caddy vhost's 502 fallback.
  *
@@ -34,7 +35,7 @@ export const WAKE_FALLBACK_MARKER = "hermes-auto-wake-fallback v1";
 export const DEFAULT_WAKE_ORIGIN = "https://hivra.cloud";
 
 export function buildWakeRedirectUrl(dashboardOrigin: string | null | undefined, instanceId: string): string {
-  const origin = (dashboardOrigin || DEFAULT_WAKE_ORIGIN).replace(/\/+$/, "");
+  const origin = trimTrailingSlashes(dashboardOrigin || DEFAULT_WAKE_ORIGIN);
   return `${origin}/wake/${instanceId}`;
 }
 

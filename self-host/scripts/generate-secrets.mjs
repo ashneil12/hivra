@@ -135,7 +135,7 @@ export function ensureSelfHostEnvFile({
     ...existing,
     HIVRA_IMAGE: existing.HIVRA_IMAGE || image,
     HIVRA_PORT: String(normalizedPort),
-    HIVRA_BIND_HOST: existing.HIVRA_BIND_HOST || (normalizedDomain ? "0.0.0.0" : "127.0.0.1"),
+    HIVRA_BIND_HOST: existing.HIVRA_BIND_HOST || "127.0.0.1",
     HIVRA_DOMAIN: normalizedDomain,
     HIVRA_CADDY_ADDRESS: normalizedDomain || ":80",
     NEXT_PUBLIC_APP_URL: appUrl,

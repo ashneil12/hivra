@@ -1366,6 +1366,12 @@ async function main() {
     //             config changes -> gets exact same pages! Then migrate cleanly
     //             back `gbrain -> hivra_pg`.
     // =========================================================================
+    // Managed hosting refuses loopback/HTTP gbrain endpoints (SSRF guard); local self-host mode permits loopback.
+    assert.throws(
+      () => brainAdapterMod.createGbrainHttpBrainAdapter({ endpoint: gbrainUrl, bearerToken: gbrainServerToken }),
+      /https|not allowed/i
+    );
+    process.env.HIVRA_AUTH_MODE = "local";
     const pgAdapter = brainAdapterMod.createHivraPostgresBrainAdapter(db);
     const gbrainAdapter = brainAdapterMod.createGbrainHttpBrainAdapter({
       endpoint: gbrainUrl,

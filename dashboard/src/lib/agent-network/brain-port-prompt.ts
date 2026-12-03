@@ -1,4 +1,5 @@
 import type { ExternalClientKind } from "./brain-types";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export const EXTERNAL_CLIENT_KINDS = [
   "claude_desktop",
@@ -43,7 +44,7 @@ export interface ExternalClientMcpSnippet {
 }
 
 function normalizeGatewayUrl(url: string): string {
-  const trimmed = (url ?? "").trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes((url ?? "").trim());
   return trimmed || "https://hivra.cloud";
 }
 

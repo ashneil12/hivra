@@ -41,10 +41,8 @@ describe('ProfileService.createProfile', () => {
   });
 
   it('injects symlink logic when linkUserMd is true', async () => {
-    // Mock getHostIpForInstance
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 
@@ -68,8 +66,6 @@ describe('ProfileService.createProfile', () => {
       linkUserMd: true
     });
 
-    // We expect the 2nd call to sshExec to be the config injector script
-    // The exact CLI invocation should be something like this:
     const injectCall = (sshExec as jest.Mock).mock.calls.find(call => 
       call[1].includes('docker exec -i agent-inst_123 sh') && !call[1].includes('hermes profile create')
     );
@@ -81,14 +77,12 @@ describe('ProfileService.createProfile', () => {
     expect(decodedScript).toContain('rm -f "$profile_dir/memories/USER.md"');
     expect(decodedScript).toContain('ln -s "/opt/data/memories/USER.md" "$profile_dir/memories/USER.md"');
     
-    // Ensure we don't accidentally touch the USER.md directly in link mode
     expect(decodedScript).not.toContain('touch "$profile_dir/memories/USER.md"');
   });
 
   it('injects isolated files logic when linkUserMd is false', async () => {
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 
@@ -120,7 +114,6 @@ describe('ProfileService.createProfile', () => {
     const injectedScriptEncoded = injectCall[1].match(/echo "([^"]+)" \| base64 -d/)[1];
     const decodedScript = Buffer.from(injectedScriptEncoded, 'base64').toString('utf-8');
 
-    // We should be touching the user md directly to initialize it empty
     expect(decodedScript).toContain('touch "$profile_dir/memories/USER.md"');
     expect(decodedScript).not.toContain('ln -s');
   });
@@ -128,7 +121,6 @@ describe('ProfileService.createProfile', () => {
   it('patches the real profile env path when cloning with overrides', async () => {
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 
@@ -173,7 +165,6 @@ describe('ProfileService.createProfile', () => {
   it('creates profiles using the resolved Hermes binary instead of assuming PATH', async () => {
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 
@@ -231,7 +222,6 @@ describe('ProfileService.createProfile', () => {
   it("clears stale provider env vars when cloning with a different provider", async () => {
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 
@@ -281,7 +271,6 @@ describe('ProfileService.createProfile', () => {
   it("keeps auth-store provider runtime env when cloning without an API key", async () => {
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 
@@ -319,7 +308,6 @@ describe('ProfileService.createProfile', () => {
   it("surfaces rollback failures when profile creation cleanup cannot delete the record", async () => {
     jest.spyOn(ProfileService, "getGuestSshForInstance").mockResolvedValue({ ip: "127.0.0.1", guestTarget: null });
     jest.spyOn(ProfileService, "getHermesHomeForInstance").mockResolvedValue("/opt/data");
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, "allocatePort").mockResolvedValue(8001);
     jest
       .spyOn(ProfileService, "startProfileGateway")
@@ -358,9 +346,6 @@ describe('ProfileService.createProfile', () => {
     jest.spyOn(ProfileService, "getHermesHomeForInstance").mockResolvedValue("/opt/data");
     jest.spyOn(ProfileService, "updateAgentCaddyRouting").mockResolvedValue(undefined);
 
-    // stopProfileGateway resolves the profile row (and its gateway_port) before
-    // it will touch the box — see the fail-closed guard added for the
-    // profile-lane Caddyfile clobber.
     const mockLookup = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -395,7 +380,6 @@ describe('ProfileService.createProfile', () => {
 
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '127.0.0.1', guestTarget: null });
     jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
-    // @ts-expect-error - Mocking private method allocatePort
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8001);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
 

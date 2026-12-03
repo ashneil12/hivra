@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { createHash, randomUUID } from "node:crypto";
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent, type Event } from "nostr-tools";
@@ -238,7 +239,7 @@ export async function inspectBuzzRelay(rawRelay: string, fetcher?: Fetcher): Pro
     // NIP-11 list accidentally omits 98. Keep that compatibility exception
     // scoped to the official Block Buzz implementation; all other relays must
     // advertise the protocol they ask Hivra to sign.
-    const officialBuzz = parsed.data.software?.replace(/\/+$/, "").toLowerCase()
+    const officialBuzz = (parsed.data.software ? trimTrailingSlashes(parsed.data.software).toLowerCase() : "")
       === "https://github.com/block/buzz";
     if (!nips.has(42) || !nips.has(43) || (!nips.has(98) && !officialBuzz)) {
       throw new BuzzRelayError("relay_incompatible");

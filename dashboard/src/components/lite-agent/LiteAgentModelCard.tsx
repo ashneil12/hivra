@@ -124,16 +124,21 @@ export function LiteAgentModelCard({
     intervalSeconds: number;
     expiresAtMs: number;
   } | null>(null);
-  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceAction, setDeviceAction] = useState<"signin" | "disconnect" | null>(null);
+  const deviceBusy = deviceAction !== null;
   const [copiedCode, setCopiedCode] = useState(false);
 
   const pollTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const deviceBusyRef = useRef(false);
+  const catalogReqIdRef = useRef(0);
   const mountedRef = useRef(true);
   const sourceBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const onPatchRef = useRef(onPatch);
   const onStatusMessageRef = useRef(onStatusMessage);
+  const preferredCodexModelRef = useRef<string | null>(
+    activeSource === "codex" ? (agent.preferredModel ?? null) : null,
+  );
 
   useEffect(() => {
     onPatchRef.current = onPatch;
@@ -142,6 +147,11 @@ export function LiteAgentModelCard({
   useEffect(() => {
     onStatusMessageRef.current = onStatusMessage;
   }, [onStatusMessage]);
+
+  useEffect(() => {
+    preferredCodexModelRef.current =
+      activeSource === "codex" ? (agent.preferredModel ?? null) : null;
+  }, [activeSource, agent.preferredModel]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -161,7 +171,7 @@ export function LiteAgentModelCard({
   }, [activeSource, agent.id]);
 
   const loadCatalog = useCallback(() => {
-    let cancelled = false;
+    const reqId = ++catalogReqIdRef.current;
     setCatalogLoading(true);
     setCatalogError(false);
     void fetch("/api/lite-agents/models", { cache: "no-store" })
@@ -170,16 +180,16 @@ export function LiteAgentModelCard({
         return res.json() as Promise<LiteModelsCatalogResponse>;
       })
       .then((data) => {
-        if (!cancelled && mountedRef.current) setCatalog(data);
+        if (catalogReqIdRef.current === reqId && mountedRef.current) setCatalog(data);
       })
       .catch(() => {
-        if (!cancelled && mountedRef.current) setCatalogError(true);
+        if (catalogReqIdRef.current === reqId && mountedRef.current) setCatalogError(true);
       })
       .finally(() => {
-        if (!cancelled && mountedRef.current) setCatalogLoading(false);
+        if (catalogReqIdRef.current === reqId && mountedRef.current) setCatalogLoading(false);
       });
     return () => {
-      cancelled = true;
+      if (catalogReqIdRef.current === reqId) catalogReqIdRef.current += 1;
     };
   }, []);
 
@@ -206,7 +216,7 @@ export function LiteAgentModelCard({
         stopPolling();
         setDeviceFlow(null);
         onStatusMessageRef.current({
-          text: "Sign-in code expired. Click Sign in with ChatGPT to get a fresh code.",
+          text: "Sign-in code expired. Start ChatGPT sign-in again to get a fresh code.",
           isError: true,
         });
         return;
@@ -239,7 +249,7 @@ export function LiteAgentModelCard({
             stopPolling();
             setDeviceFlow(null);
             onStatusMessageRef.current({
-              text: "ChatGPT sign-in failed to complete. Click Sign in with ChatGPT to try again.",
+              text: "ChatGPT sign-in failed to complete. Try connecting with ChatGPT again.",
               isError: true,
             });
             return;
@@ -254,12 +264,18 @@ export function LiteAgentModelCard({
             Array.isArray(data.models) && data.models.length > 0
               ? data.models
               : FALLBACK_CODEX_MODELS;
+          const preservedModel = preferredCodexModelRef.current;
+          const targetModel =
+            preservedModel && (data.source !== "live" || nextModels.some((m) => m.id === preservedModel))
+              ? preservedModel
+              : nextDefault;
           setCatalog((prev) =>
             prev
               ? {
                   ...prev,
                   codex: {
                     connected: true,
+                    needsReconnect: false,
                     defaultModel: nextDefault,
                     models: nextModels,
                     source: data.source ?? "curated",
@@ -270,6 +286,7 @@ export function LiteAgentModelCard({
                   managedModels: [],
                   codex: {
                     connected: true,
+                    needsReconnect: false,
                     defaultModel: nextDefault,
                     models: nextModels,
                     source: data.source ?? "curated",
@@ -277,8 +294,8 @@ export function LiteAgentModelCard({
                 },
           );
           await onPatchRef.current(
-            { ownKey: null, modelProvider: "codex", preferredModel: nextDefault },
-            `Connected with ChatGPT (${formatFriendlyModelLabel(nextDefault)}).`,
+            { ownKey: null, modelProvider: "codex", preferredModel: targetModel },
+            `Connected with ChatGPT (${formatFriendlyModelLabel(targetModel)}).`,
           );
           return;
         }
@@ -286,7 +303,7 @@ export function LiteAgentModelCard({
           stopPolling();
           setDeviceFlow(null);
           onStatusMessageRef.current({
-            text: "Sign-in code expired. Click Sign in with ChatGPT to get a fresh code.",
+            text: "Sign-in code expired. Start ChatGPT sign-in again to get a fresh code.",
             isError: true,
           });
           return;
@@ -299,7 +316,7 @@ export function LiteAgentModelCard({
             stopPolling();
             setDeviceFlow(null);
             onStatusMessageRef.current({
-              text: "ChatGPT sign-in check failed repeatedly. Click Sign in with ChatGPT to retry.",
+              text: "ChatGPT sign-in check failed repeatedly. Try connecting with ChatGPT again.",
               isError: true,
             });
             return;
@@ -311,7 +328,7 @@ export function LiteAgentModelCard({
           stopPolling();
           setDeviceFlow(null);
           onStatusMessageRef.current({
-            text: "Lost connection while waiting for ChatGPT sign-in. Click Sign in with ChatGPT to retry.",
+            text: "Lost connection while waiting for ChatGPT sign-in. Try connecting with ChatGPT again.",
             isError: true,
           });
           return;
@@ -338,7 +355,7 @@ export function LiteAgentModelCard({
   const startChatGptSignIn = async () => {
     if (deviceBusyRef.current || busy) return;
     deviceBusyRef.current = true;
-    setDeviceBusy(true);
+    setDeviceAction("signin");
     try {
       const res = await fetch("/api/lite-agents/chatgpt-auth/start", {
         method: "POST",
@@ -382,14 +399,14 @@ export function LiteAgentModelCard({
       }
     } finally {
       deviceBusyRef.current = false;
-      if (mountedRef.current) setDeviceBusy(false);
+      if (mountedRef.current) setDeviceAction(null);
     }
   };
 
   const disconnectChatGpt = async () => {
     if (deviceBusyRef.current || busy) return;
     deviceBusyRef.current = true;
-    setDeviceBusy(true);
+    setDeviceAction("disconnect");
     try {
       const res = await fetch("/api/lite-agents/chatgpt-auth", {
         method: "DELETE",
@@ -410,18 +427,20 @@ export function LiteAgentModelCard({
               codex: {
                 ...prev.codex,
                 connected: false,
+                needsReconnect: false,
                 models: FALLBACK_CODEX_MODELS,
                 source: "curated",
               },
             }
           : prev,
       );
-      if (agent.modelProvider === "codex") {
+      if (activeSource === "codex") {
         const ok = await onPatchRef.current(
           { modelProvider: "managed", preferredModel: null },
           "Disconnected ChatGPT and switched back to Hivra Cloud.",
         );
         if (!ok && mountedRef.current) {
+          setSelectedSource("managed");
           onStatusMessageRef.current({
             text: "Disconnected ChatGPT, but couldn't switch the agent automatically. Pick a Hivra Cloud model below.",
             isError: true,
@@ -439,11 +458,12 @@ export function LiteAgentModelCard({
       }
     } finally {
       deviceBusyRef.current = false;
-      if (mountedRef.current) setDeviceBusy(false);
+      if (mountedRef.current) setDeviceAction(null);
     }
   };
 
   const codexConnected = catalog?.codex.connected === true;
+  const codexNeedsReconnect = catalog?.codex.needsReconnect === true && !codexConnected;
   const codexModels =
     catalog?.codex.models && catalog.codex.models.length > 0
       ? catalog.codex.models
@@ -485,13 +505,31 @@ export function LiteAgentModelCard({
         <strong className={styles.detailSectionTitle}>
           <Sparkles size={14} aria-hidden="true" /> Model &amp; provider
         </strong>
-        <span className={activeSource === "codex" && codexConnected ? styles.tagOk : styles.tagMuted}>
+        <span
+          className={
+            activeSource === "codex"
+              ? catalog === null
+                ? styles.tagMuted
+                : codexConnected
+                  ? styles.tagOk
+                  : codexNeedsReconnect
+                    ? styles.tagWarn
+                    : styles.tagMuted
+              : styles.tagMuted
+          }
+        >
           {activeSource === "own_key"
             ? "Own key"
             : activeSource === "codex"
-              ? codexConnected
-                ? "ChatGPT active"
-                : "ChatGPT sign-in needed"
+              ? catalog === null
+                ? catalogError
+                  ? "Status unavailable"
+                  : "Checking…"
+                : codexConnected
+                  ? "ChatGPT active"
+                  : codexNeedsReconnect
+                    ? "Session expired"
+                    : "ChatGPT sign-in needed"
               : "Hivra Cloud"}
         </span>
       </div>
@@ -515,9 +553,11 @@ export function LiteAgentModelCard({
               ref={(el) => {
                 sourceBtnRefs.current[idx] = el;
               }}
+              id={`lite-model-tab-${src}`}
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-controls={`lite-model-panel-${src}`}
               tabIndex={selected ? 0 : -1}
               data-selected={selected ? "true" : "false"}
               className={styles.modelSourceTab}
@@ -554,7 +594,7 @@ export function LiteAgentModelCard({
       )}
 
       {selectedSource === "managed" && (
-        <>
+        <div role="tabpanel" id="lite-model-panel-managed" aria-labelledby="lite-model-tab-managed" className={styles.modelTabPanel}>
           <label className={styles.field}>
             Cloud model
             <select
@@ -630,12 +670,23 @@ export function LiteAgentModelCard({
               ? "Frontier models bill to your Hivra credit balance (not Starter allowance). Add credits below before sending your next message."
               : "Auto runs on fast DeepSeek V4.1 Flash (Starter-included). Pick Claude Opus 4.8, Sonnet 4.6, Gemini 3.1 Pro, DeepSeek V4 Pro, or any live Venice model anytime using Hivra credits."}
           </p>
-        </>
+        </div>
       )}
 
       {selectedSource === "codex" && (
-        <>
-          {codexConnected ? (
+        <div role="tabpanel" id="lite-model-panel-codex" aria-labelledby="lite-model-tab-codex" className={styles.modelTabPanel}>
+          {catalog === null && catalogLoading ? (
+            <div className={styles.deviceWaitRow} role="status">
+              <span aria-hidden="true">
+                <ThinkingOrb state="working" size={14} />
+              </span>
+              <span>Checking ChatGPT connection…</span>
+            </div>
+          ) : catalog === null && catalogError ? (
+            <p className={styles.detailHint}>
+              Couldn&apos;t verify your ChatGPT connection right now. Use Retry above to check again.
+            </p>
+          ) : codexConnected ? (
             <>
               <label className={styles.field}>
                 ChatGPT model
@@ -690,10 +741,17 @@ export function LiteAgentModelCard({
                 <button
                   type="button"
                   className={styles.taskNeutralBtn}
-                  disabled={busy || deviceBusy}
+                  disabled={busy || deviceBusy || catalogLoading}
                   onClick={() => void disconnectChatGpt()}
                 >
-                  <LogOut size={12} aria-hidden="true" /> Disconnect ChatGPT
+                  {deviceAction === "disconnect" ? (
+                    <span aria-hidden="true">
+                      <ThinkingOrb state="working" size={14} />
+                    </span>
+                  ) : (
+                    <LogOut size={12} aria-hidden="true" />
+                  )}{" "}
+                  Disconnect ChatGPT
                 </button>
               </div>
             </>
@@ -716,6 +774,11 @@ export function LiteAgentModelCard({
                         copyTimerRef.current = window.setTimeout(() => {
                           if (mountedRef.current) setCopiedCode(false);
                         }, 2000);
+                      } else {
+                        onStatusMessageRef.current({
+                          text: "Couldn't copy code automatically. Select and copy it manually.",
+                          isError: true,
+                        });
                       }
                     });
                   }}
@@ -749,6 +812,47 @@ export function LiteAgentModelCard({
                 <span>Waiting for you to approve on OpenAI…</span>
               </div>
             </div>
+          ) : codexNeedsReconnect ? (
+            <>
+              {activeSource !== "codex" && (
+                <div className={styles.actionRow}>
+                  <span className={styles.tagWarn}>Session expired</span>
+                </div>
+              )}
+              <p className={styles.detailHint}>
+                Your saved ChatGPT session expired. Reconnect with ChatGPT to keep using your ChatGPT models ($0 Hivra credits).
+              </p>
+              <div className={styles.actionRow}>
+                <button
+                  type="button"
+                  className={styles.primaryPillSmall}
+                  disabled={busy || deviceBusy || catalogLoading}
+                  onClick={() => void startChatGptSignIn()}
+                >
+                  {deviceAction === "signin" ? (
+                    <span aria-hidden="true">
+                      <ThinkingOrb state="working" size={14} />
+                    </span>
+                  ) : null}
+                  Reconnect with ChatGPT
+                </button>
+                <button
+                  type="button"
+                  className={styles.taskNeutralBtn}
+                  disabled={busy || deviceBusy || catalogLoading}
+                  onClick={() => void disconnectChatGpt()}
+                >
+                  {deviceAction === "disconnect" ? (
+                    <span aria-hidden="true">
+                      <ThinkingOrb state="working" size={14} />
+                    </span>
+                  ) : (
+                    <LogOut size={12} aria-hidden="true" />
+                  )}{" "}
+                  Remove expired session
+                </button>
+              </div>
+            </>
           ) : (
             <>
               <p className={styles.detailHint}>
@@ -761,17 +865,21 @@ export function LiteAgentModelCard({
                   disabled={busy || deviceBusy || catalogLoading}
                   onClick={() => void startChatGptSignIn()}
                 >
-                  {deviceBusy ? <ThinkingOrb state="working" size={14} /> : null}
+                  {deviceAction === "signin" ? (
+                    <span aria-hidden="true">
+                      <ThinkingOrb state="working" size={14} />
+                    </span>
+                  ) : null}
                   Sign in with ChatGPT
                 </button>
               </div>
             </>
           )}
-        </>
+        </div>
       )}
 
       {selectedSource === "own_key" && (
-        <>
+        <div role="tabpanel" id="lite-model-panel-own_key" aria-labelledby="lite-model-tab-own_key" className={styles.modelTabPanel}>
           <p className={styles.detailHint}>
             {agent.usesOwnKey
               ? `Using your own key with ${agent.ownKeyModel}.`
@@ -839,7 +947,7 @@ export function LiteAgentModelCard({
               </button>
             </>
           )}
-        </>
+        </div>
       )}
     </section>
   );

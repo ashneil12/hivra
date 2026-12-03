@@ -21,7 +21,10 @@ const CODEX_DEVICE_CALLBACK_URI = "https://auth.openai.com/deviceauth/callback";
 export const CODEX_DEVICE_VERIFY_URL = "https://auth.openai.com/codex/device";
 const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 const CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models?client_version=0.122.0";
-const CODEX_USER_AGENT = "Codex/0.122.0-alpha.1 (Hivra Personal Agent)";
+const CODEX_USER_AGENT = "codex_cli_rs/0.122.0";
+const SAFE_UPSTREAM_ERROR_PATTERN = /^[a-z][a-z0-9_.-]{0,47}$/i;
+const MAX_ERROR_BODY_BYTES = 16 * 1024;
+const MAX_LIVE_MODELS_CACHE_ENTRIES = 256;
 const DEVICE_FLOW_TTL_MS = 15 * 60 * 1000;
 const MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 const UPSTREAM_TIMEOUT_MS = 55_000;
@@ -64,7 +67,12 @@ const liveCodexModelsCache = new Map<
   { models: LiteCodexModelOption[]; source: "live" | "curated"; expiresAt: number }
 >();
 
-const inFlightCodexRefreshes = new Map<string, Promise<CodexVaultBundle | null>>();
+type RefreshCodexResult =
+  | { status: "ok"; bundle: CodexVaultBundle }
+  | { status: "expired" }
+  | { status: "transient_error" };
+
+const inFlightCodexRefreshes = new Map<string, Promise<RefreshCodexResult>>();
 
 function resolveCodexClientId(): string {
   return process.env.CODEX_OAUTH_CLIENT_ID?.trim() || CODEX_OAUTH_CLIENT_ID_FALLBACK;
@@ -199,7 +207,12 @@ export interface LiteCodexAuthDeps {
   fetchFn: typeof fetch;
   now: () => Date;
   loadBundle: typeof loadUserCodexVaultBundle;
-  saveBundle: (userId: string, bundle: CodexVaultBundle, existingVaultKeyId?: string | null) => Promise<void>;
+  saveBundle: (
+    userId: string,
+    bundle: CodexVaultBundle,
+    existingVaultKeyId?: string | null,
+    options?: { updateOnly?: boolean },
+  ) => Promise<void>;
   deactivateBundle: (userId: string) => Promise<void>;
   stateSecret: () => string | null;
 }
@@ -208,24 +221,45 @@ async function defaultSaveUserCodexVaultBundle(
   userId: string,
   bundle: CodexVaultBundle,
   existingVaultKeyId?: string | null,
+  options?: { updateOnly?: boolean },
 ): Promise<void> {
   if (!supabaseAdmin) throw new Error("Database not configured");
   const encryptedKey = encryptApiKey(serializeCodexVaultBundle(bundle));
   const nowIso = new Date().toISOString();
+  const updatePayload = {
+    encrypted_key: encryptedKey,
+    key_preview: CODEX_VAULT_KEY_PREVIEW,
+    is_active: true,
+    updated_at: nowIso,
+  };
 
   if (existingVaultKeyId) {
-    const { error } = await supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from("user_api_keys")
-      .update({
-        encrypted_key: encryptedKey,
-        key_preview: CODEX_VAULT_KEY_PREVIEW,
-        is_active: true,
-        updated_at: nowIso,
-      })
+      .update(updatePayload)
       .eq("id", existingVaultKeyId)
       .eq("user_id", userId)
-      .eq("provider", "codex");
-    if (!error) return;
+      .eq("provider", "codex")
+      .select("id")
+      .maybeSingle();
+    if (!error && data?.id) return;
+    if (error && options?.updateOnly) {
+      throw new Error(`Failed to update ChatGPT session: ${error.message}`);
+    }
+  }
+
+  if (options?.updateOnly) {
+    const { error: updateByProviderError } = await supabaseAdmin
+      .from("user_api_keys")
+      .update(updatePayload)
+      .eq("user_id", userId)
+      .eq("provider", "codex")
+      .select("id")
+      .maybeSingle();
+    if (updateByProviderError) {
+      throw new Error(`Failed to update ChatGPT session: ${updateByProviderError.message}`);
+    }
+    return;
   }
 
   const sessionName = `${CODEX_VAULT_KEY_NAME} ${nowIso.replace(/\.\d{3}Z$/, "Z")}`;
@@ -234,10 +268,7 @@ async function defaultSaveUserCodexVaultBundle(
       user_id: userId,
       name: sessionName,
       provider: "codex",
-      encrypted_key: encryptedKey,
-      key_preview: CODEX_VAULT_KEY_PREVIEW,
-      is_active: true,
-      updated_at: nowIso,
+      ...updatePayload,
     },
     { onConflict: "user_id,provider" },
   );
@@ -270,13 +301,76 @@ function defaultDeps(overrides: Partial<LiteCodexAuthDeps> = {}): LiteCodexAuthD
   };
 }
 
-export async function refreshCodexVaultBundle(
+async function readBoundedResponseText(res: Response, maxBytes: number): Promise<string> {
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (total < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        const remaining = maxBytes - total;
+        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+        total += Math.min(value.byteLength, remaining);
+        if (total >= maxBytes) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  return (await res.text()).slice(0, maxBytes);
+}
+
+async function extractSafeUpstreamErrorCode(res: Response): Promise<string | undefined> {
+  try {
+    const raw = await readBoundedResponseText(res, MAX_ERROR_BODY_BYTES);
+    const parsed = JSON.parse(raw) as {
+      error?: unknown;
+      error_code?: unknown;
+      code?: unknown;
+    };
+    const candidates: unknown[] = [
+      typeof parsed.error === "string" ? parsed.error : undefined,
+      parsed.error && typeof parsed.error === "object"
+        ? (parsed.error as Record<string, unknown>).code
+        : undefined,
+      parsed.error && typeof parsed.error === "object"
+        ? (parsed.error as Record<string, unknown>).type
+        : undefined,
+      parsed.error_code,
+      parsed.code,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === "string") {
+        const trimmed = candidate.trim();
+        if (SAFE_UPSTREAM_ERROR_PATTERN.test(trimmed)) return trimmed;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function pickDefaultCodexModel(models: readonly LiteCodexModelOption[]): string {
+  if (models.some((m) => m.id === LITE_CODEX_DEFAULT_MODEL)) {
+    return LITE_CODEX_DEFAULT_MODEL;
+  }
+  return models[0]?.id ?? LITE_CODEX_DEFAULT_MODEL;
+}
+
+async function refreshCodexVaultBundle(
   bundle: CodexVaultBundle,
   overrides: Partial<Pick<LiteCodexAuthDeps, "fetchFn" | "now">> = {},
-): Promise<CodexVaultBundle | null> {
+): Promise<RefreshCodexResult> {
   const fetchFn = overrides.fetchFn ?? fetch;
   const now = overrides.now ?? (() => new Date());
-  if (!bundle.refreshToken) return null;
+  if (!bundle.refreshToken) return { status: "expired" };
 
   const form = new URLSearchParams({
     grant_type: "refresh_token",
@@ -294,7 +388,18 @@ export async function refreshCodexVaultBundle(
       body: form.toString(),
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const upstreamError = await extractSafeUpstreamErrorCode(res);
+      log.warn("ChatGPT Codex token refresh rejected", {
+        source: "lite_codex_auth",
+        status: res.status,
+        ...(upstreamError ? { upstreamError } : {}),
+      });
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        return { status: "expired" };
+      }
+      return { status: "transient_error" };
+    }
     const parsed = (await res.json().catch(() => null)) as {
       access_token?: unknown;
       refresh_token?: unknown;
@@ -304,15 +409,19 @@ export async function refreshCodexVaultBundle(
       typeof parsed?.refresh_token === "string" && parsed.refresh_token.trim()
         ? parsed.refresh_token.trim()
         : bundle.refreshToken;
-    if (!accessToken) return null;
+    if (!accessToken) return { status: "transient_error" };
     return {
-      accessToken,
-      refreshToken,
-      lastRefresh: now().toISOString(),
-      source: bundle.source ?? "hivra-personal-agent",
+      status: "ok",
+      bundle: {
+        accessToken,
+        refreshToken,
+        lastRefresh: now().toISOString(),
+        source: bundle.source ?? "hivra-personal-agent",
+      },
     };
-  } catch {
-    return null;
+  } catch (error) {
+    log.warn("ChatGPT Codex token refresh error", { source: "lite_codex_auth" }, error);
+    return { status: "transient_error" };
   }
 }
 
@@ -395,11 +504,24 @@ export async function fetchLiveCodexModels(
           source: "live" as const,
           expiresAt: nowMs + MODELS_CACHE_TTL_MS,
         };
+        if (liveCodexModelsCache.size >= MAX_LIVE_MODELS_CACHE_ENTRIES) {
+          const oldestKey = liveCodexModelsCache.keys().next().value;
+          if (oldestKey) liveCodexModelsCache.delete(oldestKey);
+        }
         liveCodexModelsCache.set(cacheKey, entry);
         return { models: entry.models, source: entry.source };
       }
+    } else {
+      const upstreamError = await extractSafeUpstreamErrorCode(res);
+      log.warn("ChatGPT Codex live models fetch fell back to curated list", {
+        source: "lite_codex_models",
+        status: res.status,
+        ...(upstreamError ? { upstreamError } : {}),
+      });
     }
-  } catch {}
+  } catch (error) {
+    log.warn("ChatGPT Codex live models fetch error", { source: "lite_codex_models" }, error);
+  }
 
   return { models: [...CURATED_LITE_CODEX_MODELS], source: "curated" };
 }
@@ -578,7 +700,7 @@ export async function pollLiteCodexDeviceAuth(
     return {
       ok: true,
       status: "connected",
-      defaultModel: live.models[0]?.id ?? LITE_CODEX_DEFAULT_MODEL,
+      defaultModel: pickDefaultCodexModel(live.models),
       models: live.models,
       source: live.source,
     };
@@ -978,10 +1100,10 @@ async function persistRefreshedCodexBundle(
   deps: LiteCodexAuthDeps,
 ): Promise<void> {
   try {
-    await deps.saveBundle(userId, bundle, vaultKeyId);
+    await deps.saveBundle(userId, bundle, vaultKeyId, { updateOnly: true });
   } catch (firstErr) {
     try {
-      await deps.saveBundle(userId, bundle, null);
+      await deps.saveBundle(userId, bundle, null, { updateOnly: true });
     } catch (retryErr) {
       log.error("Failed to persist refreshed ChatGPT Codex bundle", retryErr, {
         source: "lite_codex_auth",
@@ -997,11 +1119,11 @@ export async function refreshUserCodexBundleSingleflight(
   staleBundle: CodexVaultBundle,
   vaultKeyId: string | null,
   deps: LiteCodexAuthDeps,
-): Promise<CodexVaultBundle | null> {
+): Promise<RefreshCodexResult> {
   const existingFlight = inFlightCodexRefreshes.get(userId);
   if (existingFlight) return existingFlight;
 
-  const flight = (async () => {
+  const flight = (async (): Promise<RefreshCodexResult> => {
     const reloaded = await deps.loadBundle(userId).catch(() => ({
       bundle: null,
       encryptedKey: null,
@@ -1012,7 +1134,7 @@ export async function refreshUserCodexBundleSingleflight(
       reloaded.bundle.accessToken !== staleBundle.accessToken &&
       !isJwtExpiringSoon(reloaded.bundle.accessToken, deps.now().getTime())
     ) {
-      return reloaded.bundle;
+      return { status: "ok", bundle: reloaded.bundle };
     }
     const sourceBundle = reloaded.bundle ?? staleBundle;
     const activeVaultKeyId = reloaded.vaultKeyId ?? vaultKeyId;
@@ -1020,8 +1142,22 @@ export async function refreshUserCodexBundleSingleflight(
       fetchFn: deps.fetchFn,
       now: deps.now,
     });
-    if (!refreshed) return null;
-    await persistRefreshedCodexBundle(userId, refreshed, activeVaultKeyId, deps);
+    if (refreshed.status !== "ok") {
+      const afterRace = await deps.loadBundle(userId).catch(() => ({
+        bundle: null,
+        encryptedKey: null,
+        vaultKeyId: null,
+      }));
+      if (
+        afterRace.bundle &&
+        afterRace.bundle.accessToken !== sourceBundle.accessToken &&
+        !isJwtExpiringSoon(afterRace.bundle.accessToken, deps.now().getTime())
+      ) {
+        return { status: "ok", bundle: afterRace.bundle };
+      }
+      return refreshed;
+    }
+    await persistRefreshedCodexBundle(userId, refreshed.bundle, activeVaultKeyId, deps);
     return refreshed;
   })().finally(() => {
     if (inFlightCodexRefreshes.get(userId) === flight) {
@@ -1031,6 +1167,33 @@ export async function refreshUserCodexBundleSingleflight(
 
   inFlightCodexRefreshes.set(userId, flight);
   return flight;
+}
+
+export type ResolvedCodexBundle =
+  | { status: "missing" }
+  | { status: "expired" }
+  | { status: "transient_error" }
+  | { status: "ready"; bundle: CodexVaultBundle };
+
+export async function ensureFreshCodexVaultBundle(
+  userId: string,
+  loaded: { bundle: CodexVaultBundle | null; vaultKeyId: string | null },
+  overrides: Partial<LiteCodexAuthDeps> = {},
+): Promise<ResolvedCodexBundle> {
+  if (!loaded.bundle) return { status: "missing" };
+  const deps = defaultDeps(overrides);
+  if (!isJwtExpiringSoon(loaded.bundle.accessToken, deps.now().getTime())) {
+    return { status: "ready", bundle: loaded.bundle };
+  }
+  const refreshed = await refreshUserCodexBundleSingleflight(
+    userId,
+    loaded.bundle,
+    loaded.vaultKeyId,
+    deps,
+  );
+  if (refreshed.status === "expired") return { status: "expired" };
+  if (refreshed.status === "transient_error") return { status: "transient_error" };
+  return { status: "ready", bundle: refreshed.bundle };
 }
 
 export async function runLiteCodexInference(
@@ -1043,24 +1206,19 @@ export async function runLiteCodexInference(
     encryptedKey: null,
     vaultKeyId: null,
   }));
-  let bundle = loaded.bundle;
-  if (!bundle) {
+  const resolved = await ensureFreshCodexVaultBundle(input.userId, loaded, deps);
+  if (resolved.status === "missing") {
     return { ok: false, status: 401, body: { error: "codex_auth_required" } };
   }
+  if (resolved.status === "expired") {
+    return { ok: false, status: 401, body: { error: "codex_reauth_required" } };
+  }
+  if (resolved.status === "transient_error") {
+    return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
+  }
+  let bundle = resolved.bundle;
 
   const model = normalizeCodexModelId(input.model);
-  if (isJwtExpiringSoon(bundle.accessToken, deps.now().getTime())) {
-    const refreshed = await refreshUserCodexBundleSingleflight(
-      input.userId,
-      bundle,
-      loaded.vaultKeyId,
-      deps,
-    );
-    if (!refreshed) {
-      return { ok: false, status: 401, body: { error: "codex_reauth_required" } };
-    }
-    bundle = refreshed;
-  }
 
   const { instructions, input: responsesInput } = convertChatMessagesToResponsesInput(
     input.messages,
@@ -1106,20 +1264,31 @@ export async function runLiteCodexInference(
         loaded.vaultKeyId,
         deps,
       );
-      if (!refreshed) {
+      if (refreshed.status === "expired") {
         return { ok: false, status: 401, body: { error: "codex_reauth_required" } };
       }
-      bundle = refreshed;
+      if (refreshed.status === "transient_error") {
+        return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
+      }
+      bundle = refreshed.bundle;
       response = await executeAttempt(bundle);
     }
 
-    if (response.status === 401 || response.status === 403) {
-      return { ok: false, status: 401, body: { error: "codex_reauth_required" } };
-    }
-    if (response.status === 429) {
-      return { ok: false, status: 429, body: { error: "codex_rate_limited" } };
-    }
     if (!response.ok) {
+      const upstreamError = await extractSafeUpstreamErrorCode(response);
+      log.warn("ChatGPT Codex responses request rejected", {
+        source: "lite_codex_inference",
+        userId: input.userId,
+        model,
+        status: response.status,
+        ...(upstreamError ? { upstreamError } : {}),
+      });
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, status: 401, body: { error: "codex_reauth_required" } };
+      }
+      if (response.status === 429) {
+        return { ok: false, status: 429, body: { error: "codex_rate_limited" } };
+      }
       return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
     }
 
@@ -1127,6 +1296,12 @@ export async function runLiteCodexInference(
     const contentType = response.headers.get("content-type") ?? "";
     const parsed = parseCodexResponsesBody(rawText, contentType, model);
     if (!parsed.ok) {
+      log.warn("ChatGPT Codex responses body parse failed", {
+        source: "lite_codex_inference",
+        userId: input.userId,
+        model,
+        parseError: parsed.error,
+      });
       return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
     }
 
@@ -1153,12 +1328,11 @@ export async function runLiteCodexInference(
       },
     };
   } catch (error) {
-    log.warn("ChatGPT Codex inference failed", {
-      source: "lite_codex_inference",
-      userId: input.userId,
-      model,
-      errorMessage: error instanceof Error ? error.message : String(error),
-    });
+    log.warn(
+      "ChatGPT Codex inference failed",
+      { source: "lite_codex_inference", userId: input.userId, model },
+      error,
+    );
     return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
   }
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { isAllowedMemoryRoute, memorySignatureHeaders } from "./signing";
 
@@ -12,7 +13,8 @@ export interface MemoryWorkerConfig {
 
 /** The memory Worker's address and signing secret, or null when this deployment has none. */
 export function memoryWorkerConfig(env: NodeJS.ProcessEnv = process.env): MemoryWorkerConfig | null {
-  const url = env.HIVRA_MEMORY_URL?.trim().replace(/\/+$/, "");
+  const raw = env.HIVRA_MEMORY_URL?.trim();
+  const url = raw ? trimTrailingSlashes(raw) : undefined;
   const secret = env.HIVRA_MEMORY_SECRET?.trim();
   if (!url || !secret || secret.length < MIN_SECRET_LENGTH) return null;
   try {

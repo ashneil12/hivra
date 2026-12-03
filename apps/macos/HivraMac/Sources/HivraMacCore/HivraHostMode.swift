@@ -221,26 +221,35 @@ public struct HivraHostEnableRequest: Equatable, Sendable {
 }
 
 public enum HivraHostDeepLinkParser {
-    public static func isSafeHubURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
+    private static let trustedHttpsHosts: Set<String> = [
+        "hivra.cloud",
+        "www.hivra.cloud",
+        "canary.hermesos.cloud",
+        "canary.hivra.cloud",
+    ]
+
+    public static func isSafeHubURL(_ url: URL, allowedOrigins: [URL] = []) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else {
             return false
         }
-        if scheme == "https" {
-            return !host.isEmpty
+        if scheme == "https", trustedHttpsHosts.contains(host) {
+            return true
         }
-        if scheme == "http" {
-            if host == "localhost" || host == "127.0.0.1" { return true }
-            let parts = host.split(separator: ".").compactMap { Int($0) }
-            if parts.count == 4 && parts.allSatisfy({ $0 >= 0 && $0 <= 255 }) {
-                if parts[0] == 10 { return true }
-                if parts[0] == 192 && parts[1] == 168 { return true }
-                if parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31 { return true }
+        if scheme == "http", (host == "localhost" || host == "127.0.0.1") {
+            return true
+        }
+        // Allow an explicit user-configured profile origin (e.g., self-hosted Hivra).
+        for allowed in allowedOrigins {
+            if allowed.scheme?.lowercased() == scheme,
+               allowed.host?.lowercased() == host,
+               allowed.port == url.port {
+                return true
             }
         }
         return false
     }
 
-    public static func parse(_ url: URL) -> HivraHostEnableRequest? {
+    public static func parse(_ url: URL, allowedOrigins: [URL] = []) -> HivraHostEnableRequest? {
         guard url.scheme?.lowercased() == "hivra",
               url.host?.lowercased() == "host",
               url.path.lowercased() == "/enable",
@@ -261,7 +270,7 @@ public enum HivraHostDeepLinkParser {
 
         guard let hubRaw = value("hub"),
               let hubURL = URL(string: hubRaw),
-              isSafeHubURL(hubURL),
+              isSafeHubURL(hubURL, allowedOrigins: allowedOrigins),
               let claim = value("claim"),
               claim.hasPrefix("hvc_"),
               claim.count >= 12 else {
@@ -279,7 +288,7 @@ public enum HivraHostDeepLinkParser {
         return HivraHostEnableRequest(hubURL: hubURL, claimToken: claim, settings: settings, name: name)
     }
 
-    public static func parseAgentsConnect(_ url: URL) -> HivraAgentsConnectRequest? {
+    public static func parseAgentsConnect(_ url: URL, allowedOrigins: [URL] = []) -> HivraAgentsConnectRequest? {
         guard url.scheme?.lowercased() == "hivra",
               url.host?.lowercased() == "agents",
               url.path.lowercased() == "/connect",
@@ -292,7 +301,7 @@ public enum HivraHostDeepLinkParser {
         }
         guard let hubRaw = value("hub"),
               let hubURL = URL(string: hubRaw),
-              isSafeHubURL(hubURL),
+              isSafeHubURL(hubURL, allowedOrigins: allowedOrigins),
               let code = value("code"),
               code.hasPrefix("hvx_"),
               code.count >= 20,

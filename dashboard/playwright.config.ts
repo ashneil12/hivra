@@ -33,6 +33,7 @@ const FIRST_RUN_AUDIT_TIMEOUT_MS = Number.parseInt(
   10,
 ) || 40 * 60_000;
 const REMOTE_DESKTOP_AUDIT_ENABLED = process.env.REMOTE_DESKTOP_AUDIT === '1';
+const UI_EXPLORER_ENABLED = process.env.UI_EXPLORER === '1';
 /**
  * The LAUNCH SWEEP launches every agent and computer on Canary through the real
  * Launch page (e2e/launch-sweep.spec.ts). Real infrastructure, so it is gated
@@ -129,6 +130,20 @@ export default defineConfig({
               ...devices['Desktop Chrome'],
               storageState: undefined,
               ...privateBrowserArtifacts,
+            },
+          },
+        ]
+      : []),
+    ...(UI_EXPLORER_ENABLED
+      ? [
+          {
+            name: 'ui-explorer',
+            testMatch: /ui-explorer\.spec\.ts/,
+            timeout: 5 * 60_000,
+            retries: 0,
+            use: {
+              ...devices['Desktop Chrome'],
+              storageState: undefined,
             },
           },
         ]

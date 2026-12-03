@@ -43,6 +43,9 @@ jobs:
       - name: Upstream repository list and weekly check script
         run: node --test scripts/upstreams/check-upstreams.test.mjs
 
+      - name: Verify formal concurrency and state-machine models
+        run: node --test formal/verify.test.mjs && node formal/verify.mjs
+
       - name: Guard managed hosting control validation
         run: node --test scripts/release/check-managed-hosting-controls.test.mjs
 

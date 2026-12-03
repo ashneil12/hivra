@@ -33,9 +33,35 @@ gw_pid=""
 _term() { [ -n "$gw_pid" ] && kill -TERM "$gw_pid" 2>/dev/null; exit 0; }
 trap _term TERM INT
 
+PY_BIN="$(command -v python3 2>/dev/null || true)"
 while :; do
-  if [ -f "$PROFILE_HOME/.env" ]; then set -a; . "$PROFILE_HOME/.env"; set +a; fi
-  HERMES_HOME="$PROFILE_HOME" "$HERMES_BIN" gateway run --replace < /dev/null >> "$LOG" 2>&1 &
+  if [ -n "$PY_BIN" ] && [ -f "$PROFILE_HOME/.env" ]; then
+    "$PY_BIN" - "$PROFILE_HOME" "$HERMES_BIN" <<'PYEOF' < /dev/null >> "$LOG" 2>&1 &
+import os, sys
+profile_home, hermes_bin = sys.argv[1], sys.argv[2]
+env = dict(os.environ)
+env["HERMES_HOME"] = profile_home
+env_path = os.path.join(profile_home, ".env")
+if os.path.isfile(env_path):
+    with open(env_path, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh.read().splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            if not key or not (key[0].isalpha() or key[0] == "_"):
+                continue
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                inner = val[1:-1]
+                val = inner.replace("\\'", "'") if val[0] == "'" else inner
+            env[key] = val
+os.execvpe(hermes_bin, [hermes_bin, "gateway", "run", "--replace"], env)
+PYEOF
+  else
+    HERMES_HOME="$PROFILE_HOME" "$HERMES_BIN" gateway run --replace < /dev/null >> "$LOG" 2>&1 &
+  fi
   gw_pid=$!
   wait "$gw_pid"
   code=$?

@@ -23,6 +23,8 @@ jest.mock("@/lib/services/proxmox-instance-service", () => ({
 
 jest.mock("@/lib/billing/instance-entitlement", () => ({
   resolveEffectiveSubscription: jest.fn().mockResolvedValue(null),
+  resolveWorkspaceCloudEntitlement: jest.fn().mockResolvedValue(null),
+  hasTokenTierInGrace: jest.fn().mockResolvedValue(false),
 }));
 
 const NOW = new Date("2026-05-14T20:30:00.000Z");

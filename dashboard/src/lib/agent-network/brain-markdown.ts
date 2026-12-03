@@ -80,19 +80,32 @@ export function slugifyMemoryTitle(title: string): string {
     .replace(/\\/g, "/")
     .split("/");
 
+  const trimEdgeChars = (value: string, chars: string): string => {
+    let start = 0;
+    let end = value.length;
+    while (start < end && chars.includes(value[start])) start += 1;
+    while (end > start && chars.includes(value[end - 1])) end -= 1;
+    return value.slice(start, end);
+  };
+  const trimTrailingChars = (value: string, chars: string): string => {
+    let end = value.length;
+    while (end > 0 && chars.includes(value[end - 1])) end -= 1;
+    return value.slice(0, end);
+  };
+
   const cleanedSegments: string[] = [];
   for (const segment of rawSegments) {
-    const cleaned = segment
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^[-_]+|[-_]+$/g, "");
+    const cleaned = trimEdgeChars(
+      segment.replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-"),
+      "-_",
+    );
     if (!cleaned || cleaned === "." || cleaned === "..") continue;
     cleanedSegments.push(cleaned);
   }
 
   let slug = cleanedSegments.join("/");
   if (slug.length > MAX_SLUG_LENGTH) {
-    slug = slug.slice(0, MAX_SLUG_LENGTH).replace(/[-_/]+$/g, "");
+    slug = trimTrailingChars(slug.slice(0, MAX_SLUG_LENGTH), "-_/");
   }
   return slug || "note";
 }

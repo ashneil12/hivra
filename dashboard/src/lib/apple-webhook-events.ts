@@ -98,7 +98,7 @@ export async function beginAppleWebhookEvent(
     }
   }
 
-  const { error: retryError } = await supabaseAdmin
+  const { data: claimedRows, error: retryError } = await supabaseAdmin
     .from("apple_webhook_events")
     .update({
       notification_type: notificationType,
@@ -109,10 +109,20 @@ export async function beginAppleWebhookEvent(
       last_error: null,
     })
     .eq("notification_uuid", notificationUuid)
-    .in("status", ["failed", "processing"]);
+    .eq("updated_at", existing.updated_at)
+    .in("status", ["failed", "processing"])
+    .select("notification_uuid");
 
   if (retryError) {
     throw new Error(`Failed to retry Apple webhook event: ${retryError.message}`);
+  }
+
+  if (!Array.isArray(claimedRows) || claimedRows.length === 0) {
+    const latest = await getExistingEvent(notificationUuid);
+    if (latest?.status === "processed") {
+      return "duplicate";
+    }
+    return "processing";
   }
 
   return "reserved";

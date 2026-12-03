@@ -7,7 +7,9 @@ function trim(value) {
 }
 
 function stripTrailingSlash(value) {
-  return value.replace(/\/+$/, "");
+  let out = value;
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
 }
 
 function validateUrl(name, value) {

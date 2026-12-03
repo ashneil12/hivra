@@ -714,6 +714,7 @@ export async function routeFleetChatCompletion(
               path: "/v1/chat/completions",
               headers: { "content-type": "application/json" },
               bodyBase64,
+              timeoutMs: 30_000,
             }),
             timeoutSeconds: 60,
           },
@@ -731,7 +732,11 @@ export async function routeFleetChatCompletion(
         if (httpStatus < 200 || httpStatus >= 300) {
           throw new Error(`Upstream HTTP ${httpStatus}: ${decoded.slice(0, 160)}`);
         }
-        completionJson = JSON.parse(decoded) as Record<string, unknown>;
+        try {
+          completionJson = JSON.parse(decoded) as Record<string, unknown>;
+        } catch {
+          throw new Error(`Local model host returned non-JSON response (HTTP ${httpStatus}).`);
+        }
       } else {
         const apiKey = row.encrypted_api_key ? decryptSecret(String(row.encrypted_api_key)) : "";
         if (!apiKey) throw new Error("Stored API key is missing.");
@@ -968,7 +973,7 @@ export async function resolveSecretsForHostExecution(
   const usedIds: string[] = [];
   for (const row of rows) {
     const allowed = Array.isArray(row.allowed_host_ids) ? row.allowed_host_ids.map(String) : null;
-    if (allowed && allowed.length > 0 && !allowed.includes(hostId)) {
+    if (allowed !== null && !allowed.includes(hostId)) {
       continue;
     }
     envMap[String(row.key_name)] = decryptSecret(String(row.encrypted_value));
@@ -1255,6 +1260,9 @@ export async function dispatchFleetWorkload(
       400,
       "Fleet secret injection (secretsEnv) is only supported on paired LAN hosts, not cloud overflow computers.",
     );
+  }
+  if (input.secretsEnv) {
+    throw new Error("No eligible online home host matched for secret-injected dispatch; cloud overflow does not silently drop secretsEnv.");
   }
 
   // Automatic cloud overflow onto a running Hivra Cloud gVisor computer
