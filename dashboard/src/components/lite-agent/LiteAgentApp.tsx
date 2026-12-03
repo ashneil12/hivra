@@ -68,6 +68,58 @@ import {
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
+function numericMessageId(id: number | string): number | null {
+  if (typeof id === "number" && Number.isFinite(id)) return id;
+  if (typeof id === "string" && /^\d+$/.test(id)) return Number(id);
+  return null;
+}
+
+function mergePolledMessages(prev: Message[], serverList: Message[]): Message[] {
+  const prevServerIds = new Set<number>();
+  let maxPrevServerId = 0;
+  for (const m of prev) {
+    const nid = numericMessageId(m.id);
+    if (nid !== null) {
+      prevServerIds.add(nid);
+      if (nid > maxPrevServerId) maxPrevServerId = nid;
+    }
+  }
+
+  let maxIncomingServerId = 0;
+  for (const m of serverList) {
+    const nid = numericMessageId(m.id);
+    if (nid !== null && nid > maxIncomingServerId) maxIncomingServerId = nid;
+  }
+
+  if (maxPrevServerId > maxIncomingServerId) {
+    return prev;
+  }
+
+  const merged = serverList.map((m) => {
+    const nid = numericMessageId(m.id);
+    const isFreshAssistant =
+      m.role === "assistant" && nid !== null && nid > maxPrevServerId && !prevServerIds.has(nid);
+    return isFreshAssistant ? { ...m, animate: true } : m;
+  });
+
+  const newServerUsers = serverList.filter((m) => {
+    const nid = numericMessageId(m.id);
+    return m.role === "user" && nid !== null && nid > maxPrevServerId;
+  });
+
+  const pendingLocal = prev.filter((m) => {
+    if (!String(m.id).startsWith("pending-")) return false;
+    const alreadyPersisted = newServerUsers.some(
+      (srv) =>
+        srv.content.trim() === m.content.trim() &&
+        (srv.attachments?.length ?? 0) === (m.attachments?.length ?? 0),
+    );
+    return !alreadyPersisted;
+  });
+
+  return pendingLocal.length > 0 ? [...merged, ...pendingLocal] : merged;
+}
+
 function TypingBubble({ agentName }: { agentName: string }) {
   return (
     <div className={styles.typingWrap}>
@@ -273,6 +325,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const managedAttempt = useRef<{ id: string; sessionId: string; content: string } | null>(null);
   const localNewSessionsRef = useRef<Set<string>>(new Set());
   const selectSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const activeContextRef = useRef<{ agentId: string | null; sessionId: string | null }>({ agentId: null, sessionId: null });
   const composerEpochRef = useRef(0);
   const draftRef = useRef("");
@@ -287,6 +340,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const plusBtnRef = useRef<HTMLButtonElement>(null);
 
   const agentId = agent?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     activeContextRef.current = { agentId, sessionId };
@@ -521,11 +581,22 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setTasks(list);
           const updated = list.find((t) => t.id === taskId);
           const currentSession = activeContextRef.current.sessionId;
-          if (updated && (updated.status === "completed" || updated.status === "failed") && currentSession) {
+          if (
+            updated &&
+            updated.sessionId === currentSession &&
+            (updated.status === "completed" || updated.status === "failed") &&
+            currentSession
+          ) {
             localNewSessionsRef.current.delete(currentSession);
             void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
               .then(({ messages: msgs }) => {
-                if (activeContextRef.current.sessionId === currentSession) setMessages(msgs);
+                if (
+                  mountedRef.current &&
+                  activeContextRef.current.agentId === agentId &&
+                  activeContextRef.current.sessionId === currentSession
+                ) {
+                  setMessages((prev) => mergePolledMessages(prev, msgs));
+                }
               })
               .catch(() => {});
           }
@@ -621,22 +692,35 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   useEffect(() => {
     if (!agentId || !runningTaskKey) return;
-    let cancelled = false;
+    let pollStopped = false;
     const runningIds = new Set(runningTaskKey.split(","));
     const timer = window.setInterval(() => {
       void liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
         .then(({ tasks: next }) => {
-          if (cancelled || activeContextRef.current.agentId !== agentId) return;
+          if (pollStopped || !mountedRef.current || activeContextRef.current.agentId !== agentId) return;
           setTasks(next);
-          const finished = next.some(
-            (t) => runningIds.has(t.id) && (t.status === "completed" || t.status === "failed"),
-          );
           const currentSession = activeContextRef.current.sessionId;
-          if (finished && currentSession) {
+          const finishedOnSession = Boolean(
+            currentSession &&
+              next.some(
+                (t) =>
+                  runningIds.has(t.id) &&
+                  t.sessionId === currentSession &&
+                  (t.status === "completed" || t.status === "failed"),
+              ),
+          );
+          if (finishedOnSession && currentSession) {
             localNewSessionsRef.current.delete(currentSession);
             void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
               .then(({ messages: list }) => {
-                if (!cancelled && activeContextRef.current.sessionId === currentSession) setMessages(list);
+                if (
+                  !mountedRef.current ||
+                  activeContextRef.current.agentId !== agentId ||
+                  activeContextRef.current.sessionId !== currentSession
+                ) {
+                  return;
+                }
+                setMessages((prev) => mergePolledMessages(prev, list));
               })
               .catch(() => {});
           }
@@ -644,7 +728,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         .catch(() => {});
     }, 1500);
     return () => {
-      cancelled = true;
+      pollStopped = true;
       window.clearInterval(timer);
     };
   }, [agentId, runningTaskKey]);
@@ -829,10 +913,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       const stillOnSession =
         activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
       if (stillOnSession) {
-        setMessages((list) => [
-          ...list.map((m) => (m.id === pendingId ? { ...m, id: `sent-${Date.now()}` } : m)),
-          { ...result.reply, animate: true },
-        ]);
+        setMessages((list) => {
+          const updated = list.map((m) => (m.id === pendingId ? { ...m, id: `sent-${Date.now()}` } : m));
+          if (updated.some((m) => String(m.id) === String(result.reply.id))) {
+            return updated;
+          }
+          return [...updated, { ...result.reply, animate: true }];
+        });
       }
       if (activeContextRef.current.agentId === startAgentId) {
         await refreshAgent();
@@ -1389,8 +1476,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                         {t.status === "awaiting_approval"
                           ? t.approvalSummary || "Waiting for your approval"
                           : t.status === "running"
-                            ? "Running in the background"
-                            : "Queued"}
+                            ? "Worker running in the background · keep chatting"
+                            : "Worker starting · keep chatting"}
                       </small>
                     </div>
                   </div>

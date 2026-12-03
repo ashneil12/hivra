@@ -26,6 +26,7 @@ export async function POST(request: Request) {
     tools: verified.body.tools,
     toolChoice: verified.body.tool_choice,
     maxTokens: verified.body.max_tokens,
+    ...(verified.body.temperature !== undefined ? { temperature: verified.body.temperature } : {}),
   });
   return noStoreJson(result.body, result.status);
 }

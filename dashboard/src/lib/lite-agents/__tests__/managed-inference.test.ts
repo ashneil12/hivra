@@ -294,4 +294,53 @@ describe("runLiteManagedInference", () => {
     expect(result.status).toBe(402);
     expect(result.body.error).toBe("managed_credits_required");
   });
+
+  it("disables Venice's default system prompt and applies validated temperature", async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(okChatResponse("Sharp reply"))
+      .mockResolvedValueOnce(okChatResponse("Worker reply"));
+
+    const starterRes = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        messages: [{ role: "user", content: "Hey" }],
+      },
+      makeDeps({
+        fetchFn: fetchFn as unknown as typeof fetch,
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance: jest.fn().mockResolvedValue({
+          ok: true,
+          reason: "consumed",
+          remainingMicroUsd: 999_000,
+          remainingDailyMicroUsd: 249_000,
+        }),
+      }),
+    );
+    expect(starterRes.ok).toBe(true);
+    const starterBody = JSON.parse(String(fetchFn.mock.calls[0][1].body));
+    expect(starterBody.venice_parameters).toEqual({ include_venice_system_prompt: false });
+    expect(starterBody.temperature).toBe(0.78);
+
+    const workerRes = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        messages: [{ role: "user", content: "Run research" }],
+        temperature: 0.45,
+      },
+      makeDeps({
+        fetchFn: fetchFn as unknown as typeof fetch,
+        getWalletSummary: async () => ({
+          card: { totalValueMicroUsd: 5_000_000, reservedMicroUsd: 0, availableMicroUsd: 5_000_000 },
+          hermesos: { totalValueMicroUsd: 0, reservedMicroUsd: 0, availableMicroUsd: 0, remainingTokenAmountRaw: "0" },
+        }),
+        createReservation: jest.fn().mockResolvedValue({ reservationId: "res-temp-1" }),
+        captureReservation: jest.fn().mockResolvedValue({ capturedMicroUsd: 100 }),
+      }),
+    );
+    expect(workerRes.ok).toBe(true);
+    const workerBody = JSON.parse(String(fetchFn.mock.calls[1][1].body));
+    expect(workerBody.venice_parameters).toEqual({ include_venice_system_prompt: false });
+    expect(workerBody.temperature).toBe(0.45);
+  });
 });

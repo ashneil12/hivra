@@ -151,11 +151,13 @@ export async function callManagedInferenceBridge(
     messages: unknown[];
     tools?: readonly unknown[];
     maxTokens?: number;
+    temperature?: number;
   },
 ): Promise<ManagedInferenceBridgeResponse> {
   const body = JSON.stringify({
     messages: input.messages,
     ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: "auto" } : {}),
+    ...(typeof input.temperature === "number" ? { temperature: input.temperature } : {}),
     max_tokens: input.maxTokens ?? 1500,
   });
   const headers = await signedBridgeHeaders(

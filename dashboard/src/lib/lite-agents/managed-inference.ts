@@ -37,6 +37,8 @@ const MAX_CONTENT_PARTS = 12;
 const MIN_AFFORDABLE_OUTPUT_TOKENS = 16;
 const DEFAULT_MAX_TOKENS = 1500;
 const HARD_MAX_TOKENS = 4096;
+export const LITE_VENICE_DEFAULT_TEMPERATURE = 0.78;
+const MAX_TEMPERATURE = 1.5;
 const MAX_MESSAGES = 64;
 const MAX_TOOLS = 24;
 const UPSTREAM_TIMEOUT_MS = 55_000;
@@ -48,6 +50,7 @@ export interface LiteManagedInferenceInput {
   tools?: unknown;
   toolChoice?: unknown;
   maxTokens?: unknown;
+  temperature?: unknown;
 }
 
 export type LiteManagedInferenceResult =
@@ -311,6 +314,10 @@ export async function runLiteManagedInference(
     typeof input.maxTokens === "number" && Number.isInteger(input.maxTokens)
       ? Math.min(HARD_MAX_TOKENS, Math.max(MIN_AFFORDABLE_OUTPUT_TOKENS, input.maxTokens))
       : DEFAULT_MAX_TOKENS;
+  const temperature =
+    typeof input.temperature === "number" && Number.isFinite(input.temperature)
+      ? Math.min(MAX_TEMPERATURE, Math.max(0, input.temperature))
+      : LITE_VENICE_DEFAULT_TEMPERATURE;
 
   const now = deps.now();
   const [claim, starterActive, pricingMap] = await Promise.all([
@@ -367,7 +374,9 @@ export async function runLiteManagedInference(
       model,
       messages,
       max_tokens: effectiveMaxTokens,
+      temperature,
       stream: false,
+      venice_parameters: { include_venice_system_prompt: false },
       ...(tools && tools.length > 0 ? { tools, tool_choice: toolChoice ?? "auto" } : {}),
     };
 
@@ -448,7 +457,9 @@ export async function runLiteManagedInference(
           model,
           messages,
           max_tokens: effectiveMaxTokens,
+          temperature,
           stream: false,
+          venice_parameters: { include_venice_system_prompt: false },
           ...(tools && tools.length > 0 ? { tools, tool_choice: toolChoice ?? "auto" } : {}),
         };
         return {

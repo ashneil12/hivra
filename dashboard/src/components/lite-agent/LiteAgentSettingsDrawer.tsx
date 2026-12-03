@@ -27,6 +27,8 @@ import {
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
+import { normalizeAgentVibe, type AgentVibe } from "@/lib/lite-agents/vibes";
+import { VibePicker } from "./VibePicker";
 import { prepareAvatarDataUrl } from "./attachments";
 import { avatarInitial, BUBBLE_ACCENTS, type LiteAgentVisualPrefs } from "./bubble-theme";
 import {
@@ -142,6 +144,7 @@ export function LiteAgentSettingsDrawer({
   onClose: () => void;
 }) {
   const [name, setName] = useState(agent.name);
+  const [vibe, setVibe] = useState<AgentVibe>(() => normalizeAgentVibe(agent.vibe));
   const [persona, setPersona] = useState(agent.persona);
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
@@ -182,8 +185,15 @@ export function LiteAgentSettingsDrawer({
 
   useEffect(() => {
     setName(agent.name);
+  }, [agent.id, agent.name]);
+
+  useEffect(() => {
+    setVibe(normalizeAgentVibe(agent.vibe));
+  }, [agent.id, agent.vibe]);
+
+  useEffect(() => {
     setPersona(agent.persona);
-  }, [agent.id, agent.name, agent.persona]);
+  }, [agent.id, agent.persona]);
 
   useEffect(() => {
     if (!highlightedScheduleId) return;
@@ -482,15 +492,35 @@ export function LiteAgentSettingsDrawer({
                 </button>
               </div>
 
+              <VibePicker
+                value={vibe}
+                disabled={busy}
+                hint={`Human writing and honest pushback are always on. Switch how ${agent.name} comes across anytime:`}
+                onChange={(nextVibe) => {
+                  if (nextVibe === vibe || busy) return;
+                  const prevVibe = vibe;
+                  setVibe(nextVibe);
+                  void patch({ vibe: nextVibe }, "Vibe updated.").then((ok) => {
+                    if (!ok) setVibe(prevVibe);
+                  });
+                }}
+              />
+
               <label className={styles.field}>
-                Personality and instructions
-                <textarea className={styles.textarea} value={persona} onChange={(e) => setPersona(e.target.value)} maxLength={4000} />
+                Extra instructions
+                <textarea
+                  className={styles.textarea}
+                  value={persona}
+                  onChange={(e) => setPersona(e.target.value)}
+                  maxLength={4000}
+                  placeholder="Optional role details, rules, or recurring preferences to layer on top."
+                />
               </label>
               <button
                 type="button"
                 className={styles.secondaryPill}
                 disabled={busy || !name.trim()}
-                onClick={() => patch({ name: name.trim(), persona: persona.trim() }, "Saved.")}
+                onClick={() => patch({ name: name.trim(), vibe, persona: persona.trim() }, "Saved.")}
               >
                 Save changes
               </button>
