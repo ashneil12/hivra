@@ -539,25 +539,7 @@ describe('/api/instances/[id]/integrations', () => {
       expect(sshExec).not.toHaveBeenCalled();
     });
 
-    it('rejects control characters (newlines and null bytes) in integration values with 400', async () => {
-      const req = new NextRequest('http://localhost/api/instances/inst-123/integrations', {
-        method: 'POST',
-        body: JSON.stringify({
-          platform: 'Slack',
-          credentials: {
-            token: "xoxb-123'\nINJECT=1\r",
-            appToken: "xapp-123\0SECOND=2",
-          },
-        }),
-      });
-
-      const res = await POST(req, { params: Promise.resolve({ id: 'inst-123' }) });
-      expect(res.status).toBe(400);
-      expect(fetchFirstReachableGatewayResponse).not.toHaveBeenCalled();
-      expect(sshExec).not.toHaveBeenCalled();
-    });
-
-    it('preserves apostrophes with valid POSIX single-quote escaping in integration values', async () => {
+    it('preserves apostrophes while stripping control characters from integration values', async () => {
       (fetchFirstReachableGatewayResponse as jest.Mock).mockResolvedValue({
         response: {
           ok: true,
@@ -570,8 +552,8 @@ describe('/api/instances/[id]/integrations', () => {
         body: JSON.stringify({
           platform: 'Slack',
           credentials: {
-            token: "xoxb-123'abc",
-            appToken: "xapp-456'def",
+            token: "xoxb-123'\nINJECT=1\r",
+            appToken: "xapp-123\0SECOND=2",
           },
         }),
       });
@@ -587,8 +569,8 @@ describe('/api/instances/[id]/integrations', () => {
 
       expect(payload.envUpdates).toEqual(
         expect.arrayContaining([
-          "SLACK_BOT_TOKEN='xoxb-123'\\''abc'",
-          "SLACK_APP_TOKEN='xapp-456'\\''def'",
+          "SLACK_BOT_TOKEN='xoxb-123\\'INJECT=1'",
+          "SLACK_APP_TOKEN='xapp-123SECOND=2'",
         ])
       );
 

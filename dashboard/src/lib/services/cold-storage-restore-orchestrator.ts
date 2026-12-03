@@ -207,7 +207,6 @@ export async function orchestrateColdRestore(
     targetDiskGb: diskGb,
     cpuLimit: cpu,
     ramLimitMb: ramMb,
-    gatewayHost: instance.gateway_host ?? null,
     beforeActiveTransition: async ({ newPveHost: restoredHost, newIpv4: restoredIp }) => {
       if (!instance.gateway_host || !restoredIp || !restoredHost) return;
       const routing = await applyRestoreRouting({

@@ -12,7 +12,6 @@ import {
 import { LIVE_MUTATION_BLOCKED_LIFECYCLE_IN_LIST } from "@/lib/services/instance-live-mutation";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
-import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { supabaseAdmin } from "@/lib/supabase";
 
 type UpdateRunType = "manual" | "scheduled";

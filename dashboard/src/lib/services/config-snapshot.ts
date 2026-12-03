@@ -25,7 +25,6 @@
 import "server-only";
 
 import { createHash } from "crypto";
-import { buildHermesVmidBoundGuestSshPrelude } from "@/lib/proxmox/hermes-guest-ssh";
 
 import { SECRET_TOKEN_SHAPES } from "@/lib/command-output-redaction";
 import { mapWithConcurrencyLimit } from "@/lib/concurrency";
