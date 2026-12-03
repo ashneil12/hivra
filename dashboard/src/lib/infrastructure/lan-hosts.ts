@@ -39,23 +39,38 @@ export const LanHostCapabilitiesSchema = z
 
 const RFC1918_SUBNET_24_REGEX = /^(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.0\/24$/;
 
+const LanHostSettingsFields = {
+  lidClosedAwake: z.boolean(),
+  allowRemoteCommands: z.boolean(),
+  allowScreenStream: z.boolean(),
+  allowAgents: z.boolean(),
+  lanDiscoverable: z.boolean(),
+  agentIsolationMode: z.enum(["host", "docker-subnet"]),
+  agentSubnetCidr: z.string().regex(RFC1918_SUBNET_24_REGEX, "Use an RFC1918 /24 subnet CIDR like 10.240.42.0/24."),
+  agentEgressPolicy: z.enum(["internet-no-lan", "offline", "lan-allowed"]),
+  workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL."),
+  maxAgentCpu: z.number().min(0.5).max(64),
+  maxAgentMemoryGb: z.number().min(0.5).max(256),
+};
+
 export const LanHostSettingsSchema = z
   .object({
-    lidClosedAwake: z.boolean().default(true),
-    allowRemoteCommands: z.boolean().default(true),
-    allowScreenStream: z.boolean().default(true),
-    allowAgents: z.boolean().default(true),
-    lanDiscoverable: z.boolean().default(true),
-    agentIsolationMode: z.enum(["host", "docker-subnet"]).default("host"),
-    agentSubnetCidr: z.string().regex(RFC1918_SUBNET_24_REGEX, "Use an RFC1918 /24 subnet CIDR like 10.240.42.0/24.").default("10.240.42.0/24"),
-    agentEgressPolicy: z.enum(["internet-no-lan", "offline", "lan-allowed"]).default("internet-no-lan"),
-    workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL.").default(""),
-    maxAgentCpu: z.number().min(0.5).max(64).default(2),
-    maxAgentMemoryGb: z.number().min(0.5).max(256).default(4),
+    lidClosedAwake: LanHostSettingsFields.lidClosedAwake.default(true),
+    allowRemoteCommands: LanHostSettingsFields.allowRemoteCommands.default(true),
+    allowScreenStream: LanHostSettingsFields.allowScreenStream.default(true),
+    allowAgents: LanHostSettingsFields.allowAgents.default(true),
+    lanDiscoverable: LanHostSettingsFields.lanDiscoverable.default(true),
+    agentIsolationMode: LanHostSettingsFields.agentIsolationMode.default("host"),
+    agentSubnetCidr: LanHostSettingsFields.agentSubnetCidr.default("10.240.42.0/24"),
+    agentEgressPolicy: LanHostSettingsFields.agentEgressPolicy.default("internet-no-lan"),
+    workspaceRoot: LanHostSettingsFields.workspaceRoot.default(""),
+    maxAgentCpu: LanHostSettingsFields.maxAgentCpu.default(2),
+    maxAgentMemoryGb: LanHostSettingsFields.maxAgentMemoryGb.default(4),
   })
   .strict();
 
-export const LanHostSettingsPatchSchema = LanHostSettingsSchema.partial().strict();
+// Built from default-free fields so Zod v4 .partial() never injects default values into omitted keys.
+export const LanHostSettingsPatchSchema = z.object(LanHostSettingsFields).partial().strict();
 
 export type LanHostSettings = z.infer<typeof LanHostSettingsSchema>;
 

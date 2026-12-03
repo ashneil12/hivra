@@ -4,6 +4,7 @@ import {
   createLanHostClaimToken,
   pollLanHostCommand,
   queueLanHostCommand,
+  LanHostSettingsPatchSchema,
   redactHostCommandPayload,
   updateLanHostSettings,
   hashHostHeartbeatToken,
@@ -329,6 +330,14 @@ describe("lan-hosts library", () => {
       const shellRes = redactHostCommandPayload("shell", "echo ok");
       expect(shellRes.redacted).toBe(false);
       expect(shellRes.command).toBe("echo ok");
+    });
+  });
+
+  describe("LanHostSettingsPatchSchema", () => {
+    it("does not populate default values for omitted fields (Zod v4 partial safety)", () => {
+      const parsed = LanHostSettingsPatchSchema.parse({ allowAgents: false });
+      expect(parsed).toEqual({ allowAgents: false });
+      expect(Object.keys(parsed)).toEqual(["allowAgents"]);
     });
   });
 });
