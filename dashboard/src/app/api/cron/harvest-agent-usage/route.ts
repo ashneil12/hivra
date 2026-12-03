@@ -205,6 +205,9 @@ export async function GET(req: NextRequest) {
   // unbounded read silently dropped the fleet's tail: those instances never got a
   // probe stamp or a usage snapshot. Page until a short page; keyset (.gt id) is
   // stable under concurrent writes.
+  const runStartedAt = Date.now();
+  const HARVEST_WALL_BUDGET_MS = 250_000;
+  const probeDueCutoff = new Date(runStartedAt - RECENT_SKIP_MINUTES * 60_000).toISOString();
   const HARVEST_PAGE_SIZE = 1000;
   const instances: HarvestableInstance[] = [];
   try {
@@ -213,10 +216,14 @@ export async function GET(req: NextRequest) {
       let query = supabaseAdmin
         .from("hermes_instances")
         .select(
-          "id, user_id, host_id, proxmox_node, config, first_usage_at, webfree, last_agent_activity_at"
+          "id, user_id, host_id, proxmox_node, config, first_usage_at, webfree, last_agent_activity_at, last_agent_probe_at"
         )
         .eq("lifecycle_state", "active")
-        .eq("infrastructure_provider", "proxmox");
+        .eq("infrastructure_provider", "proxmox")
+        .is("deleted_at", null);
+      if (!force) {
+        query = query.or("last_agent_probe_at.is.null,last_agent_probe_at.lt." + probeDueCutoff);
+      }
       if (cursor) {
         query = query.gt("id", cursor);
       }
@@ -566,6 +573,7 @@ export async function GET(req: NextRequest) {
     workers.push(
       (async () => {
         while (true) {
+          if (Date.now() - runStartedAt >= HARVEST_WALL_BUDGET_MS) return;
           const idx = cursor++;
           if (idx >= instances.length) return;
           try {

@@ -132,6 +132,9 @@ final class HivraNativeDesktopBridge: NSObject, WKScriptMessageHandlerWithReply 
                     "processIdentifier": Int(process.processIdentifier),
                 ], nil)
             } catch {
+                if let failed = profiles.removeValue(forKey: launch.sessionId) {
+                    try? failed.remove()
+                }
                 Self.logger.error("Moonlight launch failed: \(String(reflecting: error), privacy: .public)")
                 return (nil, "native_moonlight_launch_failed")
             }

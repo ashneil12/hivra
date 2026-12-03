@@ -41,7 +41,11 @@ import {
   formatRawTokenBalance,
   normalizeNumericToBigIntString,
 } from "./token-holdings";
-import { getBankrDepositWalletCredentialForAddress } from "./bankr-deposit-wallets";
+import {
+  getBankrDepositWalletCredentialForAddress,
+  getOrMintTreasurySweepApiKey,
+  markBankrDepositWalletKeyRevoked,
+} from "./bankr-deposit-wallets";
 import { getBankrPartnerConfig } from "./bankr-wallets";
 import { BankrTransferHttpError, mintScopedTransferApiKey, submitBankrTransfer } from "./bankr-withdraw";
 import { ensureWalletHasGas, type EnsureWalletGasResult } from "./treasury-gas";
@@ -365,12 +369,16 @@ export async function sweepYearlyTokenSubscription(
   }
 
   const mintApiKey = options.mintApiKey ?? mintScopedTransferApiKey;
-  const apiKey = await mintApiKey({
-    bankrWalletId: credential.bankrWalletId,
-    recipientAddress: treasury,
+  const resolvedKey = await getOrMintTreasurySweepApiKey({
+    db,
+    credential,
+    treasuryAddress: treasury,
+    mintApiKey,
     env,
     fetchImpl: options.fetchImpl,
   });
+  const apiKey = resolvedKey.apiKey;
+  const apiKeyFromCache = resolvedKey.fromCache;
   if (!apiKey) {
     // Two distinct causes; say which so ops isn't sent hunting for an env var.
     const reason = getBankrPartnerConfig(env).partnerKey
@@ -399,6 +407,9 @@ export async function sweepYearlyTokenSubscription(
     });
   } catch (error) {
     const message = `transfer failed: ${safeErrorMessage(error)}`;
+    if (apiKeyFromCache && error instanceof BankrTransferHttpError && (error.status === 401 || error.status === 403)) {
+      await markBankrDepositWalletKeyRevoked(db, credential.id);
+    }
     if (isDefiniteTransferRejection(error)) {
       // Nothing was sent: clear the submit marker so the row can be retried.
       await releaseAsFailed(db, row.id, message, now, claim);

@@ -18,13 +18,13 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
-import { getAccountMemory, setAccountMemory } from "@/lib/account-memory";
+import { getAccountMemoryStrict, setAccountMemory } from "@/lib/account-memory";
 
 export async function GET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
-    const content = await getAccountMemory(userId);
+    const content = await getAccountMemoryStrict(userId);
     return apiSuccess({ content });
   } catch (err) {
     return handleApiError(err);
@@ -46,10 +46,7 @@ async function save(req: NextRequest) {
     return apiError("`content` must be a string", 400);
   }
 
-  await setAccountMemory(userId, content);
-  // Echo back what was actually stored (trimmed + clamped) so the client UI
-  // reflects the canonical value without a follow-up GET.
-  const stored = await getAccountMemory(userId);
+  const stored = await setAccountMemory(userId, content);
   return apiSuccess({ content: stored });
 }
 

@@ -453,6 +453,25 @@ fi` : ""}`;
                 operationKind: convergenceOperationKind,
               });
               if (!readiness.ok) {
+                const isTransientTransportProbeFailure =
+                  !capabilityResult.ok &&
+                  (readiness.failureCode === "capability_probe_failed" ||
+                    readiness.failureCode === "capability_missing" ||
+                    /ssh|timeout|timed out|connection|refused|reset|unreachable|guest agent|boot/i.test(
+                      String(capabilityResult.error || capabilityResult.stderr || ""),
+                    ));
+                if (isTransientTransportProbeFailure) {
+                  log.warn("linux desktop capability probe failed transiently; leaving provisioning for retry", {
+                    source: "hivra/agents/[id]",
+                    failureType: "hivra_linux_desktop_capability_probe_transient",
+                    userId,
+                    agentId: current.id,
+                    vmid,
+                    operationKind: convergenceOperationKind,
+                    capabilityFailureCode: readiness.failureCode,
+                  });
+                  return { agent: current, stop: true };
+                }
                 await releaseHivraAgentOperation({
                   userId,
                   agentId: String(current.id),
@@ -622,22 +641,35 @@ fi` : ""}`;
               }
             }
           } else if (j.ready === false) {
+            if (!nMinusOneCompatibility && convergenceOperationKind !== "provision" && !operationReceiptObserved) {
+              log.warn("ignoring unreceipted j.ready=false result to avoid premature failure", {
+                source: "hivra/agents/[id]",
+                failureType: "hivra_agent_unreceipted_ready_false",
+                userId,
+                agentId: current.id,
+                operationKind: convergenceOperationKind,
+                vmid,
+              });
+              return { agent: current, stop: true };
+            }
             const reportedError = typeof j.error === "string"
               ? j.error.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 240)
               : "";
-            const failureMessage = reportedError || "Provisioning failed on the selected host.";
+            const isProvisionFailure = convergenceOperationKind === "provision";
+            const failureMessage = reportedError || (isProvisionFailure
+              ? "Provisioning failed on the selected host."
+              : "Lifecycle operation did not finish cleanly on the selected host.");
             const released = await releaseHivraAgentOperation({
               userId,
               agentId: String(current.id),
               operationId: provisionOperationId,
               error: failureMessage,
-              markError: true,
+              markError: isProvisionFailure,
             });
-            // This terminal transition is the last automatic owner of the
-            // named tunnel/CNAME created before kickoff. Only the guarded
-            // release winner may remove it; a losing poll may be observing an
-            // operation another request already advanced to a live box.
-            if (released && (current.cf_tunnel_id || current.cf_hostname)) {
+            // Never destroy an existing live computer's Cloudflare tunnel on
+            // start/restart/resize failures; only initial provision teardown
+            // owns removing the pre-provisioned tunnel.
+            if (released && isProvisionFailure && (current.cf_tunnel_id || current.cf_hostname)) {
               await deleteBoxTunnel({
                 tunnelId: current.cf_tunnel_id,
                 hostname: current.cf_hostname,

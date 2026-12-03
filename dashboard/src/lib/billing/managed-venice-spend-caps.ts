@@ -19,7 +19,10 @@ type DbSelectChain = {
   then: Promise<{ data?: unknown; error: QueryError }>["then"];
 };
 
-type SupabaseLike = { from: (table: string) => unknown };
+type SupabaseLike = {
+  from: (table: string) => unknown;
+  rpc?: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data?: unknown; error: QueryError }>;
+};
 
 export class ManagedVeniceSpendCapError extends Error {
   readonly capMicroUsd: number;
@@ -70,10 +73,22 @@ export async function getManagedVeniceMonthlySpendMicroUsd(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ): Promise<number> {
   const client = requireDb(db) as SupabaseLike;
+  const since = monthStartIso(now);
+  if (typeof client.rpc === "function") {
+    const { data, error } = await client.rpc("get_managed_venice_monthly_spend_micro_usd", {
+      p_user_id: userId,
+      p_since: since,
+    });
+    if (error) {
+      throw new Error(error.message || "Failed to read managed Venice monthly spend");
+    }
+    const n = Number(data ?? 0);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
   const { data, error } = await (client.from("managed_venice_usage_events") as DbSelectChain)
     .select("charged_micro_usd")
     .eq("user_id", userId)
-    .gte("created_at", monthStartIso(now));
+    .gte("created_at", since);
   if (error) {
     throw new Error(error.message || "Failed to read managed Venice monthly spend");
   }

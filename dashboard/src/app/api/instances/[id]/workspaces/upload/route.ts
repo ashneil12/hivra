@@ -65,33 +65,68 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     const baseContainerName = `agent-${sanitizeDockerName(instanceId)}`;
     const uploaded: Array<{ name: string; path: string; size: number }> = [];
 
+    const writerScript = [
+      "import errno, os, sys",
+      "root = os.path.realpath('/workspace')",
+      "target_dir = sys.argv[1]",
+      "filename = sys.argv[2]",
+      "if '/' in filename or '\\x00' in filename or filename in ('', '.', '..'):",
+      "    sys.stderr.write('HIVRA_UPLOAD_INVALID_PATH\\n')",
+      "    sys.exit(21)",
+      "os.makedirs(target_dir, exist_ok=True)",
+      "resolved_dir = os.path.realpath(target_dir)",
+      "if resolved_dir != root and not resolved_dir.startswith(root + os.sep):",
+      "    sys.stderr.write('HIVRA_UPLOAD_INVALID_PATH\\n')",
+      "    sys.exit(21)",
+      "dest = os.path.join(resolved_dir, filename)",
+      "flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW",
+      "try:",
+      "    fd = os.open(dest, flags, 0o644)",
+      "except OSError as exc:",
+      "    if exc.errno == errno.ELOOP:",
+      "        sys.stderr.write('HIVRA_UPLOAD_SYMLINK_REFUSED\\n')",
+      "        sys.exit(22)",
+      "    raise",
+      "try:",
+      "    while True:",
+      "        chunk = sys.stdin.buffer.read(65536)",
+      "        if not chunk:",
+      "            break",
+      "        os.write(fd, chunk)",
+      "finally:",
+      "    os.close(fd)",
+    ].join("\n");
     for (const file of files) {
       const filename = sanitizeFilename(file.name);
-      const encoded = Buffer.from(await file.arrayBuffer()).toString("base64");
+      const fileBuffer = Buffer.from(await file.arrayBuffer());
       const result = await sshExec(
         hostIp,
         [
           "set -e",
-          // Resolve the live agent container (webfree runs -gateway/-official-dashboard,
-          // not a bare agent-<id>; both mount the workspace volume).
           buildResolveAgentContainerScript(baseContainerName, { varName: "CONTAINER_NAME" }),
           `if [ -z "$CONTAINER_NAME" ]; then echo "no running agent container" >&2; exit 1; fi`,
-          `FILE_B64=${shellQuote(encoded)}`,
           `TARGET_DIR=${shellQuote(targetPath)}`,
           `FILENAME=${shellQuote(filename)}`,
-          // F109: chown ONLY the file we just wrote (and the dir if we had to
-          // create it), not `chown -R` the whole target dir — recursively
-          // re-owning every pre-existing file on each upload was a side effect
-          // that could clobber ownership the agent had intentionally set.
-          `printf "%s" "$FILE_B64" | base64 -d | docker exec -u root -i "$CONTAINER_NAME" sh -c 'target_dir="$1"; filename="$2"; mkdir -p "$target_dir"; chown 1024:1024 "$target_dir" 2>/dev/null || true; cat > "$target_dir/$filename"; chown 1024:1024 "$target_dir/$filename" 2>/dev/null || true' sh "$TARGET_DIR" "$FILENAME"`,
+          `docker exec -u 1024:1024 -i "$CONTAINER_NAME" python3 -c ${shellQuote(writerScript)} "$TARGET_DIR" "$FILENAME"`,
         ].join("\n"),
-        { proxmoxHostConfig: guestTarget }
+        { stdin: fileBuffer, proxmoxHostConfig: guestTarget }
       );
 
       if (!result.ok) {
-        // F109: the upload loop is non-atomic — files before this one are
-        // already written. Surface WHICH files made it (and which one failed)
-        // so the client isn't left guessing about partial state.
+        if (result.stderr?.includes("HIVRA_UPLOAD_INVALID_PATH")) {
+          return apiError("Upload folder must stay inside /workspace", 400, {
+            failureType: "workspace_upload_invalid_path",
+            failedFile: filename,
+            uploaded,
+          });
+        }
+        if (result.stderr?.includes("HIVRA_UPLOAD_SYMLINK_REFUSED")) {
+          return apiError("Refused to overwrite symbolic link target", 400, {
+            failureType: "workspace_upload_symlink_refused",
+            failedFile: filename,
+            uploaded,
+          });
+        }
         return apiError("File upload failed", 502, {
           failureType: "workspace_upload_remote_failed",
           failedFile: filename,

@@ -112,3 +112,5 @@ Release `2026.12.02.2` switches signed host-to-dashboard progress/ready push cal
 Release `2026.12.02.3` widens the guest loopback catalog-app port range from `3200..3999` to `3200..4999` in `hivra-catalog-app.py` and `hivra-chat/server.js` so the universal catalog scales cleanly past 1,000 verified apps.
 
 Release `2026.12.02.4` hardens guest direct sign-in password hashing to salted `scrypt` (refusing legacy unsalted SHA-256 records), replaces `bearerAuthed` regex matching with linear parsing, and uses static terminal-session patterns and HTML5 script end-tag matching in `hivra-chat/server.js`.
+
+Release `2026.12.03.1` blocks all `*.env` secret files in `hivra-chat/guarded-files.cjs` and passes non-image Codex attachments via the prompt preamble instead of `-i` in `hivra-chat/server.js`.

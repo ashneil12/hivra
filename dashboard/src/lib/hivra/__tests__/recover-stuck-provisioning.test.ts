@@ -1538,8 +1538,8 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
 
   it.each([
     { cf_tunnel_id: null },
-    { operation_payload: { stage: "pre_allocation_access" }, cf_tunnel_id: null, cf_hostname: null },
-    { operation_payload: { stage: "pre_allocation_access" }, desired_state: "deleted" },
+    { operation_payload: { stage: "pre_allocation_access" }, cf_tunnel_id: null, cf_hostname: null, operation_started_at: new Date(Date.now() - 20 * 60 * 1000).toISOString() },
+    { operation_payload: { stage: "pre_allocation_access" }, desired_state: "deleted", operation_started_at: new Date(Date.now() - 20 * 60 * 1000).toISOString() },
   ])("retains unresolved pre-allocation access state without provider mutations: %j", async (state) => {
     installSupabase([buildStuckRow({ vmid: null, ...state })]);
     const summary = await runRecoverStuckHivraProvisioningSweep();
@@ -1549,6 +1549,19 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     expect(mockedRunScript).not.toHaveBeenCalled();
     expect(deleteBoxTunnel).not.toHaveBeenCalled();
     expect(mockedClaimRecovery).not.toHaveBeenCalled();
+  });
+
+  it("reconciles pre_allocation_access rows abandoned past 60m instead of wedging forever (P1-11)", async () => {
+    installSupabase([buildStuckRow({
+      vmid: null,
+      operation_payload: { stage: "pre_allocation_access" },
+      cf_tunnel_id: null,
+      cf_hostname: null,
+    })]);
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+    expect(summary).toMatchObject({ scanned: 1, markedError: 1, skipped: 0 });
+    expect(mockedClaimRecovery).toHaveBeenCalledTimes(1);
+    expect(mockedReleaseOperation).toHaveBeenCalledWith(expect.objectContaining({ markError: true }));
   });
 
   it("never probes a no-vmid row as an SSRF oracle even when a URL is persisted", async () => {

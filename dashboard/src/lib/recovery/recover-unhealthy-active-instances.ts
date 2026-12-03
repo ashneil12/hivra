@@ -411,7 +411,9 @@ async function releaseIfProxmoxVmMissing(
       config: stripProxmoxInfrastructure(row.config, "vm_missing_across_fleet"),
       updated_at: nowIso,
     })
-    .eq("id", row.id);
+    .eq("id", row.id)
+    .eq("lifecycle_state", "active")
+    .is("deleted_at", null);
 
   if (error) {
     log.error(

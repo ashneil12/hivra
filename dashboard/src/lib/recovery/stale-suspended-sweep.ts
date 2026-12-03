@@ -216,7 +216,7 @@ export async function runStaleSuspendedSweep(
     const userIds = Array.from(new Set(candidates.map((c) => c.user_id)));
     const { data: subData, error: subErr } = await db
       .from("hermes_subscriptions")
-      .select("user_id, plan, status")
+      .select("user_id, plan, status, upgraded_at")
       .in("user_id", userIds)
       // Any status that means "this person paid at some point". A cancelled or
       // unpaid customer keeps their paid plan with status canceled or inactive, so
@@ -227,10 +227,27 @@ export async function runStaleSuspendedSweep(
     if (subErr) {
       throw new Error(subErr.message || "Failed to load subscriptions for candidates");
     }
-    for (const sub of (subData ?? []) as SubscriptionRow[]) {
-      // If a user somehow has multiple active rows, the first one wins —
-      // doesn't matter which since we only care about plan='free' vs not.
-      if (!subsByUser.has(sub.user_id)) subsByUser.set(sub.user_id, sub);
+    for (const sub of (subData ?? []) as Array<SubscriptionRow & { upgraded_at?: string | null }>) {
+      const existing = subsByUser.get(sub.user_id);
+      const isHistoricallyPaid =
+        (typeof sub.plan === "string" && sub.plan.trim() !== "" && sub.plan.toLowerCase() !== FREE_PLAN_KEY) ||
+        Boolean(sub.upgraded_at);
+      if (!existing || isHistoricallyPaid) {
+        subsByUser.set(sub.user_id, isHistoricallyPaid ? { ...sub, plan: sub.plan && sub.plan !== FREE_PLAN_KEY ? sub.plan : "paid_historical" } : sub);
+      }
+    }
+    // Also recognize historical Apple IAP and Yearly Token customers so they receive the 44-day paid retention window.
+    for (const paidTable of ["apple_iap_subscriptions", "yearly_token_subscriptions"] as const) {
+      try {
+        const res = await db.from(paidTable).select("user_id").in("user_id", userIds);
+        for (const r of ((res as { data?: Array<{ user_id?: string }> } | null)?.data ?? [])) {
+          if (r?.user_id) {
+            subsByUser.set(r.user_id, { user_id: r.user_id, plan: "paid_historical", status: "canceled" });
+          }
+        }
+      } catch {
+        // Optional table in minimal unit-test mocks; Stripe subscription history still applies.
+      }
     }
   }
 

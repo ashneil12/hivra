@@ -567,7 +567,9 @@ export async function submitLaunchDraft(
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({
-        ...deployment,
+        connectionId: deployment.connectionId,
+        targetId: deployment.targetId,
+        expectedConnectionRevision: deployment.expectedConnectionRevision,
         launchRequestId: draft.launchRequestId,
         name: draft.name.trim(),
         isoVolume: draft.windowsIsoVolume,

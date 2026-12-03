@@ -195,12 +195,20 @@ function mockSupabase({
             };
           }),
         }),
-        update: jest.fn().mockImplementation((patch: Record<string, unknown>) => ({
-          eq: jest.fn().mockImplementation((_col: string, whereId: string) => {
-            updateCalls?.push({ table: "hermes_instances", patch, whereId });
-            return Promise.resolve({ error: null });
-          }),
-        })),
+        update: jest.fn().mockImplementation((patch: Record<string, unknown>) => {
+          let recorded = false;
+          const chain: Record<string, unknown> = {};
+          chain.eq = jest.fn().mockImplementation((col: string, val: string) => {
+            if (col === "id" && !recorded) {
+              recorded = true;
+              updateCalls?.push({ table: "hermes_instances", patch, whereId: val });
+            }
+            return chain;
+          });
+          chain.is = jest.fn().mockReturnValue(chain);
+          chain.then = (resolve: (v: { error: null }) => void) => resolve({ error: null });
+          return chain;
+        }),
       };
     }
     throw new Error(`Unexpected table: ${table}`);

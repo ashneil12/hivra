@@ -1,19 +1,11 @@
-// Managed-Venice auto-recovery — reactivate a proxy key that was paused for an
-// uncovered overage, once the user's wallet is funded again.
-//
-// Deliberately does NOT move money: it only flips key status paused→active when
-// there's spendable balance. The overage that caused the pause stays an open
-// reconciliation item and is settled offline by the existing invoice cron — so
-// this can't double-charge or mis-debit. Worst case it reactivates a key that
-// then hits the normal insufficient-balance 402 on its next request (harmless).
-//
-// Off by default (MANAGED_VENICE_AUTO_RECOVER_ENABLED). Today a paused key needs
-// a manual ops unpause; this closes that gap. Call it after a top-up settles and
-// from the reconciliation cron as a backstop.
-
 import { requireDb } from "@/lib/billing/db-utils";
 import { supabaseAdmin } from "@/lib/supabase";
-import { getManagedVeniceWalletSummary } from "@/lib/billing/managed-venice-wallets";
+import {
+  debitManagedVeniceWallet,
+  getManagedVeniceWalletSummary,
+  ManagedVeniceInsufficientBalanceError,
+  type ManagedVeniceWalletType,
+} from "@/lib/billing/managed-venice-wallets";
 import { isCanonicalGitCanaryEnv } from "@/lib/hivra/capacity/density-rollout";
 
 type QueryError = { code?: string; message?: string } | null;
@@ -24,11 +16,15 @@ type DbUpdateFilter = {
 };
 type DbUpdateChain = { update: (...args: unknown[]) => DbUpdateFilter };
 
+type DbSelectFilter = {
+  eq: (...args: unknown[]) => DbSelectFilter;
+  order?: (...args: unknown[]) => Promise<{ data?: unknown; error: QueryError }>;
+  then?: PromiseLike<{ data?: unknown; error: QueryError }>["then"];
+};
+type DbSelectChain = { select: (...args: unknown[]) => DbSelectFilter };
+
 type SupabaseLike = { from: (table: string) => unknown };
 
-// The only pause reason this recovers: an uncovered overage at chat settlement
-// (see proxy-settlement.ts markManagedVeniceReconciliationRequired). Keys paused
-// for any other reason are left for manual review.
 export const OVERAGE_PAUSE_REASON = "managed_venice_overage_uncovered";
 
 export function isManagedVeniceAutoRecoverEnabled(
@@ -41,12 +37,83 @@ export function isManagedVeniceAutoRecoverEnabled(
 
 export interface AutoRecoverResult {
   reactivated: number;
-  reason: "disabled" | "no_balance" | "no_paused_keys" | "reactivated";
+  reason: "disabled" | "no_balance" | "no_paused_keys" | "reactivated" | "debt_unsettled";
+  debtCollectedMicroUsd?: number;
 }
 
-// Reactivate this user's overage-paused proxy keys if their wallet now has any
-// spendable balance. Returns the count reactivated. Safe to call repeatedly:
-// once keys are active the WHERE clause matches nothing.
+type OpenOverageItem = {
+  id: string;
+  reference_id?: string | null;
+  metadata?: { overageMicroUsd?: unknown; walletType?: unknown } | null;
+};
+
+async function collectOpenUncoveredOverages(
+  userId: string,
+  client: SupabaseLike
+): Promise<{ unsettled: number; collectedMicroUsd: number }> {
+  let openItems: OpenOverageItem[] = [];
+  try {
+    const tbl = client.from("managed_venice_reconciliation_items") as Partial<DbSelectChain>;
+    if (typeof tbl?.select !== "function") return { unsettled: 0, collectedMicroUsd: 0 };
+    const q = tbl
+      .select("id, reference_id, metadata")
+      .eq("user_id", userId)
+      .eq("reason", OVERAGE_PAUSE_REASON)
+      .eq("status", "open");
+    const res = await (q as unknown as Promise<{ data?: unknown; error?: QueryError }>);
+    if (res?.error) return { unsettled: 1, collectedMicroUsd: 0 };
+    if (!Array.isArray(res?.data)) return { unsettled: 0, collectedMicroUsd: 0 };
+    openItems = res.data as OpenOverageItem[];
+  } catch {
+    return { unsettled: 1, collectedMicroUsd: 0 };
+  }
+
+  let unsettled = 0;
+  let collectedMicroUsd = 0;
+  const nowIso = new Date().toISOString();
+
+  for (const item of openItems) {
+    const owed = Number(item.metadata?.overageMicroUsd ?? 0);
+    if (!Number.isFinite(owed) || owed <= 0) continue;
+    const preferredWallet: ManagedVeniceWalletType =
+      item.metadata?.walletType === "hermesos" ? "hermesos" : "card";
+    const fallbackWallet: ManagedVeniceWalletType =
+      preferredWallet === "card" ? "hermesos" : "card";
+    const refId = item.reference_id ? item.reference_id + ":overage" : item.id + ":overage";
+
+    let settled = false;
+    for (const walletType of [preferredWallet, fallbackWallet]) {
+      try {
+        await debitManagedVeniceWallet(
+          { userId, walletType, amountMicroUsd: owed, referenceId: refId },
+          client as never
+        );
+        settled = true;
+        break;
+      } catch (err) {
+        if (err instanceof ManagedVeniceInsufficientBalanceError) continue;
+        throw err;
+      }
+    }
+
+    if (settled) {
+      collectedMicroUsd += owed;
+      const upd = client.from("managed_venice_reconciliation_items") as Partial<DbUpdateChain>;
+      if (typeof upd?.update === "function") {
+        await upd
+          .update({ status: "resolved", resolved_at: nowIso, updated_at: nowIso })
+          .eq("id", item.id)
+          .eq("user_id", userId)
+          .select("id");
+      }
+    } else {
+      unsettled += 1;
+    }
+  }
+
+  return { unsettled, collectedMicroUsd };
+}
+
 export async function tryReactivateManagedVeniceKeysAfterTopUp(
   userId: string,
   db: SupabaseLike | null | undefined = supabaseAdmin,
@@ -59,6 +126,15 @@ export async function tryReactivateManagedVeniceKeysAfterTopUp(
   const available =
     summary.hermesos.availableMicroUsd + summary.card.availableMicroUsd;
   if (available <= 0) return { reactivated: 0, reason: "no_balance" };
+
+  const debt = await collectOpenUncoveredOverages(userId, client);
+  if (debt.unsettled > 0) {
+    return {
+      reactivated: 0,
+      reason: "debt_unsettled",
+      debtCollectedMicroUsd: debt.collectedMicroUsd,
+    };
+  }
 
   const { data, error } = await (client.from("managed_venice_proxy_keys") as DbUpdateChain)
     .update({
@@ -77,5 +153,6 @@ export async function tryReactivateManagedVeniceKeysAfterTopUp(
   return {
     reactivated,
     reason: reactivated > 0 ? "reactivated" : "no_paused_keys",
+    ...(debt.collectedMicroUsd > 0 ? { debtCollectedMicroUsd: debt.collectedMicroUsd } : {}),
   };
 }

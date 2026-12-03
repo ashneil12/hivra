@@ -775,6 +775,7 @@ describe("POST /api/hivra/agents", () => {
         return {
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           // loadCurrentComputeUsage now chains a second .not() for the
           // lifecycle exclusion, so the first .not() must stay chainable.
           not: jest.fn().mockReturnValue({ not: jest.fn(async () => ({ data: [], error: null })) }),

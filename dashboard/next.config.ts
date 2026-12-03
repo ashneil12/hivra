@@ -217,16 +217,23 @@ const nextConfig: NextConfig = {
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
-    "/api/ops/hivra/provisioner-bundle": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-    ],
     "/api/cron/sync-managed-provisioner-bundles": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
     // The attach worker sends the pinned staging and lifecycle programs.
     "/api/cron/progress-agent-attachments": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
+    // Provisioner bundle export and remote-desktop capability probe routes read
+    // the reviewed provisioner files and release manifests at runtime.
+    "/api/ops/hivra/provisioner-bundle": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+      "./provisioner-releases/**/*",
+    ],
+    "/api/hivra/agents/*/remote-desktop": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],

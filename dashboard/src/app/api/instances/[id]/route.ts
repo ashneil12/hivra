@@ -143,21 +143,28 @@ export const maxDuration = 800;
 
 // ── Zod schemas ───────────────────────────────────────────────────────────────
 
+const singleLineString = (max?: number) => {
+  const base = max !== undefined ? z.string().max(max) : z.string();
+  return base.refine((v) => !/[\r\n\0]/.test(v), {
+    message: "Must not contain newlines or null bytes",
+  });
+};
+
 const UpdateInstanceSettingsSchema = z.object({
-  provider: z.string().optional(),
-  model: z.string().optional(),
-  apiKey: z.string().optional(),
-  vaultKeyId: z.string().optional(),
-  honchoVaultKeyId: z.string().optional(),
+  provider: singleLineString(128).optional(),
+  model: singleLineString(255).optional(),
+  apiKey: singleLineString(2048).optional(),
+  vaultKeyId: singleLineString(255).optional(),
+  honchoVaultKeyId: singleLineString(255).optional(),
   apply: z.boolean().optional().default(false),
   honcho: z
     .object({
       enabled: z.boolean().optional(),
-      apiKey: z.string().optional(),
+      apiKey: singleLineString(2048).optional(),
       clearApiKey: z.boolean().optional(),
-      baseUrl: z.string().optional(),
-      peerName: z.string().optional(),
-      aiPeer: z.string().optional(),
+      baseUrl: singleLineString(1024).optional(),
+      peerName: singleLineString(255).optional(),
+      aiPeer: singleLineString(255).optional(),
       memoryMode: z.enum(["hybrid", "honcho"]).optional(),
       recallMode: z.enum(["hybrid", "context", "tools"]).optional(),
     })
@@ -177,46 +184,46 @@ const UpdateInstanceSettingsSchema = z.object({
       browserSidecarEnabled: z.boolean().optional(),
       enableSearxng: z.boolean().optional(),
 
-      browserbaseApiKey: z.string().optional(),
+      browserbaseApiKey: singleLineString(1024).optional(),
       clearBrowserbaseApiKey: z.boolean().optional(),
-      browserbaseProjectId: z.string().optional(),
-      browserUseApiKey: z.string().optional(),
+      browserbaseProjectId: singleLineString(255).optional(),
+      browserUseApiKey: singleLineString(1024).optional(),
       clearBrowserUseApiKey: z.boolean().optional(),
-      tavilyApiKey: z.string().optional(),
+      tavilyApiKey: singleLineString(1024).optional(),
       clearTavilyApiKey: z.boolean().optional(),
-      exaApiKey: z.string().optional(),
+      exaApiKey: singleLineString(1024).optional(),
       clearExaApiKey: z.boolean().optional(),
-      firecrawlApiKey: z.string().optional(),
+      firecrawlApiKey: singleLineString(1024).optional(),
       clearFirecrawlApiKey: z.boolean().optional(),
       webUseGateway: z.boolean().optional(),
       imageGenUseGateway: z.boolean().optional(),
       ttsUseGateway: z.boolean().optional(),
       browserUseGateway: z.boolean().optional(),
       fallbackModels: z.string().optional(),
-      subagentProvider: z.string().max(255).optional(),
-      subagentVaultKeyId: z.string().optional(),
-      subagentModel: z.string().max(255).optional(),
-      subagentApiKey: z.string().max(1024).optional(),
+      subagentProvider: singleLineString(255).optional(),
+      subagentVaultKeyId: singleLineString(255).optional(),
+      subagentModel: singleLineString(255).optional(),
+      subagentApiKey: singleLineString(1024).optional(),
       clearSubagentApiKey: z.boolean().optional(),
       // Auxiliary compression model (cheap model for context summarization) and
       // the context engine choice. Both empty/omitted = inherit the main model /
       // the agent default. See auxiliary.compression.{provider,model} + context.engine.
-      compressionProvider: z.string().max(255).optional(),
-      compressionModel: z.string().max(255).optional(),
+      compressionProvider: singleLineString(255).optional(),
+      compressionModel: singleLineString(255).optional(),
       contextEngine: z.enum(["compressor", "sliding"]).optional(),
       mountPersistentSource: z.boolean().optional(),
       enableRootAccess: z.boolean().optional(),
       terminalBackend: z.enum(["local", "docker", "modal", "daytona"]).optional(),
       systemPrompt: z.string().max(12000).optional(),
       // Proxy fields
-      browserProxyHost: z.string().max(255).optional(),
-      browserProxyPort: z.string().max(10).optional(),
-      browserProxyUsername: z.string().max(255).optional(),
-      browserProxyPassword: z.string().max(1024).optional(),
+      browserProxyHost: singleLineString(255).optional(),
+      browserProxyPort: singleLineString(10).optional(),
+      browserProxyUsername: singleLineString(255).optional(),
+      browserProxyPassword: singleLineString(1024).optional(),
       clearBrowserProxyPassword: z.boolean().optional(),
-      daytonaApiKey: z.string().max(1024).optional(),
+      daytonaApiKey: singleLineString(1024).optional(),
       clearDaytonaApiKey: z.boolean().optional(),
-      customLlmBaseUrl: z.string().max(1024).optional(),
+      customLlmBaseUrl: singleLineString(1024).optional(),
       })
       .optional(),
     autoUpdate: z
@@ -238,7 +245,7 @@ const UpdateInstanceSettingsSchema = z.object({
     cpuLimit: z.number().min(0.5).max(8).optional(),
     ramLimit: z.number().min(1024).max(16384).optional(),
     configMode: z.enum(["simple", "advanced"]).optional(),
-    heartbeatModel: z.string().max(255).optional(),
+    heartbeatModel: singleLineString(255).optional(),
     backupsEnabled: z.boolean().optional(),
     memorySystem: z.record(z.string(), z.unknown()).optional(),
     // Launch personalization captured by the welcome flow (Wave 1.2). Persisted
@@ -1400,6 +1407,7 @@ export async function GET(
             }
             status = nextStatus;
           }
+
         }
         if (promotedToRunning && statusPersisted && isWebfreeBackend(instance!.backend)) {
           scheduleSoulSeedReconcileAfterResponse({
@@ -1407,7 +1415,7 @@ export async function GET(
             trigger: "poll_provision_promote",
           });
         }
-      } else if (provisionedHetznerServerId(instance!) !== null) {
+      } else if (provisionedHetznerServerId(instance!) !== null && !instance!.host_id) {
         // Standard Hetzner-level sync for provisioning / running states. A
         // creation receipt (provisioning row with no gateway yet) is skipped:
         // the server is not this instance's live server until the metadata lands (F090).
@@ -2819,6 +2827,28 @@ export async function DELETE(
           userId,
           hostId: instance!.host_id,
           remainingInstances: liveInstancesOnHost,
+        });
+      }
+    }
+
+    const mvProxyKeyId = (
+      (instance!.config as { managedVenice?: { proxyKeyId?: unknown } } | null)?.managedVenice?.proxyKeyId
+    );
+    if (typeof mvProxyKeyId === "string" && mvProxyKeyId.trim()) {
+      try {
+        await supabaseAdmin!
+          .from("managed_venice_proxy_keys")
+          .update({ status: "revoked", revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq("id", mvProxyKeyId.trim())
+          .eq("user_id", userId);
+      } catch (revokeErr) {
+        log.warn("failed to revoke managed Venice proxy key on instance delete", {
+          source: "instances",
+          route: "/api/instances/[id]",
+          instanceId: id,
+          userId,
+          proxyKeyId: mvProxyKeyId,
+          errorMessage: revokeErr instanceof Error ? revokeErr.message : String(revokeErr),
         });
       }
     }

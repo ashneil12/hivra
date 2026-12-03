@@ -424,3 +424,18 @@ for (const [label, respond] of [
     assert.equal(release.userId, undefined);
   });
 }
+
+test('routes /anthropic/v1/* requests to /api/managed-venice/anthropic/v1/*', async (t) => {
+  const seen = [];
+  const harness = await create(t, (req) => {
+    seen.push(req.url);
+    return json({ id: 'msg_1' }, 200);
+  });
+  const res = await harness.mf.dispatchFetch('https://proxy.example.test/anthropic/v1/messages?beta=true', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': 'mv_test' },
+    body: JSON.stringify({ model: 'claude-sonnet', messages: [] }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(seen[0], `${base}/api/managed-venice/anthropic/v1/messages?beta=true`);
+});

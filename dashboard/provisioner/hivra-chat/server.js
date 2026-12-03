@@ -2654,16 +2654,24 @@ function handleChat(req, res) {
     catch (e) { res.writeHead(400); return res.end("bad json"); }
     if (!message || typeof message !== "string") { res.writeHead(400); return res.end("no message"); }
 
-    // Attachments: previously-uploaded paths under HOME. codex takes them as -i
-    // flags; claude/generic get a path preamble and read the files themselves.
-    const images = admittedAttachmentPaths(imagesRaw);
+    // Attachments: previously-uploaded paths under HOME. Codex only accepts
+    // raster images via -i; non-image files (PDF, text, code, etc.) are passed
+    // as a path preamble so Codex can read them without failing CLI parsing.
+    const attachments = admittedAttachmentPaths(imagesRaw);
+    const CODEX_IMAGE_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+    const codexImageAttachments = AGENT_KIND === "codex"
+      ? attachments.filter((p) => CODEX_IMAGE_RE.test(p))
+      : [];
+    const promptAttachments = AGENT_KIND === "codex"
+      ? attachments.filter((p) => !CODEX_IMAGE_RE.test(p))
+      : attachments;
     let sendMsg = message;
-    if (images.length && AGENT_KIND !== "codex") {
-      sendMsg = "Attached file(s) from the user — read them as needed:\n" + images.join("\n") + "\n\n" + message;
+    if (promptAttachments.length) {
+      sendMsg = "Attached file(s) from the user — read them as needed:\n" + promptAttachments.join("\n") + "\n\n" + message;
     }
 
     let spawnCfg;
-    try { spawnCfg = resolveChatSpawn(sendMsg, sessionId, AGENT_KIND === "codex" ? images : [], effort); }
+    try { spawnCfg = resolveChatSpawn(sendMsg, sessionId, codexImageAttachments, effort); }
     catch (error) { return llmApplicationFailure(res, error); }
     if (spawnCfg.error) { res.writeHead(400); return res.end(spawnCfg.error); }
     if (!CHAT_RUNS) return jsonRes(res, 409, { error: "agent chat is unavailable for this computer" });

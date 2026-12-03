@@ -205,7 +205,10 @@ export async function applyTierChange(
     .from("hermes_instances")
     .select("id, config, hetzner_server_id, host_id, proxmox_node, resize_operation_id, resize_target_cpu, resize_target_ram_mb, cpu_limit, ram_limit, resource_tier, seat_funding, gateway_url, status, lifecycle_state, archive_uri, archive_sha256, proxmox_vmid")
     .eq("user_id", params.userId)
-    .not("status", "in", '("deleted","scheduled_for_deletion")');
+    .eq("product_surface", "hermesos")
+    .is("deleted_at", null)
+    .not("status", "in", '("deleted","scheduled_for_deletion")')
+    .not("lifecycle_state", "in", '("deleted","deleting","cold_archived","pending_deletion","archiving","restoring")');
 
   if (listErr) {
     throw new Error(`Failed to list user instances: ${listErr.message}`);

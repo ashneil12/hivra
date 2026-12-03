@@ -121,6 +121,7 @@ const STUCK_AGENT_COLUMNS = "id, user_id, name, type, computer_profile, computer
  * only re-probed and never failed merely for crossing this threshold.
  */
 export const STUCK_PROVISIONING_THRESHOLD_MS = 10 * 60 * 1000;
+export const PRE_ALLOCATION_ABANDON_THRESHOLD_MS = 60 * 60 * 1000;
 
 /**
  * Fast closed-tab convergence window: rows younger than the 10-minute stuck
@@ -960,13 +961,60 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
   }
 
   // An interrupted access-setup request can have an unknown provider POST or
-  // key-revocation outcome. Missing VM intent is not proof that those resources
-  // are absent. Keep its lease/identities; never run legacy hostname-only cleanup.
-  if (row.operation_kind === "provision" && !row.vmid && (
-    row.operation_payload?.stage === "pre_allocation_access" ||
-    (row.cf_hostname && !row.cf_tunnel_id)
-  )) {
+  // key-revocation outcome. Retain it during the initial 60m window; once
+  // abandoned past PRE_ALLOCATION_ABANDON_THRESHOLD_MS with no VM allocation,
+  // reconcile cleanly (deleting any recorded tunnel ID and releasing the lease
+  // or completing pending delete) so the row does not stay wedged forever.
+  if (row.operation_kind === "provision" && !row.vmid && (row.cf_hostname && !row.cf_tunnel_id)) {
     return { ...base, action: "skipped", reason: "pre-allocation access setup requires reconciliation" };
+  }
+  if (row.operation_kind === "provision" && !row.vmid && row.operation_payload?.stage === "pre_allocation_access") {
+    const startedMs = Date.parse(row.operation_started_at);
+    const abandonedPreAlloc = Number.isFinite(startedMs) && (now.getTime() - startedMs) >= PRE_ALLOCATION_ABANDON_THRESHOLD_MS;
+    if (!abandonedPreAlloc) {
+      return { ...base, action: "skipped", reason: "pre-allocation access setup requires reconciliation" };
+    }
+    const claimed = await claimHivraAgentOperationRecovery({
+      userId: row.user_id,
+      agentId: row.id,
+      operationId: row.operation_id,
+      expectedOperationStartedAt: row.operation_started_at,
+      recoveredAt: now.toISOString(),
+    });
+    if (!claimed) {
+      return { ...base, action: "skipped", reason: "abandoned pre-allocation recovery lost CAS" };
+    }
+    if (row.cf_tunnel_id) {
+      try {
+        await deleteBoxTunnel({ tunnelId: row.cf_tunnel_id, hostname: row.cf_hostname });
+      } catch (tunnelErr) {
+        log.warn("abandoned pre-allocation tunnel cleanup failed", {
+          source: LOG_SOURCE,
+          agentId: row.id,
+          errorMessage: tunnelErr instanceof Error ? tunnelErr.message : String(tunnelErr),
+        });
+      }
+    }
+    if (row.desired_state === "deleted") {
+      const deleted = await completeHivraAgentDelete({
+        userId: row.user_id,
+        agentId: row.id,
+        operationId: row.operation_id,
+      });
+      return deleted
+        ? { ...base, action: "cancelled_delete", reason: "abandoned pre-allocation provision cancelled" }
+        : { ...base, action: "skipped", reason: "abandoned pre-allocation delete was superseded" };
+    }
+    const released = await releaseHivraAgentOperation({
+      userId: row.user_id,
+      agentId: row.id,
+      operationId: row.operation_id,
+      error: "Provisioning stalled before host allocation completed. Remove this computer and start a new launch.",
+      markError: true,
+    });
+    return released
+      ? { ...base, action: "marked_error", reason: "abandoned pre-allocation access setup reconciled" }
+      : { ...base, action: "skipped", reason: "abandoned pre-allocation release was superseded" };
   }
 
   // Resolve and exercise the exact teardown authority before renewing the DB

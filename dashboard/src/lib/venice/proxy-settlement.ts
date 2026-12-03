@@ -554,19 +554,59 @@ export async function captureManagedVeniceChatUsage(
     };
   }
 
-  const overageStatus = await debitManagedVeniceOverage(
-    {
+  let overageStatus: "none" | "captured" | "reconciliation_required" | "debit_failed";
+  try {
+    overageStatus = await debitManagedVeniceOverage(
+      {
+        userId: params.userId,
+        walletType: params.walletType,
+        referenceId: params.referenceId,
+        overageMicroUsd,
+        existingWalletAccountId: params.existingWalletAccountId,
+      },
+      client
+    );
+  } catch (error) {
+    overageStatus = "debit_failed";
+    log.error("Managed Venice chat overage debit failed after capture", error, {
+      source: "venice-proxy-settlement",
+      failureType: "managed_venice_overage_debit_failed",
       userId: params.userId,
-      walletType: params.walletType,
       referenceId: params.referenceId,
       overageMicroUsd,
-      existingWalletAccountId: params.existingWalletAccountId,
-    },
-    client
-  );
+    });
+  }
+
+  if (overageStatus === "debit_failed") {
+    try {
+      await fileManagedVeniceUncoveredOverage(
+        {
+          userId: params.userId,
+          proxyKeyId: params.proxyKeyId,
+          referenceId: params.referenceId,
+          model: params.model,
+          reservedMicroUsd,
+          actualCostMicroUsd,
+          overageMicroUsd,
+          walletType: params.walletType,
+          pauseKey: false,
+          cause: "chat_overage_debit_failed",
+        },
+        client
+      );
+    } catch (fileErr) {
+      log.error("Managed Venice failed to file uncovered overage after debit failure", fileErr, {
+        source: "venice-proxy-settlement",
+        failureType: "managed_venice_overage_reconciliation_write_failed",
+        userId: params.userId,
+        referenceId: params.referenceId,
+        overageMicroUsd,
+      });
+    }
+  }
 
   const chargedMicroUsd =
-    overageStatus === "reconciliation_required"
+    overageStatus === "reconciliation_required" || overageStatus === "debit_failed"
       ? cappedCaptureMicroUsd
       : cappedCaptureMicroUsd + overageMicroUsd;
 

@@ -2018,7 +2018,9 @@ export function LaunchJourney(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...deployment,
+          connectionId: deployment.connectionId,
+          targetId: deployment.targetId,
+          expectedConnectionRevision: deployment.expectedConnectionRevision,
           source: windowsDownloadSource,
           storage: windowsDownloadStorage,
           directUrl: windowsDownloadUrl.trim(),
@@ -3382,19 +3384,33 @@ export function LaunchJourney(
               {reconciling ? "Checking…" : "Check again"} <ArrowRight size={15} aria-hidden />
             </button>
           ) : (
-            <button
-              type="button"
-              className={styles.primaryAction}
-              data-testid="launch-primary-action"
-              onClick={() => void submit()}
-              disabled={!draft.submittedDeployment || resendNeedsKey}
-            >
-              Resume same launch <ArrowRight size={15} aria-hidden />
-            </button>
+            <>
+              <button
+                type="button"
+                className={styles.primaryAction}
+                data-testid="launch-primary-action"
+                onClick={() => void submit()}
+                disabled={!draft.submittedDeployment || resendNeedsKey}
+              >
+                Resume same launch <ArrowRight size={15} aria-hidden />
+              </button>
+              {!digitalOceanLane ? (
+                <button
+                  type="button"
+                  className={styles.outcomeLink}
+                  onClick={() => void checkAgain()}
+                  disabled={reconciling}
+                >
+                  {reconciling ? "Checking saved launch…" : "Check saved launch without resending"}
+                </button>
+              ) : null}
+            </>
           )}
-          {!draft.submittedDeployment || (resumeMode === "observe" && reconcileNote) ? (
-            <button type="button" className={styles.outcomeLink} onClick={startNew}>Start a new launch</button>
-          ) : null}
+          <button type="button" className={styles.outcomeLink} onClick={startNew}>
+            {!draft.submittedDeployment || (resumeMode === "observe" && reconcileNote)
+              ? "Start a new launch"
+              : "Discard & start a new launch"}
+          </button>
           <Link className={styles.outcomeLink} href="/dashboard">Check Home</Link>
         </section>
       ) : null}

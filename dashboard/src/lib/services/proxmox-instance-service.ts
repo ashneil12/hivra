@@ -47,6 +47,7 @@ import { log } from "@/lib/logger";
 import { isCodexAuthProvider } from "@/lib/provider-auth";
 import { isOperatorosAgentImage } from "@/lib/operatoros-flavor";
 import { resolvePersonaSoulFromSystemPrompt } from "@/lib/persona-souls-accessor";
+import { getAccountMemory } from "@/lib/account-memory";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   resolveVmidReferencePlane,
@@ -2484,6 +2485,9 @@ export async function provisionProxmoxInstance(params: {
       // selected Operator OS). Passed as 'agentImage' which resolveWebUIAgentImage
       // checks FIRST — overriding all env-var fallbacks.
       agentImage: params.webuiAgentImage,
+      memorySystem: params.memorySystem,
+      honchoSettings: params.honchoSettings,
+      sharedAccountMemory: await getAccountMemory(params.userId),
     };
     log.info("seeding WebUI default model from dashboard deployment selection", {
       source: LOG_SOURCE,

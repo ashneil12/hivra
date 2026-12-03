@@ -461,7 +461,7 @@ export async function withdrawAllHermesTokensForUser(
   // ────────────────────────────────────────────────────────────────────
   let claimId: string | null = null;
   if (supabaseAdmin) {
-    const { data: claim, error: claimErr } = await supabaseAdmin
+    let { data: claim, error: claimErr } = await supabaseAdmin
       .from("bankr_withdrawals")
       .insert({
         user_id: params.userId,
@@ -484,19 +484,68 @@ export async function withdrawAllHermesTokensForUser(
     if (claimErr) {
       // 23505 = unique_violation on the in-flight partial index.
       if (claimErr.code === "23505") {
-        return {
-          status: "already_in_flight",
-          errorMessage:
-            "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
-        };
+        // Check if an older pre-broadcast in_flight lock (>15m, no tx_hash, no error) was wedged by a crashed invocation.
+        let clearedStale = false;
+        try {
+          const staleCutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+          const staleQuery = supabaseAdmin
+            .from("bankr_withdrawals")
+            .update({
+              status: "failed",
+              error_message: "Stale pre-broadcast in_flight claim cleared after TTL",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("user_id", params.userId)
+            .eq("status", "in_flight") as unknown as {
+              is?: (col: string, val: null) => {
+                is?: (col: string, val: null) => {
+                  lt?: (col: string, val: string) => {
+                    select?: (cols: string) => Promise<{ data?: unknown[] | null; error?: unknown }>;
+                  };
+                };
+              };
+            };
+          const s2 = staleQuery.is?.("tx_hash", null);
+          const s3 = s2?.is?.("error_message", null);
+          const s4 = s3?.lt?.("created_at", staleCutoff);
+          if (typeof s4?.select === "function") {
+            const { data: cleared } = await s4.select("id");
+            clearedStale = Array.isArray(cleared) && cleared.length > 0;
+          }
+        } catch {
+          clearedStale = false;
+        }
+        if (clearedStale) {
+          const retry = await supabaseAdmin
+            .from("bankr_withdrawals")
+            .insert({
+              user_id: params.userId,
+              status: "in_flight",
+              amount_raw: balance.balanceRaw,
+              recipient,
+            })
+            .select("id")
+            .single();
+          claim = retry.data;
+          claimErr = retry.error;
+        }
+        if (claimErr && claimErr.code === "23505") {
+          return {
+            status: "already_in_flight",
+            errorMessage:
+              "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
+          };
+        }
       }
+      if (claimErr) {
       // Any other DB failure is a hard refusal — don't proceed to mint
       // a Bankr key without a claim row, otherwise the cross-process
       // lock guarantee evaporates.
-      return {
-        status: "transfer_failed",
-        errorMessage: `Failed to record withdrawal claim: ${claimErr.message}`,
-      };
+        return {
+          status: "transfer_failed",
+          errorMessage: `Failed to record withdrawal claim: ${claimErr.message}`,
+        };
+      }
     }
     claimId = (claim as { id: string }).id;
   }
@@ -538,13 +587,27 @@ export async function withdrawAllHermesTokensForUser(
   };
 
   // Mint a single-use API key scoped to the user's stored withdraw
-  // address only.
-  const apiKey = await mintScopedTransferApiKey({
-    bankrWalletId,
-    recipientAddress: recipient,
-    env: params.env,
-    fetchImpl: params.fetchImpl,
-  });
+  // address only. Always release the in_flight claim if minting throws.
+  let apiKey: string | null;
+  try {
+    apiKey = await mintScopedTransferApiKey({
+      bankrWalletId,
+      recipientAddress: recipient,
+      env: params.env,
+      fetchImpl: params.fetchImpl,
+    });
+  } catch (mintErr) {
+    const mintErrorMessage =
+      mintErr instanceof Error ? mintErr.message : String(mintErr);
+    await finalizeClaim("failed", { error_message: mintErrorMessage });
+    return {
+      status: "transfer_failed",
+      errorMessage: mintErrorMessage,
+      recipientAddress: recipient,
+      amountRaw: balance.balanceRaw,
+      amountDisplay: balance.balanceDisplay,
+    };
+  }
   if (!apiKey) {
     await finalizeClaim("cancelled", {
       error_message: "Bankr partner not configured (api key mint failed)",

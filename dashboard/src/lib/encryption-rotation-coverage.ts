@@ -9,6 +9,7 @@ export const UNHANDLED_ROTATION_DEPENDENCIES = [
   { table: "hivra_launch_model_requests", column: "encrypted_key" },
   { table: "hivra_launch_model_requests", column: "fingerprint_key_tag", equals: { fingerprint_version: 1 } },
   { table: "infrastructure_first_boot_enrollments", column: "encrypted_token" },
+  { table: "infrastructure_server_enrollments", column: "sealed_admin_private_key" },
   // Buzz identities are encrypted with the primary ENCRYPTION_KEY and are not
   // rewrapped by this script: service_role can only read the table, and the
   // lifecycle RPCs own every write (migration 20260901000000), so a rewrap needs

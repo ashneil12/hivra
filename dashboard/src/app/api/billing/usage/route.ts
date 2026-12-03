@@ -54,6 +54,8 @@ async function readManagedCompute(userId: string): Promise<ManagedCompute> {
         "id, name, status, cpu_limit, ram_limit, disk_size_gb, disk_upgraded, backups_enabled, hetzner_server_id, proxmox_node, proxmox_vmid, resource_tier"
       )
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
+      .is("deleted_at", null)
       .not("status", "in", '("deleted")')
       // Exclude gone/cold-archived instances: they're routinely left at
       // status='stopped', so a status-only filter would inflate the agent count

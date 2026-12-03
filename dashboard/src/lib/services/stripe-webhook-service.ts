@@ -1229,7 +1229,7 @@ export class StripeWebhookService {
         subscriptionId: subscription.id,
         userId,
       });
-      return;
+      throw new Error(upsertError.message || "Failed to upsert subscription");
     }
 
     // Phase 1: mirror the subscription budget into the explicit pool entity.
@@ -1473,6 +1473,7 @@ export class StripeWebhookService {
     return other;
   }
 
+
   static async restoreScheduledDeletions(userId: string) {
     if (!supabaseAdmin) return;
     const { powerOnServer } = await import("@/lib/hetzner/client");
@@ -1482,6 +1483,7 @@ export class StripeWebhookService {
       .from("hermes_instances")
       .select("id, name, host_id, hetzner_server_id, status, scheduled_deletion_at")
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .eq("status", "scheduled_for_deletion")
       // A computer kept only as the undo for a Hermes move stays scheduled.
       .is("config->movedTo", null)
@@ -1548,8 +1550,9 @@ export class StripeWebhookService {
         updated_at: now,
       })
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .neq("lifecycle_state", "suspended")
-      .not("lifecycle_state", "in", '("deleted","deleting")')
+      .not("lifecycle_state", "in", '("deleted","deleting","cold_archived","pending_deletion","archiving","restoring")')
       .not("status", "in", '("deleted","scheduled_for_deletion")')
       .is("deleted_at", null)
       .select("id");
@@ -1601,6 +1604,7 @@ export class StripeWebhookService {
         "id, config, proxmox_node, proxmox_vmid, host_id, infrastructure_provider"
       )
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .eq("lifecycle_state", "suspended")
       .in("entitlement_reason", BILLING_SUSPEND_REASONS)
       .is("deleted_at", null);
@@ -1631,6 +1635,7 @@ export class StripeWebhookService {
         updated_at: now,
       })
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .eq("lifecycle_state", "suspended")
       .in("entitlement_reason", BILLING_SUSPEND_REASONS)
       .is("deleted_at", null)
@@ -1991,14 +1996,11 @@ export class StripeWebhookService {
       .eq("user_id", userId)
       .eq("stripe_subscription_id", subscriptionId);
 
-    // A failed invoice is often a transient decline; Stripe smart-retries over
-    // the next several days. NEVER arm VM destruction here — suspend instead so
-    // the data survives until either the retry succeeds (resume) or the
-    // subscription truly terminates and the laddered sweep takes over. A user
-    // still paid through another lane is not suspended at all.
-    if (!(await this.findOtherLaneEntitlement(userId, "invoice_payment_failed"))) {
-      await this.suspendInstancesForBilling(userId, "subscription_past_due");
-    }
+    // Do NOT suspend instances at T=0 on a failed invoice: the 48-hour
+    // grace_period_ends_at window above gives Stripe smart-retries and the
+    // customer time to update their card. Once grace_period_ends_at elapses,
+    // reconcile-subscription-grace / dunning-grace-enforce suspends and powers
+    // off compute cleanly.
 
     // Dunning recovery email (flag-gated, at most once per invoice — see
     // lib/billing/dunning.ts). Isolated so an email-path throw can never fail

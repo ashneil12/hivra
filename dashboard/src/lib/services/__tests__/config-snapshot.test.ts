@@ -228,39 +228,33 @@ describe("buildConfigSnapshotStagingScript", () => {
     expect(script).toContain("'10.250.20.50'");
     expect(script).toContain("/etc/hivra/keys/vm-orchestrator");
     expect(script).toContain("agent-${INSTANCE_ID}_webui-state");
-    expect(script).toContain("--exclude=.env");
-    expect(script).toContain("--exclude=secrets");
+    expect(script).toContain("StrictHostKeyChecking=yes");
+    expect(script).toContain("sudo -n python3 -");
     expect(script).toContain(SNAPSHOT_FILES_BEGIN);
     expect(script).toContain(SNAPSHOT_FILES_END);
   });
 
   it("defends against injection in the instance id at build time", () => {
-    const script = buildConfigSnapshotStagingScript({
-      instanceId: "x'; rm -rf /; '",
-      vmid: 1,
-      guestIp: null,
-    });
-    // The single quote is escaped via the '"'"' idiom; the raw `; rm -rf /` is never
-    // an unquoted token. The runtime regex guard then rejects the non-uuid id.
-    expect(script).toContain(`'"'"'`);
-    expect(script).toContain('[[ "$INSTANCE_ID" =~ ^[0-9a-f-]{36}$ ]]');
+    expect(() =>
+      buildConfigSnapshotStagingScript({
+        instanceId: "x'; rm -rf /; '",
+        vmid: 1,
+        guestIp: null,
+      }),
+    ).toThrow(/expectedInstanceId|Invalid/i);
   });
 
-  it("guards per-profile names with a strict allowlist before interpolating them (SEC-05)", () => {
+  it("guards per-profile names with a strict allowlist inside the guest Python collector (SEC-05)", () => {
     const script = buildConfigSnapshotStagingScript({
       instanceId: "00000000-0000-4000-8000-000000001056",
       vmid: 200,
       guestIp: "10.250.20.50",
     });
-    expect(script).toContain('[[ "$p" =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || continue');
-    // The guard must sit inside the profiles loop, BEFORE $p reaches mkdir or any
-    // g "sudo ..." string that a guest shell will re-parse.
-    const loopIdx = script.indexOf('for p in $(g "sudo ls $V/profiles');
-    const guardIdx = script.indexOf('[[ "$p" =~ ^[a-zA-Z0-9_-]{1,64}$ ]]');
-    const mkdirIdx = script.indexOf('mkdir -p "$STAGE/hermes/profiles/$p"');
-    expect(loopIdx).toBeGreaterThan(-1);
-    expect(guardIdx).toBeGreaterThan(loopIdx);
-    expect(mkdirIdx).toBeGreaterThan(guardIdx);
+    const b64Match = script.match(/COLLECTOR_B64='([A-Za-z0-9+/=]+)'/);
+    expect(b64Match).not.toBeNull();
+    const py = Buffer.from(b64Match![1], "base64").toString("utf8");
+    expect(py).toContain("^[A-Za-z0-9._-]+$");
+    expect(script).not.toContain("tar -C");
   });
 
   it("skips hostile profile names end-to-end: they never reach a guest command or host path (SEC-05)", () => {
@@ -269,55 +263,27 @@ describe("buildConfigSnapshotStagingScript", () => {
       vmid: 200,
       guestIp: "10.250.20.50",
     });
-    // Pull the real `if g "sudo test -d $V/profiles" ... fi` block out of the generated
-    // script and run it under bash with a stubbed `g` (the guest-ssh helper). The stub
-    // logs every remote-command arg and answers the `ls` with tenant-controlled names.
-    const block = script.match(/if g "sudo test -d \$V\/profiles"[\s\S]*?\nfi\n/);
-    expect(block).not.toBeNull();
-
-    const sq = (s: string) => `'${s.replace(/'/g, `'"'"'`)}'`;
-    const hostileNames = [
-      "..",
-      "../escape",
-      "evil;touch",
-      "$(id)",
-      "`id`",
-      "a/b",
-      "'quoted'",
-      'x"quote',
-      "name$(touch${IFS}x)",
-      "*",
-    ];
+    const b64Match = script.match(/COLLECTOR_B64='([A-Za-z0-9+/=]+)'/);
+    expect(b64Match).not.toBeNull();
+    const py = Buffer.from(b64Match![1], "base64").toString("utf8");
     const tmp = mkdtempSync(join(tmpdir(), "sec05-profiles-"));
     try {
-      const callsPath = join(tmp, "calls.log");
-      const runDir = join(tmp, "rundir");
-      mkdirSync(runDir); // empty cwd: a bare `*` cannot glob into real filenames
-      const harness = [
-        "set -u",
-        `STAGE=${sq(join(tmp, "stage"))}`,
-        "V=/fake/vol",
-        `CALLS=${sq(callsPath)}`,
-        `cd ${sq(runDir)}`,
-        `g() { printf 'G\\t%s\\n' "$*" >> "$CALLS"; case "$*" in *"ls $V/profiles"*) printf '%s\\n' ${["good-name", "legit_123", ...hostileNames].map(sq).join(" ")} ;; *" cat "*) printf 'x\\n' ;; esac; return 0; }`,
-        block![0],
-      ].join("\n");
-      execFileSync("bash", ["-c", harness], { stdio: "pipe" });
-
-      const calls = readFileSync(callsPath, "utf8");
-      // Allowlisted profile names are still snapshotted.
-      expect(calls).toContain("/fake/vol/profiles/good-name/config.yaml");
-      expect(calls).toContain("/fake/vol/profiles/legit_123/config.yaml");
-      // No hostile fragment ever reached a guest-command argument.
-      expect(calls).not.toMatch(/\$\(/);
-      expect(calls).not.toContain("`");
-      expect(calls).not.toContain(";");
-      expect(calls).not.toMatch(/\.\./);
-      expect(calls).not.toMatch(/profiles\/\*/);
-      // And no hostile/traversal directory was created on the host staging tree.
-      expect(readdirSync(join(tmp, "stage", "hermes", "profiles")).sort()).toEqual([
-        "good-name",
-        "legit_123",
+      const profilesDir = join(tmp, "profiles");
+      mkdirSync(profilesDir);
+      const names = ["good-name", "legit_123", "evil;touch", "$(id)", "`id`", "'quoted'", 'x"quote', "*"];
+      for (const name of names) {
+        const dir = join(profilesDir, name);
+        mkdirSync(dir);
+        require("node:fs").writeFileSync(join(dir, "config.yaml"), "model: x\n");
+      }
+      const out = execFileSync("python3", ["-", tmp, SNAPSHOT_FILES_BEGIN, SNAPSHOT_FILES_END], {
+        input: py,
+        encoding: "utf8",
+      });
+      const files = parseStagedFiles(out);
+      expect(files.map((f) => f.path).sort()).toEqual([
+        "hermes/profiles/good-name/config.yaml",
+        "hermes/profiles/legit_123/config.yaml",
       ]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -496,5 +462,25 @@ describe("pushSnapshotToGitHub", () => {
     }).tree;
     expect(entries.map((e) => e.path)).toEqual(files.map((f) => `snapshot/${f.path}`));
     expect(entries.map((e) => e.sha)).toEqual(files.map((_, i) => `blob-body ${i}`));
+  });
+});
+
+describe("buildConfigSnapshotStagingScript security", () => {
+  it("uses VMID-bound SSH and avoids host-side tar extraction or unquoted profile loops", () => {
+    const script = buildConfigSnapshotStagingScript({
+      instanceId: "11111111-2222-3333-4444-555555555555",
+      vmid: 210,
+      guestIp: "10.250.20.42",
+    });
+    expect(script).toContain("StrictHostKeyChecking=yes");
+    expect(script).toContain("qm guest exec");
+    expect(script).not.toContain("StrictHostKeyChecking=no");
+    expect(script).not.toContain("tar -C");
+    expect(script).not.toContain("for p in $(g");
+  });
+
+  it("rejects shell metacharacters in profile names during parseStagedFiles", () => {
+    const out = `${SNAPSHOT_FILES_BEGIN}\nFILE\thermes/profiles/$(id)/config.yaml\t${Buffer.from("x").toString("base64")}\n${SNAPSHOT_FILES_END} count=1`;
+    expect(() => parseStagedFiles(out)).toThrow(/unsafe staged path/);
   });
 });

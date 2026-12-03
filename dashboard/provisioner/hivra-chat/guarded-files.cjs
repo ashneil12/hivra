@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // This is a dashboard disclosure guard, not a sandbox for code running as the
 // computer's owner. In particular, an owner can deliberately copy credentials.
-const SECRET_RE = /(\.credentials\.(?:json|ya?ml)|(?:^|\/)\.env(?:\.|$)|browser\.env|auth\.json|api-token|llm-provider\.json|\/\.ssh(?:\/|$)|token|secret|\.pem$|\.key$)/i;
+const SECRET_RE = /(\.credentials\.(?:json|ya?ml)|(?:^|\/)[^/]*\.env(?:\.|$)|auth\.json|api-token|llm-provider\.json|\/\.ssh(?:\/|$)|token|secret|\.pem$|\.key$)/i;
 function protectedPath(filename) {
   return SECRET_RE.test(filename) || /(?:^|\/)\.dsh(?:\/|$)/.test(filename)
     || /(?:^|\/)\.hivra\/deepseek(?:\/|$)/.test(filename)
