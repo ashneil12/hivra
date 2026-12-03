@@ -163,17 +163,31 @@ async function selectUserRows<T>(
   // (authorize/settle) path. Filtering to status='active' engages the existing
   // (user_id, status) partial indexes and reads ~the active rows only.
   // `columns` narrows the payload for callers that need one field.
-  let query = table(db, tableName).select(opts?.columns ?? "*").eq("user_id", userId);
-  if (opts?.status) {
-    query = query.eq("status", opts.status);
+  const pageSize = 1000;
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    let query = table(db, tableName).select(opts?.columns ?? "*").eq("user_id", userId);
+    if (opts?.status) {
+      query = query.eq("status", opts.status);
+    }
+    const rangeable = query as typeof query & {
+      order?: (col: string, o?: { ascending?: boolean }) => typeof query;
+      range?: (from: number, to: number) => Promise<{ data: unknown; error: QueryError }>;
+    };
+    if (typeof rangeable.range === "function") {
+      const ordered = typeof rangeable.order === "function" ? rangeable.order("id", { ascending: true }) : query;
+      const { data, error } = await (ordered as typeof rangeable).range!(offset, offset + pageSize - 1);
+      if (error) throw new Error(error.message || `Failed to load ${tableName}`);
+      const batch = Array.isArray(data) ? (data as T[]) : [];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+      continue;
+    }
+    const { data, error } = await query;
+    if (error) throw new Error(error.message || `Failed to load ${tableName}`);
+    return Array.isArray(data) ? (data as T[]) : [];
   }
-  const { data, error } = await query;
-
-  if (error) {
-    throw new Error(error.message || `Failed to load ${tableName}`);
-  }
-
-  return Array.isArray(data) ? (data as T[]) : [];
+  return rows;
 }
 
 async function loadCardLedgerEntry(
@@ -301,9 +315,41 @@ export async function getExistingFundedManagedVeniceCardWallet(
 }
 
 async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLike) {
+  const rpcClient = client as SupabaseLike & {
+    rpc?: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>;
+  };
+  if (typeof rpcClient.rpc === "function") {
+    const { data, error } = await rpcClient.rpc("get_managed_venice_wallet_totals", {
+      p_user_id: userId,
+    });
+    if (error) {
+      throw new Error(error.message || "Failed to load managed Venice wallet totals");
+    }
+    const totals = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+    const hermesosTotal = Number(totals.hermesos_total_micro_usd ?? 0);
+    const hermesosReserved = Number(totals.hermesos_reserved_micro_usd ?? 0);
+    const cardTotal = Number(totals.card_total_micro_usd ?? 0);
+    const cardReserved = Number(totals.card_reserved_micro_usd ?? 0);
+    const hermesosTokenRaw = asBigInt(
+      typeof totals.hermesos_token_raw === "string" || typeof totals.hermesos_token_raw === "number"
+        ? totals.hermesos_token_raw
+        : "0"
+    );
+    return {
+      hermesos: {
+        totalValueMicroUsd: Number.isFinite(hermesosTotal) ? hermesosTotal : 0,
+        reservedMicroUsd: Number.isFinite(hermesosReserved) ? hermesosReserved : 0,
+        availableMicroUsd: Math.max(0, (Number.isFinite(hermesosTotal) ? hermesosTotal : 0) - (Number.isFinite(hermesosReserved) ? hermesosReserved : 0)),
+        remainingTokenAmountRaw: hermesosTokenRaw.toString(),
+      },
+      card: {
+        totalValueMicroUsd: Number.isFinite(cardTotal) ? cardTotal : 0,
+        reservedMicroUsd: Number.isFinite(cardReserved) ? cardReserved : 0,
+        availableMicroUsd: Math.max(0, (Number.isFinite(cardTotal) ? cardTotal : 0) - (Number.isFinite(cardReserved) ? cardReserved : 0)),
+      },
+    };
+  }
   const [lots, cardEntries, reservations] = await Promise.all([
-    // Only active lots/reservations feed the balance math below; the card
-    // ledger is a running sum so it must NOT be status-filtered.
     selectUserRows<TokenLotRow>(client, "managed_venice_token_lots", userId, { status: "active" }),
     // Only the amount is summed below. Summing in SQL would avoid reading the
     // whole lifetime ledger, but needs a migration (not written here).
@@ -331,7 +377,7 @@ async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLi
     (reservation) => reservation.status === "active"
   );
   const hermesosReserved = activeReservations
-    .filter((reservation) => reservation.wallet_type === "hermesos")
+    .filter((reservation) => reservation.wallet_type === "hermesos" || (reservation.wallet_type as string) === "hivra")
     .reduce((sum, reservation) => sum + asNumber(reservation.reserved_micro_usd), 0);
   const cardReserved = activeReservations
     .filter((reservation) => reservation.wallet_type === "card")

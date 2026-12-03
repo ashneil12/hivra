@@ -50,7 +50,11 @@ import {
   formatRawTokenBalance,
   normalizeEvmAddress,
 } from "./token-holdings";
-import { getBankrDepositWalletCredentialForAddress } from "./bankr-deposit-wallets";
+import {
+  getBankrDepositWalletCredentialForAddress,
+  getOrMintTreasurySweepApiKey,
+  markBankrDepositWalletKeyRevoked,
+} from "./bankr-deposit-wallets";
 import { getBankrPartnerConfig } from "./bankr-wallets";
 import {
   BankrTransferHttpError,
@@ -753,12 +757,17 @@ async function sweepReceipt(
   }
 
   let apiKey: string | null;
+  let apiKeyFromCache = false;
   try {
-    apiKey = await mintScopedTransferApiKey({
-      bankrWalletId: credential.bankrWalletId,
-      recipientAddress: treasury,
+    const resolved = await getOrMintTreasurySweepApiKey({
+      db: ctx.db,
+      credential,
+      treasuryAddress: treasury,
+      mintApiKey: mintScopedTransferApiKey,
       env: ctx.env,
     });
+    apiKey = resolved.apiKey;
+    apiKeyFromCache = resolved.fromCache;
   } catch (err) {
     return release("failed", "no_credentials", `Bankr API key mint failed: ${errorMessage(err)}`);
   }
@@ -794,6 +803,9 @@ async function sweepReceipt(
     });
   } catch (err) {
     const error = `transfer failed: ${errorMessage(err)}`;
+    if (apiKeyFromCache && err instanceof BankrTransferHttpError && (err.status === 401 || err.status === 403)) {
+      await markBankrDepositWalletKeyRevoked(ctx.db, credential.id);
+    }
     if (isTransferRefusal(err)) {
       await transition(ctx.db, receipt.id, { ...claim, txHash: null }, {
         sweep_status: "failed",

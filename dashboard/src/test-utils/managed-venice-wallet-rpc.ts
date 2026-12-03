@@ -223,6 +223,22 @@ export function runManagedVeniceWalletRpc(
         error: null,
       };
     }
+    if (fn === "get_managed_venice_wallet_totals") {
+      const uid = String(args.p_user_id ?? "");
+      const lots = store.rows("managed_venice_token_lots").filter((r) => r.user_id === uid && r.status === "active");
+      const cards = store.rows("managed_venice_card_ledger_entries").filter((r) => r.user_id === uid);
+      const resvs = store.rows("managed_venice_reservations").filter((r) => r.user_id === uid && r.status === "active");
+      return {
+        data: {
+          card_total_micro_usd: cards.reduce((s: number, r: Row) => s + Number(r.amount_micro_usd || 0), 0),
+          card_reserved_micro_usd: resvs.filter((r: Row) => r.wallet_type === "card").reduce((s: number, r: Row) => s + Number(r.reserved_micro_usd || 0), 0),
+          hermesos_total_micro_usd: lots.reduce((s: number, r: Row) => s + Number(r.remaining_value_micro_usd || 0), 0),
+          hermesos_token_raw: lots.reduce((s: bigint, r: Row) => s + bigintOf(r.remaining_token_amount_raw), 0n).toString(),
+          hermesos_reserved_micro_usd: resvs.filter((r: Row) => r.wallet_type === "hermesos" || r.wallet_type === "hivra").reduce((s: number, r: Row) => s + Number(r.reserved_micro_usd || 0), 0),
+        },
+        error: null,
+      };
+    }
     return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
   } catch (error) {
     const walletRpcError = (error as { walletRpcError?: WalletRpcError }).walletRpcError;
