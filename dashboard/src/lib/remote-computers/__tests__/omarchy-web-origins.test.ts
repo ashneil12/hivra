@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   resolveOmarchyWebBrokerOrigin,
   resolveOmarchyWebControlOrigin,
+  resolveOmarchyWebOrigins,
 } from "../omarchy-native-capability";
 import type { OmarchyNativePreparationRequest } from "../omarchy-native-preparation-host";
 
@@ -66,22 +67,37 @@ describe("Omarchy desktop web origins", () => {
   // The guest is prepared for the deployment that will front it: production
   // fronts its own guest on its own origin, and the receipt is checked against
   // that same origin rather than the Canary one.
-  it("writes a deployment's own origins into the guest preparation and verifies against them", async () => {
+  it("writes a deployment's own same-site origins into the guest preparation and verifies against them", async () => {
     const { capability, host } = loadWith({
-      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hermesos.cloud",
+      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hivra.cloud",
       HIVRA_OMARCHY_WEB_CONTROL_ORIGIN: "https://hivra.cloud",
     });
-    expect(capability.OMARCHY_WEB_BROKER_ORIGIN).toBe("https://omarchy.hermesos.cloud");
+    expect(capability.OMARCHY_WEB_BROKER_ORIGIN).toBe("https://omarchy.hivra.cloud");
     expect(capability.OMARCHY_WEB_CONTROL_ORIGIN).toBe("https://hivra.cloud");
 
     const bundle = await host.loadOmarchyNativeGuardianBundle();
     const script = host.buildOmarchyNativePreparationHostScript(request, BINDING_TAG, bundle);
-    // The request the guest installer receives, and the receipt it is checked
-    // against, both carry this deployment's origins.
-    expect(script).toContain("https://omarchy.hermesos.cloud");
+    expect(script).toContain("https://omarchy.hivra.cloud");
     expect(script).toContain("https://hivra.cloud");
     expect(script).not.toContain(CANARY_BROKER_ORIGIN);
     expect(script).not.toContain(CANARY_CONTROL_ORIGIN);
+  });
+
+  it("refuses cross-site broker and control origins including half-configured defaults", () => {
+    expect(() => resolveOmarchyWebOrigins(envOf({
+      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hermesos.cloud",
+      HIVRA_OMARCHY_WEB_CONTROL_ORIGIN: "https://hivra.cloud",
+    }))).toThrow(/SameSite=Strict/);
+    expect(() => resolveOmarchyWebOrigins(envOf({
+      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hivra.cloud",
+    }))).toThrow(/SameSite=Strict/);
+    expect(() => resolveOmarchyWebOrigins(envOf({
+      HIVRA_OMARCHY_WEB_CONTROL_ORIGIN: "https://hivra.cloud",
+    }))).toThrow(/SameSite=Strict/);
+    expect(() => loadWith({
+      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hermesos.cloud",
+      HIVRA_OMARCHY_WEB_CONTROL_ORIGIN: "https://hivra.cloud",
+    })).toThrow(/SameSite=Strict/);
   });
 
   it("refuses an origin outside our own domains instead of writing it into a guest", () => {
@@ -110,7 +126,7 @@ describe("Omarchy desktop web origins", () => {
   it("makes the capability probe deployment-specific", () => {
     const retained = loadWith({}).capability.OMARCHY_NATIVE_INSPECTION_REVISION;
     const production = loadWith({
-      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hermesos.cloud",
+      HIVRA_OMARCHY_WEB_BROKER_ORIGIN: "https://omarchy.hivra.cloud",
       HIVRA_OMARCHY_WEB_CONTROL_ORIGIN: "https://hivra.cloud",
     }).capability.OMARCHY_NATIVE_INSPECTION_REVISION;
     expect(production).not.toBe(retained);

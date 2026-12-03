@@ -245,7 +245,7 @@
         "percent": 76.6
       },
       "providerSeedScript": {
-        "bytes": 283347,
+        "bytes": 282839,
         "limit": "provider-guest-seed",
         "percent": 27
       }
@@ -259,31 +259,31 @@
     },
     "omarchy-capability": {
       "script": {
-        "bytes": 24842,
+        "bytes": 26390,
         "limit": "sudo-transport-script",
-        "percent": 2.5
+        "percent": 2.6
       },
       "guestArgument": {
-        "bytes": 20444,
+        "bytes": 21992,
         "limit": "linux-argument",
-        "percent": 15.6
+        "percent": 16.8
       }
     },
     "omarchy-preparation": {
       "script": {
-        "bytes": 249795,
+        "bytes": 249705,
         "limit": "sudo-transport-script",
         "percent": 25
       },
       "stdin": {
-        "bytes": 235900,
+        "bytes": 235444,
         "limit": "guest-exec-stdin",
         "percent": 22.5
       },
       "guestProgram": {
-        "bytes": 9311,
+        "bytes": 9605,
         "limit": "linux-argument",
-        "percent": 7.1
+        "percent": 7.3
       }
     },
     "remote-desktop-capability": {

@@ -301,7 +301,39 @@ ${transition}`], { encoding: "utf8" });
     expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "https://console.hermesos.cloud/" })))
       .toBe("https://console.hermesos.cloud");
     expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "http://console.hermesos.cloud" }))).toBeNull();
+    expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "https://console.hivra.cloud/" })))
+      .toBe("https://console.hivra.cloud");
+    expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "HTTPS://CONSOLE.HIVRA.CLOUD/" })))
+      .toBe("https://console.hivra.cloud");
+    expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "http://console.hivra.cloud" }))).toBeNull();
+    expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "https://hivra.cloud" }))).toBeNull();
     expect(preparedConsoleOrigin(envOf({ HIVRA_PREPARED_CONSOLE_ORIGIN: "https://console.evil.example" }))).toBeNull();
+  });
+
+  it("aligns prepared host availability with resolveProxmoxTargetConfiguration prefixes and ambient key guards", () => {
+    const baseEnv = {
+      NODE_ENV: "test" as const,
+      HIVRA_MANAGED_PROVISIONER_CHANNEL: "default",
+      HIVRA_PREPARED_COMPUTERS_JSON: CONFIG,
+    };
+    expect(readPreparedSlot("omarchy", {
+      ...baseEnv,
+      PROXMOX_HOST_NODE_B_SSH_HOST: "198.51.100.11",
+      PROXMOX_HOST_NODE_B_SSH_USER: "root",
+    })).toEqual(expect.objectContaining({ host: "node-b", vmid: 2099 }));
+
+    expect(readPreparedSlot("omarchy", {
+      ...baseEnv,
+      NODE_B_PROXMOX_SSH_HOST: "198.51.100.11",
+      NODE_B_PROXMOX_SSH_USER: "root",
+    })).toEqual(expect.objectContaining({ host: "node-b", vmid: 2099 }));
+
+    expect(readPreparedSlot("omarchy", {
+      ...baseEnv,
+      PROXMOX_NODE_B_SSH_HOST: "198.51.100.11",
+      PROXMOX_NODE_B_SSH_USER: "root",
+      PROXMOX_SSH_PRIVATE_KEY_B64: "YW1iaWVudA==",
+    })).toBeNull();
   });
 });
 

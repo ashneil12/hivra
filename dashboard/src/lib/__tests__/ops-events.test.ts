@@ -1693,6 +1693,73 @@ describe('ops-events helper', () => {
     expect(undoUpdate).not.toHaveBeenCalled();
     expect(result).toEqual({ id: 'evt_incident', fingerprint: expect.any(String) });
   });
+
+  it('handles concurrent unique-fingerprint INSERT conflict (23505) via refresh without duplicate fatal page', async () => {
+    const firstLookup = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }) };
+    const conflictInsert = {
+      insert: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }),
+    };
+    const secondLookup = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({
+        data: { id: 'evt_raced', occurrence_count: 1, archived_at: null, archived_by_user_id: null, first_seen_at: '2026-11-22T11:00:00.000Z', last_seen_at: '2026-11-22T11:00:00.000Z' },
+        error: null,
+      }),
+    };
+    const update = jest.fn().mockReturnThis();
+    const updateChain = {
+      update,
+      eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      lte: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'evt_raced' }, error: null }),
+    };
+
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce(firstLookup)
+      .mockReturnValueOnce(conflictInsert)
+      .mockReturnValueOnce(secondLookup)
+      .mockReturnValueOnce(updateChain);
+
+    const res = await reportOpsEvent({
+      source: 'synthetic.proxmox-host-wedged',
+      severity: 'fatal',
+      title: 'Host fixturenode2 wedged',
+      message: '3 gateways unreachable',
+      instanceId: null,
+    });
+
+    expect(res).toEqual({ id: 'evt_raced', fingerprint: expect.any(String) });
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ occurrence_count: 2 }));
+    expect(mockedFatalAlert).not.toHaveBeenCalled();
+  });
+
+  it('returns null and never pages admin when INSERT fails with a non-conflict error', async () => {
+    const lookup = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }) };
+    const failedInsert = {
+      insert: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({ data: null, error: { code: '57014', message: 'statement timeout' } }),
+    };
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce(lookup)
+      .mockReturnValueOnce(failedInsert);
+
+    const res = await reportOpsEvent({
+      source: 'synthetic.proxmox-host-wedged',
+      severity: 'fatal',
+      title: 'Host fixturenode2 wedged',
+      message: '3 gateways unreachable',
+      instanceId: null,
+    });
+
+    expect(res).toBeNull();
+    expect(mockedFatalAlert).not.toHaveBeenCalled();
+  });
 });
 
 describe('reportOpsEventOnce', () => {

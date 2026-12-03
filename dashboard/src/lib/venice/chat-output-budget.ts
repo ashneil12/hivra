@@ -60,7 +60,11 @@ import {
 } from "@/lib/billing/managed-venice-wallets";
 import { microdollarsToDisplayDollars } from "@/lib/billing/microdollars";
 import { log } from "@/lib/logger";
-import { surchargeHoldMicroUsd, type ManagedChatSurchargePlan } from "@/lib/venice/chat-surcharges";
+import {
+  findUnsupportedOrBilledVeniceChatOption,
+  surchargeHoldMicroUsd,
+  type ManagedChatSurchargePlan,
+} from "@/lib/venice/chat-surcharges";
 import { reserveManagedVeniceChatRequest } from "@/lib/venice/proxy-settlement";
 import {
   ManagedVeniceAgentSpendCapError,
@@ -201,18 +205,7 @@ export function unpricedVeniceChatFallbacks(body: Record<string, unknown>): stri
  * offending field, or null when the request only uses token-billed features.
  */
 export function unbilledVeniceChatOption(body: Record<string, unknown>): string | null {
-  const fallbacks = unpricedVeniceChatFallbacks(body);
-  if (fallbacks) return fallbacks;
-  const params = body.venice_parameters;
-  if (params === undefined || params === null) return null;
-  if (typeof params !== "object" || Array.isArray(params)) return "venice_parameters";
-  const record = params as Record<string, unknown>;
-  const off = (value: unknown, ...offValues: unknown[]) =>
-    value === undefined || value === null || offValues.includes(value);
-  if (!off(record.enable_web_search, "off", false)) return "venice_parameters.enable_web_search";
-  if (!off(record.enable_web_scraping, false)) return "venice_parameters.enable_web_scraping";
-  if (!off(record.enable_x_search, false)) return "venice_parameters.enable_x_search";
-  return null;
+  return unpricedVeniceChatFallbacks(body) ?? findUnsupportedOrBilledVeniceChatOption(body);
 }
 
 export interface ManagedVeniceChatBudgetedReservation {

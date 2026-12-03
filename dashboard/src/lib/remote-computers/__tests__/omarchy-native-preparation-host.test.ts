@@ -153,6 +153,41 @@ it("refuses changed host binding and uncertain transport without retrying", asyn
   expect(await prepareOmarchyNativeGuardian(USER_ID, agent, request)).toEqual({
     ok: false, code: "transport_failed", reason: "host_ssh",
   });
+
+  jest.mocked(runProxmoxHostScript).mockResolvedValueOnce({
+    ok: false, stdout: "", stderr: "HIVRA_PREPARATION_FAILURE web_prepare_selkies_unready\n", error: "exit 1",
+  });
+  expect(await prepareOmarchyNativeGuardian(USER_ID, agent, request)).toEqual({
+    ok: false, code: "transport_failed", reason: "guest_web_prepare_selkies_unready",
+  });
+
+  jest.mocked(runProxmoxHostScript).mockResolvedValueOnce({
+    ok: false, stdout: "", stderr: "HIVRA_QGA_FAILURE guest_exec_timeout\n", error: "exit 1",
+  });
+  expect(await prepareOmarchyNativeGuardian(USER_ID, agent, request)).toEqual({
+    ok: false, code: "transport_failed", reason: "qga_guest_exec_timeout",
+  });
+
+  const subFailIdx = OMARCHY_NATIVE_INSTALL_PROGRAM.indexOf("def sub_fail(");
+  const subFailEnd = OMARCHY_NATIVE_INSTALL_PROGRAM.indexOf("result=subprocess.run(");
+  const subFailSrc = OMARCHY_NATIVE_INSTALL_PROGRAM.slice(subFailIdx, subFailEnd);
+  const harness = `import json, re, sys
+from types import SimpleNamespace
+def fail(code):
+  print("HIVRA_PREPARATION_FAILURE " + code, file=sys.stderr); raise SystemExit(1)
+${subFailSrc}
+mode = sys.argv[1]
+if mode == "guardian":
+  sub_fail("guardian_prepare", SimpleNamespace(stdout=b'{"ok":false,"code":"package_pin_mismatch"}', stderr=b""))
+else:
+  sub_fail("web_prepare", SimpleNamespace(stdout=b"", stderr=b"Traceback...\\nRuntimeError: selkies_unready\\n"))
+`;
+  const guardianRes = spawnSync("python3", ["-c", harness, "guardian"], { encoding: "utf8", timeout: 5_000 });
+  expect(guardianRes.status).toBe(1);
+  expect(guardianRes.stderr).toContain("HIVRA_PREPARATION_FAILURE guardian_prepare_package_pin_mismatch");
+  const webRes = spawnSync("python3", ["-c", harness, "web"], { encoding: "utf8", timeout: 5_000 });
+  expect(webRes.status).toBe(1);
+  expect(webRes.stderr).toContain("HIVRA_PREPARATION_FAILURE web_prepare_selkies_unready");
 });
 
 // Preparation is what converges a guest onto the pinned release. If it refuses

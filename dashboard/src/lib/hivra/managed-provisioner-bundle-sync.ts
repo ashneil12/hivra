@@ -66,6 +66,11 @@ export type ManagedProvisionerBundleSyncResult = {
     storageAfter: string;
   };
   error?: string;
+  readinessDetail?: {
+    reason?: string;
+    stderr?: string;
+    stdout?: string;
+  };
 };
 
 export function isSafeManagedProvisionerTargetId(value: string): boolean {
@@ -350,6 +355,21 @@ function hasExplicitTargetScopedIdentity(env: NodeJS.ProcessEnv, targetId: strin
   );
 }
 
+function extractReadinessDetail(
+  error: Record<string, unknown> | undefined,
+): ManagedProvisionerBundleSyncResult["readinessDetail"] {
+  if (!error) return undefined;
+  const reason = typeof error.reason === "string" && error.reason.trim() ? error.reason.trim().slice(0, 300) : undefined;
+  const stderr = typeof error.stderr === "string" && error.stderr.trim() ? error.stderr.trim().slice(0, 300) : undefined;
+  const stdout = typeof error.stdout === "string" && error.stdout.trim() ? error.stdout.trim().slice(0, 300) : undefined;
+  if (!reason && !stderr && !stdout) return undefined;
+  return {
+    ...(reason ? { reason } : {}),
+    ...(stderr ? { stderr } : {}),
+    ...(stdout ? { stdout } : {}),
+  };
+}
+
 export async function inspectManagedProvisionerBundle(
   channel: ManagedHivraProvisionerChannel,
   targetId: string,
@@ -397,6 +417,7 @@ fi
     { targetId, env: candidate.env, channel, purpose: "runtime-update" },
     deps.runHostScript,
   );
+  const readinessDetail = !readiness.ok ? extractReadinessDetail(readiness.error) : undefined;
   return {
     ok: readiness.ok,
     targetId,
@@ -405,6 +426,7 @@ fi
     changed: false,
     observedVersion: parseObservedVersion(probe.stdout),
     ...(!readiness.ok ? { error: readiness.message } : {}),
+    ...(readinessDetail ? { readinessDetail } : {}),
   };
 }
 

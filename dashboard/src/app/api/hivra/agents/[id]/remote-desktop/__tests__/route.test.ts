@@ -449,6 +449,66 @@ describe("POST /api/hivra/agents/[id]/remote-desktop", () => {
     expect(await response.json()).toMatchObject({ success: false, code: "desktop_prepare_pending",
       error: "Preparation is unconfirmed; conflicting changes remain paused." });
   });
+
+  it("mirrors 503 and pending desktop preparation failures to log.error with diagnostic codes while keeping computer_not_ready at log.warn", async () => {
+    const { log } = await import("@/lib/logger");
+    const errorSpy = jest.spyOn(log, "error").mockImplementation(() => {});
+    const warnSpy = jest.spyOn(log, "warn").mockImplementation(() => {});
+    try {
+      process.env.VERCEL_TARGET_ENV = "production";
+      mockInstall.mockResolvedValueOnce({
+        ok: false,
+        agentId: ID,
+        targetId: "fixturenode11",
+        vmid: 1112,
+        code: "transport_failed",
+        error: "Remote desktop guest installation could not be verified (host_timeout).",
+      });
+      const res503 = await POST(request(), params);
+      expect(res503.status).toBe(503);
+      expect(errorSpy).toHaveBeenCalledWith(
+        "owner remote desktop preparation failed",
+        expect.any(Error),
+        expect.objectContaining({
+          code: "transport_failed",
+          reason: expect.stringContaining("host_timeout"),
+        }),
+      );
+
+      errorSpy.mockClear();
+      mockInstall.mockResolvedValueOnce({
+        ok: false,
+        agentId: ID,
+        code: "desktop_prepare_pending",
+        error: "Preparation is unconfirmed.",
+      });
+      const resPending = await POST(request(), params);
+      expect(resPending.status).toBe(409);
+      expect(errorSpy).toHaveBeenCalledWith(
+        "owner remote desktop preparation failed",
+        expect.any(Error),
+        expect.objectContaining({ code: "desktop_prepare_pending" }),
+      );
+
+      errorSpy.mockClear();
+      mockInstall.mockResolvedValueOnce({
+        ok: false,
+        agentId: ID,
+        code: "computer_not_ready",
+        error: "Agent is busy.",
+      });
+      const resNotReady = await POST(request(), params);
+      expect(resNotReady.status).toBe(409);
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(
+        "owner remote desktop preparation failed",
+        expect.objectContaining({ code: "computer_not_ready" }),
+      );
+    } finally {
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
 });
 
 

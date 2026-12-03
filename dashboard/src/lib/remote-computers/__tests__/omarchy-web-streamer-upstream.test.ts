@@ -106,4 +106,19 @@ describe("Omarchy desktop stream reachability", () => {
     walk(root);
     expect(offenders).toEqual(["remote-desktop/install-omarchy-web.py"]);
   });
+
+  it("proves firewall, host network mode, loopback port publishing, and Selkies reachability in installer and inspection", () => {
+    const installer = read("install-omarchy-web.py");
+    expect(installer).not.toContain("/desktop/health");
+    expect(installer).not.toContain("check=False");
+    const capabilitySource = readFileSync(
+      path.join(process.cwd(), "src", "lib", "remote-computers", "omarchy-native-capability.ts"), "utf8",
+    );
+    expect(capabilitySource).toContain("fail('web_firewall_closed')");
+    expect(capabilitySource).toContain("fail('web_broker_network_mismatch')");
+    expect(capabilitySource).toContain("fail('web_stream_port_mismatch')");
+    expect(capabilitySource).toContain("('/healthz','/desktop/handoff')");
+    expect(capabilitySource).toContain("HTTPConnection('127.0.0.1',8080");
+    expect(capabilitySource).toContain("fail('web_stream_unready')");
+  });
 });

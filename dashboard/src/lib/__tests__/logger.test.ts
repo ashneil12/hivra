@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
 
+jest.mock("next/server", () => ({
+  after: jest.fn(),
+}));
+
+import { after } from "next/server";
 import { log } from "../logger";
 import { buildOpsEventFingerprint, reportOpsEvent } from "../ops-events";
 
@@ -154,6 +159,37 @@ describe("structured logger", () => {
       const payload = (reportOpsEvent as jest.Mock).mock.calls[0][0];
       expect(payload.message).toBe("provider call failed");
       expect(JSON.stringify(payload)).not.toContain("ZZZ123");
+    });
+
+    it("keeps mirrored ops_events writes alive past response completion via next/server after()", async () => {
+      const afterMock = after as unknown as jest.Mock;
+      log.error("desktop prepare failed", new Error("selkies_unready"), {
+        source: "hivra/agents/[id]/remote-desktop",
+        route: "/api/hivra/agents/[id]/remote-desktop",
+        userId: "user_123",
+      });
+
+      await Promise.resolve();
+
+      expect(reportOpsEvent).toHaveBeenCalledTimes(1);
+      expect(afterMock).toHaveBeenCalledTimes(1);
+      expect(afterMock.mock.calls[0][0]).toBeInstanceOf(Promise);
+    });
+
+    it("still mirrors ops_events without throwing when after() throws outside request scope or reportOpsEvent returns undefined", () => {
+      const afterMock = after as unknown as jest.Mock;
+      afterMock.mockImplementationOnce(() => {
+        throw new Error("after was called outside a request scope");
+      });
+      expect(() =>
+        log.error("cli error", new Error("boom"), { source: "cli-script" })
+      ).not.toThrow();
+
+      (reportOpsEvent as jest.Mock).mockReturnValueOnce(undefined);
+      expect(() =>
+        log.error("unmocked return", new Error("boom"), { source: "test" })
+      ).not.toThrow();
+      expect(reportOpsEvent).toHaveBeenCalledTimes(2);
     });
   });
 });

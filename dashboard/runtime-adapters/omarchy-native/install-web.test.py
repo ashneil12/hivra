@@ -152,6 +152,49 @@ class SupersededImageTests(unittest.TestCase):
         self.assertLess(source.index('raise RuntimeError("broker_unready")'),
                         source.index('    prune_superseded_streamer_images()'))
 
+    def test_main_rejects_cross_site_origins(self):
+        payload = json.dumps({
+            'computerId': '11111111-1111-4111-8111-111111111111',
+            'guestPrivateIpv4': '10.240.20.99',
+            'ownerUid': 1000,
+            'waylandDisplay': 'wayland-1',
+            'controlOrigin': 'https://hivra.cloud',
+            'publicOrigin': 'https://omarchy.hermesos.cloud',
+        }).encode()
+        with patch.object(installer.os, 'geteuid', return_value=0), \
+             patch.object(installer.sys, 'stdin', SimpleNamespace(buffer=SimpleNamespace(read=lambda _n=None: payload))):
+            with self.assertRaises(RuntimeError) as ctx:
+                installer.main()
+            self.assertEqual(str(ctx.exception), 'input_origin_site_mismatch')
+
+    def test_verify_readiness_fails_selkies_unready_and_passes_auth_via_stdin_config(self):
+        def fake_run(cmd, input=None, **_kwargs):
+            url = cmd[-1]
+            if url.endswith('/healthz') or url.endswith('/desktop/handoff'):
+                return subprocess.CompletedProcess(cmd, 0, stdout=b'200')
+            return subprocess.CompletedProcess(cmd, 7, stdout=b'')
+        with patch.object(installer.subprocess, 'run', side_effect=fake_run), \
+             patch.object(installer.time, 'sleep'):
+            with self.assertRaises(RuntimeError) as ctx:
+                installer.verify_readiness('10.240.20.99', 'omarchy.hivra.cloud', 'dXNlcjpwYXNz', timeout_seconds=0)
+            self.assertEqual(str(ctx.exception), 'selkies_unready')
+
+        auth_seen = []
+        def healthy_run(cmd, input=None, **_kwargs):
+            auth_seen.append((cmd, input))
+            url = cmd[-1]
+            if url.endswith('/healthz') or url.endswith('/desktop/handoff'):
+                return subprocess.CompletedProcess(cmd, 0, stdout=b'200')
+            if '--config' in cmd:
+                self.assertEqual(input, b'header = "Authorization: Basic dXNlcjpwYXNz"\n')
+                self.assertNotIn('dXNlcjpwYXNz', ' '.join(cmd))
+                return subprocess.CompletedProcess(cmd, 0, stdout=b'200')
+            return subprocess.CompletedProcess(cmd, 0, stdout=b'401')
+        with patch.object(installer.subprocess, 'run', side_effect=healthy_run), \
+             patch.object(installer.time, 'sleep'):
+            installer.verify_readiness('10.240.20.99', 'omarchy.hivra.cloud', 'dXNlcjpwYXNz', timeout_seconds=0)
+        self.assertEqual(len(auth_seen), 4)
+
 
 if __name__ == '__main__':
     unittest.main()

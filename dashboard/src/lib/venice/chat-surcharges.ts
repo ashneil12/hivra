@@ -98,6 +98,7 @@ const FREE_OPTIONS = new Set([
 // Client-executed tools cost nothing extra. Venice runs `web_search` and
 // `x_search` itself; they are priced below. Any other type is refused.
 const CLIENT_TOOL_TYPES = new Set(["function", "custom"]);
+const ALLOWED_TOOL_CHOICE_STRINGS = new Set(["auto", "none", "required"]);
 
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"'`]+|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s<>"'`]*/gi;
 
@@ -159,7 +160,10 @@ export function planManagedChatSurcharges(
   const params = body.venice_parameters;
   if (params !== undefined && params !== null) {
     if (!isRecord(params)) return { ok: false, error: "venice_parameters must be an object." };
-    const unknown = Object.keys(params).find((name) => !FREE_OPTIONS.has(name) && !BILLED_OPTIONS.has(name));
+    const unknown = Object.keys(params).find((name) => {
+      if (name === "strip_thinking_response") return switchedOn(params[name]);
+      return !FREE_OPTIONS.has(name) && !BILLED_OPTIONS.has(name);
+    });
     if (unknown !== undefined) {
       return { ok: false, error: `venice_parameters.${unknown.slice(0, 64)} is not supported on managed Venice.` };
     }
@@ -171,7 +175,7 @@ export function planManagedChatSurcharges(
   if (body.tools !== undefined && body.tools !== null) {
     if (!Array.isArray(body.tools)) return { ok: false, error: "tools must be an array." };
     for (const tool of body.tools) {
-      const type = isRecord(tool) ? String(tool.type) : "";
+      const type = isRecord(tool) && typeof tool.type === "string" ? tool.type : "";
       if (type === "web_search") webSearch = strongerWebSearch(webSearch, "auto");
       else if (type === "x_search") xSearch = true;
       else if (!CLIENT_TOOL_TYPES.has(type)) {
@@ -179,17 +183,65 @@ export function planManagedChatSurcharges(
       }
     }
   }
-  if (isRecord(body.tool_choice)) {
-    const type = String(body.tool_choice.type);
-    if (type === "web_search") webSearch = "on";
-    else if (type === "x_search") xSearch = true;
-    else if (!CLIENT_TOOL_TYPES.has(type)) {
-      return { ok: false, error: `tool_choice type "${type.slice(0, 32)}" is not supported on managed Venice.` };
+  if (body.tool_choice !== undefined && body.tool_choice !== null) {
+    if (typeof body.tool_choice === "string") {
+      if (!ALLOWED_TOOL_CHOICE_STRINGS.has(body.tool_choice)) {
+        return { ok: false, error: `tool_choice "${body.tool_choice.slice(0, 32)}" is not supported on managed Venice.` };
+      }
+    } else if (isRecord(body.tool_choice)) {
+      const type = typeof body.tool_choice.type === "string" ? body.tool_choice.type : "";
+      if (type === "web_search") webSearch = "on";
+      else if (type === "x_search") xSearch = true;
+      else if (!CLIENT_TOOL_TYPES.has(type)) {
+        return { ok: false, error: `tool_choice type "${type.slice(0, 32)}" is not supported on managed Venice.` };
+      }
+    } else {
+      return { ok: false, error: "tool_choice must be a string or object." };
     }
   }
 
   const plan = { webSearch, scrapeUrls, xSearch };
   return { ok: true, plan: webSearch || scrapeUrls !== null || xSearch ? plan : null };
+}
+
+export function findUnsupportedOrBilledVeniceChatOption(body: Record<string, unknown>): string | null {
+  const params = body.venice_parameters;
+  if (params !== undefined && params !== null) {
+    if (!isRecord(params)) return "venice_parameters";
+    const unknown = Object.keys(params).find((name) => {
+      if (name === "strip_thinking_response") return switchedOn(params[name]);
+      return !FREE_OPTIONS.has(name) && !BILLED_OPTIONS.has(name);
+    });
+    if (unknown !== undefined) return `venice_parameters.${unknown.slice(0, 64)}`;
+    if (webSearchMode(params.enable_web_search) !== null) return "venice_parameters.enable_web_search";
+    if (switchedOn(params.enable_web_scraping)) return "venice_parameters.enable_web_scraping";
+    if (switchedOn(params.enable_x_search)) return "venice_parameters.enable_x_search";
+  }
+
+  if (body.tools !== undefined && body.tools !== null) {
+    if (!Array.isArray(body.tools)) return "tools";
+    for (const tool of body.tools) {
+      const type = isRecord(tool) && typeof tool.type === "string" ? tool.type : "";
+      if (type === "web_search" || type === "x_search") return `tools.${type}`;
+      if (!CLIENT_TOOL_TYPES.has(type)) return type ? `tools.${type.slice(0, 32)}` : "tools";
+    }
+  }
+
+  if (body.tool_choice !== undefined && body.tool_choice !== null) {
+    if (typeof body.tool_choice === "string") {
+      if (!ALLOWED_TOOL_CHOICE_STRINGS.has(body.tool_choice)) {
+        return `tool_choice.${body.tool_choice.slice(0, 32)}`;
+      }
+    } else if (isRecord(body.tool_choice)) {
+      const type = typeof body.tool_choice.type === "string" ? body.tool_choice.type : "";
+      if (type === "web_search" || type === "x_search") return `tool_choice.${type}`;
+      if (!CLIENT_TOOL_TYPES.has(type)) return type ? `tool_choice.${type.slice(0, 32)}` : "tool_choice";
+    } else {
+      return "tool_choice";
+    }
+  }
+
+  return null;
 }
 
 /** What the hold adds for these options: their most, X search at the held results. */

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
-"""Install Hivra's browser stream beside an existing Omarchy Hyprland session."""
-
-import base64
-import json
-import os
+import base64, json, os, pwd, re, secrets, stat, subprocess, sys, time
 from pathlib import Path
-import pwd
-import re
-import secrets
-import shutil
-import stat
-import subprocess
-import sys
-import time
 
 SELKIES_IMAGE = "ghcr.io/selkies-project/selkies/desktop@sha256:0bfcce1fa30024a8eb34e2504a74e1fb18f4c1424d92c1b6ad6282fb3b1ae87b"
 NODE_IMAGE = "node@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32"
@@ -264,26 +252,17 @@ def ensure_image(image):
 
 
 def prune_superseded_streamer_images():
-    """Drop old-pin streamer images (~8 GB each; Omarchy updates need 10 GiB free).
-    Never the pinned one, never forced, best effort."""
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
     pinned = subprocess.run(["/usr/bin/docker", "image", "inspect", SELKIES_IMAGE, "--format", "{{.Id}}"],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     pinned_id = pinned.stdout.decode().strip() if pinned.returncode == 0 else ""
-    if not pinned_id.startswith("sha256:"):
-        return []
-    listed = subprocess.run(["/usr/bin/docker", "image", "ls", "--no-trunc", "--format", "{{.ID}}",
-                             SELKIES_IMAGE.split("@", 1)[0]],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
-    if listed.returncode != 0:
-        return []
+    if not pinned_id.startswith("sha256:"): return []
+    listed = subprocess.run(["/usr/bin/docker", "image", "ls", "--no-trunc", "--format", "{{.ID}}", SELKIES_IMAGE.split("@", 1)[0]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    if listed.returncode != 0: return []
     removed = []
     for image_id in dict.fromkeys(listed.stdout.decode().split()):
-        if not image_id.startswith("sha256:") or image_id == pinned_id:
-            continue
-        if subprocess.run(["/usr/bin/docker", "image", "rm", image_id],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env).returncode == 0:
-            removed.append(image_id)
+        if not image_id.startswith("sha256:") or image_id == pinned_id: continue
+        if subprocess.run(["/usr/bin/docker", "image", "rm", image_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env).returncode == 0: removed.append(image_id)
     return removed
 
 
@@ -300,6 +279,31 @@ def write(path, data, mode, uid=0, gid=0):
     os.replace(temporary, path)
 
 
+def http_code(url, host_header=None, basic_auth=None):
+    cmd = ["/usr/bin/curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "2"]
+    stdin_data = None
+    if host_header: cmd += ["-H", f"Host: {host_header}"]
+    if basic_auth:
+        cmd += ["--config", "-"]
+        stdin_data = f'header = "Authorization: Basic {basic_auth}"\n'.encode()
+    probe = subprocess.run(cmd + [url], input=stdin_data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return probe.stdout.strip() if probe.returncode == 0 else b""
+
+
+def verify_readiness(guest_ip, public_host, basic, timeout_seconds=25):
+    deadline = time.monotonic() + timeout_seconds
+    broker_ok = False
+    while True:
+        broker_ok = http_code(f"http://{guest_ip}:8090/healthz", host_header=public_host) == b"200" and http_code(f"http://{guest_ip}:8090/desktop/handoff", host_header=public_host) == b"200"
+        if broker_ok and http_code("http://127.0.0.1:8080/") == b"401" and http_code("http://127.0.0.1:8080/", basic_auth=basic) == b"200":
+            return
+        rem = deadline - time.monotonic()
+        if rem <= 0: break
+        time.sleep(min(1, rem))
+    if not broker_ok: raise RuntimeError("broker_unready")
+    raise RuntimeError("selkies_unready")
+
+
 def main():
     if os.geteuid() != 0:
         raise RuntimeError("root_required")
@@ -312,12 +316,11 @@ def main():
         raise RuntimeError("input_network")
     if not re.fullmatch(r"wayland-[0-9]{1,3}", str(request["waylandDisplay"])):
         raise RuntimeError("input_wayland")
-    # Both origins must be one of our own deployments; the guest is fronted on
-    # its deployment's broker hostname, so hard-coding one deployment's pair here
-    # would refuse every other one.
     own_origin = r"https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(hermesos|hivra)\.cloud"
-    if not re.fullmatch(own_origin, str(request["controlOrigin"])) or not re.fullmatch(own_origin, str(request["publicOrigin"])):
-        raise RuntimeError("input_origin")
+    control_match = re.fullmatch(own_origin, str(request["controlOrigin"]))
+    public_match = re.fullmatch(own_origin, str(request["publicOrigin"]))
+    if not control_match or not public_match: raise RuntimeError("input_origin")
+    if control_match.group(3) != public_match.group(3): raise RuntimeError("input_origin_site_mismatch")
     owner = pwd.getpwuid(request["ownerUid"])
     socket_path = Path("/run/user") / str(owner.pw_uid) / request["waylandDisplay"]
     info = os.stat(socket_path, follow_symlinks=False)
@@ -354,8 +357,6 @@ def main():
         f"SELKIES_APP_WAYLAND_DISPLAY=/tmp/runtime-ubuntu/{request['waylandDisplay']}",
         "SELKIES_AUTO_GPU=false", "SELKIES_USE_CPU=true", "SELKIES_FRAMERATE=60", "SELKIES_VIDEO_BITRATE=25000",
         "SELKIES_USE_CSS_SCALING=true|locked", "SELKIES_SCALING_DPI=96", "PYTHONPATH=/opt/hivra-python-policy",
-        # Keep metadata enabled for local guest cursor shapes. The layout policy
-        # independently forces native video cursor capture off.
         "SELKIES_ENABLE_CURSORS=true", "SELKIES_BACKPRESSURE_QUEUE_SIZE=4",
         "SELKIES_COMMAND_ENABLED=false", "SELKIES_ENABLE_CLIPBOARD=false", "SELKIES_ENABLE_BINARY_CLIPBOARD=false",
         "SELKIES_AUDIO_ENABLED=false", "SELKIES_MICROPHONE_ENABLED=false", "SELKIES_GAMEPAD_ENABLED=false",
@@ -371,15 +372,10 @@ def main():
 
     ensure_image(SELKIES_IMAGE)
     ensure_image(NODE_IMAGE)
-    # The broker serves the desktop on this guest's own address, where the host
-    # firewall governs it (a published container port would bypass that check).
-    # Allow exactly that one port; the Sunshine rules carry their own scopes.
-    subprocess.run(["/usr/bin/ufw", "allow", "8090/tcp"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    # The owner administers their own computer: Omarchy's updater calls sudo
-    # for a changing set of commands, and pacman -S* was already root. Root here
-    # can't reach the control plane (docs/SECURITY-MODEL.md). verifypw=any
-    # covers `sudo -v`. Omarchy only; validated before install.
+    run(["/usr/bin/ufw", "allow", "8090/tcp"])
+    ufw_rules = subprocess.check_output(["/usr/bin/ufw", "status", "numbered"], stderr=subprocess.DEVNULL, text=True, timeout=10, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+    first_8090 = re.search(r"^\[\s*\d+\]\s+8090/tcp\s+(ALLOW|DENY|REJECT)\s+IN\b", ufw_rules, re.M)
+    if not first_8090 or first_8090.group(1) != "ALLOW": raise RuntimeError("firewall_rule_missing")
     sudoers = ROOT / 'desktop-update.sudoers'
     write(sudoers, (
         f"Defaults:{owner.pw_name} verifypw=any\n"
@@ -394,9 +390,7 @@ def main():
     runtime = str(socket_path.parent)
     layout_unit = f"""[Unit]\nDescription=Hivra owner-scoped Omarchy display policy\nAfter=graphical.target\n\n[Service]\nUser={owner.pw_uid}\nGroup={owner.pw_gid}\nEnvironment=XDG_RUNTIME_DIR={runtime}\nExecStart=/usr/bin/python3 {ROOT / 'layout-service.py'} {request['waylandDisplay']} {layout_runtime / 'hivra-layout.sock'}\nRestart=on-failure\nRestartSec=2\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=read-only\nReadWritePaths={layout_runtime}\n\n[Install]\nWantedBy=multi-user.target\n"""
     selkies_unit = f"""[Unit]\nDescription=Hivra Omarchy browser stream\nAfter=docker.service graphical.target\nRequires=docker.service\n\n[Service]\nRestart=always\nRestartSec=2\nExecStartPre=-/usr/bin/docker rm -f {SELKIES}\nExecStart=/usr/bin/docker run --rm --name {SELKIES} --network {NETWORK} --publish 127.0.0.1:8080:8080 --user {owner.pw_uid}:{owner.pw_gid} --env-file {STATE / 'selkies.env'} --tmpfs /tmp/runtime-ubuntu:rw,uid={owner.pw_uid},gid={owner.pw_gid},mode=700 --mount type=bind,src={socket_path},dst=/tmp/runtime-ubuntu/{request['waylandDisplay']} {SELKIES_IMAGE}\nExecStop=/usr/bin/docker stop -t 10 {SELKIES}\n\n[Install]\nWantedBy=multi-user.target\n"""
-    broker_unit = f"""[Unit]\nDescription=Hivra Omarchy authenticated browser broker\nAfter=docker.service hivra-omarchy-web.service\nRequires=docker.service hivra-omarchy-web.service\n\n[Service]\nRestart=always\nRestartSec=2\nExecStartPre=-/usr/bin/docker rm -f {BROKER}\n# The broker talks to the stream on this guest's loopback, where the stream\n# container publishes its port, so it needs the host's network namespace\n# rather than a bridge of its own. It serves 8090 there for the gateway.\nExecStart=/usr/bin/docker run --rm --name {BROKER} --network host --user 65532:65532 --env-file {STATE / 'broker.env'} --mount type=bind,src={SOURCE},dst=/app,readonly --mount type=bind,src={STATE},dst=/state --mount type=bind,src={ROOT / 'input-isolation'},dst=/opt/input-isolation,readonly -w /app {NODE_IMAGE} node omarchy-web-server.cjs\nExecStop=/usr/bin/docker stop -t 10 {BROKER}\n\n[Install]\nWantedBy=multi-user.target\n"""
-    # multi-user.target orders its enabled services before itself; ordering these
-    # services after graphical.target (which follows multi-user) creates a cycle.
+    broker_unit = f"""[Unit]\nDescription=Hivra Omarchy authenticated browser broker\nAfter=docker.service hivra-omarchy-web.service\nRequires=docker.service hivra-omarchy-web.service\n\n[Service]\nRestart=always\nRestartSec=2\nExecStartPre=-/usr/bin/docker rm -f {BROKER}\nExecStart=/usr/bin/docker run --rm --name {BROKER} --network host --user 65532:65532 --env-file {STATE / 'broker.env'} --mount type=bind,src={SOURCE},dst=/app,readonly --mount type=bind,src={STATE},dst=/state --mount type=bind,src={ROOT / 'input-isolation'},dst=/opt/input-isolation,readonly -w /app {NODE_IMAGE} node omarchy-web-server.cjs\nExecStop=/usr/bin/docker stop -t 10 {BROKER}\n\n[Install]\nWantedBy=multi-user.target\n"""
     layout_unit = layout_unit.replace('After=graphical.target\n', '')
     selkies_unit = selkies_unit.replace('After=docker.service graphical.target', 'After=docker.service hivra-omarchy-layout.service').replace('Requires=docker.service', 'Requires=docker.service hivra-omarchy-layout.service')
     selkies_unit = selkies_unit.replace(f' {SELKIES_IMAGE}\n', f' --mount type=bind,src={layout_runtime},dst=/opt/hivra-layout,readonly --mount type=bind,src={adapter_root},dst=/opt/hivra-python-policy,readonly {SELKIES_IMAGE}\n')
@@ -408,14 +402,7 @@ def main():
     run(["/usr/bin/systemctl", "enable", "--now", "hivra-omarchy-layout.service", "hivra-omarchy-web.service", "hivra-omarchy-web-broker.service"])
     run(["/usr/bin/systemctl", "restart", "hivra-omarchy-web.service", "hivra-omarchy-web-broker.service"])
     public_host = request["publicOrigin"].split("//", 1)[-1]
-    for _ in range(45):
-        probe = subprocess.run(["/usr/bin/curl", "-fsS", "-H", f"Host: {public_host}", "-o", "/dev/null", "-w", "%{http_code}",
-                                f"http://{request['guestPrivateIpv4']}:8090/desktop/health"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if probe.stdout in (b"200", b"401", b"404"):
-            break
-        time.sleep(1)
-    else:
-        raise RuntimeError("broker_unready")
+    verify_readiness(request["guestPrivateIpv4"], public_host, basic)
     prune_superseded_streamer_images()
     print(json.dumps({"protocol": "hivra-omarchy-web-prepared-v1", "browserReady": True,
                       "brokerOrigin": request["publicOrigin"], "selkiesImage": SELKIES_IMAGE,

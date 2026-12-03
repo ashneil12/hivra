@@ -430,6 +430,8 @@ describe("managed-Venice chat: options Venice bills on top of tokens", () => {
       ["an unknown tool type", { tools: [{ type: "file_search" }] }],
       ["tools that aren't an array", { tools: { type: "web_search" } }],
       ["an unknown tool_choice type", { tool_choice: { type: "code_interpreter" } }],
+      ["a string tool_choice outside auto/none/required", { tool_choice: "web_search" }],
+      ["an array tool_choice", { tool_choice: ["web_search"] }],
       ["a model feature suffix", { model: `${MODEL}:enable_web_search=on` }],
     ])("%s", async (_label, patch) => {
       expectRefusedUntouched(await chat(patch));
@@ -637,6 +639,37 @@ describe("managed-Venice chat: options Venice bills on top of tokens", () => {
       );
       expect(res.status).toBe(200);
       expect(charged().surcharge).toBe(10_000);
+    });
+
+    it.each([
+      ["web_search tool", { tools: [{ type: "web_search" }] }],
+      ["x_search tool", { tools: [{ type: "x_search" }] }],
+      ["tool_choice web_search", { tool_choice: { type: "web_search" } }],
+      ["tool_choice x_search", { tool_choice: { type: "x_search" } }],
+      ["unknown tool type", { tools: [{ type: "file_search" }] }],
+      ["unknown tool_choice type", { tool_choice: { type: "code_interpreter" } }],
+      ["string tool_choice web_search", { tool_choice: "web_search" }],
+      ["array tool_choice", { tool_choice: ["web_search"] }],
+      ["non-array tools", { tools: { type: "web_search" } }],
+      ["unknown venice_parameters key", { venice_parameters: { enable_future_paid_thing: true } }],
+    ])("flag OFF refuses %s before any hold or Venice call", async (_label, patch) => {
+      delete process.env.MANAGED_VENICE_CHAT_SURCHARGES_ENABLED;
+      const res = await chat(patch);
+      expect(res.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockMemory.reservations()).toHaveLength(0);
+      expect(mockMemory.cardBalanceMicroUsd(USER_ID)).toBe(STARTING_BALANCE);
+    });
+
+    it("flag OFF still allows free venice_parameters and client function tools", async () => {
+      delete process.env.MANAGED_VENICE_CHAT_SURCHARGES_ENABLED;
+      const res = await chat({
+        venice_parameters: { character_slug: "alan-watts", enable_web_search: "off" },
+        tools: [{ type: "function", function: { name: "terminal", parameters: { type: "object" } } }],
+        tool_choice: "auto",
+      });
+      expect(res.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 });

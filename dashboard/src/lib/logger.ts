@@ -14,6 +14,7 @@
  * encouraged but optional. Anything else you spread into the context is
  * preserved verbatim (after sanitization).
  */
+import { after } from "next/server";
 import { reportOpsEvent, sanitizeOpsMetadata } from "@/lib/ops-events";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -188,27 +189,32 @@ function emit(level: LogLevel, msg: string, ctx: LogContext, err?: unknown): voi
   // working. We swallow failures because ops_events is best-effort.
   if (level === "error" && shouldReportOpsEvent) {
     const stack = verbose && err instanceof Error ? err.stack : undefined;
-    void reportOpsEvent({
-      source: ctx.source,
-      title: msg,
-      message: ctx.failureMessage || opsEventMessage(err, msg, verbose),
-      fingerprintDetail: fingerprintDetailFor(err, verbose),
-      severity: "error",
-      route: ctx.route,
-      userId: ctx.userId ?? null,
-      instanceId: ctx.instanceId ?? null,
-      conversationId: ctx.conversationId ?? null,
-      profileName: ctx.profileName ?? null,
-      sampleStack: stack,
-      metadata: {
-        requestId: ctx.requestId,
-        method: ctx.method,
-        status: ctx.status,
-        durationMs: ctx.durationMs,
-        failureType: ctx.failureType,
-        ...sanitizedCtx,
-      },
-    });
+    try {
+      const opsWrite = Promise.resolve(reportOpsEvent({
+        source: ctx.source,
+        title: msg,
+        message: ctx.failureMessage || opsEventMessage(err, msg, verbose),
+        fingerprintDetail: fingerprintDetailFor(err, verbose),
+        severity: "error",
+        route: ctx.route,
+        userId: ctx.userId ?? null,
+        instanceId: ctx.instanceId ?? null,
+        conversationId: ctx.conversationId ?? null,
+        profileName: ctx.profileName ?? null,
+        sampleStack: stack,
+        metadata: {
+          requestId: ctx.requestId,
+          method: ctx.method,
+          status: ctx.status,
+          durationMs: ctx.durationMs,
+          failureType: ctx.failureType,
+          ...sanitizedCtx,
+        },
+      })).catch(() => null);
+      if (typeof after === "function") after(opsWrite);
+    } catch {
+      // Best-effort ops mirroring must never throw back into caller or outside a Next.js request scope.
+    }
   }
 }
 

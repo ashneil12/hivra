@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
@@ -572,6 +573,69 @@ print(json.dumps(out))
         .toBe("f67d189ca4e330af38d5607af816119cceb8eba279292bc3bfd9989a4abd866b");
     }
     expect(REMOTE_DESKTOP_SESSION_REVISIONS).not.toContain("fea9cca814b4a1db98585a15c9fc2b589a53f88cb1f3edfd72877879990c6cab");
+  });
+
+  it("keeps validated native Omarchy/Sunshine build pairs identical across capability, ownership, and prep script", () => {
+    const canonical = ACCEPTED_OMARCHY_NATIVE_BUILDS.map((b) => [b.omarchy, b.sunshine]);
+
+    const ownershipSource = readFileSync(
+      path.join(process.cwd(), "provisioner/remote-desktop/omarchy-sunshine-ownership.py"), "utf8");
+    const ownershipLine = ownershipSource.match(/accepted_builds\s*=\s*(\[[^\n]+\])/)?.[1];
+    expect(ownershipLine).toBeDefined();
+    const ownershipPairs = Array.from(ownershipLine!.matchAll(/\('([^']+)',\s*'([^']+)'\)/g))
+      .map((m) => [m[1], m[2]]);
+    expect(ownershipPairs).toEqual(canonical);
+
+    const prepScript = readFileSync(path.join(process.cwd(), "scripts/prepare-omarchy-sunshine.sh"), "utf8");
+    const prepLine = prepScript.match(/ACCEPTED_OMARCHY_BUILDS=\(([^)]+)\)/)?.[1];
+    expect(prepLine).toBeDefined();
+    const prepPairs = Array.from(prepLine!.matchAll(/"([^":]+):([^"]+)"/g)).map((m) => [m[1], m[2]]);
+    expect(prepPairs).toEqual(canonical);
+
+    const sandbox = mkdtempSync(path.join(tmpdir(), "hivra-prep-pair-"));
+    try {
+      const binDir = path.join(sandbox, "bin");
+      const unitDir = path.join(sandbox, "units");
+      mkdirSync(binDir);
+      mkdirSync(unitDir);
+      writeFileSync(path.join(unitDir, "app-dev.lizardbyte.app.Sunshine.service"), "[Unit]\n");
+      const writeStub = (name: string, body: string) => {
+        writeFileSync(path.join(binDir, name), "#!/usr/bin/env bash\n" + body, { mode: 0o755 });
+      };
+      writeStub("id", "echo 1000\n");
+      writeStub("pacman", `case "$2" in
+  omarchy) echo "omarchy ${ACCEPTED_OMARCHY_NATIVE_BUILDS[0].omarchy}" ;;
+  sunshine) echo "sunshine ${ACCEPTED_OMARCHY_NATIVE_BUILDS[1].sunshine}" ;;
+  *) exit 1 ;;
+esac\n`);
+      const env = {
+        ...process.env,
+        PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        HIVRA_SYSTEMD_USER_UNIT_DIR: unitDir,
+      };
+      const mismatched = spawnSync("bash", [path.join(process.cwd(), "scripts/prepare-omarchy-sunshine.sh")], {
+        env, encoding: "utf8", timeout: 5_000,
+      });
+      expect(mismatched.status).toBe(5);
+      expect(mismatched.stdout).not.toContain("HIVRA_OMARCHY_SUNSHINE_READY");
+      expect(mismatched.stderr).toContain("Unsupported Omarchy/Sunshine package pair");
+
+      writeStub("pacman", `case "$2" in
+  omarchy) echo "omarchy ${ACCEPTED_OMARCHY_NATIVE_BUILDS[0].omarchy}" ;;
+  sunshine) echo "sunshine ${ACCEPTED_OMARCHY_NATIVE_BUILDS[0].sunshine}" ;;
+  *) exit 1 ;;
+esac\n`);
+      writeStub("ufw", "exit 0\n");
+      writeStub("sudo", 'if [ "$1" = ufw ]; then printf "Status: active\nDefault: deny (incoming)\n"; exit 0; fi; exit 0\n');
+      writeStub("systemctl", 'echo "active"\n');
+      const matched = spawnSync("bash", [path.join(process.cwd(), "scripts/prepare-omarchy-sunshine.sh")], {
+        env, encoding: "utf8", timeout: 5_000,
+      });
+      expect(matched.status).not.toBe(4);
+      expect(matched.status).not.toBe(5);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
   });
 
   it("parses only one exact, fresh, canonical capability receipt", () => {

@@ -7,16 +7,20 @@
 
 set -euo pipefail
 
-readonly ACCEPTED_OMARCHY_VERSIONS=("4.0.2-1" "4.0.4-1")
-readonly ACCEPTED_SUNSHINE_VERSIONS=("2026.516.143833-4" "2026.516.143833-4.1")
+readonly ACCEPTED_OMARCHY_BUILDS=("4.0.2-1:2026.516.143833-4" "4.0.4-1:2026.516.143833-4.1")
 
-# The desktop may be updated from upstream, so every validated build is
-# accepted; anything else is still refused.
-in_accepted_builds() {
-  local needle="$1"; shift
-  local candidate
-  for candidate in "$@"; do
-    [[ "$candidate" == "$needle" ]] && return 0
+in_accepted_omarchy_version() {
+  local needle="$1" pair
+  for pair in "${ACCEPTED_OMARCHY_BUILDS[@]}"; do
+    [[ "${pair%%:*}" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+in_accepted_build_pair() {
+  local expected="$1:$2" pair
+  for pair in "${ACCEPTED_OMARCHY_BUILDS[@]}"; do
+    [[ "$pair" == "$expected" ]] && return 0
   done
   return 1
 }
@@ -108,8 +112,8 @@ done
 [[ "$(id -u)" -ne 0 ]] || { echo "Run as the enrolled Omarchy desktop owner, not root" >&2; exit 3; }
 
 omarchy_version="$(pacman -Q omarchy | awk '{print $2}')"
-in_accepted_builds "$omarchy_version" "${ACCEPTED_OMARCHY_VERSIONS[@]}" || {
-  echo "Unsupported Omarchy package: ${omarchy_version:-missing}; accepted: ${ACCEPTED_OMARCHY_VERSIONS[*]}" >&2
+in_accepted_omarchy_version "$omarchy_version" || {
+  echo "Unsupported Omarchy package: ${omarchy_version:-missing}; accepted builds: ${ACCEPTED_OMARCHY_BUILDS[*]}" >&2
   exit 4
 }
 
@@ -122,8 +126,8 @@ if ! pacman -Q sunshine >/dev/null 2>&1; then
 fi
 
 sunshine_version="$(pacman -Q sunshine | awk '{print $2}')"
-in_accepted_builds "$sunshine_version" "${ACCEPTED_SUNSHINE_VERSIONS[@]}" || {
-  echo "Unsupported Sunshine package: ${sunshine_version:-missing}; accepted: ${ACCEPTED_SUNSHINE_VERSIONS[*]}" >&2
+in_accepted_build_pair "$omarchy_version" "$sunshine_version" || {
+  echo "Unsupported Omarchy/Sunshine package pair: ${omarchy_version:-missing}:${sunshine_version:-missing}; accepted builds: ${ACCEPTED_OMARCHY_BUILDS[*]}" >&2
   exit 5
 }
 [[ -f "$UNIT_DIRECTORY/$SUNSHINE_UNIT" ]] || {

@@ -259,8 +259,15 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       return null;
     }
 
-    if (existing?.id) {
-      const db = supabaseAdmin;
+    const handleExistingRow = async (existing: {
+      id: string;
+      occurrence_count: number | null;
+      archived_at: string | null;
+      archived_by_user_id: string | null;
+      first_seen_at: string | null;
+      last_seen_at: string | null;
+    }): Promise<OpsEventReport | null> => {
+      const db = supabaseAdmin!;
       // Reopen a row this report OBSERVED as archived (or that an archive
       // closed under it). `row` carries the freshest archived_at the caller
       // saw — the lookup row on the direct path, the post-refresh re-read
@@ -404,7 +411,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       // their own `now`, and the slower one must not drag the marker back —
       // the healthy-verdict path reads last_seen_at as the newest down
       // sighting, so a regressed value lets an archive close a live outage.
-      let refreshQuery = supabaseAdmin
+      let refreshQuery = db
         .from('ops_events')
         .update({
           ...payload,
@@ -439,7 +446,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
         // now, and an archive that closed under us already holds the
         // correct verdict — neither may be dragged back.
         if (input.verdictGuard && (await checkVerdictGuard()) === "moved") {
-          const { error: compensateError } = await supabaseAdmin
+          const { error: compensateError } = await db
             .from('ops_events')
             .update({
               last_seen_at: existing.last_seen_at,
@@ -466,7 +473,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       // and its first_seen_at reset; a still-open row means the
       // first_seen_at guard refused this stale report (or a deleted row —
       // handled by the same fallback as before).
-      const { data: current, error: rereadError } = await supabaseAdmin
+      const { data: current, error: rereadError } = await db
         .from('ops_events')
         .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at')
         .eq('fingerprint', fingerprint)
@@ -481,9 +488,13 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
         return { fingerprint, superseded: true };
       }
       return { id: existing.id, fingerprint };
+    };
+
+    if (existing?.id) {
+      return handleExistingRow(existing);
     }
 
-    const { data } = await supabaseAdmin
+    const { data, error: insertError } = await supabaseAdmin
       .from('ops_events')
       .insert({
         ...payload,
@@ -493,6 +504,20 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       })
       .select('id')
       .single();
+
+    if (insertError) {
+      const isUniqueConflict =
+        insertError.code === '23505' ||
+        /duplicate key/i.test(insertError.message || '');
+      if (!isUniqueConflict) return null;
+      const { data: raced, error: reLookupError } = await supabaseAdmin
+        .from('ops_events')
+        .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at')
+        .eq('fingerprint', fingerprint)
+        .maybeSingle();
+      if (reLookupError || !raced?.id) return null;
+      return handleExistingRow(raced);
+    }
 
     // The verdict this insert was recorded against may have moved under the
     // commit — the window a pure insert cannot guard: a healthy verdict can

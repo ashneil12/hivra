@@ -63,6 +63,8 @@ type Result =
 function safeTransportReason(result: { stderr: string; error?: string }): string {
   const guest = result.stderr.match(/(?:^|\n)HIVRA_PREPARATION_FAILURE ([a-z0-9_]+)(?:\r?\n|$)/)?.[1];
   if (guest) return `guest_${guest}`;
+  const qga = result.stderr.match(/(?:^|\n)HIVRA_QGA_FAILURE ([a-z0-9_]+)(?:\r?\n|$)/)?.[1];
+  if (qga) return `qga_${qga}`;
   // A guest that refused a runtime file also reports that file's observed
   // shape, so the reason names which file and why instead of only failing.
   const observed = result.stderr.match(/(?:^|\n)HIVRA_PREPARATION_OBSERVED ([A-Za-z0-9._-]+) sha256=([a-f0-9]{64})/);
@@ -241,21 +243,29 @@ install(web_installer_path,web_installer,0o700,converge=True)
 install(root/'broker.cjs',broker,0o644,converge=True)
 install(root/'omarchy-web-broker.cjs',web_broker,0o644,converge=True)
 install(root/'omarchy-web-server.cjs',web_server,0o644,converge=True)
-result=subprocess.run(['/usr/bin/python3','-I','-B',str(guardian_path),'prepare'],input=json.dumps(binding,separators=(',',':')).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,check=False,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
-if result.returncode!=0 or len(result.stdout)>32768: fail('guardian_prepare_failed')
+def sub_fail(prefix,res):
+ try:
+  obj=json.loads((res.stdout or b'')[:4096])
+  c=obj.get('code') if isinstance(obj,dict) else None
+  if isinstance(c,str) and re.fullmatch(r'[a-z0-9_]{1,48}',c): fail(prefix+'_'+c)
+ except Exception: pass
+ tail=(res.stderr or b'')[-2048:].decode('ascii','ignore')
+ codes=re.findall(r'(?:RuntimeError|Refused|HIVRA_[A-Z_]+_FAILURE)[: ]+([a-z0-9_]{1,48})',tail)
+ fail(prefix+'_'+codes[-1] if codes else prefix+'_failed')
+result=subprocess.run(['/usr/bin/python3','-I','-B',str(guardian_path),'prepare'],input=json.dumps(binding,separators=(',',':')).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30,check=False,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
+if result.returncode!=0: sub_fail('guardian_prepare',result)
+if len(result.stdout)>32768: fail('guardian_prepare_failed')
 try: observed=json.loads(result.stdout,object_pairs_hook=unique)
 except Exception: fail('guardian_result_invalid')
 expected={'protocol':'hivra-omarchy-native-guardian-preparation-v3','binding':binding,'administrationPrepared':True,'activation':'forbidden','desktopReady':False}
 if observed!=expected: fail('guardian_result_mismatch')
-# The web installer has a deliberately exact request shape. The guardian
-# binding also carries operation/VM identity for the preparation receipt, but
-# those fields are not installer input and must not cross this boundary.
 web_request={
  'computerId':binding['computerId'],'guestPrivateIpv4':binding['guestPrivateIpv4'],
  'ownerUid':binding['ownerUid'],'waylandDisplay':binding['waylandDisplay'],
  'controlOrigin':'${OMARCHY_WEB_CONTROL_ORIGIN}','publicOrigin':'${OMARCHY_WEB_BROKER_ORIGIN}'}
-web_result=subprocess.run(['/usr/bin/python3','-I','-B',str(web_installer_path)],input=json.dumps(web_request,separators=(',',':')).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=600,check=False,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
-if web_result.returncode!=0 or len(web_result.stdout)>32768: fail('web_prepare_failed')
+web_result=subprocess.run(['/usr/bin/python3','-I','-B',str(web_installer_path)],input=json.dumps(web_request,separators=(',',':')).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=600,check=False,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+if web_result.returncode!=0: sub_fail('web_prepare',web_result)
+if len(web_result.stdout)>32768: fail('web_prepare_failed')
 try: web_observed=json.loads(web_result.stdout,object_pairs_hook=unique)
 except Exception: fail('web_result_invalid')
 if web_observed.get('protocol')!='hivra-omarchy-web-prepared-v1' or web_observed.get('browserReady') is not True or web_observed.get('brokerOrigin')!='${OMARCHY_WEB_BROKER_ORIGIN}': fail('web_result_mismatch')

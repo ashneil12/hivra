@@ -333,4 +333,38 @@ HIVRA_SWAP_RESULT`;
     expect(script).not.toContain("ROLLBACK_ROOT='/root/.hivra-provisioner-rollbacks'");
     expect(spawnSync("bash", ["-n"], { input: script, encoding: "utf8" }).status).toBe(0);
   });
+
+  it("preserves readiness diagnostic detail during inspection when readiness fails", async () => {
+    const runHostScript = jest.fn().mockResolvedValue({
+      ok: true,
+      stdout: "VERSION=2026.08.28.4\n",
+      stderr: "",
+    });
+    const checkReadiness = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      message: "current bundle required",
+      error: {
+        code: "HIVRA_HOST_READINESS_FAILED",
+        targetId: "fixturenode12",
+        reason: "SSH exec failed",
+        stderr: "Hivra provisioner bundle integrity check failed",
+        stdout: "",
+      },
+    });
+
+    const result = await inspectManagedProvisionerBundle("default", "fixturenode12", {
+      runHostScript,
+      checkReadiness,
+    } as never);
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: "current bundle required",
+      readinessDetail: {
+        reason: "SSH exec failed",
+        stderr: "Hivra provisioner bundle integrity check failed",
+      },
+    });
+  });
 });

@@ -319,8 +319,9 @@ export async function authorizeManagedVeniceChat(params: {
   // Warn once per catalog snapshot per process, not on every request.
   if (staleness.stale && staleness.updatedAt !== lastWarnedStaleCatalogAt) {
     lastWarnedStaleCatalogAt = staleness.updatedAt;
-    log.warn(
+    log.error(
       "Managed Venice pricing catalog is stale; settlements may drift from Venice's live prices",
+      new Error("managed_venice_pricing_catalog_stale"),
       {
         source: "managed-venice-chat",
         route: "/api/managed-venice/v1/chat/completions",

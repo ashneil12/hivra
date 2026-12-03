@@ -99,7 +99,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 export const OMARCHY_NATIVE_GUARDIAN_SHA256 = "48c453debfb0fc703e180aaddbae5e4b1ac89a1a23db1a35bb3a9b3a03f614ca";
 export const OMARCHY_NATIVE_PREVIOUS_GUARDIAN_SHA256 = "24a89a6d4368971048d9f8d180b2fdb05531f1ae5ba9b574fd8eeaea0925791f";
 export const OMARCHY_NATIVE_OWNERSHIP_SHA256 = "6dfa4c90dea85a482ef4ad70410a721aab7db548bc6989c8ede8f769a8b1474a";
-export const OMARCHY_WEB_INSTALLER_SHA256 = "87612256149cf8d10888ffd164ee7bf30a5f57a87f652b492f3c456ead3e89ff";
+export const OMARCHY_WEB_INSTALLER_SHA256 = "74ff50b8a20fd0cb6979ff72a5a655a29d24e192e725764ecf81d828eaf0e2c1";
 export const OMARCHY_WEB_BROKER_SHA256 = "3bdd0ec4626392ef977eff7cab7765c1f6e6bfe412729e75ffc3bd411f3e997d";
 export const OMARCHY_WEB_ADAPTER_SHA256 = "71e471c96e7e8567b702dcc81db7ba4898fde3bb00ea7903892e42b16c1b015a";
 export const OMARCHY_WEB_SERVER_SHA256 = "4b7db0d78a176757374b8567b0680e559e93254fb1adaee9848f0f80c9dff034";
@@ -142,8 +142,31 @@ export function resolveOmarchyWebControlOrigin(env: NodeJS.ProcessEnv = process.
   return raw;
 }
 
-export const OMARCHY_WEB_BROKER_ORIGIN = resolveOmarchyWebBrokerOrigin();
-export const OMARCHY_WEB_CONTROL_ORIGIN = resolveOmarchyWebControlOrigin();
+function omarchyOriginSite(origin: string): "hermesos.cloud" | "hivra.cloud" {
+  const match = OMARCHY_WEB_ORIGIN_PATTERN.exec(origin);
+  if (!match?.[3]) {
+    throw new Error(`Invalid Omarchy web origin: ${origin}`);
+  }
+  return `${match[3]}.cloud` as "hermesos.cloud" | "hivra.cloud";
+}
+
+export function resolveOmarchyWebOrigins(env: NodeJS.ProcessEnv = process.env): {
+  brokerOrigin: string;
+  controlOrigin: string;
+} {
+  const brokerOrigin = resolveOmarchyWebBrokerOrigin(env);
+  const controlOrigin = resolveOmarchyWebControlOrigin(env);
+  if (omarchyOriginSite(brokerOrigin) !== omarchyOriginSite(controlOrigin)) {
+    throw new Error(
+      "HIVRA_OMARCHY_WEB_BROKER_ORIGIN and HIVRA_OMARCHY_WEB_CONTROL_ORIGIN must share the same registrable site because the broker sets SameSite=Strict session cookies.",
+    );
+  }
+  return { brokerOrigin, controlOrigin };
+}
+
+const RESOLVED_OMARCHY_WEB_ORIGINS = resolveOmarchyWebOrigins();
+export const OMARCHY_WEB_BROKER_ORIGIN = RESOLVED_OMARCHY_WEB_ORIGINS.brokerOrigin;
+export const OMARCHY_WEB_CONTROL_ORIGIN = RESOLVED_OMARCHY_WEB_ORIGINS.controlOrigin;
 
 /**
  * The host the guest's broker answers on. The capability probe runs inside the
@@ -484,21 +507,29 @@ firewall_verbose=run(['/usr/bin/ufw','status','verbose'],'firewall_status',timeo
 if 'Status: active' not in firewall_verbose.splitlines() or not re.search(r'^Default: deny \(incoming\)(,|$)',firewall_verbose,re.M): fail('firewall_default_mismatch')
 firewall_numbered=run(['/usr/bin/ufw','status','numbered'],'firewall_rules',timeout=5).decode()
 expected_tcp=${JSON.stringify(EXPECTED_TCP_PORTS)}; expected_udp=${JSON.stringify(EXPECTED_UDP_PORTS)}
-protected={(port,'tcp') for port in expected_tcp}|{(port,'udp') for port in expected_udp}; routes={key:set() for key in protected}
+protected={(port,'tcp') for port in expected_tcp}|{(port,'udp') for port in expected_udp}; routes={key:set() for key in protected}; web_broker_state=None
 for raw_line in firewall_numbered.splitlines():
- if 'ALLOW IN' not in raw_line: continue
- line=re.sub(r'^\[[^]]+\]\s*','',raw_line).strip(); left,right=line.split('ALLOW IN',1); left=left.strip(); v6=left.endswith(' (v6)')
+ action_m=re.search(r'\b(ALLOW|DENY|REJECT) IN\b',raw_line)
+ if not action_m: continue
+ action=action_m.group(1); line=re.sub(r'^\[[^]]+\]\s*','',raw_line).strip(); left,right=line.split(action+' IN',1); left=left.strip(); v6=left.endswith(' (v6)')
  if v6: left=left[:-5].strip()
  match=re.fullmatch(r'([0-9]+)/(tcp|udp)',left)
  if not match:
-  mentioned={int(port) for port in re.findall(r'(?<![0-9])([0-9]{1,5})(?![0-9])',left)}
-  if mentioned&({47984,47989,47990,48010,5353,47998,47999,48000,48002}): fail('firewall_destination_ambiguous')
+  if action=='ALLOW':
+   mentioned={int(port) for port in re.findall(r'(?<![0-9])([0-9]{1,5})(?![0-9])',left)}
+   if mentioned&({47984,47989,47990,48010,5353,47998,47999,48000,48002}): fail('firewall_destination_ambiguous')
   continue
  key=(int(match.group(1)),match.group(2))
+ if key==(8090,'tcp') and not v6 and web_broker_state is None:
+  src=(right.strip().split()[0] if right.strip() else '')
+  web_broker_state='allow' if action=='ALLOW' and not src.startswith('127.') else 'deny'
+  continue
+ if action!='ALLOW': continue
  if key==(47990,'tcp'): fail('sunshine_admin_exposed')
  if key not in protected: continue
  if v6 or 'hivra-sunshine' not in right: fail('sunshine_firewall_unscoped')
  source=right.strip().split()[0] if right.strip() else ''; routes[key].add(private_source(source))
+if web_broker_state!='allow': fail('web_firewall_closed')
 source_sets=[routes[(port,'tcp')] for port in expected_tcp]+[routes[(port,'udp')] for port in expected_udp]
 if any(not values for values in source_sets) or any(values!=source_sets[0] for values in source_sets[1:]): fail('sunshine_firewall_incomplete')
 web_root=pathlib.Path('/usr/local/libexec/hivra')
@@ -525,10 +556,19 @@ for name,image in (('hivra-omarchy-web',selkies_image),('hivra-omarchy-web-broke
   for destination,source in (('/opt/hivra-layout','/opt/hivra/omarchy-web/layout-runtime'),('/opt/hivra-python-policy','/opt/hivra/omarchy-web/python-policy')):
    matches=[m for m in rows[0].get('Mounts',[]) if m.get('Destination')==destination]
    if len(matches)!=1 or matches[0].get('Type')!='bind' or matches[0].get('Source')!=source or matches[0].get('RW') is not False: fail('web_layout_mount_mismatch')
+  ports=((rows[0].get('NetworkSettings') or {}).get('Ports') or {}).get('8080/tcp') or []
+  if not ports or not all(isinstance(p,dict) and p.get('HostIp')=='127.0.0.1' and p.get('HostPort')=='8080' for p in ports): fail('web_stream_port_mismatch')
+ else:
+  if (rows[0].get('HostConfig') or {}).get('NetworkMode')!='host': fail('web_broker_network_mismatch')
 try:
- connection=__import__('http.client').client.HTTPConnection(str(expected_ip),8090,timeout=3); connection.request('GET','/desktop/handoff',headers={'Host':'${OMARCHY_WEB_BROKER_HOST}'}); response=connection.getresponse(); web_status=response.status; response.read(1024); connection.close()
+ for web_path in ('/healthz','/desktop/handoff'):
+  connection=__import__('http.client').client.HTTPConnection(str(expected_ip),8090,timeout=3); connection.request('GET',web_path,headers={'Host':'${OMARCHY_WEB_BROKER_HOST}'}); response=connection.getresponse(); web_status=response.status; response.read(1024); connection.close()
+  if web_status!=200: fail('web_broker_unready')
 except Exception: fail('web_broker_unreachable')
-if web_status!=200: fail('web_broker_unready')
+try:
+ connection=__import__('http.client').client.HTTPConnection('127.0.0.1',8080,timeout=3); connection.request('GET','/'); response=connection.getresponse(); stream_status=response.status; response.read(1024); connection.close()
+except Exception: fail('web_stream_unreachable')
+if stream_status!=401: fail('web_stream_unready')
 boot_id=pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 if not re.fullmatch(uuid,boot_id,re.I): fail('guest_boot_invalid')
 boottime_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME)

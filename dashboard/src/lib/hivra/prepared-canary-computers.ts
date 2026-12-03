@@ -173,8 +173,14 @@ export function readPreparedSlot(
  * credentials. An unknown host must never fall back to another host's key, so
  * the per-host pair is required and there is no generic fallback. */
 function proxmoxHostConfigured(env: NodeJS.ProcessEnv, host: string): boolean {
-  const upper = host.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-  return Boolean(env[`PROXMOX_${upper}_SSH_HOST`]?.trim() && env[`PROXMOX_${upper}_SSH_USER`]?.trim());
+  const upper = host.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!upper) return false;
+  const prefixes = [`PROXMOX_HOST_${upper}_`, `PROXMOX_${upper}_`, `${upper}_PROXMOX_`];
+  const hasTargetHost = prefixes.some((prefix) => Boolean(env[`${prefix}SSH_HOST`]?.trim()));
+  const hasTargetUser = prefixes.some((prefix) => Boolean(env[`${prefix}SSH_USER`]?.trim()));
+  if (!hasTargetHost || !hasTargetUser) return false;
+  const resolved = resolveProxmoxTargetConfiguration(env, host);
+  return !resolved.env.HERMES_PROXMOX_TARGET_ENV_ERROR;
 }
 
 /** The delivery lane this deployment provisions on. A prepared row carries it
@@ -195,10 +201,10 @@ function deploymentChannel(env: NodeJS.ProcessEnv): "default" | "canary" | null 
 export function preparedConsoleOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = (env.HIVRA_PREPARED_CONSOLE_ORIGIN ?? env.HIVRA_CANARY_CONSOLE_ORIGIN ?? "")
     .trim().replace(/\/+$/, "");
-  if (!/^https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.hermesos\.cloud$/i.test(raw)) {
+  if (!/^https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.(hermesos|hivra)\.cloud$/i.test(raw)) {
     return null;
   }
-  return raw;
+  return raw.toLowerCase();
 }
 
 type AgentRow = Record<string, unknown> & {

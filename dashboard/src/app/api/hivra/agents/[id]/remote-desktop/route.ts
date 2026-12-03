@@ -173,10 +173,22 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const inspected = await inspectRemoteDesktopCapability(id, {
       loadAgent: async candidateId => candidateId === id ? ownerAgent : null,
     });
-    return inspected.ok
-      ? response({ success: true, data: { prepared: true } }, 200)
-      : response({ success: false, code: "provider_desktop_unverified",
+    if (!inspected.ok) {
+      log.warn("provider desktop capability unverified", {
+        source: "hivra/agents/[id]/remote-desktop",
+        route: "/api/hivra/agents/[id]/remote-desktop",
+        failureType: "provider_desktop_unverified",
+        userId,
+        agentId: id,
+        targetId: inspected.targetId,
+        vmid: inspected.vmid,
+        code: inspected.code,
+        reason: inspected.error?.slice(0, 200),
+      });
+      return response({ success: false, code: "provider_desktop_unverified",
         error: "Could not verify this provider desktop. The original computer is unchanged; inspect its launch or lifecycle status in Manage." }, 409);
+    }
+    return response({ success: true, data: { prepared: true } }, 200);
   }
   if (ownerAgent.infrastructure_binding_token_enforced !== true) {
     return response({
@@ -194,12 +206,26 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   const origin = controlOrigin();
   if (!origin) {
+    log.error("remote desktop control origin is not configured", new Error("control_origin_unconfigured"), {
+      source: "hivra/agents/[id]/remote-desktop",
+      route: "/api/hivra/agents/[id]/remote-desktop",
+      failureType: "remote_desktop_control_origin_unconfigured",
+      userId,
+      agentId: id,
+    });
     return response({ success: false, error: "Desktop opening is unavailable.", code: "service_unavailable" }, 503);
   }
   let protectedCanary: boolean;
   try {
     protectedCanary = managedHivraProvisionerChannelForServerEnvironment(process.env) === "canary";
-  } catch {
+  } catch (error) {
+    log.error("remote desktop deployment channel is invalid", error, {
+      source: "hivra/agents/[id]/remote-desktop",
+      route: "/api/hivra/agents/[id]/remote-desktop",
+      failureType: "remote_desktop_invalid_channel",
+      userId,
+      agentId: id,
+    });
     return response({ success: false, error: "Desktop opening is unavailable.", code: "service_unavailable" }, 503);
   }
   const managedControlBypassRequired = protectedCanary && ownerAgent.deployment_mode === "hivra-managed";
@@ -257,15 +283,20 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!result.ok) {
       const pending = result.code === "desktop_prepare_pending";
       const notReady = result.code === "computer_not_ready";
-      log.warn("owner Omarchy preparation failed", {
+      const logCtx = {
         source: "hivra/agents/[id]/remote-desktop",
+        route: "/api/hivra/agents/[id]/remote-desktop",
         failureType: pending ? "omarchy_desktop_prepare_pending" : notReady
           ? "omarchy_desktop_computer_not_ready" : "omarchy_desktop_prepare_failed",
         userId,
         agentId: id,
         targetId: result.targetId,
         vmid: result.vmid,
-      });
+        code: result.code,
+        reason: result.error?.slice(0, 200),
+      };
+      if (notReady) log.warn("owner Omarchy preparation failed", logCtx);
+      else log.error("owner Omarchy preparation failed", new Error(result.error || result.code || "omarchy_desktop_prepare_failed"), logCtx);
       return response({
         success: false,
         error: pending ? result.error : notReady
@@ -300,15 +331,20 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!result.ok) {
       const pending = result.code === "desktop_prepare_pending";
       const notReady = result.code === "computer_not_ready";
-      log.warn("owner Windows preparation failed", {
+      const logCtx = {
         source: "hivra/agents/[id]/remote-desktop",
+        route: "/api/hivra/agents/[id]/remote-desktop",
         failureType: pending ? "windows_desktop_prepare_pending" : notReady
           ? "windows_desktop_computer_not_ready" : "windows_desktop_prepare_failed",
         userId,
         agentId: id,
         targetId: result.targetId,
         vmid: result.vmid,
-      });
+        code: result.code,
+        reason: result.error?.slice(0, 200),
+      };
+      if (notReady) log.warn("owner Windows preparation failed", logCtx);
+      else log.error("owner Windows preparation failed", new Error(result.error || result.code || "windows_desktop_prepare_failed"), logCtx);
       return response({
         success: false,
         error: pending ? result.error : notReady
@@ -344,11 +380,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     log.warn("owner remote desktop capability refresh failed", {
       source: "hivra/agents/[id]/remote-desktop",
+      route: "/api/hivra/agents/[id]/remote-desktop",
       failureType: "remote_desktop_capability_refresh_failed",
       userId,
       agentId: id,
       targetId: inspected.targetId,
       vmid: inspected.vmid,
+      code: inspected.code,
+      reason: inspected.error?.slice(0, 200),
     });
     return response({
       success: false,
@@ -376,14 +415,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!result.ok) {
     const notReady = result.code === "computer_not_ready" || result.error === "Agent is not in a stable, identity-bound running state.";
     const pending = result.code === "desktop_prepare_pending";
-    log.warn("owner remote desktop preparation failed", {
+    const logCtx = {
       source: "hivra/agents/[id]/remote-desktop",
-      failureType: notReady ? "remote_desktop_computer_not_ready" : "remote_desktop_prepare_failed",
+      route: "/api/hivra/agents/[id]/remote-desktop",
+      failureType: notReady ? "remote_desktop_computer_not_ready" : pending ? "remote_desktop_prepare_pending" : "remote_desktop_prepare_failed",
       userId,
       agentId: id,
       targetId: result.targetId,
       vmid: result.vmid,
-    });
+      code: result.code,
+      reason: result.error?.slice(0, 200),
+    };
+    if (notReady) log.warn("owner remote desktop preparation failed", logCtx);
+    else log.error("owner remote desktop preparation failed", new Error(result.error || result.code || "remote_desktop_prepare_failed"), logCtx);
     return response({
       success: false,
       error: pending ? result.error : notReady
