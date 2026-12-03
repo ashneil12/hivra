@@ -1,0 +1,136 @@
+{
+  "slug": "omr",
+  "checkedAt": "2026-12-03T09:34:45.705Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "duhanguler/omr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "duhanguler/omr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/duhanguler/omr:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/duhanguler/omr:latest",
+        "digest": "sha256:38348c9d5550b822552b8dc61855f3df99e82a0d0895aa5c7db22f9ff35960e7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-omr-e1ky5b",
+        "hostPort": 4414,
+        "image": "ghcr.io/duhanguler/omr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-omr-e1ky5b",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4414:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-omr-e1ky5b-data:/data",
+          "ghcr.io/duhanguler/omr:latest"
+        ],
+        "pullStdout": "sum\n2942f9047e6a: Download complete\n7efbce397249: Pull complete\nbbe7053e6def: Pull complete\n6687c5461c00: Pull complete\n56a5fe213ad5: Pull complete\n2e031fc22a02: Pull complete\n2942f9047e6a: Pull complete\n1d7d4c645768: Pull complete\n60a0d956d2d3: Verifying Checksum\n60a0d956d2d3: Download complete\n60a0d956d2d3: Pull complete\nDigest: sha256:38348c9d5550b822552b8dc61855f3df99e82a0d0895aa5c7db22f9ff35960e7\nStatus: Downloaded newer image for ghcr.io/duhanguler/omr:latest\nghcr.io/duhanguler/omr:latest\n",
+        "runStdout": "7d8fe73da93e7becb1678abf9d0dc52b85efd29712706edd55e16f3b6823a6b7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "93.34MiB / 7.747GiB",
+        "memBytes": 97874084
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-omr-e1ky5b",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63668,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>OMRKit Studio — Optical Mark Recognition Workbench</title>\n    <meta\n      name=\"description\"\n      content=\"Precision Optical Mark Recognition workbench: ArUco sheet generator, interactive visual template designer, HITL review queue, live c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DuHD44JO.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 93.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 97874084,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

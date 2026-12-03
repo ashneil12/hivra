@@ -1,0 +1,136 @@
+{
+  "slug": "emailfilter",
+  "checkedAt": "2026-12-03T08:40:10.660Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "stefanpejcic/EmailFilter is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "stefanpejcic/EmailFilter",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stefanpejcic/emailfilter:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stefanpejcic/emailfilter:stable",
+        "digest": "sha256:885a71add58444f6fb22d2c64bddb8d5d828f9c2f18ad267af35b2457cad05da",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-emailfilter-rv0s28",
+        "hostPort": 4198,
+        "image": "ghcr.io/stefanpejcic/emailfilter:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-emailfilter-rv0s28",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4198:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-emailfilter-rv0s28-lists:/app/lists",
+          "-v",
+          "hivra-verify-emailfilter-rv0s28-config:/app/config",
+          "-v",
+          "hivra-verify-emailfilter-rv0s28-data:/app/data",
+          "ghcr.io/stefanpejcic/emailfilter:stable"
+        ],
+        "pullStdout": "ae912dcbb31: Download complete\na902e03f9c08: Verifying Checksum\na902e03f9c08: Download complete\neae912dcbb31: Pull complete\na902e03f9c08: Pull complete\n88e2b7defdf6: Verifying Checksum\n88e2b7defdf6: Download complete\n88e2b7defdf6: Pull complete\n01408822dbe4: Download complete\n01408822dbe4: Pull complete\nDigest: sha256:885a71add58444f6fb22d2c64bddb8d5d828f9c2f18ad267af35b2457cad05da\nStatus: Downloaded newer image for ghcr.io/stefanpejcic/emailfilter:stable\nghcr.io/stefanpejcic/emailfilter:stable\n",
+        "runStdout": "357be06ef7ad87ec8b77e3db18748c7ddf53536477e0e8f193d70322563bb8d0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.13MiB / 7.747GiB",
+        "memBytes": 16913531
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-emailfilter-rv0s28",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62409,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"available_endpoints\":{\"/\":{\"methods\":[\"GET\"],\"description\":\"Lists all available API endpoints with basic info.\",\"help_url\":\"/help/\"},\"/blacklist\":{\"methods\":[\"POST\",\"DELETE\"],\"description\":\"Add a domain to the blacklist.\",\"help_url\":\"/help/blacklist\"},\"/feedback/spam\":{\"methods\":[\"POST\"],\"description\":\"Report the domain of an email address as spam. Lowers the domain's reputation.\",\"help_url\":\"/h",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16913531,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "screen-sharing",
+  "checkedAt": "2026-12-03T08:52:02.198Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tonghohin/screen-sharing is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "tonghohin/screen-sharing",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tonghohin/screen-sharing:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tonghohin/screen-sharing:latest",
+        "digest": "sha256:b4144aeb6e298a34d1df98deebb3444c87316a375046c1a60cfbfd8d38fbee2d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-screen-sharing-1ma3u0",
+        "hostPort": 4274,
+        "image": "ghcr.io/tonghohin/screen-sharing:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-screen-sharing-1ma3u0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4274:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-screen-sharing-1ma3u0-data:/data",
+          "ghcr.io/tonghohin/screen-sharing:latest"
+        ],
+        "pullStdout": "mplete\n4470db3e05f5: Verifying Checksum\n4470db3e05f5: Download complete\n51c845fdaca6: Verifying Checksum\n51c845fdaca6: Download complete\n51c845fdaca6: Pull complete\nc1dcc37482cb: Pull complete\na880a9613a5a: Pull complete\na0483eff05de: Pull complete\ne19a98ce628b: Pull complete\n4470db3e05f5: Pull complete\nDigest: sha256:b4144aeb6e298a34d1df98deebb3444c87316a375046c1a60cfbfd8d38fbee2d\nStatus: Downloaded newer image for ghcr.io/tonghohin/screen-sharing:latest\nghcr.io/tonghohin/screen-sharing:latest\n",
+        "runStdout": "6a327e9e7d9a81baf70399adc6b46b663de15f92e45c45c48dc087f47a38b2fd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "95.01MiB / 7.747GiB",
+        "memBytes": 99625206
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-screen-sharing-1ma3u0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53834,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--jBX_K6Zk_h6IKQeSyWe9v--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/83afe278b6a6bb3c-s.p.3a6ba036.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/d5aa86b002132161.css\" data-precedence=\"next\"/><link rel=\"preload\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/061a236f209ec233.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><!--jBX_K6Zk_h6IKQeSyWe9v--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/d5aa86b002132161.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 95.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 99625206,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

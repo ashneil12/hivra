@@ -1,0 +1,136 @@
+{
+  "slug": "telegramfilemanager",
+  "checkedAt": "2026-12-03T09:12:19.579Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mateof/TelegramFileManager is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mateof/TelegramFileManager",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mateof/telegramfilemanager:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/mateof/telegramfilemanager:latest",
+        "digest": "sha256:bc7b00c65f00f7d4f6189341c9be4929a0dc5d761a4bc7f6931b5b434b51bb52",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 93.8s",
+      "evidence": {
+        "container": "hivra-verify-telegramfilemanager-q1wqzp",
+        "hostPort": 4349,
+        "image": "ghcr.io/mateof/telegramfilemanager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-telegramfilemanager-q1wqzp",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4349:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-telegramfilemanager-q1wqzp-data:/data",
+          "ghcr.io/mateof/telegramfilemanager:latest"
+        ],
+        "pullStdout": "ad complete\n5ef336b1638f: Pull complete\n8caa380cde9a: Pull complete\ned3479213abf: Verifying Checksum\ned3479213abf: Download complete\n50f965ef9895: Pull complete\n3393119b6e37: Pull complete\nf1d5f6009aa6: Pull complete\n4f4fb700ef54: Pull complete\ned3479213abf: Pull complete\n50a13e2f242a: Pull complete\nDigest: sha256:bc7b00c65f00f7d4f6189341c9be4929a0dc5d761a4bc7f6931b5b434b51bb52\nStatus: Downloaded newer image for ghcr.io/mateof/telegramfilemanager:latest\nghcr.io/mateof/telegramfilemanager:latest\n",
+        "runStdout": "72afa8bc1157cbf2e8ab1ebbeeed06cd2517723f52ecd7087806e350a6b83a6d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 93.8,
+          "attempts": 46
+        },
+        "memUsage": "159.6MiB / 7.747GiB",
+        "memBytes": 167352730
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-telegramfilemanager-q1wqzp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50063,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <base href=\"/\" />\n    \n    <link href=\"css/bootstrap5/bootstrap.min.css\" rel=\"stylesheet\" />\n    <link href=\"https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css\" rel=\"stylesheet\" />\n    <link href=\"_content/Blazor.Bootst",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/phonecodes.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 159.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 167352730,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

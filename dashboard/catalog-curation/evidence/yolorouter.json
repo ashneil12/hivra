@@ -1,0 +1,136 @@
+{
+  "slug": "yolorouter",
+  "checkedAt": "2026-12-03T09:04:28.381Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "yolorouter/yolorouter is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "yolorouter/yolorouter",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/yolorouter/yolorouter:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/yolorouter/yolorouter:latest",
+        "digest": "sha256:01b1fc738a3cd198e9584f9eec607eb675ac47ed8374f2a4cec155bba54945ac",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-yolorouter-d8w7zr",
+        "hostPort": 4325,
+        "image": "ghcr.io/yolorouter/yolorouter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-yolorouter-d8w7zr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4325:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-yolorouter-d8w7zr-yolorouter:/yolorouter",
+          "ghcr.io/yolorouter/yolorouter:latest"
+        ],
+        "pullStdout": "ting\n90815304fedf: Verifying Checksum\n90815304fedf: Download complete\n281d5a96263b: Verifying Checksum\n281d5a96263b: Download complete\nb0eea05094fe: Download complete\nb4658c5a2310: Download complete\n281d5a96263b: Pull complete\n90815304fedf: Pull complete\nb4658c5a2310: Pull complete\nb0eea05094fe: Pull complete\nDigest: sha256:01b1fc738a3cd198e9584f9eec607eb675ac47ed8374f2a4cec155bba54945ac\nStatus: Downloaded newer image for ghcr.io/yolorouter/yolorouter:latest\nghcr.io/yolorouter/yolorouter:latest\n",
+        "runStdout": "093a27354500367e20baaaa53f50311041882a3eb11b00a3733aa49451a2eb1e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.45MiB / 7.747GiB",
+        "memBytes": 29831987
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-yolorouter-d8w7zr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61859,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/logo-CjnfHfmU.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Run Claude Code (or any AI CLI) on any provider — a free, self-hosted LLM gateway in one binary: four wire protocols, failover, key p",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DnbLi4Q8.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"code\":90002,\"message\":\"method not allowed\",\"timestamp\":1796288668}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29831987,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

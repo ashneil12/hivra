@@ -1,0 +1,136 @@
+{
+  "slug": "webpty",
+  "checkedAt": "2026-12-03T08:15:10.812Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "0xPiranhaCodes/webpty is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "0xPiranhaCodes/webpty",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/0xpiranhacodes/webpty:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/0xpiranhacodes/webpty:latest",
+        "digest": "sha256:17f8af17a5b236e0087f2e6d4e1025e1cbc6fe228e2bd07c3800552e3dd1216b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-webpty-exv7wk",
+        "hostPort": 4004,
+        "image": "ghcr.io/0xpiranhacodes/webpty:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webpty-exv7wk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4004:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webpty-exv7wk-webpty-data:/data",
+          "ghcr.io/0xpiranhacodes/webpty:latest"
+        ],
+        "pullStdout": "ete\n0f63de0a061b: Verifying Checksum\n0f63de0a061b: Download complete\n14a4754c352f: Verifying Checksum\n14a4754c352f: Download complete\n14a4754c352f: Pull complete\n1968761a805a: Verifying Checksum\n1968761a805a: Download complete\n0f63de0a061b: Pull complete\n4f4fb700ef54: Pull complete\n1968761a805a: Pull complete\nDigest: sha256:17f8af17a5b236e0087f2e6d4e1025e1cbc6fe228e2bd07c3800552e3dd1216b\nStatus: Downloaded newer image for ghcr.io/0xpiranhacodes/webpty:latest\nghcr.io/0xpiranhacodes/webpty:latest\n",
+        "runStdout": "e68c5b647b2de5b398357da20187493afa70b9c4d5f359dd8f0989fa776a8ef7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "10.11MiB / 7.747GiB",
+        "memBytes": 10601103
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webpty-exv7wk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64067,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#07090d\" />\n    <meta name=\"color-scheme\" content=\"dark\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <title>webpty</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-mSlSbl",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-mSlSblsb.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10601103,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

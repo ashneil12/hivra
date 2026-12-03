@@ -1,0 +1,136 @@
+{
+  "slug": "caddyproxymanager",
+  "checkedAt": "2026-12-03T08:48:51.775Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Pacerino/CaddyProxyManager is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Pacerino/CaddyProxyManager",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/pacerino/caddyproxymanager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/pacerino/caddyproxymanager:latest",
+        "digest": "sha256:6d50d8728439d8082793182068987760f4d32a56b41c1a00db29cf3f9922e82b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-caddyproxymanager-3gey65",
+        "hostPort": 4254,
+        "image": "ghcr.io/pacerino/caddyproxymanager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-caddyproxymanager-3gey65",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4254:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-caddyproxymanager-3gey65-data:/data",
+          "ghcr.io/pacerino/caddyproxymanager:latest"
+        ],
+        "pullStdout": "00ef54: Pull complete\nf3401b230096: Verifying Checksum\nf3401b230096: Download complete\nbd48046a9006: Verifying Checksum\nbd48046a9006: Download complete\nbd48046a9006: Pull complete\nafc39f090050: Verifying Checksum\nafc39f090050: Download complete\nafc39f090050: Pull complete\nf3401b230096: Pull complete\nDigest: sha256:6d50d8728439d8082793182068987760f4d32a56b41c1a00db29cf3f9922e82b\nStatus: Downloaded newer image for ghcr.io/pacerino/caddyproxymanager:latest\nghcr.io/pacerino/caddyproxymanager:latest\n",
+        "runStdout": "fa7a65c759a87f21a1d6a091d8f91f2e9189217c4e4f5ccf0ca710ae6a242b45",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.84MiB / 7.747GiB",
+        "memBytes": 30240932
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-caddyproxymanager-3gey65",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51603,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Caddy Proxy Manager</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-BlMmpaVZ.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-DXXeXmdN.css\">\n  </head>\n  <body>\n    <div id=\"root\"></div>\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BlMmpaVZ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30240932,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

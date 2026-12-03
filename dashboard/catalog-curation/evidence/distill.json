@@ -1,0 +1,131 @@
+{
+  "slug": "distill",
+  "checkedAt": "2026-12-03T08:24:01.186Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Siddhant-K-code/distill is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Siddhant-K-code/distill",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/siddhant-k-code/distill:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/siddhant-k-code/distill:latest",
+        "digest": "sha256:a761030ebaef3fd1680aedfb7f4f09523070e986e35c40b21831e70a6469fa4c",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-distill-qzdoq4",
+        "hostPort": 4091,
+        "image": "ghcr.io/siddhant-k-code/distill:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-distill-qzdoq4",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4091:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-distill-qzdoq4-data:/data",
+          "ghcr.io/siddhant-k-code/distill:latest"
+        ],
+        "pullStdout": "\n4f4fb700ef54: Download complete\n6a0ac1617861: Download complete\n08221eac76b2: Verifying Checksum\n08221eac76b2: Download complete\n6a0ac1617861: Pull complete\n08221eac76b2: Pull complete\n4f4fb700ef54: Pull complete\n97f0e3b1eb1b: Verifying Checksum\n97f0e3b1eb1b: Download complete\n97f0e3b1eb1b: Pull complete\nDigest: sha256:a761030ebaef3fd1680aedfb7f4f09523070e986e35c40b21831e70a6469fa4c\nStatus: Downloaded newer image for ghcr.io/siddhant-k-code/distill:latest\nghcr.io/siddhant-k-code/distill:latest\n",
+        "runStdout": "81e7025650c2560e39804e7c2f4808c9a4d53a06256c6b8a87dcaf17f247b8c0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "184.8MiB / 7.747GiB",
+        "memBytes": 193776845
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-distill-qzdoq4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53197,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"docs\":\"/docs\",\"endpoints\":{\"dedupe\":\"POST /v1/dedupe\",\"dedupe_stream\":\"POST /v1/dedupe/stream\",\"health\":\"GET /health\",\"memory_recall\":\"POST /v1/memory/recall\",\"memory_store\":\"POST /v1/memory/store\",\"metrics\":\"GET /metrics\",\"pipeline\":\"POST /v1/pipeline\"},\"name\":\"Distill API\",\"openapi\":\"/openapi.yaml\",\"version\":\"0.9.0\"}\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "{\"docs\":\"/docs\",\"endpoints\":{\"dedupe\":\"POST /v1/dedupe\",\"dedupe_stream\":\"POST /v1/dedupe/stream\",\"health\":\"GET /health\",\"memory_recall\":\"POST /v1/memory/recall\",\"memory_store\":\"POST /v1/memory/store\",\"metrics\":\"GET /metrics\",\"pipeline\":\"POST /v1/pipeline\"},\"name\":\"Distill API\",\"openapi\":\"/openapi.ya"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 184.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 193776845,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

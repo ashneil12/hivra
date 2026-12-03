@@ -1,0 +1,136 @@
+{
+  "slug": "freeboxos-ultra-dashboard",
+  "checkedAt": "2026-12-03T08:44:26.017Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "HGHugo/FreeboxOS-Ultra-Dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "HGHugo/FreeboxOS-Ultra-Dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/hghugo/freeboxos-ultra-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/hghugo/freeboxos-ultra-dashboard:latest",
+        "digest": "sha256:730bb207fe9c9867d281ebedff6331c13e523b3b6c63af8250ba5804efdfded4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-freeboxos-ultra-dashboard-ofuq0c",
+        "hostPort": 4228,
+        "image": "ghcr.io/hghugo/freeboxos-ultra-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-freeboxos-ultra-dashboard-ofuq0c",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4228:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-freeboxos-ultra-dashboard-ofuq0c-freebox-data:/app/data",
+          "ghcr.io/hghugo/freeboxos-ultra-dashboard:latest"
+        ],
+        "pullStdout": "complete\nbda5d7ef971f: Pull complete\n13e45b12880f: Pull complete\ncd322d0ddd02: Pull complete\naa45c21a1502: Pull complete\n968a73f04b6f: Pull complete\n2667e546a532: Pull complete\n6f48e964c22d: Pull complete\n21330c846be0: Pull complete\n45c3198f2a60: Pull complete\na8dc0cf52295: Pull complete\nDigest: sha256:730bb207fe9c9867d281ebedff6331c13e523b3b6c63af8250ba5804efdfded4\nStatus: Downloaded newer image for ghcr.io/hghugo/freeboxos-ultra-dashboard:latest\nghcr.io/hghugo/freeboxos-ultra-dashboard:latest\n",
+        "runStdout": "0739f73982e4bb039f281a6fb4951a81aa01d6383ffd8c14d920c426be4ebb6c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "22.84MiB / 7.747GiB",
+        "memBytes": 23949476
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-freeboxos-ultra-dashboard-ofuq0c",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65193,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"fr\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Freebox OS Ultra Dashboard</title>\n    <script src=\"https://cdn.tailwindcss.com\"></script>\n    <style>\n      /* Custom scrollbar for dark theme */\n      ::-webkit-scrollbar {\n        width: 6px;\n        height: 6px;\n      }\n    ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CpYqPDtp.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"fr\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Freebox OS Ultra Dashboard</title>\n    <script src=\"https://cdn.tailwindcss.com\"></script>\n    <style>\n      /* Custom scrollbar"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23949476,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

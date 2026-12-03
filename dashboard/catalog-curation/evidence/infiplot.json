@@ -1,0 +1,136 @@
+{
+  "slug": "infiplot",
+  "checkedAt": "2026-12-03T09:23:50.015Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zonghaoyuan/infiplot is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "zonghaoyuan/infiplot",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zonghaoyuan/infiplot:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zonghaoyuan/infiplot:latest",
+        "digest": "sha256:50ef9eed05a4f79fd395d34dc98ef8c40cbabb85cc3cca0ab5d398d1838f5d07",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-infiplot-exh1p2",
+        "hostPort": 4383,
+        "image": "ghcr.io/zonghaoyuan/infiplot:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-infiplot-exh1p2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4383:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-infiplot-exh1p2-data:/data",
+          "ghcr.io/zonghaoyuan/infiplot:latest"
+        ],
+        "pullStdout": "394d: Download complete\n65dbce53a885: Verifying Checksum\n65dbce53a885: Download complete\n3a9ba6859cb1: Pull complete\n1dd181198447: Pull complete\n4749b9b026c9: Pull complete\n9dc5c3130362: Pull complete\na0b111286a85: Pull complete\n65dbce53a885: Pull complete\nf89bacf6394d: Pull complete\nf27cacc3bf3e: Pull complete\nDigest: sha256:50ef9eed05a4f79fd395d34dc98ef8c40cbabb85cc3cca0ab5d398d1838f5d07\nStatus: Downloaded newer image for ghcr.io/zonghaoyuan/infiplot:latest\nghcr.io/zonghaoyuan/infiplot:latest\n",
+        "runStdout": "8c400d3626de6807655de603c2d684b18f295aa43ec1ab4db1dd62fcd3222118",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "64.57MiB / 7.747GiB",
+        "memBytes": 67706552
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-infiplot-exh1p2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56936,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"zh-CN\" class=\"cormorant_garamond_9c47d8ab-module__xQxs4q__variable inter_18154246-module__n5x50W__variable\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0-3ia98rzwv_q.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2grf",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3b89mb-7ryzct.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"zh-CN\" class=\"cormorant_garamond_9c47d8ab-module__xQxs4q__variable inter_18154246-module__n5x50W__variable\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chun"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 64.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 67706552,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

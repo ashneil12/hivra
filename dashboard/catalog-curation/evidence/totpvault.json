@@ -1,0 +1,132 @@
+{
+  "slug": "totpvault",
+  "checkedAt": "2026-12-03T09:30:31.156Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "token2/TOTPVault is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "token2/TOTPVault",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/token2/totpvault:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/token2/totpvault:latest",
+        "digest": "sha256:266dd03b0a1c5d02cd15752283819ec8a33863a9cd6f8190f3de5e5bc743cba2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-totpvault-lst1ta",
+        "hostPort": 4405,
+        "image": "ghcr.io/token2/totpvault:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-totpvault-lst1ta",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4405:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-totpvault-lst1ta-data:/data",
+          "ghcr.io/token2/totpvault:latest"
+        ],
+        "pullStdout": "ull complete\n7aeeef37f499: Pull complete\nbcc6810fc67e: Pull complete\n4f4fb700ef54: Pull complete\n699e192cca61: Pull complete\na787ca0f9539: Pull complete\n78a49cc042cb: Pull complete\n49d260ac875e: Pull complete\n7e9032df768a: Pull complete\n611feff7c8a4: Pull complete\nbe18aa281f37: Pull complete\n2e81e09599bc: Pull complete\nDigest: sha256:266dd03b0a1c5d02cd15752283819ec8a33863a9cd6f8190f3de5e5bc743cba2\nStatus: Downloaded newer image for ghcr.io/token2/totpvault:latest\nghcr.io/token2/totpvault:latest\n",
+        "runStdout": "7248e66b0c7c190b363b80774e4f72294bfb730d959a6e7514b4ff844bccb26a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "17.38MiB / 7.747GiB",
+        "memBytes": 18224251
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-totpvault-lst1ta",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61021,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<br />\n<b>Fatal error</b>:  Uncaught PDOException: PDO::__construct(): php_network_getaddresses: getaddrinfo for db failed: Name or service not known in /var/www/html/src/Database.php:12\nStack trace:\n#0 /var/www/html/src/Database.php(12): PDO-&gt;__construct('mysql:host=db;p...', 'totpvault', Object(SensitiveParameterValue), Array)\n#1 /var/www/html/src/Auth.php(9): Database::getInstance()\n#2 /var/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<br />\n<b>Fatal error</b>:  Uncaught PDOException: PDO::__construct(): php_network_getaddresses: getaddrinfo for db failed: Name or service not known in /var/www/html/src/Database.php:12\nStack trace:\n#0 /var/www/html/src/Database.php(12): PDO-&gt;__construct('mysql:host=db;p...', 'totpvault', Object"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 18224251,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

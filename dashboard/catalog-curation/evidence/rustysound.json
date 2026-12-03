@@ -1,0 +1,136 @@
+{
+  "slug": "rustysound",
+  "checkedAt": "2026-12-03T08:17:03.436Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AD-Archer/RustySound is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "AD-Archer/RustySound",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ad-archer/rustysound:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ad-archer/rustysound:latest",
+        "digest": "sha256:9a4953c7fa5c543fe45033d25b9212ea6e585220f1316700ee52277d27cb6ced",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rustysound-8z30jm",
+        "hostPort": 4033,
+        "image": "ghcr.io/ad-archer/rustysound:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rustysound-8z30jm",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4033:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rustysound-8z30jm-data:/data",
+          "ghcr.io/ad-archer/rustysound:latest"
+        ],
+        "pullStdout": "ecksum\nb9c6ee6a30f8: Download complete\nb9c6ee6a30f8: Pull complete\n69d81d552257: Download complete\n69d81d552257: Pull complete\nc567e087f9ef: Verifying Checksum\nc567e087f9ef: Download complete\nda90db506dd5: Verifying Checksum\nda90db506dd5: Download complete\nda90db506dd5: Pull complete\nc567e087f9ef: Pull complete\nDigest: sha256:9a4953c7fa5c543fe45033d25b9212ea6e585220f1316700ee52277d27cb6ced\nStatus: Downloaded newer image for ghcr.io/ad-archer/rustysound:latest\nghcr.io/ad-archer/rustysound:latest\n",
+        "runStdout": "2e040716ca0e802076b027dd779514555781431f8725447ee5edeb58840de4da",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "29.2MiB / 7.747GiB",
+        "memBytes": 30618419
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rustysound-8z30jm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65424,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <title>RustySound</title>\n        <meta content=\"text/html;charset=utf-8\" http-equiv=\"Content-Type\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n        <meta charset=\"UTF-8\" />\n    <link rel=\"preload\" as=\"script\" href=\"/./assets/rustysound-dxhb383c82e42c25bf.js\" crossorigin></head>\n    <body>\n        <div id=\"m",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/rustysound-dxhb383c82e42c25bf.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30618419,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,132 @@
+{
+  "slug": "openevse-gui-nightshift",
+  "checkedAt": "2026-12-03T08:42:59.363Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "OpenEVSE/openevse-gui-nightshift is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "OpenEVSE/openevse-gui-nightshift",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/openevse/openevse-wifi-native:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/openevse/openevse-wifi-native:latest",
+        "digest": "sha256:c3b906e7d12eece643f1f3ac53bf004700d03436ad73509ea2ca292bfd94c6a4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-openevse-gui-nightshift-6fzdf5",
+        "hostPort": 4215,
+        "image": "ghcr.io/openevse/openevse-wifi-native:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-openevse-gui-nightshift-6fzdf5",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4215:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-openevse-gui-nightshift-6fzdf5-data:/data",
+          "ghcr.io/openevse/openevse-wifi-native:latest"
+        ],
+        "pullStdout": "4fb700ef54: Download complete\nd3257a353d6d: Verifying Checksum\nd3257a353d6d: Download complete\n8e8df94085bf: Download complete\n8e8df94085bf: Pull complete\n6b313ed29813: Pull complete\n1b5fa1eb5ed5: Pull complete\nd3257a353d6d: Pull complete\ndf87cbaf8870: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:c3b906e7d12eece643f1f3ac53bf004700d03436ad73509ea2ca292bfd94c6a4\nStatus: Downloaded newer image for ghcr.io/openevse/openevse-wifi-native:latest\nghcr.io/openevse/openevse-wifi-native:latest\n",
+        "runStdout": "a9104ba24d55e380ad98ed152d458ef7a3980f8076f78511ff6366cedd052862",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "8.656MiB / 7.747GiB",
+        "memBytes": 9076474
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-openevse-gui-nightshift-6fzdf5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64246,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\u001f�\b\u0000\u0000\u0000\u0000\u0000\u0002\u0003�Vg��6\f��S�rz������{�\u0015CB#z)RKP��}��\u0003�&9I(j�%��2C�\u0007�\u0001Ч�v�dx^\u0011\u0014�4��\r�/0h�\u00073�١m\u0000ÂPu�x,) �\u0002=S8�ݼqJ��`y˸]\bh4���A�:\u001c��!\u000f�\u0002C(\b��@yl���|R����� \u000bX��\r&?�*-18\u0000\u0018s\u0012�\t��LA�\u0002ǯ_\u0007��O?C�>�[����x��py�]�B\u00058�\b\u0010\"4�!�J@���\u000b����\u0019�\u0010�״X��lr�\f���l�v�U(\u000e*j�$������F#X������%(�.�r�ڵ\u00045�O2��ʺ���5�s�\nE,���vv���\u0015ٓ�����g\u0017��\u001dU\n��3�$�.=Q\fs��{?�:\u001e,p@��8KP:E�\u000bCa����,x�ljI6t\u0018�f\u0018�?y1ܐ(�Hǯ�F\"*�Ī���=�\u0013��?3��)b�x|��32(7�\\���\u001at0",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"msg\":\"invalid\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 9076474,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,132 @@
+{
+  "slug": "queuedash",
+  "checkedAt": "2026-12-03T08:43:33.849Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alexbudure/queuedash is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "alexbudure/queuedash",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alexbudure/queuedash:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alexbudure/queuedash:latest",
+        "digest": "sha256:4b43be3e4dbbb3ce5ae33eea5700e6d18d192ab6b0becba4b56df8ed9e03322f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-queuedash-wx6eig",
+        "hostPort": 4223,
+        "image": "ghcr.io/alexbudure/queuedash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-queuedash-wx6eig",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4223:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-queuedash-wx6eig-data:/data",
+          "ghcr.io/alexbudure/queuedash:latest"
+        ],
+        "pullStdout": "nload complete\nf4d5dd9ca948: Verifying Checksum\nf4d5dd9ca948: Download complete\n0dcb2c7e0c71: Verifying Checksum\n0dcb2c7e0c71: Download complete\nf4d5dd9ca948: Pull complete\n55b8fb901c20: Pull complete\n432b63bc3e36: Pull complete\nea0a185bc749: Pull complete\n3e7e7624e12f: Pull complete\n0dcb2c7e0c71: Pull complete\nDigest: sha256:4b43be3e4dbbb3ce5ae33eea5700e6d18d192ab6b0becba4b56df8ed9e03322f\nStatus: Downloaded newer image for ghcr.io/alexbudure/queuedash:latest\nghcr.io/alexbudure/queuedash:latest\n",
+        "runStdout": "7ad2352b78f00d008ba32d1e639376faffb87fbe270d9b2831297313a0100dfd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "94.52MiB / 7.747GiB",
+        "memBytes": 99111404
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-queuedash-wx6eig",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64599,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n    <html lang=\"en\">\n      <head>\n        <meta charset=\"UTF-8\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <style>\n          html,\n          body {\n            margin: 0;\n            min-height: 100%;\n          }\n          #root {\n            min-height: 100vh;\n          }\n        </style>\n        <link\n          rel=\"icon\"\n         ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 94.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 99111404,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

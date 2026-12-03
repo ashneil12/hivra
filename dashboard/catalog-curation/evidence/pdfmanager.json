@@ -1,0 +1,135 @@
+{
+  "slug": "pdfmanager",
+  "checkedAt": "2026-12-03T08:14:47.469Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "G0rsthir/pdfmanager is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "G0rsthir/pdfmanager",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/g0rsthir/pdfmanager:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/g0rsthir/pdfmanager:latest",
+        "digest": "sha256:99884cbd00dfbe87ef99f3d904267ab986805ade693df96d86e9fd70305d2a34",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-pdfmanager-627lmr",
+        "hostPort": 3996,
+        "image": "ghcr.io/g0rsthir/pdfmanager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pdfmanager-627lmr",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3996:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pdfmanager-627lmr-app-storage:/app/storage",
+          "ghcr.io/g0rsthir/pdfmanager:latest"
+        ],
+        "pullStdout": "96c25c: Download complete\n3c8286903875: Pull complete\neb5666bf5c8c: Verifying Checksum\neb5666bf5c8c: Download complete\neb5666bf5c8c: Pull complete\n5e54136e18ee: Pull complete\n617a0b808dd0: Pull complete\n99a7331f3416: Pull complete\n569bd28b75a4: Pull complete\nb7684f340448: Pull complete\n01454696c25c: Pull complete\nDigest: sha256:99884cbd00dfbe87ef99f3d904267ab986805ade693df96d86e9fd70305d2a34\nStatus: Downloaded newer image for ghcr.io/g0rsthir/pdfmanager:latest\nghcr.io/g0rsthir/pdfmanager:latest\n",
+        "runStdout": "64707d991cc8f0a3e9150d9fc6bfa575747d98cc5527ca20fcda0a18dc821b2c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "139.6MiB / 7.747GiB",
+        "memBytes": 146381210
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pdfmanager-627lmr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63814,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/app.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>PDF Manager</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CfOZVIiT.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldown-runtime-BWaJ3C7D",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CfOZVIiT.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 139.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 146381210,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "car-costs",
+  "checkedAt": "2026-12-03T09:29:55.446Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "colfin22/car-costs is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "colfin22/car-costs",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/colfin22/car-costs:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/colfin22/car-costs:latest",
+        "digest": "sha256:82f969cbc2e7b2aba2e50766281931fc983ede1164398d355ff5916de5e78fc6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-car-costs-qkrxwo",
+        "hostPort": 4403,
+        "image": "ghcr.io/colfin22/car-costs:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-car-costs-qkrxwo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4403:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-car-costs-qkrxwo-carcosts-data:/srv/data",
+          "ghcr.io/colfin22/car-costs:latest"
+        ],
+        "pullStdout": "0922d1fc1a5f: Pull complete\nb41621e272b0: Pull complete\n64074ecd150a: Pull complete\n4f4fb700ef54: Pull complete\n3ef0e996cf27: Pull complete\nbc980c9352a4: Verifying Checksum\nbc980c9352a4: Download complete\nbc980c9352a4: Pull complete\n2f67229acf81: Pull complete\n8687a24bfe7f: Pull complete\ne98c89aef135: Pull complete\nDigest: sha256:82f969cbc2e7b2aba2e50766281931fc983ede1164398d355ff5916de5e78fc6\nStatus: Downloaded newer image for ghcr.io/colfin22/car-costs:latest\nghcr.io/colfin22/car-costs:latest\n",
+        "runStdout": "9009d22de41800475363ca21885e614b92942d21104f9745dfac59a485ab07f2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "39.79MiB / 7.747GiB",
+        "memBytes": 41722839
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-car-costs-qkrxwo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60636,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<title>Car Costs</title>\n<link rel=\"icon\" href=\"/static/icon.svg\" type=\"image/svg+xml\">\n<link rel=\"apple-touch-icon\" href=\"/static/icon-192.png\">\n<link rel=\"manifest\" href=\"/static/manifest.json\">\n<meta name=\"theme-color\" content=\"#2563eb\">\n<style>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js?v=62",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Car Costs — login</title>\n<link rel=\"icon\" href=\"/static/icon.svg\" type=\"image/svg+xml\">\n<link rel=\"apple-touch-icon\" href=\"/static/icon-192.png\">\n<link rel=\"manifes"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 39.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 41722839,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

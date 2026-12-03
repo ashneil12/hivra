@@ -1,0 +1,136 @@
+{
+  "slug": "pixivbiu",
+  "checkedAt": "2026-12-03T08:52:31.999Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "txperl/PixivBiu is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "txperl/PixivBiu",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/txperl/pixivbiu:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/txperl/pixivbiu:latest",
+        "digest": "sha256:837744474b773b065929010672381ea2232255b3cd0df164a5903b0da1b32747",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-pixivbiu-gsyey1",
+        "hostPort": 4278,
+        "image": "ghcr.io/txperl/pixivbiu:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pixivbiu-gsyey1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4278:4001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pixivbiu-gsyey1-pixivbiu-data:/data",
+          "-v",
+          "hivra-verify-pixivbiu-gsyey1-downloads:/downloads",
+          "ghcr.io/txperl/pixivbiu:latest"
+        ],
+        "pullStdout": "wnload complete\n7bc5ff7be382: Verifying Checksum\n7bc5ff7be382: Download complete\nfe487d8f675b: Verifying Checksum\nfe487d8f675b: Download complete\nfe487d8f675b: Pull complete\n761a0d53e5b2: Verifying Checksum\n761a0d53e5b2: Download complete\n7bc5ff7be382: Pull complete\na8a177440c6a: Pull complete\n761a0d53e5b2: Pull complete\nDigest: sha256:837744474b773b065929010672381ea2232255b3cd0df164a5903b0da1b32747\nStatus: Downloaded newer image for ghcr.io/txperl/pixivbiu:latest\nghcr.io/txperl/pixivbiu:latest\n",
+        "runStdout": "8a868c66e64bbb0fcb160ca1a91e29db98b5df841d59ba57f59e0975e9bde0de",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "14.4MiB / 7.747GiB",
+        "memBytes": 15099494
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pixivbiu-gsyey1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54151,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <meta name=\"color-scheme\" content=\"light dark\" />\n        <title>PixivBiu v3</title>\n        <script src=\"/theme-init.js\"></script>\n      <script type=\"module\" crossorig",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <meta name=\"color-scheme\" content=\"light dark\" />\n        <title>Pixi"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15099494,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

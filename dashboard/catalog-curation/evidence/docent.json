@@ -1,0 +1,132 @@
+{
+  "slug": "docent",
+  "checkedAt": "2026-12-03T08:42:26.199Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "danmunz/docent is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "danmunz/docent",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/danmunz/docent:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/danmunz/docent:latest",
+        "digest": "sha256:ca933813b3e87553f76db74f542230e487734e080b46e16239af4d89adf49a13",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-docent-cd8dg0",
+        "hostPort": 4212,
+        "image": "ghcr.io/danmunz/docent:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-docent-cd8dg0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4212:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-docent-cd8dg0-docent-data:/data",
+          "ghcr.io/danmunz/docent:latest"
+        ],
+        "pullStdout": "ownload complete\ncda3d70ae7d7: Pull complete\nc5eeaf4a6f9f: Pull complete\n4e73f0147a75: Pull complete\n6c2a9a44e0b2: Pull complete\nb68c1405675e: Pull complete\n7fa9eae398b9: Pull complete\n1821bc1f49ec: Pull complete\nc1e91cab60c1: Pull complete\n327ea5008855: Pull complete\nc202d54d1c88: Pull complete\n265ff389f364: Pull complete\nDigest: sha256:ca933813b3e87553f76db74f542230e487734e080b46e16239af4d89adf49a13\nStatus: Downloaded newer image for ghcr.io/danmunz/docent:latest\nghcr.io/danmunz/docent:latest\n",
+        "runStdout": "b613683869449383f092f82bed0487c7ba48ed6c960ef56322cec8ee66c37bc6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "93.5MiB / 7.747GiB",
+        "memBytes": 98041856
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-docent-cd8dg0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63869,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Docent — Send art to your Samsung Frame TV with one click</title>\n<meta name=\"description\" content=\"Drop any image into Docent and press one button to display it on your Samsung Frame TV. No Samsung app, no USB drive. Manage your gallery from a museum-quality w",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 93.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 98041856,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

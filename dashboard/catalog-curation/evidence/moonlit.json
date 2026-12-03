@@ -1,0 +1,136 @@
+{
+  "slug": "moonlit",
+  "checkedAt": "2026-12-03T09:07:52.615Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bgwastu/moonlit is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "bgwastu/moonlit",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bgwastu/moonlit:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bgwastu/moonlit:latest",
+        "digest": "sha256:af3422e6b0e387660127499327f8a9fd88ccf83a83d3e9aea681450a82b021a7",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-moonlit-8bw43d",
+        "hostPort": 4339,
+        "image": "ghcr.io/bgwastu/moonlit:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-moonlit-8bw43d",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4339:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-moonlit-8bw43d-moonlit-data:/app/data",
+          "ghcr.io/bgwastu/moonlit:latest"
+        ],
+        "pullStdout": "l complete\n0ae837c77dbf: Download complete\n0ae837c77dbf: Pull complete\n408ac788c5df: Pull complete\n18bdc40182ea: Pull complete\n3c99b08b2532: Pull complete\n1868dbe8bd16: Pull complete\na9baa464a273: Pull complete\n9148a7aeabb1: Pull complete\ncf5f067d7263: Pull complete\nf65391147981: Pull complete\nb9174c7e377c: Pull complete\nDigest: sha256:af3422e6b0e387660127499327f8a9fd88ccf83a83d3e9aea681450a82b021a7\nStatus: Downloaded newer image for ghcr.io/bgwastu/moonlit:latest\nghcr.io/bgwastu/moonlit:latest\n",
+        "runStdout": "aed6e84e0a59577535d7f97b2af67b1ff971be5e6a44339978868c5aa117fe49",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "85.75MiB / 7.747GiB",
+        "memBytes": 89915392
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-moonlit-8bw43d",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63975,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" style=\"color-scheme:dark;background-color:#1A1B1E\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2v-rv291cn1b-.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/28r2on8v-0ws0.css\" data-precedence=\"next\"/><link rel=\"sty",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/2i51e627rllld.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" style=\"color-scheme:dark;background-color:#1A1B1E\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2v-rv291cn1b-.css\" data-precedence=\"next\"/><link r"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 85.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 89915392,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,142 @@
+{
+  "slug": "chess-blunder-trainer",
+  "checkedAt": "2026-12-03T09:31:47.868Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MrLokans/chess-blunder-trainer is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "MrLokans/chess-blunder-trainer",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mrlokans/blunder-tutor:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mrlokans/blunder-tutor:latest",
+        "digest": "sha256:5d86b57ba871ee04a204a23aa0488eef60615cbef7b7683844840cc3fa0adc31",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.2s",
+      "evidence": {
+        "container": "hivra-verify-chess-blunder-trainer-6ukgcn",
+        "hostPort": 4407,
+        "image": "ghcr.io/mrlokans/blunder-tutor:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chess-blunder-trainer-6ukgcn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4407:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chess-blunder-trainer-6ukgcn-data:/app/data",
+          "ghcr.io/mrlokans/blunder-tutor:latest"
+        ],
+        "pullStdout": "cf528682c: Download complete\n02fcf528682c: Pull complete\nf866ac35fb4b: Pull complete\n8bfbbf5e35bf: Pull complete\na005d4f8ddef: Pull complete\nbf554a5f09c3: Pull complete\nda25c2d57866: Pull complete\n3b81e0364c3d: Pull complete\nc094a97d7ad9: Pull complete\nd0dae5098cc7: Pull complete\n0acc20789840: Pull complete\nDigest: sha256:5d86b57ba871ee04a204a23aa0488eef60615cbef7b7683844840cc3fa0adc31\nStatus: Downloaded newer image for ghcr.io/mrlokans/blunder-tutor:latest\nghcr.io/mrlokans/blunder-tutor:latest\n",
+        "runStdout": "ae9dca895bc2c46e85156d6acd07d35d0976bc6d403f7480efedcb00282f972b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.2,
+          "attempts": 4
+        },
+        "memUsage": "1.097GiB / 7.747GiB",
+        "memBytes": 1177894781
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chess-blunder-trainer-6ukgcn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61825,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\"/>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/favicon.svg\">\n  <title>Setup - Blunder Tutor</title>\n\n  <!-- Base CSS -->\n  <link rel=\"stylesheet\" href=\"/static/css/base.css\">\n  <link rel=\"stylesheet\" href=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/dist/theme-loader.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1123.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1177894781,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

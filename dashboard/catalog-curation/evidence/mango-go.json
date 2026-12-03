@@ -1,0 +1,136 @@
+{
+  "slug": "mango-go",
+  "checkedAt": "2026-12-03T08:07:01.730Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "vrsandeep/mango-go is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "vrsandeep/mango-go",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vrsandeep/mango-go:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vrsandeep/mango-go:latest",
+        "digest": "sha256:6a013395bdaaefffe93f8fcbca7898540ee2c9c4f44022be20e69a8d2964736d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-mango-go-nkhla7",
+        "hostPort": 3900,
+        "image": "ghcr.io/vrsandeep/mango-go:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mango-go-nkhla7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3900:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mango-go-nkhla7-data:/data",
+          "ghcr.io/vrsandeep/mango-go:latest"
+        ],
+        "pullStdout": " layer\n88dc2ff75629: Pulling fs layer\n88dc2ff75629: Verifying Checksum\n88dc2ff75629: Download complete\n347b062cc40d: Verifying Checksum\n347b062cc40d: Download complete\n04326a75a23d: Verifying Checksum\n04326a75a23d: Download complete\n347b062cc40d: Pull complete\n04326a75a23d: Pull complete\n88dc2ff75629: Pull complete\nDigest: sha256:6a013395bdaaefffe93f8fcbca7898540ee2c9c4f44022be20e69a8d2964736d\nStatus: Downloaded newer image for ghcr.io/vrsandeep/mango-go:latest\nghcr.io/vrsandeep/mango-go:latest\n",
+        "runStdout": "2ef769caf376edfa8862dda1470ebe8fc8c2b0a8c8d6cf8dc3f86a1ff57ef163",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "17.04MiB / 7.747GiB",
+        "memBytes": 17867735
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mango-go-nkhla7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59676,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Home - Mango</title>\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">\n    <link rel=\"stylesheet\" href=\"/static/css/ext/phosphor-icons.css\">\n    <link rel=\"stylesheet\" href=\"/static/css/base.css\">\n    <link rel=\"stylesheet\" href=\"/st",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/header.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17867735,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

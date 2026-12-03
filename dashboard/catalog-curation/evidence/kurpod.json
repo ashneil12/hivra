@@ -1,0 +1,134 @@
+{
+  "slug": "kurpod",
+  "checkedAt": "2026-12-03T08:30:00.355Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "srv1n/kurpod is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "srv1n/kurpod",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/srv1n/kurpod-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/srv1n/kurpod-server:latest",
+        "digest": "sha256:a5e32ab3d886d494543802df8637aa123d6aeac917875941da236e43c8a750a2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-kurpod-3fy00k",
+        "hostPort": 4135,
+        "image": "ghcr.io/srv1n/kurpod-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kurpod-3fy00k",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4135:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kurpod-3fy00k-kurpod-data:/data",
+          "ghcr.io/srv1n/kurpod-server:latest"
+        ],
+        "pullStdout": "latest: Pulling from srv1n/kurpod-server\n9d94483a624f: Pulling fs layer\n519d3545a2fe: Pulling fs layer\n9d94483a624f: Download complete\n9d94483a624f: Pull complete\n519d3545a2fe: Verifying Checksum\n519d3545a2fe: Download complete\n519d3545a2fe: Pull complete\nDigest: sha256:a5e32ab3d886d494543802df8637aa123d6aeac917875941da236e43c8a750a2\nStatus: Downloaded newer image for ghcr.io/srv1n/kurpod-server:latest\nghcr.io/srv1n/kurpod-server:latest\n",
+        "runStdout": "4ce4537c66b18407ff6b06b75a4ce414c774a9e79376d7a1e99a7f87c41e8da8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.883MiB / 7.747GiB",
+        "memBytes": 4071621
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kurpod-3fy00k",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56100,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    \n    <!-- Favicons -->\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/favicon-16x16.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32x32.png\" />",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-chK7gwzJ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4071621,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

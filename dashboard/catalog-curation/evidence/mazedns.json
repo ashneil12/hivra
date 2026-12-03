@@ -1,0 +1,134 @@
+{
+  "slug": "mazedns",
+  "checkedAt": "2026-12-03T08:13:57.865Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "amaze-labs/MazeDNS is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "amaze-labs/MazeDNS",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/amaze-labs/mazedns-control-plane:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/amaze-labs/mazedns-control-plane:latest",
+        "digest": "sha256:234fee9d07576a3af517402d034ff47a73e72a5d7108d3360f1735b1be9ed4b9",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-mazedns-1n9iuk",
+        "hostPort": 3985,
+        "image": "ghcr.io/amaze-labs/mazedns-control-plane:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mazedns-1n9iuk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3985:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mazedns-1n9iuk-control-plane-data:/data",
+          "ghcr.io/amaze-labs/mazedns-control-plane:latest"
+        ],
+        "pullStdout": "complete\n3214acf345c0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Pull complete\nc9e740f896b5: Pull complete\n8eeff5edcf1f: Pull complete\n0e918ce2ab37: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:234fee9d07576a3af517402d034ff47a73e72a5d7108d3360f1735b1be9ed4b9\nStatus: Downloaded newer image for ghcr.io/amaze-labs/mazedns-control-plane:latest\nghcr.io/amaze-labs/mazedns-control-plane:latest\n",
+        "runStdout": "e2762aa4ca2e34158249bf993a1cf051564814c6dfe3e5ac3247003cb9ebd8dc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "80.84MiB / 7.747GiB",
+        "memBytes": 84766884
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mazedns-1n9iuk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63309,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <!-- Icons. The ?v= is a cache-buster: Safari keeps a site's favicon (or\n         its absence) for a long time; bump it when the icons change. -->\n    <link rel=\"icon\" href=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BM6hNsfe.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <!-- Icons. The ?v= is a cache-buster: Safari keeps a site's favicon (or\n "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 80.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 84766884,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

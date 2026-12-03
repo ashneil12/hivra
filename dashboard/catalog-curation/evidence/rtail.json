@@ -1,0 +1,136 @@
+{
+  "slug": "rtail",
+  "checkedAt": "2026-12-03T08:52:04.235Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kilianc/rtail is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kilianc/rtail",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kilianc/rtail:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kilianc/rtail:latest",
+        "digest": "sha256:688e99240c5d68002770a59c53d7ee4f410084521362d4a8afdff2aa09121b55",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-rtail-pfumyp",
+        "hostPort": 4275,
+        "image": "ghcr.io/kilianc/rtail:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rtail-pfumyp",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4275:8888",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rtail-pfumyp-data:/data",
+          "ghcr.io/kilianc/rtail:latest"
+        ],
+        "pullStdout": ": Download complete\nbb8d5b55d694: Verifying Checksum\nbb8d5b55d694: Download complete\nf791e47cf52a: Verifying Checksum\nf791e47cf52a: Download complete\na0cded230b28: Verifying Checksum\na0cded230b28: Download complete\nf791e47cf52a: Pull complete\n5f0274714dea: Pull complete\na0cded230b28: Pull complete\nbb8d5b55d694: Pull complete\nDigest: sha256:688e99240c5d68002770a59c53d7ee4f410084521362d4a8afdff2aa09121b55\nStatus: Downloaded newer image for ghcr.io/kilianc/rtail:latest\nghcr.io/kilianc/rtail:latest\n",
+        "runStdout": "30ec59b55de3a0760a2183a2d77cd92efb06e61782066976639c6e6caa1ef985",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "12.11MiB / 7.747GiB",
+        "memBytes": 12698255
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rtail-pfumyp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53850,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"color-scheme\" content=\"dark light\">\n  <title>rtail</title>\n\n  <link href=\"css/main.css\" rel=\"stylesheet\">\n\n  <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n  <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n  <link hr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/bundle.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12698255,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
