@@ -15,6 +15,7 @@ jest.mock("@/lib/authenticated-rate-limit", () => ({ enforceAuthenticatedRouteRa
 jest.mock("@/lib/hivra/agent-cli-meta", () => ({ readAgentSoftwareFromBox: (...args: unknown[]) => mockReadBox(...args) }));
 jest.mock("@/lib/hivra/agent-events", () => ({ logHivraAgentEvent: (...args: unknown[]) => mockLogEvent(...args) }));
 jest.mock("@/lib/logger", () => ({ log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock("@/lib/hivra/after-response", () => ({ runAfterResponse: (task: () => Promise<unknown>) => { void Promise.resolve().then(task); } }));
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
     from: (table: string) => {
@@ -92,9 +93,11 @@ describe("GET", () => {
     expect(mockReadBox).toHaveBeenCalledTimes(1);
   });
 
-  it("reads a stale stored reading again", async () => {
+  it("returns a stale stored reading immediately and refreshes it out-of-band", async () => {
     mockRecord = { agent_id: ID, user_id: "owner", observation: "reported", installed_version: TESTED, observed_at: new Date(Date.now() - 11 * 60_000).toISOString() };
-    await get();
+    const body = await (await get()).json();
+    expect(body.data.view).toEqual({ kind: "current", installed: TESTED });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mockReadBox).toHaveBeenCalledTimes(1);
   });
 

@@ -96,6 +96,102 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       "finally:",
       "    os.close(fd)",
     ].join("\n");
+    if (files.length > 1) {
+      const batchScript = [
+      "import errno, os, struct, sys",
+      "root = os.path.realpath('/workspace')",
+      "target_dir = sys.argv[1]",
+      "os.makedirs(target_dir, exist_ok=True)",
+      "resolved_dir = os.path.realpath(target_dir)",
+      "if resolved_dir != root and not resolved_dir.startswith(root + os.sep):",
+      "    sys.stderr.write('HIVRA_UPLOAD_INVALID_PATH\\n')",
+      "    sys.exit(21)",
+      "buf = sys.stdin.buffer",
+      "def read_exact(n):",
+      "    chunks = []",
+      "    rem = n",
+      "    while rem > 0:",
+      "        part = buf.read(min(65536, rem))",
+      "        if not part:",
+      "            raise EOFError('truncated upload stream')",
+      "        chunks.append(part)",
+      "        rem -= len(part)",
+      "    return b''.join(chunks)",
+      "while True:",
+      "    hdr = buf.read(4)",
+      "    if not hdr:",
+      "        break",
+      "    name_len = struct.unpack('>I', hdr)[0]",
+      "    filename = read_exact(name_len).decode('utf-8')",
+      "    data_len = struct.unpack('>Q', read_exact(8))[0]",
+      "    if '/' in filename or '\\x00' in filename or filename in ('', '.', '..'):",
+      "        sys.stderr.write(f'HIVRA_UPLOAD_INVALID_PATH:{filename}\\n')",
+      "        sys.exit(21)",
+      "    dest = os.path.join(resolved_dir, filename)",
+      "    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW",
+      "    try:",
+      "        fd = os.open(dest, flags, 0o644)",
+      "    except OSError as exc:",
+      "        if exc.errno == errno.ELOOP:",
+      "            sys.stderr.write(f'HIVRA_UPLOAD_SYMLINK_REFUSED:{filename}\\n')",
+      "            sys.exit(22)",
+      "        raise",
+      "    try:",
+      "        rem = data_len",
+      "        while rem > 0:",
+      "            part = buf.read(min(65536, rem))",
+      "            if not part:",
+      "                raise EOFError('truncated file payload')",
+      "            os.write(fd, part)",
+      "            rem -= len(part)",
+      "    finally:",
+      "        os.close(fd)",
+    ].join("\n");
+      const parts: Buffer[] = [];
+      const staged: Array<{ name: string; path: string; size: number }> = [];
+      for (const file of files) {
+        const filename = sanitizeFilename(file.name);
+        const nameBuf = Buffer.from(filename, "utf8");
+        const dataBuf = Buffer.from(await file.arrayBuffer());
+        const nameLenBuf = Buffer.alloc(4);
+        nameLenBuf.writeUInt32BE(nameBuf.length, 0);
+        const dataLenBuf = Buffer.alloc(8);
+        dataLenBuf.writeBigUInt64BE(BigInt(dataBuf.length), 0);
+        parts.push(nameLenBuf, nameBuf, dataLenBuf, dataBuf);
+        staged.push({ name: filename, path: `${targetPath}/${filename}`, size: file.size });
+      }
+      const result = await sshExec(
+        hostIp,
+        [
+          "set -e",
+          buildResolveAgentContainerScript(baseContainerName, { varName: "CONTAINER_NAME" }),
+          `if [ -z "$CONTAINER_NAME" ]; then echo "no running agent container" >&2; exit 1; fi`,
+          `TARGET_DIR=${shellQuote(targetPath)}`,
+          `docker exec -u 1024:1024 -i "$CONTAINER_NAME" python3 -c ${shellQuote(batchScript)} "$TARGET_DIR"`,
+        ].join("\n"),
+        { stdin: Buffer.concat(parts), proxmoxHostConfig: guestTarget },
+      );
+      if (!result.ok) {
+        if (result.stderr?.includes("HIVRA_UPLOAD_INVALID_PATH")) {
+          return apiError("Upload folder must stay inside /workspace", 400, {
+            failureType: "workspace_upload_invalid_path",
+            uploaded,
+          });
+        }
+        if (result.stderr?.includes("HIVRA_UPLOAD_SYMLINK_REFUSED")) {
+          return apiError("Refused to overwrite symbolic link target", 400, {
+            failureType: "workspace_upload_symlink_refused",
+            uploaded,
+          });
+        }
+        return apiError("File upload failed", 502, {
+          failureType: "workspace_upload_remote_failed",
+          uploaded,
+        });
+      }
+      return apiSuccess({ uploaded: staged });
+    }
+
     for (const file of files) {
       const filename = sanitizeFilename(file.name);
       const fileBuffer = Buffer.from(await file.arrayBuffer());

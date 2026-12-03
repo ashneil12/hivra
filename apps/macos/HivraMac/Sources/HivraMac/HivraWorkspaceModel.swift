@@ -170,7 +170,8 @@ final class HivraWorkspaceSession: ObservableObject, Identifiable {
     }
 
     private func refreshInventoryIfDue() {
-        guard snapshot?.ownerKey != nil,
+        guard NSApp?.isActive ?? true,
+              snapshot?.ownerKey != nil,
               Date().timeIntervalSince(lastInventoryRefreshAt) >= min(15, inventoryRefreshInterval) else { return }
         lastInventoryRefreshAt = Date()
         connectionBrowser.refreshWorkspace(reloadIfUnhandled: false)

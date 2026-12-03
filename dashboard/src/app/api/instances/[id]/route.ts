@@ -962,6 +962,12 @@ export async function GET(
     if (!userId) return apiError("Unauthorized", 401);
 
     const { id } = await params;
+    // Kick off alert lookups alongside instance + subscription reads so they
+    // don't add a serial DB round-trip at the end of GET.
+    const alertsPromise = Promise.all([
+      getLatestFailedInstanceUpdateAlerts([id]),
+      getLatestInstanceFailureAlerts([id]),
+    ]);
     const [instanceResult, subResult] = await Promise.all([
       getInstanceOrError(id, userId),
       supabaseAdmin!
@@ -1544,10 +1550,7 @@ export async function GET(
     // user-facing hot path. Reading the already-fetched column removes it.
     const backupsEnabled =
       backupsIncludedWithInstance(instance!) || Boolean(instance!.backups_enabled);
-    const [updateAlerts, rawFailureAlerts] = await Promise.all([
-      getLatestFailedInstanceUpdateAlerts([id]),
-      getLatestInstanceFailureAlerts([id]),
-    ]);
+    const [updateAlerts, rawFailureAlerts] = await alertsPromise;
     const failureAlerts = suppressFailureAlertsResolvedByLifecycle(rawFailureAlerts, [
       { id, status, last_lifecycle_transition_at: lastLifecycleTransitionAt },
     ]);
