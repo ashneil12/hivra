@@ -1,0 +1,136 @@
+{
+  "slug": "immich-swipe",
+  "checkedAt": "2026-12-03T02:29:11.547Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dev-nick421/immich-swipe is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "dev-nick421/immich-swipe",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dev-nick421/immich-swipe:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/dev-nick421/immich-swipe:latest",
+        "digest": "sha256:88144d3f685eb9f865bcb6915a8d1df07ac5585d7de3bea3b1d05d81728fc285",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-immich-swipe-fyr8zc",
+        "hostPort": 4125,
+        "image": "ghcr.io/dev-nick421/immich-swipe:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-immich-swipe-fyr8zc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4125:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-immich-swipe-fyr8zc-data:/data",
+          "ghcr.io/dev-nick421/immich-swipe:latest"
+        ],
+        "pullStdout": "8044c7403: Pull complete\n7b9d02243238: Pull complete\nf523b340a6c0: Pull complete\ndbb1ef19121a: Pull complete\n567a969e0221: Pull complete\nc2fefbef5314: Pull complete\ncbe54b031f3e: Pull complete\nf8ac025dcf23: Pull complete\n54d9b00fec56: Pull complete\n0e02927ef43e: Pull complete\n00fbfc016363: Pull complete\nDigest: sha256:88144d3f685eb9f865bcb6915a8d1df07ac5585d7de3bea3b1d05d81728fc285\nStatus: Downloaded newer image for ghcr.io/dev-nick421/immich-swipe:latest\nghcr.io/dev-nick421/immich-swipe:latest\n",
+        "runStdout": "f8c0557daeec73fa873bca7a6fbc103a79678face556f5cbe89834e69e133922",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 3
+        },
+        "memUsage": "14.05MiB / 7.747GiB",
+        "memBytes": 14732493
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-immich-swipe-fyr8zc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64604,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <!-- viewport-fit=cover: safe-area insets (notch, home indicator) are only reported with it -->\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"theme-color\" c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/config.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14732493,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

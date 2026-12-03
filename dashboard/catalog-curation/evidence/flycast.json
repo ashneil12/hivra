@@ -1,0 +1,136 @@
+{
+  "slug": "flycast",
+  "checkedAt": "2026-12-03T02:22:50.355Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "flyinghead/flycast is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "flyinghead/flycast",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/flycast:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/flycast:latest",
+        "digest": "sha256:aac93c3906a10e85cb541dee67fb9b03d245a0b0f902dc0be40dc145533910b5",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 16.7s",
+      "evidence": {
+        "container": "hivra-verify-flycast-qsc0us",
+        "hostPort": 4104,
+        "image": "lscr.io/linuxserver/flycast:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-flycast-qsc0us",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4104:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-flycast-qsc0us-config:/config",
+          "lscr.io/linuxserver/flycast:latest"
+        ],
+        "pullStdout": "630a17b766: Verifying Checksum\n62630a17b766: Download complete\n62630a17b766: Pull complete\n50190c6313b2: Pull complete\n010ba2c434aa: Pull complete\n6305a65359e9: Pull complete\n0175f8bcbf26: Pull complete\n548b1a8a612d: Pull complete\n9be3bef0bbbb: Pull complete\n2544edcdf256: Pull complete\nda0b392615ff: Pull complete\nDigest: sha256:aac93c3906a10e85cb541dee67fb9b03d245a0b0f902dc0be40dc145533910b5\nStatus: Downloaded newer image for lscr.io/linuxserver/flycast:latest\nlscr.io/linuxserver/flycast:latest\n",
+        "runStdout": "13d205c9a7d00e9bd89b44a986be0ba0a37d84237a9edc392309332511f8d776",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 16.7,
+          "attempts": 9
+        },
+        "memUsage": "327.7MiB / 7.747GiB",
+        "memBytes": 343618355
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-flycast-qsc0us",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62565,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 327.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 343618355,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

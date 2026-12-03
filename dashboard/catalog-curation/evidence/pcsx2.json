@@ -1,0 +1,136 @@
+{
+  "slug": "pcsx2",
+  "checkedAt": "2026-12-03T02:19:11.346Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "PCSX2/pcsx2 is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "PCSX2/pcsx2",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/pcsx2:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/pcsx2:latest",
+        "digest": "sha256:6576f8f995036f86c91cbbf84c73d0201fd9267510b27e614d55fe28046e35a9",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 21.1s",
+      "evidence": {
+        "container": "hivra-verify-pcsx2-n69h6a",
+        "hostPort": 4060,
+        "image": "lscr.io/linuxserver/pcsx2:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pcsx2-n69h6a",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4060:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pcsx2-n69h6a-config:/config",
+          "lscr.io/linuxserver/pcsx2:latest"
+        ],
+        "pullStdout": "e\n972f75c2475b: Verifying Checksum\n972f75c2475b: Download complete\n972f75c2475b: Pull complete\na25b926fbed5: Pull complete\nf9e0e796c331: Pull complete\n7b75c29ce4a8: Pull complete\neb8682f9b75f: Pull complete\nee6c80db9745: Pull complete\ndba196d8d15a: Pull complete\n6040c0fdd5d9: Pull complete\n669f52644e7c: Pull complete\nDigest: sha256:6576f8f995036f86c91cbbf84c73d0201fd9267510b27e614d55fe28046e35a9\nStatus: Downloaded newer image for lscr.io/linuxserver/pcsx2:latest\nlscr.io/linuxserver/pcsx2:latest\n",
+        "runStdout": "bcbbb4ef3777f0049d84db22dd7b7557a2d0ea30f3f2c31770735246d557e753",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 21.1,
+          "attempts": 11
+        },
+        "memUsage": "175MiB / 7.747GiB",
+        "memBytes": 183500800
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pcsx2-n69h6a",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58874,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.28.3 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 175.0MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 183500800,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

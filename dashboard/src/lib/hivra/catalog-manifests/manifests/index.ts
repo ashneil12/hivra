@@ -29,6 +29,7 @@ import WAVE_06_MANIFESTS from "./waves/wave-06.json";
 import WAVE_07_MANIFESTS from "./waves/wave-07.json";
 import WAVE_08_MANIFESTS from "./waves/wave-08.json";
 import WAVE_09_MANIFESTS from "./waves/wave-09.json";
+import WAVE_10_MANIFESTS from "./waves/wave-10.json";
 
 const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
   ...PERSONAL_AGENT_MANIFESTS,
@@ -49,6 +50,7 @@ const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
   ...(WAVE_07_MANIFESTS as readonly CatalogAppManifest[]),
   ...(WAVE_08_MANIFESTS as readonly CatalogAppManifest[]),
   ...(WAVE_09_MANIFESTS as readonly CatalogAppManifest[]),
+  ...(WAVE_10_MANIFESTS as readonly CatalogAppManifest[]),
 ];
 
 export const UNIVERSAL_CATALOG_MANIFESTS: readonly CatalogAppManifest[] = RAW_MANIFESTS.map((entry) =>
@@ -820,6 +822,36 @@ export const UNIVERSAL_CATALOG_IDS = [
   "diskover",
   "crosswatch",
   "seerrbridge",
+  "bewcloud",
+  "motorhead",
+  "caddy-waf",
+  "subscription-management",
+  "messer-swipe",
+  "unifi-toolkit",
+  "snd",
+  "apps-obtainium-imranr-dev",
+  "mysql-workbench",
+  "flashpaper",
+  "openshot",
+  "mirrormate",
+  "maskit",
+  "ai-real-estate-assistant",
+  "pcsx2",
+  "scout",
+  "rpcs3",
+  "chmonitor",
+  "flycast",
+  "statlite",
+  "immich-swipe",
+  "pondpilot",
+  "haus",
+  "pasty",
+  "hoard",
+  "bettershift",
+  "papergrid",
+  "axelix",
+  "imageproxy",
+  "ppf-contact-solver",
 ] as const;
 
 export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];

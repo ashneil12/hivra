@@ -1,0 +1,166 @@
+{
+  "slug": "bewcloud",
+  "checkedAt": "2026-12-03T01:10:12.736Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bewcloud/bewcloud is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "bewcloud/bewcloud",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "bewcloud",
+            "ref": "ghcr.io/bewcloud/bewcloud:v1.9.2",
+            "digest": "sha256:cecbdf3166ec79d1bb30fc23bf440e97f63baf4f191fb4cd00f087faa17ec1ca",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64",
+              "unknown/unknown",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "bewcloud-db",
+            "ref": "ghcr.io/tensorchord/pgvecto-rs:pg16-v0.2.0",
+            "digest": "sha256:592cac7b88a6443a9b06dfc0248b847ee3b20971244be3ea9bf259b01fe1621e",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64",
+              "unknown/unknown",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 21.2s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-bewcloud-zvoylj",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-bewcloud-nu9mWF/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-bewcloud-nu9mWF/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-bewcloud-nu9mWF/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 21.2,
+          "attempts": 11
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "7910b91b8713",
+            "memUsage": "25.23MiB / 7.747GiB",
+            "memBytes": 26455572
+          },
+          {
+            "id": "2d31fcfda503",
+            "memUsage": "122.1MiB / 7.747GiB",
+            "memBytes": 128031130
+          }
+        ],
+        "memBytes": 154486702
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bewcloud-zvoylj-bewcloud-db-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-bewcloud-zvoylj-bewcloud-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /login; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63755,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html class=\"h-full bg-slate-800\"><head><title>bewCloud is a modern and simpler alternative to Nextcloud and ownCloud</title><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/><meta name=\"description\" content=\"Have your files under your own control.\"/><meta name=\"author\" content=\"Bruno Bernardino\"/><meta property=\"og:title\" content=\"bewClou",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/styles.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html class=\"h-full bg-slate-800\"><head><title>bewCloud is a modern and simpler alternative to Nextcloud and ownCloud</title><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/><meta name=\"description\" content=\"Have your files under your own control.\"/><meta name=\"author\" content=\"Bruno Bernardino\"/><meta property=\"og:title\" content=\"bewClou"
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": "<!DOCTYPE html><html class=\"h-full bg-slate-800\"><head><title>bewCloud is a modern and simpler alternative to Nextcloud and ownCloud</title><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/><meta name=\"description\" content=\"Have your files under your own c"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 147.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 154486702,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

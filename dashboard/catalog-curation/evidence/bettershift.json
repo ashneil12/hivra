@@ -1,0 +1,144 @@
+{
+  "slug": "bettershift",
+  "checkedAt": "2026-12-03T02:38:44.031Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "panteLx/BetterShift is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "panteLx/BetterShift",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/pantelx/bettershift:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/pantelx/bettershift:latest",
+        "digest": "sha256:61f20d7f6313ba8880331b3d207b26e9eff44dcc63bda34ed261bf6e39bace0b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.7s",
+      "evidence": {
+        "container": "hivra-verify-bettershift-970thc",
+        "hostPort": 4141,
+        "image": "ghcr.io/pantelx/bettershift:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bettershift-970thc",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4141:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bettershift-970thc-data:/app/data",
+          "-v",
+          "hivra-verify-bettershift-970thc-uploads:/app/public/uploads",
+          "ghcr.io/pantelx/bettershift:latest"
+        ],
+        "pullStdout": "mplete\n1a7e0f4cc0b0: Pull complete\n0c426b7c53cb: Pull complete\n1937d6bccd52: Pull complete\n67ca8a138338: Pull complete\n6f8c4897f158: Pull complete\n3aad4c76510f: Pull complete\na89ecea396f1: Pull complete\ncf451f2de112: Pull complete\n4f4fb700ef54: Pull complete\n7352b0215eeb: Pull complete\n9b0f45a0a267: Pull complete\nDigest: sha256:61f20d7f6313ba8880331b3d207b26e9eff44dcc63bda34ed261bf6e39bace0b\nStatus: Downloaded newer image for ghcr.io/pantelx/bettershift:latest\nghcr.io/pantelx/bettershift:latest\n",
+        "runStdout": "ff055623b96e245659d33743fa42e09570c55bffb98340677b05be3ba94adbd9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.7,
+          "attempts": 4
+        },
+        "memUsage": "153.2MiB / 7.747GiB",
+        "memBytes": 160641843
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bettershift-970thc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login?returnUrl=%2F",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52652,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login?returnUrl=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/login?returnUrl=%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?returnUrl=%2F",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/1qmw99-asv674.css\" nonce=\"Y2Q3MDVhNjctNDdkZS00YjNlLTgzMmItOGMzZDk2MjZkNjFh\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0a8feicx47aim.css\" nonce=\"Y2Q3MDVhNj",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/0if-vqkhyn-zc.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/1qmw99-asv674.css\" nonce=\"ZTM0Mjk1MmEtMjNmNC00Zjk3LThjMjQtOTUwYjM4MDE5ZjA1\" data-prece"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 153.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 160641843,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

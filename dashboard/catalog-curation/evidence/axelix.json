@@ -1,0 +1,136 @@
+{
+  "slug": "axelix",
+  "checkedAt": "2026-12-03T02:41:15.881Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "axelixlabs/axelix is LGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "axelixlabs/axelix",
+        "spdx_id": "LGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/axelixlabs/axelix:1.3.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/axelixlabs/axelix:1.3.0",
+        "digest": "sha256:cfa3641f25ff5d4c917e91513bfad7e3ad902af38eb44a60d7c35ca74cd9bdfa",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 72.3s",
+      "evidence": {
+        "container": "hivra-verify-axelix-6z9975",
+        "hostPort": 4143,
+        "image": "ghcr.io/axelixlabs/axelix:1.3.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-axelix-6z9975",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4143:2935",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-axelix-6z9975-data:/data",
+          "ghcr.io/axelixlabs/axelix:1.3.0"
+        ],
+        "pullStdout": "ete\nb46ec5f30680: Verifying Checksum\nb46ec5f30680: Download complete\n44f09bfd4bb8: Pull complete\n2c15f72c250e: Pull complete\nd0ce68906111: Pull complete\na615e90d1a74: Pull complete\nc1a3170abff2: Pull complete\nc0d5153cedcf: Pull complete\n6f7135b30ff7: Pull complete\n2efae8364c3e: Pull complete\nb46ec5f30680: Pull complete\nDigest: sha256:cfa3641f25ff5d4c917e91513bfad7e3ad902af38eb44a60d7c35ca74cd9bdfa\nStatus: Downloaded newer image for ghcr.io/axelixlabs/axelix:1.3.0\nghcr.io/axelixlabs/axelix:1.3.0\n",
+        "runStdout": "d77cb876e6b496080ed69c643abeeb798a2b8c0e77bc56fa35b25720595b5eaa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 72.3,
+          "attempts": 34
+        },
+        "memUsage": "788MiB / 7.747GiB",
+        "memBytes": 826277888
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-axelix-6z9975",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54422,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <title>Axelix</title>\n      <script type=\"module\" crossorigin src=\"/assets/index-CUi-JbWG.js\"></script>\n      <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CUi-JbWG.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <title>Axelix</title>\n      <script type=\"module\" crossorigin src=\"/"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 788.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 826277888,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
