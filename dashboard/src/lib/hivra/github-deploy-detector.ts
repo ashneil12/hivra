@@ -416,6 +416,20 @@ function parseShmSizeMb(raw: unknown): number | null {
   return unit.startsWith("g") ? Math.round(value * 1024) : Math.round(value);
 }
 
+function clampShmSizeMb(rawMb: number | null): number | null {
+  if (rawMb === null || !Number.isFinite(rawMb) || rawMb <= 64) return null;
+  return Math.min(2048, Math.max(64, Math.round(rawMb)));
+}
+
+function parseSeccompOption(opt: string): "userns" | "unconfined" | null {
+  const match = opt.trim().match(/^seccomp\s*[:=]\s*(.+)$/i);
+  if (!match) return null;
+  const target = match[1].trim().replace(/^["']|["']$/g, "").toLowerCase();
+  if (!target || target === "default") return null;
+  if (target === "unconfined") return "unconfined";
+  return "userns";
+}
+
 function parseVolumeSpec(
   raw: unknown,
   usedNames: Set<string>,
@@ -708,6 +722,8 @@ function tryDetectFromCompose(
       generatedSecrets: string[];
       rawDependsOn: string[];
       stopTimeoutSeconds: number | null;
+      seccompProfile: "userns" | null;
+      shmSizeMb: number | null;
       strippedConfigMount: boolean;
       specialCompatFlags: string[];
     }
@@ -767,19 +783,29 @@ function tryDetectFromCompose(
         envDefaults,
       );
 
-      // Check for special container options that Hivra's standard sandbox does not apply.
+      // Map supported container sandbox options (userns seccomp + bounded /dev/shm)
+      // and warn only for privileges Hivra's container runner still blocks.
       const specialCompatFlags: string[] = [];
+      let seccompProfile: "userns" | null = null;
       if (Array.isArray(svc.security_opt)) {
         for (const opt of svc.security_opt) {
-          if (typeof opt === "string" && /(?:seccomp|apparmor)\s*[:=]/i.test(opt)) {
-            specialCompatFlags.push(`custom ${opt.split(/[:=]/)[0].trim()} profile`);
+          if (typeof opt !== "string") continue;
+          const seccompOpt = parseSeccompOption(opt);
+          if (seccompOpt === "userns") {
+            seccompProfile = "userns";
+            continue;
+          }
+          if (seccompOpt === "unconfined") {
+            seccompProfile = "userns";
+            warnings.push("Upstream requested seccomp=unconfined; Hivra narrows this to its user-namespace seccomp profile.");
+            continue;
+          }
+          if (/^apparmor\s*[:=]/i.test(opt.trim())) {
+            specialCompatFlags.push("custom apparmor profile");
           }
         }
       }
-      const shmMb = parseShmSizeMb(svc.shm_size);
-      if (shmMb !== null && shmMb >= 256) {
-        specialCompatFlags.push(`shared memory (${shmMb} MB)`);
-      }
+      const shmSizeMb = clampShmSizeMb(parseShmSizeMb(svc.shm_size));
       if (svc.privileged === true) {
         specialCompatFlags.push("privileged container access");
       }
@@ -800,6 +826,8 @@ function tryDetectFromCompose(
         generatedSecrets,
         rawDependsOn: extractComposeDependsOn(svc.depends_on),
         stopTimeoutSeconds,
+        seccompProfile,
+        shmSizeMb,
         strippedConfigMount,
         specialCompatFlags,
       });
@@ -830,6 +858,14 @@ function tryDetectFromCompose(
     })();
     const httpPort = webService.ports.find(isHttpLikePort) ?? webService.ports[0] ?? null;
     const containerPort = httpPort ?? appProxyPortHint ?? setupPortFromEnv ?? dockerfileHints.port ?? 8080;
+    if (
+      webService.imageRepo === "ghcr.io/nightly-labs/openbot" &&
+      webService.ports.length === 0 &&
+      !webService.env.OPENBOT_SETUP_PAGE_PORT &&
+      Object.keys(webService.env).length < 32
+    ) {
+      webService.env.OPENBOT_SETUP_PAGE_PORT = String(containerPort);
+    }
 
     // Surface compatibility warnings for any special container options on the selected services.
     const appendCompatWarnings = (chosen: CandidateService[]) => {
@@ -886,6 +922,8 @@ function tryDetectFromCompose(
         volumes,
         ...(Object.keys(svc.env).length > 0 ? { env: svc.env } : {}),
         ...(svc.generatedSecrets.length > 0 ? { generatedSecrets: svc.generatedSecrets } : {}),
+        ...(svc.seccompProfile ? { seccompProfile: svc.seccompProfile } : {}),
+        ...(svc.shmSizeMb !== null ? { shmSizeMb: svc.shmSizeMb } : {}),
         ...(svc.stopTimeoutSeconds !== null ? { stopTimeoutSeconds: svc.stopTimeoutSeconds } : {}),
         proxyMode: "standard" as const,
       };
@@ -931,6 +969,8 @@ function tryDetectFromCompose(
         ...(Object.keys(svc.env).length > 0 ? { env: svc.env } : {}),
         ...(svc.generatedSecrets.length > 0 ? { generatedSecrets: svc.generatedSecrets } : {}),
         ...(svc.volumes.length > 0 ? { volumes: svc.volumes } : {}),
+        ...(svc.seccompProfile ? { seccompProfile: svc.seccompProfile } : {}),
+        ...(svc.shmSizeMb !== null ? { shmSizeMb: svc.shmSizeMb } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
       });
     }
@@ -960,6 +1000,8 @@ function tryDetectFromCompose(
         volumes: only.volumes && only.volumes.length > 0 ? only.volumes : [{ name: "data", mountPath: "/data" }],
         ...(only.env ? { env: only.env } : {}),
         ...(only.generatedSecrets ? { generatedSecrets: only.generatedSecrets } : {}),
+        ...(only.seccompProfile ? { seccompProfile: only.seccompProfile } : {}),
+        ...(only.shmSizeMb !== undefined ? { shmSizeMb: only.shmSizeMb } : {}),
         ...(stopTimeout !== null ? { stopTimeoutSeconds: stopTimeout } : {}),
         proxyMode: "standard" as const,
       };
@@ -1057,6 +1099,7 @@ const DOCKER_RUN_VALUE_FLAGS = new Set([
   "-l",
   "--mount",
   "--shm-size",
+  "--stop-timeout",
   "--log-driver",
   "--log-opt",
   "--cap-add",
@@ -1081,6 +1124,9 @@ function tryDetectFromReadmeDockerRun(
     const tokens = tokenizeShellCommand(argsText);
 
     let containerPort: number | null = null;
+    let seccompProfile: "userns" | null = null;
+    let shmSizeMb: number | null = null;
+    let stopTimeoutSeconds: number | null = null;
     const volumes: { name: string; mountPath: string }[] = [];
     const usedVolNames = new Set<string>();
     const rawEnvEntries: [string, string | null][] = [];
@@ -1136,6 +1182,34 @@ function tryDetectFromReadmeDockerRun(
         else rawEnvEntries.push([val.slice(0, eq), val.slice(eq + 1)]);
         continue;
       }
+      if (tok === "--security-opt" || tok.startsWith("--security-opt=")) {
+        const val = tok === "--security-opt" ? tokens[i + 1] : tok.slice("--security-opt=".length);
+        if (tok === "--security-opt") i += 1;
+        if (val) {
+          const seccompOpt = parseSeccompOption(val);
+          if (seccompOpt === "userns") {
+            seccompProfile = "userns";
+          } else if (seccompOpt === "unconfined") {
+            seccompProfile = "userns";
+            warnings.push("Upstream requested seccomp=unconfined; Hivra narrows this to its user-namespace seccomp profile.");
+          }
+        }
+        continue;
+      }
+      if (tok === "--shm-size" || tok.startsWith("--shm-size=")) {
+        const val = tok === "--shm-size" ? tokens[i + 1] : tok.slice("--shm-size=".length);
+        if (tok === "--shm-size") i += 1;
+        const parsedShm = clampShmSizeMb(parseShmSizeMb(val));
+        if (parsedShm !== null) shmSizeMb = parsedShm;
+        continue;
+      }
+      if (tok === "--stop-timeout" || tok.startsWith("--stop-timeout=")) {
+        const val = tok === "--stop-timeout" ? tokens[i + 1] : tok.slice("--stop-timeout=".length);
+        if (tok === "--stop-timeout") i += 1;
+        const parsedTimeout = parseStopGracePeriodSeconds(val);
+        if (parsedTimeout !== null) stopTimeoutSeconds = parsedTimeout;
+        continue;
+      }
       if (DOCKER_RUN_VALUE_FLAGS.has(tok)) {
         i += 1;
         continue;
@@ -1154,6 +1228,14 @@ function tryDetectFromReadmeDockerRun(
     const knownSecrets = new Set<string>();
     const { env, generatedSecrets } = processEnvEntries(rawEnvEntries, warnings, knownSecrets);
     const finalPort = containerPort ?? dockerfileHints.port ?? 8080;
+    if (
+      imageParsed.imageRepo === "ghcr.io/nightly-labs/openbot" &&
+      containerPort === null &&
+      !env.OPENBOT_SETUP_PAGE_PORT &&
+      Object.keys(env).length < 32
+    ) {
+      env.OPENBOT_SETUP_PAGE_PORT = String(finalPort);
+    }
     const finalVolumes =
       volumes.length > 0
         ? volumes
@@ -1171,6 +1253,9 @@ function tryDetectFromReadmeDockerRun(
       volumes: finalVolumes,
       ...(Object.keys(env).length > 0 ? { env } : {}),
       ...(generatedSecrets.length > 0 ? { generatedSecrets } : {}),
+      ...(seccompProfile ? { seccompProfile } : {}),
+      ...(shmSizeMb !== null ? { shmSizeMb } : {}),
+      ...(stopTimeoutSeconds !== null ? { stopTimeoutSeconds } : {}),
       proxyMode: "standard" as const,
     };
     const validated = GitHubDeployRuntimeSchema.safeParse(candidateRuntime);
@@ -1269,7 +1354,13 @@ function formatSuggestedName(repoName: string): string {
 function suggestResources(runtime: GitHubDeployRuntime | null): { cpu: number; ram: number } {
   if (!runtime) return { cpu: 1, ram: 2 };
   if (runtime.kind === "docker-stack") {
-    return runtime.services.length >= 3 ? { cpu: 2, ram: 4 } : { cpu: 2, ram: 3 };
+    const needsSandboxHeadroom = runtime.services.some(
+      (svc) => svc.seccompProfile === "userns" || (svc.shmSizeMb ?? 0) >= 512,
+    );
+    return runtime.services.length >= 3 || needsSandboxHeadroom ? { cpu: 2, ram: 4 } : { cpu: 2, ram: 3 };
+  }
+  if (runtime.seccompProfile === "userns" || (runtime.shmSizeMb ?? 0) >= 512) {
+    return { cpu: 2, ram: 4 };
   }
   return { cpu: 1, ram: 2 };
 }

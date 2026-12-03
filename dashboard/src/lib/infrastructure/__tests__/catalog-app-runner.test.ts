@@ -306,6 +306,117 @@ console.log(JSON.stringify(await inspectDockerImage("vendor/image", "latest", pr
     expect(stored).toMatch(/^MY_KEY=\S+\n$/);
     expect(res.stdout).not.toContain(stored.trim().split("=")[1]);
   });
+
+  it("validates bounded seccompProfile and shmSizeMb and renders them for docker-web and docker-stack", () => {
+    const base = buildCatalogAppLaunchSpec(UNIVERSAL_CATALOG_MANIFESTS.find((m) => m.id === "it-tools")!);
+    if (base.runtime.kind !== "docker-web") throw new Error("expected docker-web");
+    const validSpec = {
+      ...base,
+      runtime: { ...base.runtime, seccompProfile: "userns" as const, shmSizeMb: 1024 },
+    };
+    const okRes = runPython([CATALOG_APP_SCRIPT, "validate"], JSON.stringify(validSpec));
+    expect(okRes.status).toBe(0);
+    expect(JSON.parse(okRes.stdout).runtime).toMatchObject({ seccompProfile: "userns", shmSizeMb: 1024 });
+
+    for (const badRuntime of [
+      { ...base.runtime, seccompProfile: "unconfined" },
+      { ...base.runtime, seccompProfile: "/etc/passwd" },
+      { ...base.runtime, shmSizeMb: 32 },
+      { ...base.runtime, shmSizeMb: 4096 },
+      { ...base.runtime, shmSizeMb: true },
+    ]) {
+      expect(DockerWebRuntimeSchema.safeParse(badRuntime).success).toBe(false);
+      expect(runPython([CATALOG_APP_SCRIPT, "validate"], JSON.stringify({ ...base, runtime: badRuntime })).status).not.toBe(0);
+    }
+
+    const pyTest = runPython(["-c", `
+import importlib.util, json, pathlib, sys, tempfile
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location("catalog", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+profile = json.loads(mod._userns_seccomp_profile_bytes().decode("utf-8"))
+assert profile["defaultAction"] == "SCMP_ACT_ERRNO"
+assert profile["defaultErrnoRet"] == 1
+unconditional = [r for r in profile["syscalls"] if r.get("action") == "SCMP_ACT_ALLOW" and not r.get("includes") and not r.get("args")]
+uncond_names = {name for r in unconditional for name in r["names"]}
+assert "clone" not in uncond_names and "unshare" not in uncond_names
+userns_rules = [r for r in profile["syscalls"] if set(r["names"]) == {"clone", "unshare"} and r.get("action") == "SCMP_ACT_ALLOW"]
+assert len(userns_rules) == 1
+assert userns_rules[0]["args"] == [{"index": 0, "value": 235012096, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]
+assert userns_rules[0].get("excludes") == {"arches": ["s390", "s390x"]}
+assert "fchmodat2" in uncond_names and "mseal" in uncond_names and "futex_waitv" in uncond_names
+for dangerous in ("mount", "bpf", "kexec_load", "pivot_root", "init_module"):
+    assert dangerous not in uncond_names, dangerous
+clone3_rules = [r for r in profile["syscalls"] if "clone3" in r["names"] and r.get("action") == "SCMP_ACT_ERRNO"]
+assert clone3_rules and clone3_rules[0].get("errnoRet") == 38
+
+tmp = pathlib.Path(tempfile.mkdtemp())
+mod.APP_ROOT = tmp / "app"
+mod.METADATA_PATH = tmp / "meta.json"
+mod.DOCKER_ENV_PATH = tmp / "env"
+mod.RECORD_PATH = tmp / "record.json"
+written = {}
+orig_write = mod._write_atomic
+def capture_write(p, data, mode, uid=0, gid=0):
+    written[str(p)] = data.decode("utf-8")
+    if str(p).startswith(str(tmp)):
+        orig_write(p, data, mode, uid, gid)
+
+rt = mod.validate_catalog_app_spec(json.loads(sys.argv[2]))
+with patch.object(mod, "_ensure_docker"), \\
+     patch.object(mod, "_pull_and_resolve_digest", return_value="ghcr.io/nightly-labs/openbot@sha256:" + "a" * 64), \\
+     patch.object(mod, "_write_atomic", side_effect=capture_write), \\
+     patch.object(mod.subprocess, "run"):
+    mod.install_docker_web(rt)
+
+runner = written["/usr/local/sbin/hivra-catalog-app-run"]
+seccomp_path = str(mod.APP_ROOT / "seccomp-userns.json")
+assert "--security-opt no-new-privileges" in runner, runner
+assert f"--security-opt seccomp={seccomp_path}" in runner, runner
+assert "--shm-size 1024m" in runner, runner
+assert (mod.APP_ROOT / "seccomp-userns.json").is_file()
+`, CATALOG_APP_SCRIPT, JSON.stringify(validSpec)], "");
+    expect(pyTest.stderr).toBe("");
+    expect(pyTest.status).toBe(0);
+
+    // docker-stack render-only writes seccomp-userns.json + security_opt + shm_size
+    const stackSpec = {
+      appId: "sandbox-stack",
+      name: "Sandbox Stack",
+      runtime: {
+        kind: "docker-stack",
+        services: [
+          { name: "db", imageRepo: "postgres", imageTag: "16-alpine" },
+          {
+            name: "web",
+            imageRepo: "ghcr.io/example/browser-app",
+            imageTag: "latest",
+            seccompProfile: "userns",
+            shmSizeMb: 1024,
+            dependsOn: ["db"],
+          },
+        ],
+        web: { service: "web", containerPort: 8080, hostPort: 3211, healthPath: "/", proxyMode: "standard" },
+      },
+    };
+    const work = mkdtempSync(path.join(tmpdir(), "hivra-stack-seccomp-"));
+    try {
+      const specFile = path.join(work, "spec.json");
+      const outDir = path.join(work, "out");
+      writeFileSync(specFile, JSON.stringify({ spec: stackSpec, publicOrigin: "https://box-verify.example.test" }));
+      const res = spawnSync("python3", ["-I", "-B", CATALOG_APP_SCRIPT, "render-only", specFile, outDir], { encoding: "utf8", timeout: 30_000 });
+      expect(res.status).toBe(0);
+      const compose = readFileSync(path.join(outDir, "compose.yaml"), "utf8");
+      expect(compose).toContain(`seccomp=${path.join(outDir, "seccomp-userns.json")}`);
+      expect(compose).toContain('shm_size: "1024m"');
+      const seccompJson = JSON.parse(readFileSync(path.join(outDir, "seccomp-userns.json"), "utf8"));
+      expect(seccompJson.defaultAction).toBe("SCMP_ACT_ERRNO");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("hivra-install-agent.py launch document v5", () => {
