@@ -154,7 +154,7 @@ describe("Fleet OS service", () => {
     const fetchImpl = (async (url: RequestInfo | URL) => {
       const target = String(url);
       calls.push(target);
-      if (target.includes("api.openai.com")) {
+      if (new URL(target).hostname === "api.openai.com") {
         return new Response("rate limited", { status: 429 });
       }
       return new Response(
