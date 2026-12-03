@@ -44,6 +44,8 @@ describe("density-rollout", () => {
 
   it("auto-enables the safe density bundle on Canonical Git Canary with memory floors in dry mode", () => {
     expect(isCanonicalGitCanaryEnv(CANONICAL_CANARY_ENV)).toBe(true);
+    expect(isCanonicalGitCanaryEnv({ ...CANONICAL_CANARY_ENV, VERCEL_GIT_REPO_SLUG: "hivra-cloud" })).toBe(true);
+    expect(isCanonicalGitCanaryEnv({ ...CANONICAL_CANARY_ENV, VERCEL_GIT_REPO_SLUG: "other" })).toBe(false);
     expect(resolveKvmDensityMasterState(CANONICAL_CANARY_ENV)).toBe("canary-default");
     expect(isKvmDensityBundleActive(CANONICAL_CANARY_ENV)).toBe(true);
     expect(hostCapacityAlertsEnabled(CANONICAL_CANARY_ENV)).toBe(true);

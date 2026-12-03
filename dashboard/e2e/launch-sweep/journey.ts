@@ -93,7 +93,15 @@ async function journeyProblem(page: Page): Promise<string> {
 export async function launchFromTile(page: Page, target: SweepTarget, runId: string, onLaunch: () => void): Promise<void> {
   await openChoose(page);
 
-  const tile = tileButton(page, target.tile);
+  let tile = tileButton(page, target.tile);
+  if ((await tile.count()) === 0) {
+    const search = page.getByRole('searchbox', { name: 'Search agents and computers' });
+    if (await search.isVisible().catch(() => false)) {
+      await search.fill(target.tile);
+      tile = tileButton(page, target.tile);
+      await tile.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
+    }
+  }
   if ((await tile.count()) === 0) {
     throw new SweepFailure('choose', 'not_offered', `Launch does not offer a "${target.tile}" tile on this deployment.`);
   }

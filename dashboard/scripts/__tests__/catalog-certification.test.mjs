@@ -109,6 +109,10 @@ test("served revision uses scoped GETs and proves the exact alias, project and G
   });
   assert.deepEqual(await resolveServedRevision({ projectId: PROJECT, get }), { deploymentId: DEPLOYMENT, host: HOST, sha: SHA, projectId: PROJECT });
   assert.deepEqual(visited, [`/v4/aliases/${HOST}`, `/v13/deployments/${DEPLOYMENT}`]);
+  const cloudGet = async (p) => p.startsWith("/v4/")
+    ? aliasFixture()
+    : deploymentFixture({ meta: { ...deploymentFixture().meta, githubRepo: "hivra-cloud" } });
+  assert.deepEqual(await resolveServedRevision({ projectId: PROJECT, get: cloudGet }), { deploymentId: DEPLOYMENT, host: HOST, sha: SHA, projectId: PROJECT });
   await assert.rejects(get("/v13/deployments/../not-allowed"), /unsupported API read/);
   await assert.rejects(get("/v4/aliases/hivra.cloud"), /unsupported API read/);
 });
@@ -121,6 +125,7 @@ test("served revision refuses a wrong alias or a non-Canary deployment", async (
     { source: "cli" }, { projectId: "prj_elsewhere" }, { readyState: "BUILDING" }, { alias: [] },
     { gitSource: { type: "github", ref: "main", sha: SHA } },
     { meta: { ...deploymentFixture().meta, githubOrg: "outsider" } },
+    { meta: { ...deploymentFixture().meta, githubRepo: "other" } },
     { meta: { ...deploymentFixture().meta, githubCommitSha: OTHER_SHA } },
   ]) {
     const get = async (path) => path.startsWith("/v4/") ? aliasFixture() : deploymentFixture(overrides);

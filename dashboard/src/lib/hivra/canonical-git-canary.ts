@@ -14,5 +14,5 @@ export function isCanonicalGitCanaryDeployment(env: Env = process.env): boolean 
     && env.VERCEL_PROJECT_PRODUCTION_URL === "canary.hermesos.cloud"
     && env.VERCEL_GIT_COMMIT_REF === "canary"
     && env.VERCEL_GIT_REPO_OWNER === "ashneil12"
-    && env.VERCEL_GIT_REPO_SLUG === "hivra";
+    && (env.VERCEL_GIT_REPO_SLUG === "hivra-cloud" || env.VERCEL_GIT_REPO_SLUG === "hivra");
 }
