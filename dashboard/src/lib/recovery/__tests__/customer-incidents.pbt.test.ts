@@ -109,11 +109,11 @@ describe("customer-incidents property-based tests", () => {
             operationStartedAt: null,
             operationId: null,
             error: null,
-            cfHostname: "box1.hivra.cloud",
-            chatUrl: "https://box1.hivra.cloud",
-            proxmoxHost: "pve-1",
+            cfHostname: "box1.example.test",
+            chatUrl: "https://box1.example.test",
+            proxmoxHost: "fixture-node-1",
             vmid: 110,
-            ip: "10.0.0.10",
+            ip: "198.51.100.10",
           } as unknown as HivraAgentSnapshot;
 
           const failReceipt: WatchdogEventSnapshot = {

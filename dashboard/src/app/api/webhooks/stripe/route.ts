@@ -5,7 +5,6 @@ import { getStripe } from "@/lib/stripe";
 import { log } from "@/lib/logger";
 import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { StripeWebhookService } from "@/lib/services/stripe-webhook-service";
-import { isCardTrialSubscription } from "@/lib/billing/card-trial";
 import {
   handleWorkspaceCloudCheckoutCompleted,
   handleWorkspaceCloudSubscriptionChange,
