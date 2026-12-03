@@ -913,6 +913,38 @@ class SandboxUpdateTests(unittest.TestCase):
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             adapter.valid_input(request("update"))
 
+    def test_read_only_ops_use_shared_lock_and_upgrade_before_recover_update(self):
+        def run_with_previous(has_previous):
+            events = []
+            req = request("status")
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(adapter.os, "geteuid", return_value=0))
+                stack.enter_context(mock.patch.object(adapter.os, "uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")))
+                stack.enter_context(mock.patch.object(adapter.sys, "stdin", io.StringIO(json.dumps(req))))
+                stack.enter_context(mock.patch.object(adapter.Path, "mkdir"))
+                stack.enter_context(mock.patch("builtins.open", mock.mock_open()))
+                stack.enter_context(mock.patch.object(adapter.fcntl, "flock", side_effect=lambda _f, mode: events.append(("flock", mode))))
+                stack.enter_context(mock.patch.object(adapter, "inspect_container", return_value={"Id": "prev"} if has_previous else None))
+                stack.enter_context(mock.patch.object(adapter, "recover_update", side_effect=lambda _r: events.append(("recover", None))))
+                stack.enter_context(mock.patch.object(adapter, "status", side_effect=lambda _r: events.append(("status", None))))
+                adapter.main()
+            return events
+
+        self.assertEqual(
+            run_with_previous(False),
+            [("flock", adapter.fcntl.LOCK_SH), ("status", None)],
+        )
+        self.assertEqual(
+            run_with_previous(True),
+            [
+                ("flock", adapter.fcntl.LOCK_SH),
+                ("flock", adapter.fcntl.LOCK_EX),
+                ("recover", None),
+                ("flock", adapter.fcntl.LOCK_SH),
+                ("status", None),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

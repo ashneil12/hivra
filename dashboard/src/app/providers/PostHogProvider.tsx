@@ -646,6 +646,7 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
   };
 
   const initPosthog = async () => {
+    try {
     const ph = await loadPostHogClient()
     if (!ph) return
     // Decide suppression from the live pathname at the moment init actually
@@ -703,6 +704,9 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
     // initialized, drain the queue so those early events reach PostHog instead
     // of throwing pre-init (#129).
     flushPostHogQueue(ph)
+    } catch {
+      // Best-effort analytics init must never surface as an unhandled rejection.
+    }
   }
 
   // Defer PostHog init until after the page is interactive so it doesn't

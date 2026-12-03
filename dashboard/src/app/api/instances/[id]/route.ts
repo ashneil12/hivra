@@ -962,12 +962,6 @@ export async function GET(
     if (!userId) return apiError("Unauthorized", 401);
 
     const { id } = await params;
-    // Kick off alert lookups alongside instance + subscription reads so they
-    // don't add a serial DB round-trip at the end of GET.
-    const alertsPromise = Promise.all([
-      getLatestFailedInstanceUpdateAlerts([id]),
-      getLatestInstanceFailureAlerts([id]),
-    ]);
     const [instanceResult, subResult] = await Promise.all([
       getInstanceOrError(id, userId),
       supabaseAdmin!
@@ -979,6 +973,15 @@ export async function GET(
 
     const { instance, err } = instanceResult;
     if (err) return err;
+
+    // Kick off alert lookups right after authorization passes so they overlap
+    // with provider/gateway sync below; attach noop catch so early returns never
+    // leak an unhandled promise rejection.
+    const alertsPromise = Promise.all([
+      getLatestFailedInstanceUpdateAlerts([id]),
+      getLatestInstanceFailureAlerts([id]),
+    ]);
+    void alertsPromise.catch(() => {});
 
     const searchParams = _req.nextUrl?.searchParams ?? new URL(_req.url).searchParams;
     const noSync = searchParams.get("no_sync") === "true";

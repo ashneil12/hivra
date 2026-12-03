@@ -121,6 +121,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       "    hdr = buf.read(4)",
       "    if not hdr:",
       "        break",
+      "    if len(hdr) < 4:",
+      "        raise EOFError('truncated upload header')",
       "    name_len = struct.unpack('>I', hdr)[0]",
       "    filename = read_exact(name_len).decode('utf-8')",
       "    data_len = struct.unpack('>Q', read_exact(8))[0]",
@@ -136,16 +138,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       "            sys.stderr.write(f'HIVRA_UPLOAD_SYMLINK_REFUSED:{filename}\\n')",
       "            sys.exit(22)",
       "        raise",
-      "    try:",
+      "    with os.fdopen(fd, 'wb') as out_f:",
       "        rem = data_len",
       "        while rem > 0:",
       "            part = buf.read(min(65536, rem))",
       "            if not part:",
       "                raise EOFError('truncated file payload')",
-      "            os.write(fd, part)",
+      "            out_f.write(part)",
       "            rem -= len(part)",
-      "    finally:",
-      "        os.close(fd)",
     ].join("\n");
       const parts: Buffer[] = [];
       const staged: Array<{ name: string; path: string; size: number }> = [];

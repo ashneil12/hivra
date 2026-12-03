@@ -180,8 +180,11 @@ export function flushPostHogQueue(client?: PostHog): void {
   if (client) {
     loadedClient = client
   }
+  if (!loadedClient) {
+    return
+  }
   flushed = true
-  if (!loadedClient || queue.length === 0) {
+  if (queue.length === 0) {
     return
   }
   const pending = queue.splice(0, queue.length)

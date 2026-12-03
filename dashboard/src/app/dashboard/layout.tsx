@@ -69,10 +69,15 @@ async function resolveLayoutUser(
     verifiedPrimaryEmail: verifiedPrimaryEmailOf(user),
   };
 
-  if (useCache && userId) {
+  if (useCache && userId && user) {
     if (layoutUserCache.size >= LAYOUT_USER_CACHE_MAX) {
-      const oldestKey = layoutUserCache.keys().next().value;
-      if (oldestKey !== undefined) layoutUserCache.delete(oldestKey);
+      for (const [k, v] of layoutUserCache.entries()) {
+        if (v.expiresAt <= now) layoutUserCache.delete(k);
+      }
+      if (layoutUserCache.size >= LAYOUT_USER_CACHE_MAX) {
+        const oldestKey = layoutUserCache.keys().next().value;
+        if (oldestKey !== undefined) layoutUserCache.delete(oldestKey);
+      }
     }
     layoutUserCache.set(userId, { ...resolved, expiresAt: now + LAYOUT_USER_CACHE_TTL_MS });
   }

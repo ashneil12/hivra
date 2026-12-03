@@ -172,10 +172,11 @@ class _Client:
         return None
 
     def _http_session(self):
-        if self._session is None:
-            import requests
-            self._session = requests.Session()
-        return self._session
+        with self._id_lock:
+            if self._session is None:
+                import requests
+                self._session = requests.Session()
+            return self._session
 
     def call(self, name: str, arguments: Dict[str, Any]) -> Any:
         """Invoke an MCP tool and return the parsed result payload."""

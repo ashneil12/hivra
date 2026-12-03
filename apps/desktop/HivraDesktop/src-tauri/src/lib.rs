@@ -238,8 +238,16 @@ async fn run_probe(app: AppHandle) -> ProbeState {
 
 #[tauri::command]
 async fn open_hivra(app: AppHandle) -> Result<(), String> {
-    let rx = app.state::<Shell>().probe_rx.clone();
-    let mut state = *rx.borrow();
+    let mut rx = app.state::<Shell>().probe_rx.clone();
+    let mut state = *rx.borrow_and_update();
+    if state == ProbeState::Pending {
+        while rx.changed().await.is_ok() {
+            state = *rx.borrow_and_update();
+            if state != ProbeState::Pending {
+                break;
+            }
+        }
+    }
     if state == ProbeState::Unreachable {
         // Retry on demand (for example when the user clicks "Try again").
         state = run_probe(app.clone()).await;
@@ -247,8 +255,6 @@ async fn open_hivra(app: AppHandle) -> Result<(), String> {
     if state == ProbeState::Unreachable {
         return Err("Couldn't reach Hivra. Check your internet connection and try again.".into());
     }
-    // Navigate immediately while run_probe finishes in the background so cold
-    // launch never blocks on an extra reqwest TLS+API round-trip.
     let connection = app.state::<Shell>().connection.clone();
     navigate(&app, connection);
     Ok(())

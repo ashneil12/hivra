@@ -990,22 +990,9 @@ def main():
         fail("Invalid gVisor computer request")
     Path("/run/lock").mkdir(parents=True, exist_ok=True)
     operation = request.get("operation", "")
-    is_read_or_exec = operation in {"exec", "status"}
-    sandbox_lock_path = (
-        f"/run/lock/hivra-gvisor-sandbox-{request['sandboxId']}.lock"
-        if isinstance(request.get("sandboxId"), str) and request["sandboxId"]
-        else "/run/lock/hivra-gvisor-sandbox-global.lock"
-    )
-    with open("/run/lock/hivra-gvisor-adapter.lock", "a+", encoding="ascii") as host_lock,          open(sandbox_lock_path, "a+", encoding="ascii") as sandbox_lock:
-        # Concurrent exec/status across sandboxes share locks instead of serializing
-        # every tenant behind a single 60s command; lifecycle mutations still acquire
-        # exclusive host + per-sandbox locks for safe capacity admission.
-        if is_read_or_exec:
-            fcntl.flock(host_lock, fcntl.LOCK_SH)
-            fcntl.flock(sandbox_lock, fcntl.LOCK_SH)
-        else:
-            fcntl.flock(host_lock, fcntl.LOCK_EX)
-            fcntl.flock(sandbox_lock, fcntl.LOCK_EX)
+    read_only_op = operation in {"exec", "status"}
+    with open("/run/lock/hivra-gvisor-adapter.lock", "a+", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH if read_only_op else fcntl.LOCK_EX)
         if dispatch_tier_guard(request):
             return
         name, volume, network = names(request)
@@ -1037,7 +1024,13 @@ def main():
             if not workspace_policy:
                 return
         if operation != "delete":
-            recover_update(request)
+            if read_only_op:
+                if inspect_container(previous_name(request), request, required=False) is not None:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    recover_update(request)
+                    fcntl.flock(lock, fcntl.LOCK_SH)
+            else:
+                recover_update(request)
         if operation == "create":
             create(request, pull_options=pull_options, workspace_policy=workspace_policy)
         elif operation == "status":

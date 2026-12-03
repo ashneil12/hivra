@@ -35,13 +35,16 @@ export function isTwoDiskStandbyEnabled(
   return raw === "1" || raw === "true";
 }
 
+const TWO_DISK_ALLOWED_STATUSES = new Set(["running", "stopped", "sleeping", "hibernated", "stored"]);
+
 export function canUseTwoDiskStandby(agent: {
   type?: unknown;
   computer_substrate?: unknown;
   status?: unknown;
 }): boolean {
-  if (agent.status === "deleted") return false;
-  const substrate = typeof agent.computer_substrate === "string" ? agent.computer_substrate : "proxmox-kvm";
+  if (typeof agent.status === "string" && !TWO_DISK_ALLOWED_STATUSES.has(agent.status)) return false;
+  const rawSubstrate = typeof agent.computer_substrate === "string" ? agent.computer_substrate.trim() : "";
+  const substrate = rawSubstrate || "proxmox-kvm";
   if (substrate !== "proxmox-kvm") return false;
   return isSupportedUniversalRuntimeId(agent.type);
 }

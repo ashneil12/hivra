@@ -546,7 +546,17 @@ export class MemoryStore extends DurableObject<Env> {
         });
 
       cleaned.forEach((item, index) => {
-        const sameId = existingByDigest.get(digests[index]);
+        let sameId = existingByDigest.get(digests[index]);
+        if (!sameId) {
+          const [concurrent] = this.run<{ id: string }>(
+            'SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1',
+            digests[index],
+          );
+          if (concurrent) {
+            sameId = concurrent.id;
+            existingByDigest.set(digests[index], sameId);
+          }
+        }
         if (sameId) {
           const replaced = retireNamed(item.replaces, item.project, sameId);
           saved.push(replaced.length ? { id: sameId, duplicate: true, replaced } : { id: sameId, duplicate: true });

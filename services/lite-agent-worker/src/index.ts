@@ -791,15 +791,21 @@ async function callModelStream(
     const decoder = new TextDecoder();
     let buffer = "";
     let fullContent = "";
+    let sawTerminal = false;
     const toolAcc = new Map<number, { id: string; type: "function"; function: { name: string; arguments: string } }>();
 
     const handleLine = (rawLine: string) => {
       const line = rawLine.trim();
       if (!line.startsWith("data:")) return;
       const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") return;
+      if (!payload) return;
+      if (payload === "[DONE]") {
+        sawTerminal = true;
+        return;
+      }
       let parsed: {
         choices?: Array<{
+          finish_reason?: string | null;
           delta?: {
             content?: string | null;
             tool_calls?: Array<{
@@ -815,7 +821,12 @@ async function callModelStream(
       } catch {
         return;
       }
-      const delta = parsed.choices?.[0]?.delta;
+      const choice0 = parsed.choices?.[0];
+      if (!choice0) return;
+      if (typeof choice0.finish_reason === "string" && choice0.finish_reason.length > 0) {
+        sawTerminal = true;
+      }
+      const delta = choice0.delta;
       if (!delta) return;
       if (typeof delta.content === "string" && delta.content.length > 0) {
         fullContent += delta.content;
@@ -848,6 +859,9 @@ async function callModelStream(
       }
     }
     if (buffer.trim()) handleLine(buffer);
+    if (!sawTerminal) {
+      throw new Error(`model ${provider.id} stream truncated before completion`);
+    }
 
     const toolCalls: ToolCall[] = [...toolAcc.entries()]
       .sort((a, b) => a[0] - b[0])
@@ -2424,6 +2438,7 @@ export class LiteAgent extends DurableObject<Env> {
       disableManagedSearch?: boolean;
       attachments?: MessageAttachment[];
       onDelta?: (delta: string) => void;
+      onStreamReset?: () => void;
     },
   ): Promise<{
     reply: MessageView;
@@ -2561,6 +2576,7 @@ export class LiteAgent extends DurableObject<Env> {
               turnState.sideEffectsCommitted = true;
             },
             ...(settings.onDelta ? { onDelta: settings.onDelta } : {}),
+            ...(settings.onStreamReset ? { onStreamReset: settings.onStreamReset } : {}),
           });
           reply = turn.text;
           billing = turn.billing;
@@ -2601,6 +2617,7 @@ export class LiteAgent extends DurableObject<Env> {
           }
           throw httpErr;
         }
+        settings.onStreamReset?.();
         if (provider && !settings.requireOwnKey) console.warn(JSON.stringify({ event: "lite_model_failed", provider: provider.id, error: String(error) }));
       }
     }
@@ -2627,6 +2644,7 @@ export class LiteAgent extends DurableObject<Env> {
       allowCompute: boolean;
       onSideEffect?: () => void;
       onDelta?: (delta: string) => void;
+      onStreamReset?: () => void;
     },
   ): Promise<{ text: string; model?: string; billing?: ManagedBillingReceipt }> {
     const { prompt, memoryMode } = await this.systemPrompt(
@@ -2663,6 +2681,7 @@ export class LiteAgent extends DurableObject<Env> {
         if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
         return { text, model: resolvedModel, ...(latestBilling ? { billing: latestBilling } : {}) };
       }
+      if (choice.content && ctx.onDelta) ctx.onStreamReset?.();
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
       const isLastToolRound = round === MAX_TOOL_ROUNDS - 1;
       const runOneTool = (call: ToolCall) => this.runTool(owner, call, {
@@ -2719,8 +2738,10 @@ export class LiteAgent extends DurableObject<Env> {
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     const writer = writable.getWriter();
     const enc = new TextEncoder();
+    let writeChain: Promise<void> = Promise.resolve();
     const writeEvent = (event: string, data: unknown) => {
-      void writer.write(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => {});
+      const chunk = enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      writeChain = writeChain.then(() => writer.write(chunk)).catch(() => {});
     };
 
     const work = (async () => {
@@ -2729,6 +2750,7 @@ export class LiteAgent extends DurableObject<Env> {
           dailyMessages: payload.dailyMessages,
           ...(payload.attachments ? { attachments: payload.attachments } : {}),
           onDelta: (delta) => writeEvent("delta", { delta }),
+          onStreamReset: () => writeEvent("reset", {}),
         });
         writeEvent("done", result);
       } catch (error) {
@@ -2739,6 +2761,7 @@ export class LiteAgent extends DurableObject<Env> {
           ...(http?.extra ?? {}),
         });
       } finally {
+        await writeChain;
         await writer.close().catch(() => {});
       }
     })();
