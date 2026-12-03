@@ -120,6 +120,25 @@ describe("loadAgentIngressState", () => {
     });
     expect(loaded).toMatchObject({ kind: "row", state: { needsAwake: true, acts: false } });
   });
+
+  it("starts readRow and readHost in parallel and ignores host errors when no ingress row exists", async () => {
+    const env = { HIVRA_HOST_INGRESS: "canary" };
+    const events: string[] = [];
+    let releaseRow!: (value: AgentIngressRow | null) => void;
+    const rowPromise = new Promise<AgentIngressRow | null>((resolve) => { releaseRow = resolve; });
+    const loadedPromise = loadAgentIngressState(AGENT_ID, { vmid: VMID, hostId: "host_a", env }, {
+      readRow: () => { events.push("row_start"); return rowPromise; },
+      readHost: async () => { events.push("host_start"); return { ingress_mode: "canary" }; },
+    });
+    expect(events).toEqual(["host_start", "row_start"]);
+    releaseRow(ingressRow());
+    await expect(loadedPromise).resolves.toMatchObject({ kind: "row", state: { hostIngress: true } });
+
+    await expect(loadAgentIngressState(AGENT_ID, { vmid: VMID, hostId: "host_a", env }, {
+      readRow: async () => null,
+      readHost: async () => { throw new Error("host down"); },
+    })).resolves.toEqual({ kind: "none" });
+  });
 });
 
 describe("tickets", () => {

@@ -23,6 +23,8 @@ import type {
   ChannelWakeTargetRef,
 } from "./types";
 import { TELEGRAM_ADAPTER, type TelegramDisarm, type TelegramSleepContext } from "./adapters/telegram";
+import { telegramWakeCleanupEnabled } from "../telegram-wake/config";
+import { readTelegramWakeRow } from "../telegram-wake/store";
 import { MATRIX_ADAPTER } from "./adapters/matrix-pusher";
 import { EMAIL_IMAP_ADAPTER } from "./adapters/email-imap";
 import { DISCORD_DOORBELL_ADAPTER } from "./adapters/discord-doorbell";
@@ -343,6 +345,32 @@ async function disarmGenericRow(
     });
   }
   return { channel: adapter.channel, previous, called: true, ok, timedOut, ms: now() - startedAt };
+}
+
+/**
+ * Read-only check for whether this agent currently has any non-idle channel
+ * wake arm (Telegram or generic). Fail-safe: returns true on any read error so
+ * callers always preserve the conservative two-step disarm order when uncertain.
+ */
+export async function hasArmedWakeChannels(agentId: string, deps: ChannelWakeDeps = {}): Promise<boolean> {
+  const env = deps.env ?? process.env;
+  const adapters = deps.adapters ?? CHANNEL_WAKE_ADAPTERS;
+  const checkTelegram = telegramWakeCleanupEnabled(env);
+  const checkGeneric = adapters.length > 0 && channelWakeCleanupEnabled(env);
+  if (!checkTelegram && !checkGeneric) return false;
+  try {
+    const [tgRow, genericRows] = await Promise.all([
+      checkTelegram ? readTelegramWakeRow(agentId) : Promise.resolve(null),
+      checkGeneric ? readChannelWakeRows(agentId) : Promise.resolve([]),
+    ]);
+    if (tgRow && tgRow.state !== "idle") return true;
+    for (const row of genericRows) {
+      if (adapterFor(adapters, row.channel) && row.state !== "idle") return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**

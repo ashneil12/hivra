@@ -97,6 +97,38 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).data).toEqual({ state: "awake", wakeMs: 1400 });
     expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({ trigger: "open", waitMs: 45_000, portableOwnerId: "user-1" }));
+    expect(mockEnsure.mock.calls[0][1]).not.toHaveProperty("knownAsleepRow");
+  });
+
+  it("passes full knownAsleepRow lapse fields when the owned row is asleep and forwards sleepGeneration", async () => {
+    mockMaybeSingle.mockResolvedValueOnce({
+      data: {
+        id: ID,
+        sleep_state: "hibernated",
+        deployment_mode: "hivra-managed",
+        computer_substrate: "proxmox-kvm",
+        deployment_target_id: null,
+        infrastructure_connection_id: null,
+        canary_qa_holder_expires_at: null,
+      },
+      error: null,
+    });
+    mockEnsure.mockResolvedValueOnce({ state: "awake", wakeMs: 1400, sleepGeneration: 12 });
+    const response = await POST(request(), params);
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toEqual({ state: "awake", wakeMs: 1400, sleepGeneration: 12 });
+    expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({
+      trigger: "open",
+      portableOwnerId: "user-1",
+      knownAsleepRow: {
+        user_id: "user-1",
+        deployment_mode: "hivra-managed",
+        computer_substrate: "proxmox-kvm",
+        deployment_target_id: null,
+        infrastructure_connection_id: null,
+        canary_qa_holder_expires_at: null,
+      },
+    }));
   });
 
   it("distinguishes a signed-in owner’s chat send from an owner-open wake", async () => {

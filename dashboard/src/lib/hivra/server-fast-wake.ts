@@ -7,8 +7,7 @@ type Env = Record<string, string | undefined>;
 
 /**
  * Standard server-side wake optimizations defaulted on for canonical Git Canary
- * when HIVRA_FAST_WAKE is unset. Named-only features (ingress_ticket, ssh_session)
- * are never defaulted on here.
+ * when HIVRA_FAST_WAKE is unset.
  */
 const CANARY_DEFAULT_FAST_WAKE: ReadonlySet<FastWakeFeature> = new Set([
   "timing",
@@ -18,15 +17,50 @@ const CANARY_DEFAULT_FAST_WAKE: ReadonlySet<FastWakeFeature> = new Set([
   "deferred_log",
 ]);
 
+function isExplicitOff(raw: string | undefined): boolean {
+  const value = raw?.trim().toLowerCase() ?? "";
+  return value === "0" || value === "false" || value === "off" || value === "none";
+}
+
+/**
+ * True on canonical Git Canary when HIVRA_FAST_WAKE is unset, set to "all", or
+ * enables fast_qm (the standard fast-wake bundle). Explicit "off"/"none" or
+ * narrow subsets like "timing" keep Canary-bundle features off.
+ */
+function isCanaryFastWakeBundleActive(env: Env): boolean {
+  if (!isCanonicalGitCanaryDeployment(env)) return false;
+  const raw = env.HIVRA_FAST_WAKE?.trim() ?? "";
+  if (raw === "") return true;
+  if (isExplicitOff(raw)) return false;
+  return raw.toLowerCase() === "all" || isFastWakeEnabled("fast_qm", raw);
+}
+
 export function isServerFastWakeEnabled(
   feature: FastWakeFeature,
   env: Env = process.env,
 ): boolean {
   const raw = env.HIVRA_FAST_WAKE;
+  if (feature === "ingress_ticket") {
+    if (isExplicitOff(env.HIVRA_INGRESS_TICKET)) return false;
+    if (raw !== undefined && raw.trim() !== "" && isFastWakeEnabled("ingress_ticket", raw)) {
+      return true;
+    }
+    return isCanaryFastWakeBundleActive(env);
+  }
   if (raw !== undefined && raw.trim() !== "") {
     return isFastWakeEnabled(feature, raw);
   }
   return isCanonicalGitCanaryDeployment(env) && CANARY_DEFAULT_FAST_WAKE.has(feature);
+}
+
+/**
+ * Advanced Canary wake optimizations (single-pass Python fast admission,
+ * single-SSH inline slot admission when no channels are armed, async onboot).
+ * Kill-switched via HIVRA_FAST_WAKE_ADVANCED=0 or HIVRA_FAST_WAKE=off.
+ */
+export function isCanaryAdvancedWakeEnabled(env: Env = process.env): boolean {
+  if (isExplicitOff(env.HIVRA_FAST_WAKE_ADVANCED)) return false;
+  return isCanaryFastWakeBundleActive(env);
 }
 
 /**

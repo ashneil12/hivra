@@ -660,7 +660,7 @@ export const restoreAgentSnapshot = async (id: string, snapshotId: string): Prom
 
 /** How a wake request ended: up, still waking (ask again), or not possible. */
 export type WakeAgentResult =
-  | { state: "awake"; wakeMs: number | null }
+  | { state: "awake"; wakeMs: number | null; sleepGeneration?: number }
   | { state: "waking" }
   | { state: "failed"; message: string };
 
@@ -682,7 +682,13 @@ export async function wakeAgent(id: string, signal?: AbortSignal, source?: ChatW
     if (r.ok && data) {
       if (r.status === 202 || data.state === "waking") return { state: "waking" };
       const wakeMs = Number(data.wakeMs);
-      return { state: "awake", wakeMs: Number.isFinite(wakeMs) && wakeMs >= 0 ? wakeMs : null };
+      const rawGen = data.sleepGeneration;
+      const sleepGeneration = typeof rawGen === "number" && Number.isSafeInteger(rawGen) && rawGen >= 0 ? rawGen : undefined;
+      return {
+        state: "awake",
+        wakeMs: Number.isFinite(wakeMs) && wakeMs >= 0 ? wakeMs : null,
+        ...(sleepGeneration !== undefined ? { sleepGeneration } : {}),
+      };
     }
     return { state: "failed", message: typeof j?.error === "string" && j.error ? j.error : "Your agent could not be woken up. Try again in a moment." };
   } catch {

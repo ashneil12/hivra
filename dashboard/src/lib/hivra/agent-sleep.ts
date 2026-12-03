@@ -72,7 +72,12 @@ import { resolveChatEndpoints } from "./agent-profiles/resolve";
 import { probeEndpoints } from "./agent-profiles/endpoints";
 import { loadAgentIngressState } from "./ingress/wake-client";
 import { buildIngressVmStatsHostScript, parseIngressVmStats, type IngressProxyVmStats } from "./ingress/proxy-stats";
-import { CANARY_DISK_IDLE_SECONDS, canaryIdleHibernateEnabled } from "./canary-idle-hibernate";
+import { isCanonicalGitCanaryDeployment } from "./canonical-git-canary";
+import {
+  CANARY_DISK_IDLE_SECONDS,
+  CANARY_PAID_HIBERNATE_AFTER_NAP_SECONDS,
+  canaryIdleHibernateEnabled,
+} from "./canary-idle-hibernate";
 
 /**
  * Put an agent to sleep: nap (pause, RAM stays) or hibernate (RAM saved to
@@ -116,9 +121,12 @@ export interface SleepTimings {
 }
 
 export function resolveSleepTimings(env: Record<string, string | undefined> = process.env): SleepTimings {
+  const defaultHibernateAfter = isCanonicalGitCanaryDeployment(env)
+    ? CANARY_PAID_HIBERNATE_AFTER_NAP_SECONDS
+    : DEFAULT_HIBERNATE_AFTER_SECONDS;
   return {
     napAfterSeconds: envSeconds(env.HIVRA_SLEEP_NAP_AFTER_SECONDS, DEFAULT_NAP_AFTER_SECONDS),
-    hibernateAfterSeconds: envSeconds(env.HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS, DEFAULT_HIBERNATE_AFTER_SECONDS),
+    hibernateAfterSeconds: envSeconds(env.HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS, defaultHibernateAfter),
     horizonSeconds: SLEEP_JOB_HORIZON_SECONDS,
   };
 }
