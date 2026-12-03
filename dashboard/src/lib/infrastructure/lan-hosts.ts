@@ -140,6 +140,8 @@ export const LanHostCommandCreateSchema = z
     command: z.string().max(393_216).default(""),
     cwd: z.string().trim().max(512).optional(),
     timeoutSeconds: z.number().int().min(5).max(300).default(60),
+    secretsEnv: z.string().trim().max(40).optional(),
+    projectSlug: z.string().trim().toLowerCase().max(48).optional(),
   })
   .strict()
   .refine(

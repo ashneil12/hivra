@@ -1,0 +1,57 @@
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+import type { NextRequest } from "next/server";
+import { apiError, apiSuccess } from "@/lib/api-response";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import {
+  createFleetProject,
+  FleetProjectCreateSchema,
+  listFleetProjects,
+} from "@/lib/infrastructure/fleet-os";
+import {
+  hasStrictJsonContentType,
+  isSameOriginMutationRequest,
+  MAX_CAPACITY_REQUEST_BODY_BYTES,
+  readBoundedJson,
+} from "../../connections/request-security";
+
+function noStore(res: Response): Response {
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const resolved = await resolveHubUserId(request);
+    if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "fleet:read")) return noStore(apiError("Token lacks fleet:read scope.", 403));
+    const projects = await listFleetProjects(resolved.userId);
+    return noStore(apiSuccess({ projects }));
+  } catch (error) {
+    return noStore(apiError(error instanceof Error ? error.message : "Failed to list shared projects.", 500));
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const resolved = await resolveHubUserId(request);
+    if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "fleet:write")) return noStore(apiError("Token lacks fleet:write scope.", 403));
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
+      return noStore(apiError("Same-origin request required.", 403));
+    }
+    if (!hasStrictJsonContentType(request)) return noStore(apiError("Content-Type must be application/json.", 415));
+    const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
+    if (!parsed.ok) return noStore(apiError("Invalid project payload.", 400));
+    const validated = FleetProjectCreateSchema.safeParse(parsed.body);
+    if (!validated.success) {
+      return noStore(apiError(validated.error.issues[0]?.message || "Invalid project fields.", 400));
+    }
+    const project = await createFleetProject(resolved.userId, validated.data);
+    return noStore(apiSuccess({ project }, 201));
+  } catch (error) {
+    return noStore(apiError(error instanceof Error ? error.message : "Failed to create shared project.", 500));
+  }
+}
