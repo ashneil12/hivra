@@ -17,8 +17,8 @@ import { buildAttachmentHostStepScript, parseAttachmentTargetRefusal, parseGuest
 // program travel with the three pinned helpers over the VMID-bound guest exec,
 // the same fence as staging. No private-IP SSH, no caller path or command.
 
-export const ATTACHED_AGENT_PROGRAM_SHA256 = "58ab3cac9ea75ee85c2c8bbb29202d31b3e2081d4bf87d633f0c3100e4c0ab4c";
-export const ATTACHED_AGENT_RUNNER_SHA256 = "cbfc850f552c8a2ae2d19414fed47d5cd304098db0f6568c41b92bf682ad2dba";
+export const ATTACHED_AGENT_PROGRAM_SHA256 = "d6ca93f05e00bd5e3f33fb32467871a191c3a947b8fa5bfb583b66ff56d80371";
+export const ATTACHED_AGENT_RUNNER_SHA256 = "108fedfadeeb4fcadd7408e709a9eae04983fe8a03a2d7fc139833fdba4e4a2f";
 const ASSETS = {
   agent: { file: "attached-agent.py", digest: ATTACHED_AGENT_PROGRAM_SHA256 },
   workspace: { file: ATTACHED_HELPERS[0].file, digest: ATTACHED_HELPERS[0].sha256 },

@@ -1022,8 +1022,8 @@ describe("LaunchPage", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(download);
     await waitFor(() => expect(windowsDownloadBody).not.toBeNull());
+    expect(windowsDownloadBody).not.toHaveProperty("mode");
     expect(windowsDownloadBody).toMatchObject({
-      mode: "self-managed",
       connectionId: PROXMOX_TARGET.connectionId,
       targetId: PROXMOX_TARGET.id,
       expectedConnectionRevision: 7,
@@ -1069,8 +1069,9 @@ describe("LaunchPage", () => {
     expect(screen.getByRole("button", { name: "Start Windows setup" })).toBeEnabled();
     fireEvent.click(launchButton());
     await waitFor(() => expect(windowsLaunchBody).not.toBeNull());
+    expect(windowsLaunchBody).not.toHaveProperty("mode");
     expect(windowsLaunchBody).toMatchObject({
-      mode: "self-managed", connectionId: PROXMOX_TARGET.connectionId, targetId: PROXMOX_TARGET.id,
+      connectionId: PROXMOX_TARGET.connectionId, targetId: PROXMOX_TARGET.id,
       expectedConnectionRevision: 7, isoVolume: windowsIsoImages[0].volume, rightsAttested: true,
       mediaSource: "windows-server-evaluation",
       mediaEvidence: { sizeBytes: windowsIsoImages[0].sizeBytes, modifiedAtSeconds: windowsIsoImages[0].modifiedAtSeconds,

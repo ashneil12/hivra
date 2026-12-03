@@ -230,6 +230,17 @@ const nextConfig: NextConfig = {
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
+    // Provisioner bundle export and remote-desktop capability probe routes read
+    // the reviewed provisioner files and release manifests at runtime.
+    "/api/ops/hivra/provisioner-bundle": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+      "./provisioner-releases/**/*",
+    ],
+    "/api/hivra/agents/*/remote-desktop": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
     // The pinned server setup script. Its routes refuse to serve it if it is
     // missing or hashes differently, so each one must carry it.
     "/enroll": ["./bootstrap/server-enroll.sh"],
