@@ -14,8 +14,8 @@ describe("package ops scripts", () => {
     expect(scripts.build).toBe("node scripts/next-build-with-stale-lock-recovery.cjs");
   });
 
-  it("does not reinstall local pre-push verification hooks during install", () => {
-    expect(scripts.postinstall).toBeUndefined();
+  it("runs only the post-quantum ssh2 patcher during install (no local git hook installer)", () => {
+    expect(scripts.postinstall).toBe("node scripts/patch-ssh2-pq-kex.cjs");
     expect(scripts["setup:guardrails"]).toBeUndefined();
   });
 
