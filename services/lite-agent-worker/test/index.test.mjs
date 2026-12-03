@@ -2145,3 +2145,170 @@ test('switching modelProvider without preferredModel clears stale model and webh
   assert.ok(!sawToolNames.includes('run_command'), 'external webhook must never receive run_command');
   assert.ok(!sawToolNames.includes('delegate_coding_agent'), 'external webhook must never receive delegate_coding_agent');
 });
+
+test('attaches quick_replies, connect_app, and connect_channel actions and routes BYO Composio tools via signed lite-apps bridge', async (t) => {
+  const appPayloads = [];
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      APPS_BRIDGE_URL: 'https://apps.example.test/api/internal/lite-apps',
+      LITE_DAILY_MESSAGES: '10',
+    },
+    script: (host, body) => {
+      if (host === 'apps.example.test') {
+        appPayloads.push(body);
+        if (body.action === 'status') {
+          return { body: { ok: true, enabled: true, hasKey: true, connectedApps: ['gmail'] } };
+        }
+        if (body.action === 'search_tools') {
+          return { body: { ok: true, tools: [{ slug: 'GMAIL_LIST_MESSAGES', toolkit: 'gmail' }], connectedToolkits: ['gmail'] } };
+        }
+        return { body: { ok: true, toolSlug: body.toolSlug, output: '{"messages":[]}', truncated: false } };
+      }
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'a1',
+                    type: 'function',
+                    function: { name: 'list_connected_apps', arguments: JSON.stringify({ slugs: ['posthog'] }) },
+                  },
+                  {
+                    id: 'a2',
+                    type: 'function',
+                    function: { name: 'search_app_tools', arguments: JSON.stringify({ query: 'read emails', toolkits: ['gmail'] }) },
+                  },
+                  {
+                    id: 'a3',
+                    type: 'function',
+                    function: { name: 'offer_quick_replies', arguments: JSON.stringify({ options: ['Yes, check drop-offs', 'Not right now'] }) },
+                  },
+                  {
+                    id: 'a4',
+                    type: 'function',
+                    function: { name: 'suggest_app_connect', arguments: JSON.stringify({ slug: 'posthog', label: 'PostHog', reason: 'Inspect signup funnel' }) },
+                  },
+                  {
+                    id: 'a5',
+                    type: 'function',
+                    function: { name: 'suggest_channel_connect', arguments: JSON.stringify({ channel: 'telegram', reason: 'Ping you on mobile' }) },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Connect PostHog and I can pull where signups drop off.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Help me inspect PostHog drop-offs',
+  });
+  assert.equal(sent.status, 200);
+  assert.deepEqual(appPayloads.map((p) => p.action), ['status', 'search_tools', 'status']);
+  assert.equal(sent.body.reply.actions.length, 3);
+  assert.deepEqual(sent.body.reply.actions[0], { type: 'quick_replies', options: ['Yes, check drop-offs', 'Not right now'] });
+  assert.deepEqual(sent.body.reply.actions[1], {
+    type: 'connect_app',
+    slug: 'posthog',
+    label: 'PostHog',
+    status: 'not_connected',
+    reason: 'Inspect signup funnel',
+  });
+  assert.equal(sent.body.reply.actions[2].type, 'connect_channel');
+  assert.equal(sent.body.reply.actions[2].channel, 'telegram');
+
+  const hist = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  const lastMsg = hist.body.messages[hist.body.messages.length - 1];
+  assert.equal(lastMsg.actions.length, 3);
+});
+
+test('agent self-scheduling validates ISO dates fail-closed and honors set_proactive_mode + PATCH proactiveMode', async (t) => {
+  const toolOutputs = [];
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: (_host, body) => {
+      const toolMsgs = (body.messages ?? []).filter((m) => m.role === 'tool');
+      for (const m of toolMsgs) toolOutputs.push(m.content);
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 's1',
+                    type: 'function',
+                    function: {
+                      name: 'manage_schedule',
+                      arguments: JSON.stringify({
+                        action: 'create',
+                        title: 'Invalid date test',
+                        prompt: 'Ping me',
+                        runAtIso: '2026-02-30T10:00:00Z',
+                      }),
+                    },
+                  },
+                  {
+                    id: 's2',
+                    type: 'function',
+                    function: {
+                      name: 'manage_schedule',
+                      arguments: JSON.stringify({
+                        action: 'create',
+                        title: 'Flash Fund check',
+                        prompt: 'Remind me about MMU drop-in',
+                        intervalMinutes: 1440,
+                      }),
+                    },
+                  },
+                  {
+                    id: 's3',
+                    type: 'function',
+                    function: {
+                      name: 'set_proactive_mode',
+                      arguments: JSON.stringify({ mode: 'off' }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Set up your Flash Fund check and turned proactive nudges off.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Remind me daily about Flash Fund, and stop proactive nudges',
+  });
+  assert.equal(sent.status, 200);
+  assert.ok(toolOutputs.some((o) => o.includes('valid future ISO-8601')));
+
+  const scheds = await call('user_alice', 'GET', `/v1/agents/${agentId}/schedules`);
+  assert.equal(scheds.body.schedules.length, 1);
+  assert.equal(scheds.body.schedules[0].title, 'Flash Fund check');
+
+  const viewOff = await call('user_alice', 'GET', `/v1/agents/${agentId}`);
+  assert.equal(viewOff.body.agent.proactiveMode, 'off');
+
+  const patchQuiet = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'quiet' });
+  assert.equal(patchQuiet.status, 200);
+  assert.equal(patchQuiet.body.agent.proactiveMode, 'quiet');
+
+  const patchBad = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'spam' });
+  assert.equal(patchBad.status, 400);
+});

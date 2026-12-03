@@ -29,6 +29,18 @@ import {
   type BridgeConfig,
   type ManagedBillingReceipt,
 } from "./bridge";
+import {
+  computeNextProactiveWakeMs,
+  humanizeToolkitSlug,
+  isValidProactiveMode,
+  normalizeProactiveMode,
+  parseStoredActions,
+  parseStrictFutureIsoMs,
+  sanitizeMessageActions,
+  type MessageAction,
+  type ProactiveMode,
+} from "./actions";
+import { callAppsBridge, resolveAppsConfig } from "./apps";
 import { callComputeBridge, resolveComputeConfig } from "./compute";
 import { callMemoryApi, mintMemoryKey, resolveMemoryConfig } from "./memory";
 import { callNotifyBridge, resolveNotifyConfig } from "./notify";
@@ -60,6 +72,7 @@ export interface Env {
   SEARCH_BRIDGE_URL?: string;
   COMPUTE_BRIDGE_URL?: string;
   NOTIFY_BRIDGE_URL?: string;
+  APPS_BRIDGE_URL?: string;
   [secret: string]: unknown;
 }
 
@@ -101,7 +114,7 @@ const encoder = new TextEncoder();
 function ensureColumn(
   sql: SqlStorage,
   table: "agents" | "messages" | "tasks",
-  column: "avatar_url" | "bubbles_json" | "attachments_json" | "kind",
+  column: "avatar_url" | "bubbles_json" | "attachments_json" | "actions_json" | "kind",
   definition: "TEXT",
 ): void {
   const existing = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
@@ -669,6 +682,154 @@ const COMPUTE_TOOLS = [
   },
 ] as const;
 
+const APPS_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "list_connected_apps",
+      description:
+        "Check whether the owner has linked their own Composio account and which external apps (Gmail, Calendar, PostHog, Slack, GitHub, Notion, etc.) are currently connected.",
+      parameters: {
+        type: "object",
+        properties: {
+          slugs: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional extra app slugs to check (e.g. ['posthog', 'linear']).",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_app_tools",
+      description:
+        "Search the owner's connected Composio apps for exact tool slugs and input schemas needed to complete a task (e.g. 'read recent Gmail threads', 'get PostHog signup funnel').",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Plain-English description of what you need to do." },
+          toolkits: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional toolkit slugs to narrow search (e.g. ['gmail'], ['posthog']).",
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_app_action",
+      description:
+        "Execute a Composio app tool slug found via search_app_tools on an app the owner has already connected. Always confirm with the owner before sending external emails, invoices, or public posts unless already explicitly approved.",
+      parameters: {
+        type: "object",
+        properties: {
+          toolSlug: { type: "string", description: "Exact tool slug from search_app_tools (e.g. POSTHOG_LIST_INSIGHTS)." },
+          arguments: { type: "object", description: "Tool input arguments matching the schema." },
+        },
+        required: ["toolSlug"],
+      },
+    },
+  },
+] as const;
+
+const INTERACTION_PROACTIVE_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "offer_quick_replies",
+      description:
+        "Attach 2 to 4 crisp tappable quick-reply buttons directly below your reply when asking the owner a clean multiple-choice or yes/no question.",
+      parameters: {
+        type: "object",
+        properties: {
+          options: {
+            type: "array",
+            items: { type: "string" },
+            description: "2 to 4 short natural button labels (max 80 chars each).",
+          },
+        },
+        required: ["options"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "suggest_app_connect",
+      description:
+        "Attach an inline Connect App card (like PostHog, Gmail, Google Calendar, Slack, GitHub, Notion) directly below your reply when connecting that app would unlock a concrete task the owner just mentioned.",
+      parameters: {
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "Lowercase Composio toolkit slug (e.g. 'posthog', 'gmail', 'googlecalendar', 'github', 'slack', 'notion')." },
+          label: { type: "string", description: "Display name (e.g. 'PostHog', 'Gmail')." },
+          reason: { type: "string", description: "Short 1-line reason why connecting helps right now." },
+        },
+        required: ["slug"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "suggest_channel_connect",
+      description:
+        "Attach an inline channel setup card (prefer 'telegram') below your reply so the owner can connect a messaging channel in 1 click.",
+      parameters: {
+        type: "object",
+        properties: {
+          channel: { type: "string", enum: ["telegram", "whatsapp", "discord", "push"] },
+          reason: { type: "string", description: "Short 1-line benefit (e.g. 'So I can ping you when background tasks finish')." },
+        },
+        required: ["channel"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "manage_schedule",
+      description:
+        "Create, list, pause, resume, or delete scheduled check-ins or reminders for the owner.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "create", "pause", "resume", "delete"] },
+          scheduleId: { type: "string", description: "Required for pause, resume, or delete." },
+          title: { type: "string", description: "Short title (max 80 chars), required for create." },
+          prompt: { type: "string", description: "What to check or send when it fires, required for create." },
+          intervalMinutes: { type: "number", description: "Repeat interval in minutes (15 to 10080, default 1440 for daily)." },
+          runAtIso: { type: "string", description: "Optional strict ISO-8601 UTC timestamp for the first run (e.g. 2026-12-04T09:00:00Z)." },
+          channel: { type: "string", enum: ["web", "push", "telegram", "whatsapp", "discord", "webhook"] },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "set_proactive_mode",
+      description:
+        "Update whether you send proactive unprompted nudges. Call immediately with 'off' or 'quiet' if the owner asks you to leave them alone or stop nudging.",
+      parameters: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["on", "quiet", "off"] },
+        },
+        required: ["mode"],
+      },
+    },
+  },
+] as const;
+
 async function callModel(
   provider: ModelProvider,
   messages: ChatMessage[],
@@ -936,6 +1097,7 @@ export interface AgentView {
   ownKeyModel: string | null;
   modelProvider: LiteModelProviderKind;
   preferredModel: string | null;
+  proactiveMode: ProactiveMode;
   sharedMemoryConnected: boolean;
   sharedMemoryBackend: BrainBackend | "memory_worker" | null;
   channels: {
@@ -962,6 +1124,7 @@ export interface MessageView {
   content: string;
   bubbles: string[];
   attachments?: MessageAttachment[];
+  actions?: MessageAction[];
   createdAt: string;
 }
 
@@ -981,6 +1144,7 @@ export class LiteAgent extends DurableObject<Env> {
     );
     ensureColumn(this.sql, "messages", "bubbles_json", "TEXT");
     ensureColumn(this.sql, "messages", "attachments_json", "TEXT");
+    ensureColumn(this.sql, "messages", "actions_json", "TEXT");
     this.sql.exec(`CREATE INDEX IF NOT EXISTS messages_session ON messages (session_id, id)`);
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, title TEXT NOT NULL, instructions TEXT NOT NULL, kind TEXT, status TEXT NOT NULL, approval_summary TEXT, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -1089,6 +1253,7 @@ export class LiteAgent extends DurableObject<Env> {
       ownKeyModel: ownKey?.model ?? null,
       modelProvider: normalizeModelProvider(this.get("model_provider")),
       preferredModel: this.get("preferred_model") || null,
+      proactiveMode: normalizeProactiveMode(this.get("proactive_mode")),
       sharedMemoryConnected: sharedMemoryBackend !== null,
       sharedMemoryBackend,
       channels: {
@@ -1120,7 +1285,7 @@ export class LiteAgent extends DurableObject<Env> {
     };
   }
 
-  update(
+  async update(
     owner: string,
     patch: {
       name?: string;
@@ -1130,6 +1295,7 @@ export class LiteAgent extends DurableObject<Env> {
       ownKey?: OwnKey | null;
       modelProvider?: LiteModelProviderKind;
       preferredModel?: string | null;
+      proactiveMode?: ProactiveMode;
       deleteNote?: number;
       telegram?: TelegramChannelConfig | null;
       whatsapp?: WhatsappChannelConfig | null;
@@ -1137,7 +1303,7 @@ export class LiteAgent extends DurableObject<Env> {
       webhook?: CustomWebhookConfig | null;
       fleet?: FleetConfig | null;
     },
-  ): void {
+  ): Promise<void> {
     this.assertOwner(owner);
     if (patch.name !== undefined) this.set("name", patch.name);
     if (patch.avatarUrl !== undefined) this.set("avatar_url", patch.avatarUrl);
@@ -1152,12 +1318,19 @@ export class LiteAgent extends DurableObject<Env> {
       }
     }
     if (patch.preferredModel !== undefined) this.set("preferred_model", patch.preferredModel);
+    if (patch.proactiveMode !== undefined) {
+      this.set("proactive_mode", patch.proactiveMode);
+      if (patch.proactiveMode === "on") this.set("proactive_ignored_count", "0");
+    }
     if (patch.telegram !== undefined) this.set("telegram_config", patch.telegram ? JSON.stringify(patch.telegram) : null);
     if (patch.whatsapp !== undefined) this.set("whatsapp_config", patch.whatsapp ? JSON.stringify(patch.whatsapp) : null);
     if (patch.discord !== undefined) this.set("discord_config", patch.discord ? JSON.stringify(patch.discord) : null);
     if (patch.webhook !== undefined) this.set("webhook_config", patch.webhook ? JSON.stringify(patch.webhook) : null);
     if (patch.fleet !== undefined) this.set("fleet_config", patch.fleet ? JSON.stringify(patch.fleet) : null);
     if (patch.deleteNote !== undefined) this.sql.exec(`DELETE FROM notes WHERE id = ?`, patch.deleteNote);
+    if (patch.proactiveMode !== undefined) {
+      await this.rearmNextAlarm();
+    }
   }
 
   private fleetConfig(): FleetConfig | null {
@@ -1254,9 +1427,10 @@ export class LiteAgent extends DurableObject<Env> {
         content: string;
         bubbles_json: string | null;
         attachments_json: string | null;
+        actions_json: string | null;
         created_at: string;
       }>(
-        `SELECT id, role, content, bubbles_json, attachments_json, created_at FROM messages WHERE session_id = ? ORDER BY id`,
+        `SELECT id, role, content, bubbles_json, attachments_json, actions_json, created_at FROM messages WHERE session_id = ? ORDER BY id`,
         sessionId,
       )
       .toArray()
@@ -1271,12 +1445,14 @@ export class LiteAgent extends DurableObject<Env> {
           }
         }
         const attachments = parseStoredAttachments(m.attachments_json);
+        const actions = parseStoredActions(m.actions_json);
         return {
           id: m.id,
           role: m.role,
           content: m.content,
           bubbles,
           ...(attachments ? { attachments } : {}),
+          ...(actions ? { actions } : {}),
           createdAt: m.created_at,
         };
       });
@@ -1338,21 +1514,35 @@ export class LiteAgent extends DurableObject<Env> {
     };
   }
 
-  private appendAssistantMessage(sessionId: string, rawReply: string): MessageView {
+  private appendAssistantMessage(
+    sessionId: string,
+    rawReply: string,
+    rawActions?: MessageAction[],
+  ): MessageView {
     const bubbles = splitIntoBubbles(rawReply);
     const content = bubbles.join("\n\n");
+    const actions = rawActions ? sanitizeMessageActions(rawActions) : [];
+    const actionsJson = actions.length > 0 ? JSON.stringify(actions) : null;
     const createdAt = new Date().toISOString();
     const row = this.sql
       .exec<{ id: number }>(
-        `INSERT INTO messages (session_id, role, content, bubbles_json, created_at) VALUES (?, 'assistant', ?, ?, ?) RETURNING id`,
+        `INSERT INTO messages (session_id, role, content, bubbles_json, actions_json, created_at) VALUES (?, 'assistant', ?, ?, ?, ?) RETURNING id`,
         sessionId,
         content,
         JSON.stringify(bubbles),
+        actionsJson,
         createdAt,
       )
       .one();
     this.sql.exec(`UPDATE sessions SET updated_at = ? WHERE id = ?`, createdAt, sessionId);
-    return { id: row.id, role: "assistant", content, bubbles, createdAt };
+    return {
+      id: row.id,
+      role: "assistant",
+      content,
+      bubbles,
+      ...(actions.length > 0 ? { actions } : {}),
+      createdAt,
+    };
   }
 
   private scheduleBackgroundTask(
@@ -1478,6 +1668,11 @@ export class LiteAgent extends DurableObject<Env> {
       resolveComputeConfig(this.env) !== null &&
       Boolean(owner) &&
       Boolean(this.get("agent_id"));
+    const hasApps =
+      allowCompute &&
+      resolveAppsConfig(this.env) !== null &&
+      Boolean(owner) &&
+      Boolean(this.get("agent_id"));
     const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
     const memoryMode: "brain" | "memory_worker" | "local" = brainBackend
       ? "brain"
@@ -1493,13 +1688,20 @@ export class LiteAgent extends DurableObject<Env> {
     const workerToolDefs = [
       ...(hasSearch ? WEB_SEARCH_TOOLS : []),
       ...(hasCompute ? COMPUTE_TOOLS : []),
+      ...(hasApps ? APPS_TOOLS : []),
+      INTERACTION_PROACTIVE_TOOLS[0],
+      INTERACTION_PROACTIVE_TOOLS[1],
       rememberTool,
     ];
     const allowedWorkerTools = new Set<string>([
       "remember",
+      "offer_quick_replies",
+      "suggest_app_connect",
       ...(hasSearch ? ["web_search"] : []),
       ...(hasCompute ? ["list_computers", "ensure_sandbox", "run_command", "delegate_coding_agent"] : []),
+      ...(hasApps ? ["list_connected_apps", "search_app_tools", "run_app_action"] : []),
     ]);
+    const workerActions: MessageAction[] = [];
     const searchBudget = { remaining: MAX_BACKGROUND_SEARCHES, limit: MAX_BACKGROUND_SEARCHES };
     const startedAt = new Date().toISOString();
     this.sql.exec(
@@ -1604,6 +1806,7 @@ export class LiteAgent extends DurableObject<Env> {
             persona,
             hasSearch,
             hasCompute,
+            hasApps,
             hasMemory: true,
           }),
         },
@@ -1640,8 +1843,10 @@ export class LiteAgent extends DurableObject<Env> {
                 memoryMode,
                 allowWebSearch: hasSearch,
                 allowCompute: hasCompute,
+                allowApps: hasApps,
                 allowPrivilegedTools: true,
                 searchBudget,
+                pendingActions: workerActions,
               })
             : `error: tool ${call.function.name} is not available to background workers`;
           if (isLastToolRound && idx === choice.toolCalls.length - 1) {
@@ -1659,7 +1864,7 @@ export class LiteAgent extends DurableObject<Env> {
         taskId,
       );
       if (this.isTaskCancelled(taskId)) return;
-      this.appendAssistantMessage(existing.session_id, resultText);
+      this.appendAssistantMessage(existing.session_id, resultText, workerActions);
     } catch (error) {
       if (this.isTaskCancelled(taskId)) return;
       const doneAt = new Date().toISOString();
@@ -1826,6 +2031,18 @@ export class LiteAgent extends DurableObject<Env> {
         : allowWebSearch
           ? "You cannot run code or operate a full desktop computer directly here. If asked, say so plainly and suggest giving the agent a computer on Hivra."
           : "You cannot run code, browse or use a computer directly here. If asked, say so plainly and suggest giving the agent a computer on a paid Hivra plan.",
+      ...(allowCompute && resolveAppsConfig(this.env)
+        ? [
+            "Connected apps (owner's BYO Composio, 1,400+ apps): you and your background workers can call `list_connected_apps`, `search_app_tools`, and `run_app_action` to read or act across Gmail, Google Calendar, PostHog, Slack, GitHub, Notion, Linear, Stripe, and more. If an app isn't connected yet or the owner hasn't linked their own Composio account, call `suggest_app_connect` to render a one-tap Connect card right below your message.",
+          ]
+        : []),
+      `Channels connected right now: ${
+        [
+          this.telegramConfig() ? "Telegram" : null,
+          this.whatsappConfig() ? "WhatsApp" : null,
+          this.discordConfig() ? "Discord" : null,
+        ].filter(Boolean).join(", ") || "none yet (web chat only)"
+      }. Proactive nudges: ${normalizeProactiveMode(this.get("proactive_mode"))}.`,
     ];
     if (sessionId) {
       const recentTasks = this.sql
@@ -1904,8 +2121,10 @@ export class LiteAgent extends DurableObject<Env> {
       memoryMode: "brain" | "memory_worker" | "local" | "none";
       allowWebSearch: boolean;
       allowCompute: boolean;
+      allowApps?: boolean;
       allowPrivilegedTools: boolean;
       searchBudget: { remaining: number; limit: number };
+      pendingActions?: MessageAction[];
       onBilling?: (billing: ManagedBillingReceipt) => void;
       onSideEffect?: () => void;
     },
@@ -2165,6 +2384,184 @@ export class LiteAgent extends DurableObject<Env> {
       });
     }
 
+    if (call.function.name === "offer_quick_replies") {
+      const options = Array.isArray(args.options) ? args.options : [];
+      const cleaned = sanitizeMessageActions([{ type: "quick_replies", options }]);
+      if (cleaned.length === 0) return "error: provide 2 to 4 non-empty option strings";
+      ctx.pendingActions?.push(...cleaned);
+      return JSON.stringify({ attached: true, options: (cleaned[0] as { options: string[] }).options });
+    }
+
+    if (call.function.name === "suggest_app_connect") {
+      const rawSlug = typeof args.slug === "string" ? args.slug.trim().toLowerCase() : "";
+      if (!/^[a-z0-9_]{1,64}$/.test(rawSlug)) return "error: valid lowercase toolkit slug is required";
+      const label =
+        typeof args.label === "string" && args.label.trim()
+          ? args.label.trim().slice(0, 60)
+          : humanizeToolkitSlug(rawSlug);
+      const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 140) : undefined;
+      let status: "not_connected" | "connected" | "needs_composio_key" = "not_connected";
+      const appsConfig = ctx.allowApps ? resolveAppsConfig(this.env) : null;
+      const agentId = this.get("agent_id");
+      if (appsConfig && agentId) {
+        try {
+          const res = await callAppsBridge(appsConfig, {
+            account: owner,
+            agentId,
+            payload: { action: "status", slugs: [rawSlug] },
+          });
+          if (res.status === 200) {
+            if (res.body.hasKey === false) status = "needs_composio_key";
+            else if (Array.isArray(res.body.connectedApps) && res.body.connectedApps.includes(rawSlug)) {
+              status = "connected";
+            }
+          }
+        } catch {
+          status = "not_connected";
+        }
+      }
+      const cleaned = sanitizeMessageActions([{ type: "connect_app", slug: rawSlug, label, status, reason }]);
+      if (cleaned.length > 0) ctx.pendingActions?.push(...cleaned);
+      return JSON.stringify({ attached: true, slug: rawSlug, label, status });
+    }
+
+    if (call.function.name === "suggest_channel_connect") {
+      const ch = args.channel;
+      if (ch !== "telegram" && ch !== "whatsapp" && ch !== "discord" && ch !== "push") {
+        return "error: channel must be telegram, whatsapp, discord, or push";
+      }
+      const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 140) : undefined;
+      const cleaned = sanitizeMessageActions([{ type: "connect_channel", channel: ch, reason }]);
+      if (cleaned.length > 0) ctx.pendingActions?.push(...cleaned);
+      return JSON.stringify({ attached: true, channel: ch });
+    }
+
+    if (call.function.name === "set_proactive_mode") {
+      if (!isValidProactiveMode(args.mode)) return "error: mode must be on, quiet, or off";
+      this.set("proactive_mode", args.mode);
+      if (args.mode === "on") this.set("proactive_ignored_count", "0");
+      await this.rearmNextAlarm();
+      ctx.onSideEffect?.();
+      return JSON.stringify({ ok: true, proactiveMode: args.mode });
+    }
+
+    if (call.function.name === "manage_schedule") {
+      const act = args.action;
+      if (act === "list") {
+        return JSON.stringify(this.listSchedules(owner));
+      }
+      if (act === "create") {
+        const title = typeof args.title === "string" ? args.title.trim().slice(0, 80) : "";
+        const prompt = typeof args.prompt === "string" ? args.prompt.trim().slice(0, 1000) : "";
+        if (!title || !prompt) return "error: title and prompt are required";
+        const interval =
+          args.intervalMinutes === undefined ? 1440 : Number(args.intervalMinutes);
+        if (!Number.isInteger(interval) || interval < 15 || interval > 10_080) {
+          return "error: intervalMinutes must be an integer between 15 and 10080";
+        }
+        let firstRunMs: number | undefined;
+        if (args.runAtIso !== undefined && args.runAtIso !== null && args.runAtIso !== "") {
+          const parsedIso = parseStrictFutureIsoMs(args.runAtIso);
+          if (parsedIso === null) {
+            return "error: runAtIso must be a valid future ISO-8601 UTC timestamp within 30 days";
+          }
+          firstRunMs = parsedIso;
+        }
+        const channel: ScheduleChannel =
+          args.channel === "push" ||
+          args.channel === "telegram" ||
+          args.channel === "whatsapp" ||
+          args.channel === "discord" ||
+          args.channel === "webhook"
+            ? args.channel
+            : this.telegramConfig()
+              ? "telegram"
+              : "web";
+        try {
+          const created = await this.createSchedule(owner, {
+            title,
+            prompt,
+            intervalMinutes: interval,
+            channel,
+            ...(firstRunMs !== undefined ? { nextRunAt: firstRunMs } : {}),
+          });
+          ctx.onSideEffect?.();
+          return JSON.stringify({ ok: true, schedule: created });
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+      const scheduleId = typeof args.scheduleId === "string" ? args.scheduleId.trim() : "";
+      if (!OBJECT_ID.test(scheduleId)) return "error: valid scheduleId is required";
+      if (act === "pause" || act === "resume") {
+        try {
+          const updated = await this.updateSchedule(owner, scheduleId, { enabled: act === "resume" });
+          ctx.onSideEffect?.();
+          return JSON.stringify({ ok: true, schedule: updated });
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+      if (act === "delete") {
+        await this.deleteSchedule(owner, scheduleId);
+        ctx.onSideEffect?.();
+        return JSON.stringify({ ok: true, deleted: true, scheduleId });
+      }
+      return "error: unsupported manage_schedule action";
+    }
+
+    if (
+      call.function.name === "list_connected_apps" ||
+      call.function.name === "search_app_tools" ||
+      call.function.name === "run_app_action"
+    ) {
+      if (!ctx.allowApps) return "error: connected apps are disabled for this channel";
+      const appsConfig = resolveAppsConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!appsConfig || !agentId) return "error: apps bridge is not enabled on this deployment";
+      try {
+        if (call.function.name === "list_connected_apps") {
+          const slugs = Array.isArray(args.slugs)
+            ? args.slugs.filter((s): s is string => typeof s === "string").slice(0, 20)
+            : undefined;
+          const res = await callAppsBridge(appsConfig, {
+            account: owner,
+            agentId,
+            payload: { action: "status", ...(slugs ? { slugs } : {}) },
+          });
+          return JSON.stringify(res.body);
+        }
+        if (call.function.name === "search_app_tools") {
+          const query = typeof args.query === "string" ? args.query.trim().slice(0, 400) : "";
+          if (!query) return "error: query is required";
+          const toolkits = Array.isArray(args.toolkits)
+            ? args.toolkits.filter((t): t is string => typeof t === "string").slice(0, 5)
+            : undefined;
+          const res = await callAppsBridge(appsConfig, {
+            account: owner,
+            agentId,
+            payload: { action: "search_tools", query, ...(toolkits ? { toolkits } : {}) },
+          });
+          return JSON.stringify(res.body);
+        }
+        const toolSlug = typeof args.toolSlug === "string" ? args.toolSlug.trim() : "";
+        if (!toolSlug) return "error: toolSlug is required";
+        const toolArgs =
+          args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+            ? (args.arguments as Record<string, unknown>)
+            : {};
+        const res = await callAppsBridge(appsConfig, {
+          account: owner,
+          agentId,
+          payload: { action: "execute_tool", toolSlug, arguments: toolArgs },
+        });
+        ctx.onSideEffect?.();
+        return JSON.stringify(res.body);
+      } catch (error) {
+        return `error: connected apps call failed (${String(error)})`;
+      }
+    }
+
     if (ctx.memoryMode === "brain") {
       const brainConfig = resolveBrainConfig(this.env);
       const agentId = this.get("agent_id");
@@ -2350,6 +2747,7 @@ export class LiteAgent extends DurableObject<Env> {
       managedRequestId?: string;
       requireOwnKey?: boolean;
       isWebhook?: boolean;
+      isCheckin?: boolean;
       disableManagedSearch?: boolean;
       allowPrivilegedTools?: boolean;
       attachments?: MessageAttachment[];
@@ -2467,6 +2865,7 @@ export class LiteAgent extends DurableObject<Env> {
     for (const provider of managedRequestId ? [null] : providers) {
       try {
         let reply: string;
+        let replyActions: MessageAction[] = [];
         let receipt: QaReceipt | undefined;
         let billing: ManagedBillingReceipt | undefined;
         let resolvedModel = provider?.id ?? "hivra-credits-qa";
@@ -2493,18 +2892,22 @@ export class LiteAgent extends DurableObject<Env> {
             },
           });
           reply = turn.text;
+          replyActions = turn.actions;
           billing = turn.billing;
           if (turn.model) resolvedModel = turn.model;
         }
         const bubbles = splitIntoBubbles(reply);
         const displayContent = bubbles.join("\n\n");
+        const cleanActions = sanitizeMessageActions(replyActions);
+        const actionsJson = cleanActions.length > 0 ? JSON.stringify(cleanActions) : null;
         const createdAt = new Date().toISOString();
         const row = this.sql
           .exec<{ id: number }>(
-            `INSERT INTO messages (session_id, role, content, bubbles_json, created_at) VALUES (?, 'assistant', ?, ?, ?) RETURNING id`,
+            `INSERT INTO messages (session_id, role, content, bubbles_json, actions_json, created_at) VALUES (?, 'assistant', ?, ?, ?, ?) RETURNING id`,
             sessionId,
             displayContent,
             JSON.stringify(bubbles),
+            actionsJson,
             createdAt,
           )
           .one();
@@ -2514,8 +2917,20 @@ export class LiteAgent extends DurableObject<Env> {
           (attachments?.[0]?.name ? `Attachment: ${attachments[0].name}`.slice(0, 60) : "New chat");
         const nextTitle = title === "New chat" ? fallbackTitle : title;
         this.sql.exec(`UPDATE sessions SET updated_at = ?, title = ? WHERE id = ?`, createdAt, nextTitle, sessionId);
+        if (!settings.isCheckin && settings.allowPrivilegedTools !== false) {
+          this.set("last_owner_message_at", String(Date.now()));
+          this.set("proactive_ignored_count", "0");
+          await this.rearmNextAlarm();
+        }
         return {
-          reply: { id: row.id, role: "assistant", content: displayContent, bubbles, createdAt },
+          reply: {
+            id: row.id,
+            role: "assistant",
+            content: displayContent,
+            bubbles,
+            ...(cleanActions.length > 0 ? { actions: cleanActions } : {}),
+            createdAt,
+          },
           model: resolvedModel,
           allowance,
           ...(receipt ? { receipt } : {}),
@@ -2558,7 +2973,7 @@ export class LiteAgent extends DurableObject<Env> {
       allowPrivilegedTools: boolean;
       onSideEffect?: () => void;
     },
-  ): Promise<{ text: string; model?: string; billing?: ManagedBillingReceipt }> {
+  ): Promise<{ text: string; actions: MessageAction[]; model?: string; billing?: ManagedBillingReceipt }> {
     const { prompt, memoryMode } = await this.systemPrompt(
       owner,
       ctx.allowWebSearch,
@@ -2574,15 +2989,19 @@ export class LiteAgent extends DurableObject<Env> {
           : memoryMode === "memory_worker"
             ? SHARED_MEMORY_TOOLS
             : TOOLS;
+    const allowApps = ctx.allowCompute && resolveAppsConfig(this.env) !== null;
     const toolDefs = ctx.allowPrivilegedTools
       ? [
           ...baseTools,
           ...COORDINATOR_TOOLS,
+          ...INTERACTION_PROACTIVE_TOOLS,
           ...(ctx.allowWebSearch ? WEB_SEARCH_TOOLS : []),
           ...(ctx.allowCompute && resolveComputeConfig(this.env) ? COMPUTE_TOOLS : []),
+          ...(allowApps ? APPS_TOOLS : []),
         ]
       : [];
     const searchBudget = { remaining: MAX_SEARCHES_PER_TURN, limit: MAX_SEARCHES_PER_TURN };
+    const pendingActions: MessageAction[] = [];
     let latestBilling: ManagedBillingReceipt | undefined;
     let resolvedModel: string | undefined;
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
@@ -2594,7 +3013,12 @@ export class LiteAgent extends DurableObject<Env> {
       if (choice.toolCalls.length === 0 || !withTools) {
         const text = sanitizeModelReply(choice.content ?? "");
         if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
-        return { text, model: resolvedModel, ...(latestBilling ? { billing: latestBilling } : {}) };
+        return {
+          text,
+          actions: sanitizeMessageActions(pendingActions),
+          model: resolvedModel,
+          ...(latestBilling ? { billing: latestBilling } : {}),
+        };
       }
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
       const isLastToolRound = round === MAX_TOOL_ROUNDS - 1;
@@ -2607,8 +3031,10 @@ export class LiteAgent extends DurableObject<Env> {
           memoryMode,
           allowWebSearch: ctx.allowWebSearch,
           allowCompute: ctx.allowCompute,
+          allowApps,
           allowPrivilegedTools: ctx.allowPrivilegedTools,
           searchBudget,
+          pendingActions,
           onBilling: (b) => {
             latestBilling = mergeBillingReceipt(latestBilling, b);
           },
@@ -2843,12 +3269,30 @@ export class LiteAgent extends DurableObject<Env> {
     };
   }
 
+  private nextProactiveWakeMs(nowMs = Date.now()): number | null {
+    const mode = normalizeProactiveMode(this.get("proactive_mode"));
+    const lastOwnerRaw = Number(this.get("last_owner_message_at") ?? "");
+    const lastCheckRaw = Number(this.get("last_proactive_check_at") ?? "");
+    const ignoredRaw = Number.parseInt(this.get("proactive_ignored_count") ?? "0", 10);
+    return computeNextProactiveWakeMs({
+      mode,
+      lastOwnerMessageAtMs: Number.isFinite(lastOwnerRaw) && lastOwnerRaw > 0 ? lastOwnerRaw : null,
+      lastProactiveCheckAtMs: Number.isFinite(lastCheckRaw) && lastCheckRaw > 0 ? lastCheckRaw : null,
+      consecutiveIgnoredNudges: Number.isFinite(ignoredRaw) && ignoredRaw >= 0 ? ignoredRaw : 0,
+      nowMs,
+    });
+  }
+
   private async rearmNextAlarm(): Promise<void> {
-    const next = this.sql
+    const nextSchedule = this.sql
       .exec<{ next_run_at: number }>(`SELECT MIN(next_run_at) AS next_run_at FROM schedules WHERE enabled = 1`)
       .toArray()[0]?.next_run_at;
-    if (typeof next === "number" && Number.isFinite(next)) {
-      await this.ctx.storage.setAlarm(next);
+    const nextProactive = this.nextProactiveWakeMs();
+    const candidates = [nextSchedule, nextProactive].filter(
+      (n): n is number => typeof n === "number" && Number.isFinite(n),
+    );
+    if (candidates.length > 0) {
+      await this.ctx.storage.setAlarm(Math.min(...candidates));
     } else {
       await this.ctx.storage.deleteAlarm();
     }
@@ -2898,7 +3342,14 @@ export class LiteAgent extends DurableObject<Env> {
 
   async createSchedule(
     owner: string,
-    input: { title: string; prompt: string; intervalMinutes: number; channel: ScheduleChannel; dailyCronLimit?: number },
+    input: {
+      title: string;
+      prompt: string;
+      intervalMinutes: number;
+      channel: ScheduleChannel;
+      nextRunAt?: number;
+      dailyCronLimit?: number;
+    },
   ): Promise<ScheduleView> {
     this.assertOwner(owner);
     if (typeof input.dailyCronLimit === "number" && Number.isInteger(input.dailyCronLimit) && input.dailyCronLimit >= 1) {
@@ -2908,7 +3359,10 @@ export class LiteAgent extends DurableObject<Env> {
     if (existingCount >= 25) throw new HttpError(409, "schedule_limit", { limit: 25 });
     const id = crypto.randomUUID();
     const now = Date.now();
-    const nextRunAt = now + input.intervalMinutes * 60_000;
+    const nextRunAt =
+      typeof input.nextRunAt === "number" && Number.isFinite(input.nextRunAt) && input.nextRunAt > now
+        ? Math.floor(input.nextRunAt)
+        : now + input.intervalMinutes * 60_000;
     const createdAt = new Date(now).toISOString();
     this.sql.exec(
       `INSERT INTO schedules (id, title, prompt, interval_minutes, channel, enabled, next_run_at, last_run_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, NULL, ?)`,
@@ -3093,6 +3547,7 @@ export class LiteAgent extends DurableObject<Env> {
 
     const sent = await this.send(owner, sessionId, `[Check-in: ${row.title}]\n${row.prompt}`.slice(0, MAX_MESSAGE_CHARS), {
       dailyMessages,
+      isCheckin: true,
     });
     const usedToday = this.recordCronRun(day);
     const now = Date.now();
@@ -3136,6 +3591,77 @@ export class LiteAgent extends DurableObject<Env> {
     return result;
   }
 
+  private bestProactiveChannel(): ScheduleChannel {
+    if (this.telegramConfig()) return "telegram";
+    if (this.whatsappConfig()) return "whatsapp";
+    if (this.discordConfig()) return "discord";
+    if (resolveNotifyConfig(this.env)) return "push";
+    return "web";
+  }
+
+  private async executeProactiveCheck(owner: string, dailyCronLimit: number): Promise<void> {
+    const day = utcDay();
+    if (this.cronRunsToday(day) >= dailyCronLimit) {
+      this.set("last_proactive_check_at", String(Date.now()));
+      return;
+    }
+    const ownKey = this.ownKey();
+    const providers = this.resolveProviders(owner, ownKey);
+    const provider = providers[0];
+    if (!provider) {
+      this.set("last_proactive_check_at", String(Date.now()));
+      return;
+    }
+    this.set("last_proactive_check_at", String(Date.now()));
+
+    let sessionId = this.sql
+      .exec<{ id: string }>(`SELECT id FROM sessions ORDER BY updated_at DESC LIMIT 1`)
+      .toArray()[0]?.id;
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      this.sql.exec(
+        `INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+        sessionId,
+        "Personal updates",
+        nowIso,
+        nowIso,
+      );
+    }
+
+    const recentMsgs = this.sql
+      .exec<{ role: "user" | "assistant"; content: string }>(
+        `SELECT role, content FROM (SELECT id, role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 8) ORDER BY id`,
+        sessionId,
+      )
+      .toArray();
+    const history: Array<{ role: "user" | "assistant"; content: string }> = [
+      ...recentMsgs.map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
+      {
+        role: "user",
+        content:
+          "[Internal proactive wakeup — the owner has not messaged for a while. Review your memory and recent thread. If you have ONE specific, genuinely timely and useful follow-up, idea, reminder, or high-value app/channel suggestion worth texting them about right now, write 1 to 2 natural human bubbles (optionally calling offer_quick_replies or suggest_app_connect). If nothing genuinely useful is worth interrupting them for, reply with the exact single token NO_NUDGE and nothing else.]",
+      },
+    ];
+
+    const allowWebSearch = !ownKey && resolveSearchConfig(this.env) !== null;
+    const turn = await this.converse(owner, provider, history, {
+      sessionId,
+      maxConcurrentTasks: 5,
+      allowWebSearch,
+      allowCompute: true,
+      allowPrivilegedTools: true,
+    });
+    const trimmed = turn.text.trim();
+    if (!trimmed || /^no_nudge$/i.test(trimmed)) return;
+
+    const stored = this.appendAssistantMessage(sessionId, trimmed, turn.actions);
+    this.recordCronRun(day);
+    const prevIgnored = Number.parseInt(this.get("proactive_ignored_count") ?? "0", 10);
+    this.set("proactive_ignored_count", String((Number.isFinite(prevIgnored) ? prevIgnored : 0) + 1));
+    await this.deliverScheduledReply(owner, this.bestProactiveChannel(), "Check-in", stored.bubbles);
+  }
+
   override async alarm(): Promise<void> {
     const owner = this.get("owner");
     if (!owner) return;
@@ -3154,6 +3680,15 @@ export class LiteAgent extends DurableObject<Env> {
       } catch (error) {
         console.warn(JSON.stringify({ event: "lite_schedule_alarm_skipped", scheduleId: row.id, error: String(error) }));
         this.sql.exec(`UPDATE schedules SET next_run_at = ? WHERE id = ?`, Date.now() + row.interval_minutes * 60_000, row.id);
+      }
+    }
+    const proactiveDue = this.nextProactiveWakeMs(now);
+    if (proactiveDue !== null && proactiveDue <= now) {
+      try {
+        await this.executeProactiveCheck(owner, dailyCronLimit);
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "lite_proactive_alarm_failed", error: String(error) }));
+        this.set("last_proactive_check_at", String(Date.now()));
       }
     }
     await this.rearmNextAlarm();
@@ -3652,6 +4187,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         ownKey?: OwnKey | null;
         modelProvider?: LiteModelProviderKind;
         preferredModel?: string | null;
+        proactiveMode?: ProactiveMode;
         deleteNote?: number;
         telegram?: TelegramChannelConfig | null;
         whatsapp?: WhatsappChannelConfig | null;
@@ -3669,6 +4205,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       if ("ownKey" in input) patch.ownKey = parseOwnKey(input.ownKey);
       if ("modelProvider" in input) patch.modelProvider = parseModelProviderInput(input.modelProvider);
       if ("preferredModel" in input) patch.preferredModel = parsePreferredModelInput(input.preferredModel);
+      if ("proactiveMode" in input) {
+        if (!isValidProactiveMode(input.proactiveMode)) throw new HttpError(400, "proactive_mode_invalid");
+        patch.proactiveMode = input.proactiveMode;
+      }
       let telegramSetup: { botUsername?: string; webhookRegistered: boolean } | undefined;
       if ("telegram" in input) {
         const rawTg = input.telegram && typeof input.telegram === "object" ? (input.telegram as Record<string, unknown>) : null;

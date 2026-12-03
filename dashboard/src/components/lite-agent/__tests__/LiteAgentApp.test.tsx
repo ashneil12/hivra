@@ -1158,4 +1158,111 @@ describe("LiteAgentApp", () => {
       expect(patchBodies).toContainEqual({ modelProvider: "managed", preferredModel: null }),
     );
   });
+
+  it("renders Dot-style quick replies, inline PostHog connect card, BYO Composio onboarding, and Proactive mode toggle", async () => {
+    const sentMessages: string[] = [];
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let hasComposioKey = false;
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-03T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === "/api/account/composio/key" && method === "GET") {
+        return jsonResponse({ data: { enabled: true, hasKey: hasComposioKey, keyPreview: hasComposioKey ? "ck_...99" : null } });
+      }
+      if (url === "/api/account/composio/key" && method === "POST") {
+        hasComposioKey = true;
+        return jsonResponse({ data: { enabled: true, hasKey: true, keyPreview: "ck_...99" } });
+      }
+      if (url === "/api/account/composio/connected-apps") {
+        return jsonResponse({ data: { apps: [] } });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: "sharp_friend",
+            persona: "",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            proactiveMode: "on",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Grant check", updatedAt: "2026-12-03T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchBodies.push(body);
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: "sharp_friend",
+            persona: "",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            proactiveMode: body.proactiveMode ?? "on",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Grant check", updatedAt: "2026-12-03T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { content: string };
+        sentMessages.push(body.content);
+        return jsonResponse({
+          reply: { id: 3, role: "assistant", content: "Got it!", bubbles: ["Got it!"], createdAt: "2026-12-03T13:45:00Z" },
+          allowance: null,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Have you already attended an Enterprise drop-in?",
+              bubbles: ["Have you already attended an Enterprise drop-in?"],
+              actions: [
+                { type: "quick_replies", options: ["Yes, I've attended one", "No, not yet"] },
+                { type: "connect_app", slug: "posthog", label: "PostHog", status: "needs_composio_key", reason: "Check where new users drop off." },
+              ],
+              createdAt: "2026-12-03T13:44:00Z",
+            },
+          ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    const qrBtn = await screen.findByRole("button", { name: "Yes, I've attended one" });
+    expect(screen.getByText("PostHog")).toBeInTheDocument();
+
+    const connectButtons = screen.getAllByRole("button", { name: /^Connect$/i });
+    fireEvent.click(connectButtons[connectButtons.length - 1]);
+    expect(await screen.findByText(/Link your own Composio account once to connect PostHog/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Check-ins/i }));
+    const offRadio = await screen.findByRole("radio", { name: /^Off$/i });
+    fireEvent.click(offRadio);
+    await waitFor(() => expect(patchBodies).toContainEqual({ proactiveMode: "off" }));
+
+    fireEvent.click(qrBtn);
+    await waitFor(() => expect(sentMessages).toContain("Yes, I've attended one"));
+  });
 });

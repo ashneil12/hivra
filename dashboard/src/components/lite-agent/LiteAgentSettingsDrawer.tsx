@@ -27,6 +27,7 @@ import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
 import { normalizeAgentVibe, type AgentVibe } from "@/lib/lite-agents/vibes";
+import { LiteAgentComposioCard } from "./LiteAgentComposioCard";
 import { describeActiveAgentModel, LiteAgentModelCard } from "./LiteAgentModelCard";
 import { VibePicker } from "./VibePicker";
 import { prepareAvatarDataUrl } from "./attachments";
@@ -39,6 +40,7 @@ import {
   type DrawerTab,
   type EnsureSandboxResponse,
   type EntitlementSummary,
+  type ProactiveMode,
   type ScheduleChannel,
   type ScheduleItem,
 } from "./types";
@@ -121,6 +123,8 @@ export function LiteAgentSettingsDrawer({
   onRefreshAgent,
   onSchedulesChanged,
   onOpenComputeModal,
+  highlightAppSlug,
+  onAppsChanged,
   onSpinSandbox,
   spinningSandbox,
   onRequestDelete,
@@ -138,6 +142,8 @@ export function LiteAgentSettingsDrawer({
   onRefreshAgent?: () => Promise<void>;
   onSchedulesChanged: () => Promise<void>;
   onOpenComputeModal: () => void;
+  highlightAppSlug?: string | null;
+  onAppsChanged?: () => void;
   onSpinSandbox: () => Promise<EnsureSandboxResponse | null>;
   spinningSandbox: boolean;
   onRequestDelete: () => void;
@@ -340,6 +346,7 @@ export function LiteAgentSettingsDrawer({
         {(
           [
             ["agent", "Agent"],
+            ["apps", "Apps"],
             ["channels", "Channels"],
             ["checkins", "Check-ins"],
             ["credits", "Credits"],
@@ -636,6 +643,15 @@ export function LiteAgentSettingsDrawer({
               </button>
             </section>
           </>
+        )}
+
+        {tab === "apps" && (
+          <LiteAgentComposioCard
+            agentName={agent.name}
+            highlightSlug={highlightAppSlug}
+            onStatusMessage={setMessage}
+            onConnectedChanged={onAppsChanged}
+          />
         )}
 
         {tab === "channels" && (
@@ -1056,6 +1072,58 @@ export function LiteAgentSettingsDrawer({
 
         {tab === "checkins" && (
           <>
+            <section className={styles.detailSection}>
+              <div className={styles.detailSectionHead}>
+                <strong className={styles.detailSectionTitle}>
+                  <Sparkles size={14} aria-hidden="true" /> Proactive nudges
+                </strong>
+                <span className={(agent.proactiveMode ?? "on") === "on" ? styles.tagOk : styles.tagMuted}>
+                  {(agent.proactiveMode ?? "on") === "on"
+                    ? "On"
+                    : agent.proactiveMode === "quiet"
+                      ? "Quiet"
+                      : "Off"}
+                </span>
+              </div>
+              <div className={styles.modelSourceTabs} role="radiogroup" aria-label="Proactive nudges">
+                {(
+                  [
+                    ["on", "On"],
+                    ["quiet", "Quiet"],
+                    ["off", "Off"],
+                  ] as const
+                ).map(([mode, label]) => {
+                  const active = (agent.proactiveMode ?? "on") === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-selected={active ? "true" : "false"}
+                      className={styles.modelSourceTab}
+                      disabled={busy}
+                      onClick={() =>
+                        void patch(
+                          { proactiveMode: mode satisfies ProactiveMode },
+                          mode === "on"
+                            ? `${agent.name} will check in proactively when something is genuinely useful.`
+                            : mode === "quiet"
+                              ? "Quiet mode on — only your explicit check-ins will run."
+                              : "Proactive nudges turned off.",
+                        )
+                      }
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className={styles.detailHint}>
+                When on, {agent.name} can wake up occasionally to follow up on your goals or surface something timely — backs off if you&apos;re busy and stops immediately if you say &ldquo;leave me alone.&rdquo;
+              </p>
+            </section>
+
             <section className={styles.detailSection}>
               <div className={styles.pushBanner}>
                 <div className={styles.pushBannerCopy}>

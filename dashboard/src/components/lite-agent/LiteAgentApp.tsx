@@ -11,6 +11,7 @@ import {
   FileText,
   ImagePlus,
   KeyRound,
+  Layers,
   MessageSquare,
   MoreHorizontal,
   Palette,
@@ -23,6 +24,11 @@ import {
 } from "lucide-react";
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import {
+  useComposioConnect,
+  useComposioConnectedApps,
+  useComposioKey,
+} from "@/lib/composio/use-composio-connect";
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import {
   attachmentPayloadSize,
@@ -133,6 +139,26 @@ function TypingBubble({ agentName }: { agentName: string }) {
   );
 }
 
+function InlineAppLogo({ slug, label }: { slug: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className={styles.inlineActionLogoFallback} aria-hidden="true">
+        {(label.trim()[0] || slug[0] || "A").toUpperCase()}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={`https://logos.composio.dev/api/${encodeURIComponent(slug)}`}
+      alt=""
+      className={styles.inlineActionLogoImg}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function BubbleGroup({
   message,
   agentName,
@@ -140,6 +166,15 @@ function BubbleGroup({
   followedBySameRole,
   showSender,
   instantReplies,
+  isLatestAssistant,
+  sending,
+  composioHasKey,
+  connectedAppSlugs,
+  launchingAppSlug,
+  connectedChannels,
+  onQuickReply,
+  onConnectApp,
+  onConnectChannel,
   onBubbleRevealed,
   onOpenImage,
 }: {
@@ -149,6 +184,15 @@ function BubbleGroup({
   followedBySameRole: boolean;
   showSender: boolean;
   instantReplies: boolean;
+  isLatestAssistant?: boolean;
+  sending?: boolean;
+  composioHasKey?: boolean;
+  connectedAppSlugs?: ReadonlySet<string>;
+  launchingAppSlug?: string | null;
+  connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  onQuickReply?: (text: string) => void;
+  onConnectApp?: (slug: string, label: string) => void;
+  onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
   onBubbleRevealed?: () => void;
   onOpenImage?: (img: { name: string; dataUrl: string }) => void;
 }) {
@@ -242,6 +286,104 @@ function BubbleGroup({
         );
       })}
       {stillTyping && <TypingBubble agentName={agentName} />}
+      {!stillTyping && message.role === "assistant" && message.actions && message.actions.length > 0 && (
+        <div className={styles.inlineActionsWrap}>
+          {message.actions.map((action, actionIdx) => {
+            if (action.type === "quick_replies") {
+              return (
+                <div
+                  key={`qr-${actionIdx}`}
+                  className={styles.quickReplyStack}
+                  role="group"
+                  aria-label="Quick reply options"
+                >
+                  {action.options.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      className={styles.quickReplyBtn}
+                      disabled={Boolean(sending) || !isLatestAssistant}
+                      onClick={() => onQuickReply?.(opt)}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              );
+            }
+            if (action.type === "connect_app") {
+              const isConnected =
+                connectedAppSlugs?.has(action.slug) ||
+                (composioHasKey && action.status === "connected");
+              const isLaunching = launchingAppSlug === action.slug;
+              const statusLabel = isConnected
+                ? "Connected"
+                : !composioHasKey
+                  ? "Link Composio to connect"
+                  : "Not connected";
+              return (
+                <div key={`app-${action.slug}-${actionIdx}`} className={styles.inlineActionCard}>
+                  <div className={styles.inlineActionHead}>
+                    <span className={styles.inlineActionLogo}>
+                      <InlineAppLogo slug={action.slug} label={action.label} />
+                    </span>
+                    <div className={styles.inlineActionMeta}>
+                      <strong>{action.label}</strong>
+                      <span className={isConnected ? styles.inlineActionConnected : styles.inlineActionSub}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                  </div>
+                  {action.reason && <p className={styles.inlineActionReason}>{action.reason}</p>}
+                  <button
+                    type="button"
+                    className={isConnected ? styles.inlineActionBtnDone : styles.inlineActionBtn}
+                    disabled={isLaunching}
+                    onClick={() => onConnectApp?.(action.slug, action.label)}
+                  >
+                    {isConnected ? (
+                      <>
+                        <Check size={13} aria-hidden="true" /> Connected
+                      </>
+                    ) : isLaunching ? (
+                      "Opening…"
+                    ) : (
+                      "Connect"
+                    )}
+                  </button>
+                </div>
+              );
+            }
+            const chConnected =
+              (action.channel === "telegram" && connectedChannels?.telegram) ||
+              (action.channel === "whatsapp" && connectedChannels?.whatsapp) ||
+              (action.channel === "discord" && connectedChannels?.discord);
+            return (
+              <div key={`ch-${action.channel}-${actionIdx}`} className={styles.inlineActionCard}>
+                <div className={styles.inlineActionHead}>
+                  <span className={styles.inlineActionLogo} aria-hidden="true">
+                    <Send size={15} />
+                  </span>
+                  <div className={styles.inlineActionMeta}>
+                    <strong>{action.label}</strong>
+                    <span className={chConnected ? styles.inlineActionConnected : styles.inlineActionSub}>
+                      {chConnected ? "Connected" : "Not connected"}
+                    </span>
+                  </div>
+                </div>
+                {action.reason && <p className={styles.inlineActionReason}>{action.reason}</p>}
+                <button
+                  type="button"
+                  className={chConnected ? styles.inlineActionBtnDone : styles.inlineActionBtn}
+                  onClick={() => onConnectChannel?.(action.channel)}
+                >
+                  {chConnected ? "Manage channel" : `Set up ${action.label}`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -344,6 +486,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [sandboxStatus, setSandboxStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
   const [limitModalOpen, setLimitModalOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ name: string; dataUrl: string } | null>(null);
+  const [highlightAppSlug, setHighlightAppSlug] = useState<string | null>(null);
+  const [firstWinDismissed, setFirstWinDismissed] = useState(false);
+
+  const composioKey = useComposioKey();
+  const composioConnect = useComposioConnect();
+  const composioConnectedApps = useComposioConnectedApps();
 
   const managedAttempt = useRef<{ id: string; sessionId: string; content: string } | null>(null);
   const localNewSessionsRef = useRef<Set<string>>(new Set());
@@ -1235,6 +1383,19 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             </span>
             <span className={styles.railRowMeta} aria-hidden="true">{enabledSchedulesCount}</span>
           </button>
+          <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("apps")}>
+            <span className={styles.railRowLeft}>
+              <Layers size={14} aria-hidden="true" />
+              <span className={styles.railRowTitle}>Apps</span>
+            </span>
+            <span className={styles.railRowMeta} aria-hidden="true">
+              {composioKey.hasKey
+                ? composioConnectedApps.apps.size > 0
+                  ? `${composioConnectedApps.apps.size}`
+                  : "On"
+                : ""}
+            </span>
+          </button>
           <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("channels")}>
             <span className={styles.railRowLeft}>
               <Send size={14} aria-hidden="true" />
@@ -1351,6 +1512,17 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               </span>
               <span className={styles.menuItemMeta}>{enabledSchedulesCount}</span>
             </button>
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("apps")}>
+              <span className={styles.menuItemLeft}>
+                <Layers size={15} />
+                <span>Apps (Composio)</span>
+              </span>
+              {composioKey.hasKey && (
+                <span className={styles.menuItemMeta}>
+                  {composioConnectedApps.apps.size > 0 ? composioConnectedApps.apps.size : "Linked"}
+                </span>
+              )}
+            </button>
             <button type="button" className={styles.menuItem} onClick={() => openDrawer("channels")}>
               <span className={styles.menuItemLeft}>
                 <Send size={15} />
@@ -1421,6 +1593,66 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     ))}
                   </div>
                 )}
+                {!explicitInference &&
+                  !firstWinDismissed &&
+                  (connectedChannels.length === 0 || !composioKey.hasKey) && (
+                    <div className={styles.firstWinCard}>
+                      <div className={styles.firstWinHead}>
+                        <span>Unlock {agent.name} in 2 quick steps</span>
+                        <button
+                          type="button"
+                          className={styles.firstWinDismiss}
+                          aria-label="Dismiss setup steps"
+                          onClick={() => setFirstWinDismissed(true)}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className={styles.firstWinGrid}>
+                        <button
+                          type="button"
+                          className={styles.firstWinStep}
+                          data-done={connectedChannels.length > 0 ? "true" : "false"}
+                          onClick={() => openDrawer("channels")}
+                        >
+                          <span className={styles.firstWinStepNum}>
+                            {connectedChannels.length > 0 ? <Check size={11} aria-hidden="true" /> : "1"}
+                          </span>
+                          <span className={styles.firstWinStepCopy}>
+                            <strong>{connectedChannels.length > 0 ? "Messaging connected" : "Link Telegram"}</strong>
+                            <span>
+                              {connectedChannels.length > 0
+                                ? connectedChannels.join(", ")
+                                : "Text & get nudges on your phone"}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.firstWinStep}
+                          data-done={composioKey.hasKey ? "true" : "false"}
+                          onClick={() => {
+                            setHighlightAppSlug(null);
+                            openDrawer("apps");
+                          }}
+                        >
+                          <span className={styles.firstWinStepNum}>
+                            {composioKey.hasKey ? <Check size={11} aria-hidden="true" /> : "2"}
+                          </span>
+                          <span className={styles.firstWinStepCopy}>
+                            <strong>{composioKey.hasKey ? "Apps connected" : "Connect your apps"}</strong>
+                            <span>
+                              {composioKey.hasKey
+                                ? composioConnectedApps.apps.size > 0
+                                  ? `${composioConnectedApps.apps.size} active via Composio`
+                                  : "Add Gmail, Calendar, PostHog…"
+                                : "Bring your own Composio (1,400+ apps)"}
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
 
@@ -1442,6 +1674,32 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     followedBySameRole={meta?.followedBySameRole ?? false}
                     showSender={meta?.showSender ?? false}
                     instantReplies={prefs.instantReplies}
+                    isLatestAssistant={idx === messages.length - 1 && msg.role === "assistant"}
+                    sending={sending}
+                    composioHasKey={composioKey.hasKey}
+                    connectedAppSlugs={composioConnectedApps.apps}
+                    launchingAppSlug={composioConnect.launching}
+                    connectedChannels={{
+                      telegram: Boolean(agent.channels?.telegramConnected),
+                      whatsapp: Boolean(agent.channels?.whatsappConnected),
+                      discord: Boolean(agent.channels?.discordConnected),
+                    }}
+                    onQuickReply={(text) => void sendText(text, [])}
+                    onConnectApp={(slug, label) => {
+                      if (!composioKey.hasKey) {
+                        setHighlightAppSlug(label || slug);
+                        openDrawer("apps");
+                        return;
+                      }
+                      void composioConnect.launch(slug).then((res) => {
+                        if (!res.ok) {
+                          setChatError(res.message || `Couldn't start ${label} connection.`);
+                        }
+                      });
+                    }}
+                    onConnectChannel={(ch) => {
+                      openDrawer(ch === "push" ? "checkins" : "channels");
+                    }}
                     onBubbleRevealed={scrollToEnd}
                     onOpenImage={setLightboxImage}
                   />
@@ -1790,6 +2048,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           onRefreshAgent={refreshAgent}
           onSchedulesChanged={() => loadSchedules(agent.id)}
           onOpenComputeModal={openComputeModal}
+          highlightAppSlug={highlightAppSlug}
+          onAppsChanged={() => {
+            composioKey.refresh();
+            composioConnectedApps.refresh();
+          }}
           onSpinSandbox={handleSpinSandbox}
           spinningSandbox={spinningSandbox}
           onRequestDelete={() => {

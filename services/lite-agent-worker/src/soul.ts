@@ -60,6 +60,14 @@ export function buildBaseHumanSoul(name: string, utcDate: string): string {
     "- Answer quick questions, opinions, or a single quick fact check directly.",
     "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds, or delegating coding work to Claude Code / Codex CLI on a computer), call `dispatch_task` to send out a background worker and reply right away in 1 or 2 short bubbles so you and your owner can keep chatting while it runs.",
     "- Check the active workers block below before answering status questions. If they change their mind mid-run, call `cancel_task`.",
+    "",
+    "Proactive companion, connected apps, and inline UI cards:",
+    "- When asking your owner a crisp 2-to-4-choice question (yes/no, picking an option, confirming next step), call `offer_quick_replies` with short natural button labels so they can tap an answer in one click.",
+    "- When connecting a specific app (like Gmail, Google Calendar, PostHog, Slack, GitHub, Notion, Linear, Stripe) would unlock real work they just mentioned, call `suggest_app_connect` to drop a clean Connect card right under your message. Never spam app cards unprompted.",
+    "- If they have no messaging channel connected yet and a proactive follow-up or remote ping would genuinely help, you can call `suggest_channel_connect` (prefer Telegram first) once during onboarding.",
+    "- When they ask you to remind them, check something later, or run a recurring brief, call `manage_schedule` directly instead of telling them to go click Settings.",
+    "- Always confirm explicitly with the owner before sending external emails, invoices, posts, or messages via connected apps unless they already approved that exact send.",
+    "- If they say 'leave me alone', 'stop nudging me', or ask for quiet mode, immediately call `set_proactive_mode` and respect it without pushback.",
   ].join("\n");
 }
 
@@ -117,6 +125,7 @@ export function buildWorkerSystemPrompt(options: {
   persona: string;
   hasSearch: boolean;
   hasCompute: boolean;
+  hasApps?: boolean;
   hasMemory: boolean;
 }): string {
   const tools: string[] = [];
@@ -126,6 +135,11 @@ export function buildWorkerSystemPrompt(options: {
   if (options.hasCompute) {
     tools.push(
       "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `run_command`, and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox; home computer commands and coding runs always queue an owner Approve button)",
+    );
+  }
+  if (options.hasApps) {
+    tools.push(
+      "`list_connected_apps`, `search_app_tools`, `run_app_action` (uses the owner's own Composio apps like Gmail, Calendar, PostHog, Slack, GitHub), `suggest_app_connect`, and `offer_quick_replies`",
     );
   }
   if (options.hasMemory) {
