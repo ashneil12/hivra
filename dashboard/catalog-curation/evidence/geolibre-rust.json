@@ -1,0 +1,132 @@
+{
+  "slug": "geolibre-rust",
+  "checkedAt": "2026-12-03T00:09:20.425Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "opengeos/geolibre-rust is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "opengeos/geolibre-rust",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/opengeos/geolibre-rust:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/opengeos/geolibre-rust:latest",
+        "digest": "sha256:2879fc4cfe96028ca59c32f2eb486c249aa4a5a24f83476feecd205c7ca51b90",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-geolibre-rust-rtzxuz",
+        "hostPort": 4074,
+        "image": "ghcr.io/opengeos/geolibre-rust:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-geolibre-rust-rtzxuz",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4074:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-geolibre-rust-rtzxuz-data:/data",
+          "ghcr.io/opengeos/geolibre-rust:latest"
+        ],
+        "pullStdout": "2472: Verifying Checksum\ncd724aa22472: Download complete\n272cbe758287: Pull complete\nfbbe454312b9: Pull complete\n96001c9779a1: Pull complete\n85b05bfd25bc: Pull complete\ne9820988621b: Pull complete\n3623869d224d: Pull complete\ne5f8fe67c1e1: Pull complete\n93256e8554fe: Pull complete\ncd724aa22472: Pull complete\nDigest: sha256:2879fc4cfe96028ca59c32f2eb486c249aa4a5a24f83476feecd205c7ca51b90\nStatus: Downloaded newer image for ghcr.io/opengeos/geolibre-rust:latest\nghcr.io/opengeos/geolibre-rust:latest\n",
+        "runStdout": "46639be654371e6eb357a5746a0af576a7ada578e8d21c58b81c859e622d9bdf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "29.61MiB / 7.747GiB",
+        "memBytes": 31048335
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-geolibre-rust-rtzxuz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51956,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>geolibre-rust demo</title>\n    <!-- tools.mjs imports the WASI shim by bare specifier; resolve it from a CDN\n         so this static page needs no bundler. -->\n    <script type=\"importmap\">\n      {\n        \"imports\": {\n          \"@bjorn3/brows",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.10</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 31048335,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

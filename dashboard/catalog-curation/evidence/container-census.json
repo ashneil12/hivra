@@ -1,0 +1,136 @@
+{
+  "slug": "container-census",
+  "checkedAt": "2026-12-03T00:20:41.205Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gregfroese/container-census is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "gregfroese/container-census",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/selfhosters-cc/container-census:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/selfhosters-cc/container-census:latest",
+        "digest": "sha256:884271f47118d99c3065175dd265ec1ba3d80d460d414740d9e8dcba7dbe89bd",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-container-census-rdo01d",
+        "hostPort": 4100,
+        "image": "ghcr.io/selfhosters-cc/container-census:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-container-census-rdo01d",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4100:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-container-census-rdo01d-data:/data",
+          "ghcr.io/selfhosters-cc/container-census:latest"
+        ],
+        "pullStdout": "l complete\nc6194f843a72: Pull complete\n5b6ba745e1b9: Pull complete\n16f39fcc7a92: Pull complete\ne89e73d05a1d: Pull complete\nc543a922f821: Pull complete\ndf7c732bd866: Pull complete\nf94197593a1e: Pull complete\n030f34de313e: Pull complete\n0cc12c54104c: Pull complete\ne7cd1ed5103e: Pull complete\nDigest: sha256:884271f47118d99c3065175dd265ec1ba3d80d460d414740d9e8dcba7dbe89bd\nStatus: Downloaded newer image for ghcr.io/selfhosters-cc/container-census:latest\nghcr.io/selfhosters-cc/container-census:latest\n",
+        "runStdout": "7314847cee7dc2ec79eb60832f81395e673a008dbbe6929e8462027c94cb2772",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "12.41MiB / 7.747GiB",
+        "memBytes": 13012828
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-container-census-rdo01d",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59525,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--OJunz7eRAXG0zM5SYrM3u--><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/797e433ab948586e-s.p.dbea232f.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/_next/static/media/caa3a2e1cccd8315-s.p.853070df.woff2\" as=\"font\" crossorigin=\"\" type=\"fo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/5ebe808ec7294d10.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 301,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13012828,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

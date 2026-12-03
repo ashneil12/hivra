@@ -1,0 +1,136 @@
+{
+  "slug": "gamepad-viewer",
+  "checkedAt": "2026-12-03T00:06:07.196Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "e7d/gamepad-viewer is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "e7d/gamepad-viewer",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/e7d/gamepad-viewer:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/e7d/gamepad-viewer:latest",
+        "digest": "sha256:9a297d95447149537ca8aef18a20197b198a00a00b46154afffd73bd50b7fccf",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-gamepad-viewer-e77sl3",
+        "hostPort": 4068,
+        "image": "ghcr.io/e7d/gamepad-viewer:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gamepad-viewer-e77sl3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4068:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gamepad-viewer-e77sl3-data:/data",
+          "ghcr.io/e7d/gamepad-viewer:latest"
+        ],
+        "pullStdout": "ad7188: Waiting\n871cc2329ec0: Waiting\n993028a3c605: Verifying Checksum\n993028a3c605: Download complete\n993028a3c605: Pull complete\nb5191dad7188: Verifying Checksum\nb5191dad7188: Download complete\nb5191dad7188: Pull complete\n871cc2329ec0: Verifying Checksum\n871cc2329ec0: Download complete\n871cc2329ec0: Pull complete\nDigest: sha256:9a297d95447149537ca8aef18a20197b198a00a00b46154afffd73bd50b7fccf\nStatus: Downloaded newer image for ghcr.io/e7d/gamepad-viewer:latest\nghcr.io/e7d/gamepad-viewer:latest\n",
+        "runStdout": "3fa09c3d33b1b5127683d0426adf3f3a9bc9a4cbfc4a391028a261a8ca7584a3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "7.961MiB / 7.747GiB",
+        "memBytes": 8347714
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gamepad-viewer-e77sl3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49927,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n\t<meta charset=\"utf-8\">\n\t<meta http-equiv=\"x-ua-compatible\" content=\"ie=edge\">\n\t<title>Gamepad Viewer</title>\n\t<meta name=\"description\" content=\"Displays live status about gaming devices connected to your computer.\">\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\t<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"apple-touch-icon.png",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/gamepad.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\"><title>405 Method Not Allowed</title><style>html { color-scheme: light dark; } body { font-family: sans-serif; text-align: center; }</style></head><body><h1>405 Method "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8347714,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "jellylooter",
+  "checkedAt": "2026-12-02T23:58:37.174Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jlightner86/jellylooter is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "jlightner86/jellylooter",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jlightner86/jellylooter:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/jlightner86/jellylooter:latest",
+        "digest": "sha256:b20aabc6e9a11c96cbe1d85af809e40c16eea5ea82aaf3bb3f6ddf0527291d29",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 9.1s",
+      "evidence": {
+        "container": "hivra-verify-jellylooter-f4oibg",
+        "hostPort": 4052,
+        "image": "ghcr.io/jlightner86/jellylooter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-jellylooter-f4oibg",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4052:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-jellylooter-f4oibg-config:/config",
+          "-v",
+          "hivra-verify-jellylooter-f4oibg-media:/storage",
+          "ghcr.io/jlightner86/jellylooter:latest"
+        ],
+        "pullStdout": "c4f3e55c849: Pull complete\n03bf319e97a9: Pull complete\n7cb68d39cd28: Pull complete\n71d5d335e8fe: Pull complete\n046fbea4acf7: Pull complete\n65faf3a430d3: Pull complete\n3f06c0e6bf32: Pull complete\n801a897eea9b: Pull complete\n17bf69a0c71c: Pull complete\n64f805943e8e: Pull complete\n07b1b15108f6: Pull complete\nDigest: sha256:b20aabc6e9a11c96cbe1d85af809e40c16eea5ea82aaf3bb3f6ddf0527291d29\nStatus: Downloaded newer image for ghcr.io/jlightner86/jellylooter:latest\nghcr.io/jlightner86/jellylooter:latest\n",
+        "runStdout": "9cb14c36b37f30ea5669f11d7f0cf3ccf779a0f0d3dcb31580a2ccdd05de864e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 9.1,
+          "attempts": 5
+        },
+        "memUsage": "81.54MiB / 7.747GiB",
+        "memBytes": 85500887
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-jellylooter-f4oibg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63217,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\" data-layout=\"grid\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>JellyLooter</title>\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/static/favicon-32.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"64x64\" href=\"/static/favicon-64.png\">\n    <link rel=\"shortcut ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 81.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 85500887,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

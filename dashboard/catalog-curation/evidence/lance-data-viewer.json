@@ -1,0 +1,136 @@
+{
+  "slug": "lance-data-viewer",
+  "checkedAt": "2026-12-02T23:55:32.094Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lance-format/lance-data-viewer is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lance-format/lance-data-viewer",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lance-format/lance-data-viewer:lancedb-0.36.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lance-format/lance-data-viewer:lancedb-0.36.0",
+        "digest": "sha256:21cbdeab93cddabf2db9a0a1c7552d759b5b7b726afc4ecc13ad0e82af4afce7",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-lance-data-viewer-g9ugvh",
+        "hostPort": 4048,
+        "image": "ghcr.io/lance-format/lance-data-viewer:lancedb-0.36.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lance-data-viewer-g9ugvh",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4048:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lance-data-viewer-g9ugvh-lance:/data",
+          "ghcr.io/lance-format/lance-data-viewer:lancedb-0.36.0"
+        ],
+        "pullStdout": "f479e56ea: Pull complete\n534b3a250791: Pull complete\n3d9c82d4a819: Pull complete\n67194a0093ab: Pull complete\n4a6bf829f2eb: Pull complete\n0eb9c2aa62ae: Pull complete\nce2b6fb3a9c5: Pull complete\n4f4fb700ef54: Pull complete\n3ad303f71320: Pull complete\nacf9540321ab: Pull complete\nDigest: sha256:21cbdeab93cddabf2db9a0a1c7552d759b5b7b726afc4ecc13ad0e82af4afce7\nStatus: Downloaded newer image for ghcr.io/lance-format/lance-data-viewer:lancedb-0.36.0\nghcr.io/lance-format/lance-data-viewer:lancedb-0.36.0\n",
+        "runStdout": "5df8efa9cb7bc763f16b7a58506449cc9ff6257fbd97af280add7f6c08745bc7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "95.6MiB / 7.747GiB",
+        "memBytes": 100243866
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lance-data-viewer-g9ugvh",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62102,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Lance Data Viewer</title>\n    <link rel=\"stylesheet\" href=\"styles.css\">\n</head>\n\n<body>\n    <div class=\"container\">\n        <header>\n            <h1>Lance Data Viewer</h1>\n            <div class=\"health-status\" id=\"healthStatus\">Connecting...</di",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 95.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 100243866,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

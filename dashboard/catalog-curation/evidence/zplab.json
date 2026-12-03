@@ -1,0 +1,136 @@
+{
+  "slug": "zplab",
+  "checkedAt": "2026-12-02T23:37:51.484Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "u8array/ZPLab is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "u8array/ZPLab",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/u8array/zplab:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/u8array/zplab:latest",
+        "digest": "sha256:05244e5a44e2b195bea28a18dd916ccd53bd001827aa5957f6790b032fefe225",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.1s",
+      "evidence": {
+        "container": "hivra-verify-zplab-fa7zym",
+        "hostPort": 3981,
+        "image": "ghcr.io/u8array/zplab:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-zplab-fa7zym",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3981:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-zplab-fa7zym-data:/data",
+          "ghcr.io/u8array/zplab:latest"
+        ],
+        "pullStdout": "fying Checksum\n869c745e77da: Download complete\na9986cd6f37d: Pull complete\nd74d0cecaf1a: Pull complete\n115972ae778a: Pull complete\n98f56d1336e8: Pull complete\n581a829fa84a: Pull complete\n4bc482c4f270: Pull complete\n2fe8f2a34241: Pull complete\n4b40f23576bc: Pull complete\n1d58ba6e2ffa: Pull complete\n869c745e77da: Pull complete\nDigest: sha256:05244e5a44e2b195bea28a18dd916ccd53bd001827aa5957f6790b032fefe225\nStatus: Downloaded newer image for ghcr.io/u8array/zplab:latest\nghcr.io/u8array/zplab:latest\n",
+        "runStdout": "a901c4299690b7962bdeb90ecf6835521c9ebe8d5c47b98228585dee507481fd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.1,
+          "attempts": 1
+        },
+        "memUsage": "13.39MiB / 7.747GiB",
+        "memBytes": 14040433
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-zplab-fa7zym",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65295,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>ZPLab</title>\n    <script>\n      // Set data-theme before first paint so the user's persisted preference\n      // applies before React mounts. Without this, a light-theme user sees",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Bw5U5RPk.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14040433,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,138 @@
+{
+  "slug": "espforge",
+  "checkedAt": "2026-12-02T23:38:09.425Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Mo3he/ESPForge is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Mo3he/ESPForge",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mo3he/espforge:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mo3he/espforge:latest",
+        "digest": "sha256:72482a8f41fd4c735fec570c95241060ac6344d866acda507098c84a50367abf",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-espforge-hefqa8",
+        "hostPort": 3982,
+        "image": "ghcr.io/mo3he/espforge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-espforge-hefqa8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3982:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-espforge-hefqa8-data:/data",
+          "ghcr.io/mo3he/espforge:latest"
+        ],
+        "pullStdout": "omplete\nbbafeec41f96: Verifying Checksum\nbbafeec41f96: Download complete\n6d14a3e596f2: Pull complete\nae710004b1ed: Pull complete\ne7bda7a8a837: Pull complete\na92e12d42cfd: Pull complete\ncb328168f337: Pull complete\n1a46f3b7807f: Pull complete\nbbafeec41f96: Pull complete\n4567bfaf1be1: Pull complete\nfd21ccb8692b: Pull complete\nDigest: sha256:72482a8f41fd4c735fec570c95241060ac6344d866acda507098c84a50367abf\nStatus: Downloaded newer image for ghcr.io/mo3he/espforge:latest\nghcr.io/mo3he/espforge:latest\n",
+        "runStdout": "0f5e596d34a10e9c7cd42b33a61bcd1a451800210911db325fe70c5fc156724a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "12.04MiB / 7.747GiB",
+        "memBytes": 12624855
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-espforge-hefqa8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49199,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Visual browser-based configuration tool for ESPHome. Build ESP device firmware with a drag-and-drop interface — no YAML knowledge required.\" />\n    <meta ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CYM2cxKy.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.10</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12624855,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

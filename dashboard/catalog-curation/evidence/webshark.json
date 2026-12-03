@@ -1,0 +1,147 @@
+{
+  "slug": "webshark",
+  "checkedAt": "2026-12-03T00:08:57.776Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "hepictel/webshark is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "hepictel/webshark",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/qxip/webshark:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/qxip/webshark:latest",
+        "digest": "sha256:51c834141ce6a0d5f4f808d9ae0a7660ef26a1fff560355a9f033c737db6c828",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 12.8s",
+      "evidence": {
+        "container": "hivra-verify-webshark-bj5pnj",
+        "hostPort": 4070,
+        "image": "ghcr.io/qxip/webshark:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webshark-bj5pnj",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4070:8085",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webshark-bj5pnj-captures:/captures",
+          "ghcr.io/qxip/webshark:latest"
+        ],
+        "pullStdout": " Download complete\n0a60fa1d9b4e: Pull complete\nbe462c130b20: Pull complete\n1e3d1b842316: Pull complete\nfa08a945cbe6: Pull complete\ne64b1b337289: Pull complete\n0bd048752088: Pull complete\n100a859f69cb: Pull complete\n7186e89a278f: Pull complete\ncb723d0e4015: Pull complete\n4f4fb700ef54: Pull complete\nd43c3795d002: Pull complete\nDigest: sha256:51c834141ce6a0d5f4f808d9ae0a7660ef26a1fff560355a9f033c737db6c828\nStatus: Downloaded newer image for ghcr.io/qxip/webshark:latest\nghcr.io/qxip/webshark:latest\n",
+        "runStdout": "72f5456dc10f1f981d22e1b1b2cb62724cd93a28052ea5ec6b2e26b950219252",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 12.8,
+          "attempts": 7
+        },
+        "memUsage": "176.8MiB / 7.747GiB",
+        "memBytes": 185388237
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webshark-bj5pnj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 301 /webshark -> 200 /webshark/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51606,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/webshark"
+          },
+          {
+            "hop": 2,
+            "path": "/webshark",
+            "status": 301,
+            "location": "/webshark/"
+          },
+          {
+            "hop": 3,
+            "path": "/webshark/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/webshark/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-critters-container>\n<head>\n  <meta charset=\"utf-8\">\n  <title>Web Shark NG</title>\n  <!-- <base href=\"/webshark/\"> -->\n  <base href=\"/webshark/\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <link rel=\"icon\" type=\"image/x-icon\" href=\"favicon.ico\">\n  <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\">\n  <style type=\"text/css\">@fon",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/webshark/runtime.d0d456b5f3cc9e30.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Route POST:/login not found\",\"error\":\"Not Found\",\"statusCode\":404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 176.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 185388237,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

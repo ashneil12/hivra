@@ -1,0 +1,139 @@
+{
+  "slug": "reubah",
+  "checkedAt": "2026-12-02T23:08:36.719Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dendianugerah/reubah is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "dendianugerah/reubah",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dendianugerah/reubah:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/dendianugerah/reubah:latest",
+        "digest": "sha256:2db201bb197110681012b9721a6b92a502f3fc46f79e3f1d5cad1b6367dfcda1",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-reubah-615wby",
+        "hostPort": 3655,
+        "image": "ghcr.io/dendianugerah/reubah:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-reubah-615wby",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3655:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-reubah-615wby-data:/data",
+          "ghcr.io/dendianugerah/reubah:latest"
+        ],
+        "pullStdout": " Pull complete\n5ca170d9844c: Verifying Checksum\n5ca170d9844c: Download complete\n9ce3070bac77: Verifying Checksum\n9ce3070bac77: Download complete\n9ce3070bac77: Pull complete\nc68f1699ce24: Pull complete\nb3acbae5f3eb: Pull complete\na222fd77e5d1: Pull complete\n769758541430: Pull complete\n5ca170d9844c: Pull complete\nDigest: sha256:2db201bb197110681012b9721a6b92a502f3fc46f79e3f1d5cad1b6367dfcda1\nStatus: Downloaded newer image for ghcr.io/dendianugerah/reubah:latest\nghcr.io/dendianugerah/reubah:latest\n",
+        "runStdout": "1028640f9cbdf6a224da95a376d789017097084aabb8c6046c2bedebbaadd1f3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "7.719MiB / 7.747GiB",
+        "memBytes": 8093958
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-reubah-615wby",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60623,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Reubah</title>\n    <link href=\"/static/css/styles.css\" rel=\"stylesheet\">\n    <script src=\"/static/js/main.js\" defer></script>\n</head>\n<body class=\"transition-colors duration-200\" x-data=\"{ activeTab: 'image', processingMode: 'individual', darkMode",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/process",
+          "status": 400,
+          "location": null,
+          "bodyHead": "{\"success\":false,\"error\":{\"code\":\"INVALID_FORMAT\",\"message\":\"Unable to parse form\"}}\n"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8093958,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

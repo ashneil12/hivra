@@ -1,0 +1,136 @@
+{
+  "slug": "orcaslicer",
+  "checkedAt": "2026-12-02T23:30:10.270Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "OrcaSlicer/OrcaSlicer is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "OrcaSlicer/OrcaSlicer",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/orcaslicer:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/orcaslicer:latest",
+        "digest": "sha256:01d0e15856503dbe398e99375cc08f881648c710c44d29b70e4cab0aa41812c2",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-orcaslicer-aaox23",
+        "hostPort": 3937,
+        "image": "lscr.io/linuxserver/orcaslicer:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-orcaslicer-aaox23",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3937:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-orcaslicer-aaox23-config:/config",
+          "lscr.io/linuxserver/orcaslicer:latest"
+        ],
+        "pullStdout": "cc26: Verifying Checksum\ndf38399bcc26: Download complete\n1c13ad585cdb: Pull complete\n078ba5b9fa4a: Pull complete\n2ceb037672d2: Pull complete\nec3e52e82481: Pull complete\nb510e5d2d9d7: Pull complete\nfec8d67f4267: Pull complete\n2d5af5b70cfb: Pull complete\ndf38399bcc26: Pull complete\n62458953405f: Pull complete\nDigest: sha256:01d0e15856503dbe398e99375cc08f881648c710c44d29b70e4cab0aa41812c2\nStatus: Downloaded newer image for lscr.io/linuxserver/orcaslicer:latest\nlscr.io/linuxserver/orcaslicer:latest\n",
+        "runStdout": "b50d4f32afe012cfe64323cc64171bac493e3824424f7548f1717f8382b0bbe2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "199.7MiB / 7.747GiB",
+        "memBytes": 209400627
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-orcaslicer-aaox23",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59468,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 199.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 209400627,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

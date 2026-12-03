@@ -1,0 +1,142 @@
+{
+  "slug": "xianscan-rust",
+  "checkedAt": "2026-12-02T23:43:58.180Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ArbenApura/xianscan-rust is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ArbenApura/xianscan-rust",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/arbenapura/xianscan:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/arbenapura/xianscan:latest",
+        "digest": "sha256:4f790998167acb63a2860b224153ea4b7cdc50cd4364aca9c369bcde282c036a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 12.2s",
+      "evidence": {
+        "container": "hivra-verify-xianscan-rust-624y06",
+        "hostPort": 3995,
+        "image": "ghcr.io/arbenapura/xianscan:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-xianscan-rust-624y06",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3995:8124",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-xianscan-rust-624y06-xianscan-config:/config",
+          "ghcr.io/arbenapura/xianscan:latest"
+        ],
+        "pullStdout": "ing Checksum\nedd1ed89f0d4: Download complete\nedd1ed89f0d4: Pull complete\n0c77490d3215: Pull complete\n36995f2ed11a: Pull complete\n0c9a9f601dbd: Verifying Checksum\n0c9a9f601dbd: Download complete\n02ea2e075b42: Verifying Checksum\n02ea2e075b42: Download complete\n0c9a9f601dbd: Pull complete\n02ea2e075b42: Pull complete\nDigest: sha256:4f790998167acb63a2860b224153ea4b7cdc50cd4364aca9c369bcde282c036a\nStatus: Downloaded newer image for ghcr.io/arbenapura/xianscan:latest\nghcr.io/arbenapura/xianscan:latest\n",
+        "runStdout": "9197595d1b293f5b6c570a496f737a22c7869770d7477b337f534503e45077c7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 12.2,
+          "attempts": 7
+        },
+        "memUsage": "829.8MiB / 7.747GiB",
+        "memBytes": 870108365
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-xianscan-rust-624y06",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /unlock/?next=%2F",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53329,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/unlock/?next=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/unlock/?next=%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/unlock/?next=%2F",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"h-full\" style=\"--app-font-family: 'CC Wild Words', 'WildWorld', 'Montserrat', sans-serif; --app-input-font-family: 'Montserrat', 'Inter', system-ui, sans-serif;\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" type=\"image/svg+xml\" href=\"../favicon.svg?v=3\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n\t",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/Toaster.DQwrSZtH.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 303,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 829.8MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 870108365,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

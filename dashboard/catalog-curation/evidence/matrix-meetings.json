@@ -1,0 +1,138 @@
+{
+  "slug": "matrix-meetings",
+  "checkedAt": "2026-12-02T23:29:56.145Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nordeck/matrix-meetings is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nordeck/matrix-meetings",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nordeck/matrix-meetings-widget:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nordeck/matrix-meetings-widget:latest",
+        "digest": "sha256:669adb7f3a4d72cc205a8e05f9eec00f7da4ef874012defe5268fbd5250b9b7a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/s390x",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-matrix-meetings-ed9j25",
+        "hostPort": 3947,
+        "image": "ghcr.io/nordeck/matrix-meetings-widget:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-matrix-meetings-ed9j25",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3947:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-matrix-meetings-ed9j25-data:/data",
+          "ghcr.io/nordeck/matrix-meetings-widget:latest"
+        ],
+        "pullStdout": "oad complete\n80a804639430: Pull complete\na66805f72044: Pull complete\nf96eb4abaf6d: Pull complete\n604782181dc2: Pull complete\n344334e1e181: Pull complete\n09a815a855e0: Pull complete\n7cc3ac04f252: Pull complete\necca323a8d7b: Pull complete\nb09b6a0af55d: Pull complete\n354949ef3eb8: Pull complete\nDigest: sha256:669adb7f3a4d72cc205a8e05f9eec00f7da4ef874012defe5268fbd5250b9b7a\nStatus: Downloaded newer image for ghcr.io/nordeck/matrix-meetings-widget:latest\nghcr.io/nordeck/matrix-meetings-widget:latest\n",
+        "runStdout": "5d06b7c0eab2236e42ed81131f47156eab26032aa682c1c63ee9a413e5019cc4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "15.69MiB / 7.747GiB",
+        "memBytes": 16452157
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-matrix-meetings-ed9j25",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59346,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" href=\"%PUBLIC_URL%/favicon.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"theme-color\" content=\"#000000\" />\n    <meta\n      name=\"description\"\n      content=\"A meetings widget for the Element messenger\"\n    />\n    <link rel=\"apple-touch-icon\" href=\"%PUBLIC",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-GRgCCWLJ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16452157,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

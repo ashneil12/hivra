@@ -1,0 +1,134 @@
+{
+  "slug": "loopat",
+  "checkedAt": "2026-12-02T23:46:12.056Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "simpx/loopat is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "simpx/loopat",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/simpx/loopat:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/simpx/loopat:latest",
+        "digest": "sha256:dabfbac776872a87c10841a2b45ec7f8690b5ce1c8fd8f59943b1a02da438e8d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-loopat-kvigmn",
+        "hostPort": 4012,
+        "image": "ghcr.io/simpx/loopat:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-loopat-kvigmn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4012:10001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-loopat-kvigmn-loopat-data:/home/loopat/.loopat",
+          "ghcr.io/simpx/loopat:latest"
+        ],
+        "pullStdout": "ll complete\n86c8f844da14: Pull complete\n3ee8a971cbd8: Pull complete\nb0a294a66099: Pull complete\n353386e1e4fd: Pull complete\n7e95d4921804: Verifying Checksum\n7e95d4921804: Download complete\n8800d9da1ddb: Pull complete\n509f07e76742: Pull complete\n706114c3346e: Pull complete\n7e95d4921804: Pull complete\n30953201b644: Pull complete\nDigest: sha256:dabfbac776872a87c10841a2b45ec7f8690b5ce1c8fd8f59943b1a02da438e8d\nStatus: Downloaded newer image for ghcr.io/simpx/loopat:latest\nghcr.io/simpx/loopat:latest\n",
+        "runStdout": "6a695418a9b7598e0812636b54376679d36676639650c1e669f6cf06b1312b9f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "221.5MiB / 7.747GiB",
+        "memBytes": 232259584
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-loopat-kvigmn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55728,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" />\n    <title>loopat</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CuW_FJO7.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CuW_FJO7.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 221.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 232259584,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

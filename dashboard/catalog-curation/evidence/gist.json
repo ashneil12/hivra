@@ -1,0 +1,136 @@
+{
+  "slug": "gist",
+  "checkedAt": "2026-12-02T22:59:16.434Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "9bingyin/Gist is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "9bingyin/Gist",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/9bingyin/gist:develop linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/9bingyin/gist:develop",
+        "digest": "sha256:0c76542eaf65d9a224bd16f3fa6e4222f985566b14cd3bf9aac406fff05b28c2",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-gist-05reoq",
+        "hostPort": 3841,
+        "image": "ghcr.io/9bingyin/gist:develop",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gist-05reoq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3841:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gist-05reoq-data:/app/data",
+          "ghcr.io/9bingyin/gist:develop"
+        ],
+        "pullStdout": "dd1: Download complete\n26299f6d5646: Download complete\nb295cd9d2cd8: Verifying Checksum\nb295cd9d2cd8: Download complete\nc569be4a399d: Verifying Checksum\nc569be4a399d: Download complete\n1d151bcaa208: Pull complete\n20ccc6958dd1: Pull complete\n26299f6d5646: Pull complete\nb295cd9d2cd8: Pull complete\nc569be4a399d: Pull complete\nDigest: sha256:0c76542eaf65d9a224bd16f3fa6e4222f985566b14cd3bf9aac406fff05b28c2\nStatus: Downloaded newer image for ghcr.io/9bingyin/gist:develop\nghcr.io/9bingyin/gist:develop\n",
+        "runStdout": "41c2c7cd69073022381165e1212bac06553e6c0b12dcc1909cae55f18c11fbf6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "16.41MiB / 7.747GiB",
+        "memBytes": 17207132
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gist-05reoq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55928,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=contain\"\n    />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <meta\n      name=\"theme-color\"\n      media=\"(prefers-color-scheme: light)\"\n      content=\"#FFFFFF\"\n    />\n    <meta\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-frrncr0j.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17207132,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
