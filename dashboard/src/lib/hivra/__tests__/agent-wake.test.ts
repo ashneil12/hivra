@@ -896,7 +896,7 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
       executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
     };
     const fakeSession = {
-      run: jest.fn(async () => ({
+      run: jest.fn(async (_script: string) => ({
         ok: true,
         stdout: wakeReceipt({ from: "hibernated", reason: "restored", steps: { slot_admission: 18, hard_admission: 32, slot_release: 4 } }),
         stderr: "",
@@ -1038,7 +1038,7 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
       executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
     };
     const fakeSession = {
-      run: jest.fn(async () => ({
+      run: jest.fn(async (_script: string) => ({
         ok: true,
         stdout: wakeReceipt({ from: "hibernated", reason: "restored", steps: { slot_release: 3 } }),
         stderr: "",
