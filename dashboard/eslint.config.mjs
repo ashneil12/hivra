@@ -69,10 +69,18 @@ const eslintConfig = defineConfig([
       // below upgrades server code (API routes + lib) to "error" since
       // those have been fully migrated.
       "no-console": "warn",
+    }
+  },
+  {
+    files: [
+      "**/src/**/*.{ts,tsx,js,mjs}",
+      "**/__tests__/**/*.{ts,tsx,js,mjs}",
+    ],
+    rules: {
       "hivra/no-polynomial-trim-regex": "error",
       "hivra/no-html-script-regex": "error",
       "hivra/no-url-substring-host-check": "error",
-    }
+    },
   },
   {
     files: [

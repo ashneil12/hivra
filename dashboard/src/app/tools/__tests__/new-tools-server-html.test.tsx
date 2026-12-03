@@ -57,7 +57,23 @@ function stripScripts(markup: string): string {
   return out;
 }
 
-const textOf = (markup: string) => stripScripts(markup).replace(/<[^>]+>/g, "");
+function stripTags(markup: string): string {
+  let out = "";
+  let inTag = false;
+  for (let i = 0; i < markup.length; i += 1) {
+    const ch = markup[i];
+    if (ch === "<") {
+      inTag = true;
+    } else if (ch === ">") {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+const textOf = (markup: string) => stripTags(stripScripts(markup));
 
 /** React escapes quotes and apostrophes in text; compare against the escaped form. */
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
