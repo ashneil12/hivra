@@ -607,10 +607,7 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
     try {
       profiles = JSON.parse(rawJson);
     } catch (err) {
-      throw new Error(
-        `Failed to parse profile sync output: ${err instanceof Error ? err.message : String(err)}`,
-        { cause: err }
-      );
+      throw new Error(`Failed to parse profile sync output: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
 
     const { data: currentDbProfiles, error: currentDbProfilesError } = await supabaseAdmin!

@@ -21,21 +21,36 @@
 // Update now button.
 
 import {
-  useCallback,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
-import { Check, ChevronDown, ChevronRight, Gauge, Search, Sparkles, Star, Terminal } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Gauge, Search, Star } from "lucide-react";
 import { hermesMotion } from "@/components/ui/motion";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import { cliTitle, effortLabel, isEffortLevel, type BoxModelOption, type EffortLevel } from "@/lib/hivra/agent-models";
+import { useDebouncedTimer } from "@/hooks/primitives";
+import { cliTitle, type BoxModelOption } from "@/lib/hivra/agent-models";
+import {
+  CliIcon,
+  EffortTileShimmer,
+  NO_UPDATE,
+  ProviderTab,
+  effortText,
+  effortTileTone,
+  isSameSubmenu,
+  settingValueLabel,
+  useEffortPick,
+  type EffortProps,
+  type EffortUpdate,
+  type MenuEntry,
+  type Submenu,
+  type Tab,
+} from "./model-picker-parts";
 import { Popover, type PopoverAnchor } from "./Popover";
 import {
   buildModelSource,
@@ -49,7 +64,6 @@ import {
   type ChatModel,
   type ModelSetting,
 } from "./modelSource";
-import type { EffortUpdateState } from "./useBoxChatControls";
 import chat from "./chat.module.css";
 import styles from "./ModelPicker.module.css";
 
@@ -62,20 +76,7 @@ const SUBMENU_LAYER = 91;
 /** A press inside any picker surface is not an outside press for the others. */
 const SELF = "[data-model-picker]";
 
-export type EffortUpdate = { state: EffortUpdateState; message: string | null; available: boolean };
-const NO_UPDATE: EffortUpdate = { state: "idle", message: null, available: false };
-
-type EffortProps = {
-  /** The levels to list; empty for an agent with no effort. */
-  effortLevels: readonly EffortLevel[];
-  /** The level picked, or null for the agent's own default. */
-  effort: EffortLevel | null;
-  onEffortChange: (level: EffortLevel | null) => void;
-  /** The computer takes effort. False: it needs an update, said in the menu when a level is picked. */
-  effortReady?: boolean;
-  effortUpdate?: EffortUpdate;
-  onEffortUpdate?: () => void;
-};
+export type { EffortUpdate };
 
 export interface ModelPickerProps extends EffortProps {
   /** The agent's CLI ("claude", "codex"): names its tab and scopes favourites. */
@@ -98,73 +99,6 @@ export interface ModelPickerProps extends EffortProps {
   /** Which way the menus open; the composer sits low, so they open up. */
   side?: "top" | "bottom";
   onClose?: () => void;
-}
-
-type MenuEntry = { kind: "setting"; setting: ModelSetting } | { kind: "model" };
-type Submenu = { kind: "setting"; setting: ModelSetting } | { kind: "models" };
-type Tab = "favorites" | "agent";
-
-// ---- effort tiles ------------------------------------------------------------
-
-/** The strongest levels light up when hovered or highlighted. */
-function effortTileTone(setting: ModelSetting, value: string): "strong" | "max" | undefined {
-  if (setting.id !== "effort") return undefined;
-  return value === "max" ? "max" : value === "xhigh" ? "strong" : undefined;
-}
-
-const EFFORT_TILE_COLUMNS = 32;
-const EFFORT_TILE_ROWS = 5;
-
-function EffortTileShimmer() {
-  return (
-    <span className={styles.effortTiles} aria-hidden="true">
-      {Array.from({ length: EFFORT_TILE_COLUMNS * EFFORT_TILE_ROWS }, (_, index) => {
-        const column = index % EFFORT_TILE_COLUMNS;
-        const row = Math.floor(index / EFFORT_TILE_COLUMNS);
-        const centerColumn = (EFFORT_TILE_COLUMNS - 1) / 2;
-        const centerRow = (EFFORT_TILE_ROWS - 1) / 2;
-        const distance = Math.hypot((column - centerColumn) / centerColumn, (row - centerRow) / centerRow);
-        const filled = (index * 73 + index * index * 19 + 23) % 101 < 65;
-        return <span key={index} className={`${styles.effortTile} ${filled ? styles.effortTileFilled : ""}`} style={{ "--tile-distance": distance } as CSSProperties} />;
-      })}
-    </span>
-  );
-}
-
-// ---- helpers -----------------------------------------------------------------
-
-function isSameSubmenu(current: Submenu | null, entry: MenuEntry): boolean {
-  if (!current) return false;
-  if (entry.kind === "model") return current.kind === "models";
-  return current.kind === "setting" && current.setting.id === entry.setting.id;
-}
-
-function settingValueLabel(setting: ModelSetting): string {
-  return setting.options.find((option) => option.value === setting.value)?.label ?? setting.value;
-}
-
-/** The effort pill's wording: the level, or nothing for the agent's own default. */
-function effortText(effort: EffortLevel | null): string | null {
-  return effort ? effortLabel(effort) : null;
-}
-
-/** The level a row's value stands for: "" is the agent's own default. */
-function levelOf(value: string): EffortLevel | null {
-  return isEffortLevel(value) ? value : null;
-}
-
-/** The effort pick, shared by the menu and the beside pill: what it tells the computer and whether the note shows. */
-function useEffortPick({ effortReady = true, effortUpdate = NO_UPDATE, onEffortChange }: Pick<EffortProps, "effortReady" | "effortUpdate" | "onEffortChange">) {
-  const [noteOpen, setNoteOpen] = useState(false);
-  /** True when the menu should close: the level was taken, or held quietly until the computer answers. */
-  const pick = (value: string): boolean => {
-    const level = levelOf(value);
-    onEffortChange(level);
-    if (effortReady || level === null || effortUpdate.state === "checking") return true;
-    setNoteOpen(true);
-    return false;
-  };
-  return { noteOpen, pick, closeNote: () => setNoteOpen(false) };
 }
 
 /**
@@ -206,10 +140,6 @@ function EffortUpdateNote({ effortReady, update, noteOpen, onUpdate, autoFocus =
       )}
     </div>
   );
-}
-
-function CliIcon({ cliKind, size = 14 }: { cliKind: string; size?: number }) {
-  return cliKind === "codex" ? <Terminal size={size} strokeWidth={1.75} aria-hidden /> : <Sparkles size={size} strokeWidth={1.75} aria-hidden />;
 }
 
 /** The model after `currentId` in `models`, wrapping to the first. */
@@ -263,14 +193,7 @@ export function ModelPicker({
   const openRef = useRef(open);
   const recentOpenRef = useRef(false);
   const lastHotkey = useRef(0);
-  const submenuSwitchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelSubmenuSwitch = useCallback(() => {
-    if (submenuSwitchTimer.current !== null) {
-      clearTimeout(submenuSwitchTimer.current);
-      submenuSwitchTimer.current = null;
-    }
-  }, []);
-  useEffect(() => cancelSubmenuSwitch, [cancelSubmenuSwitch]);
+  const { schedule: scheduleSubmenuSwitch, cancel: cancelSubmenuSwitch } = useDebouncedTimer();
   const { noteOpen, pick: pickEffort, closeNote } = useEffortPick({ effortReady, effortUpdate, onEffortChange });
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -602,9 +525,7 @@ export function ModelPicker({
                       showEntrySubmenu(entry);
                       return;
                     }
-                    cancelSubmenuSwitch();
-                    submenuSwitchTimer.current = setTimeout(() => {
-                      submenuSwitchTimer.current = null;
+                    scheduleSubmenuSwitch(() => {
                       setActive(index);
                       showEntrySubmenu(entry);
                     }, hermesMotion.tactile.coyoteSubmenuMs);
@@ -1021,20 +942,3 @@ function ModelFlyout({
   );
 }
 
-function ProviderTab({ title, selected, onSelect, children }: { title: string; selected: boolean; onSelect: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      title={title}
-      aria-label={title}
-      aria-selected={selected}
-      onMouseDown={(event) => event.preventDefault()}
-      onMouseEnter={selected ? undefined : onSelect}
-      onClick={onSelect}
-      className={`${styles.tab} ${selected ? styles.tabOn : ""}`}
-    >
-      {children}
-    </button>
-  );
-}

@@ -18,6 +18,7 @@ import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { HERMES_DEFAULT_MODEL, ModelKeySelectionSchema } from "@/lib/hivra/model-key-selection";
 import { log } from "@/lib/logger";
 import type { MoveCounts, MoveJobStatus, MovePart } from "@/lib/hermes-move/guest-jobs";
+import { assertLeaseHeld, patchFencedOrThrow, runWithMoveLease } from "@/lib/hermes-move/lease";
 import {
   buildPackCommand,
   buildReadNewStatusGuestScript,
@@ -66,8 +67,6 @@ export const UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const MOVE_NOTICE_MS = 24 * 60 * 60 * 1000;
 export const OLD_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
-const LEASE_MS = 2 * 60_000;
-const LAUNCH_LEASE_MS = 10 * 60_000;
 const LAUNCH_WAIT_MS = 60 * 60_000;
 const PACK_WAIT_MS = 60 * 60_000;
 const UPLOAD_WAIT_MS = 45 * 60_000;
@@ -312,49 +311,8 @@ function offerMessage(reason: MoveOfferReason): string {
  * Run one unit of work on a move. Idempotent: a call that cannot take the lease
  * (another call is mid-step) changes nothing and returns the row as it is.
  */
-class MoveLeaseLostError extends Error {
-  constructor(moveId: string) {
-    super(`move lease lost for ${moveId}`);
-    this.name = "MoveLeaseLostError";
-  }
-}
-
-async function patchFencedOrThrow(store: MoveStore, moveId: string, leaseToken: string, patch: MovePatch): Promise<void> {
-  const updated = await store.patchMoveIfLease(moveId, leaseToken, patch);
-  if (!updated) throw new MoveLeaseLostError(moveId);
-}
-
-async function assertLeaseHeld(store: MoveStore, moveId: string, leaseToken: string, now: Date): Promise<void> {
-  await patchFencedOrThrow(store, moveId, leaseToken, { updated_at: iso(now) });
-}
-
 export async function advanceMove(moveId: string, deps: MoveDeps): Promise<MoveRow | null> {
-  const current = await deps.store.getMove(moveId);
-  if (!current || !isActiveMove(current)) return current;
-  const claimNow = deps.now();
-  const leaseMs = current.state === "queued" || (current.state === "launching" && current.step === "creating") ? LAUNCH_LEASE_MS : LEASE_MS;
-  const leaseUntil = new Date(claimNow.getTime() + leaseMs).toISOString();
-  const claimed = await deps.store.claimLease(moveId, leaseUntil, claimNow.toISOString());
-  if (!claimed) return (await deps.store.getMove(moveId)) ?? current;
-  const leaseToken = claimed.lease_until ?? leaseUntil;
-
-  let patch: MovePatch;
-  try {
-    patch = await runStep(claimed, deps, leaseToken);
-  } catch (err) {
-    if (err instanceof MoveLeaseLostError) {
-      log.warn("hermes move lease lost during step", { source: "hermes-move", moveId, state: claimed.state, step: claimed.step });
-      return deps.store.getMove(moveId);
-    }
-    patch = await handleStepError(claimed, err, deps);
-  }
-  const done = { ...patch, lease_until: null, updated_at: deps.now().toISOString() };
-  const committed = await deps.store.patchMoveIfLease(moveId, leaseToken, done);
-  if (!committed) {
-    log.warn("hermes move lease lost before step commit", { source: "hermes-move", moveId, state: claimed.state, step: claimed.step });
-    return deps.store.getMove(moveId);
-  }
-  return { ...claimed, ...done };
+  return runWithMoveLease(moveId, deps, { isActive: isActiveMove, runStep, handleStepError });
 }
 
 async function handleStepError(row: MoveRow, err: unknown, deps: MoveDeps): Promise<MovePatch> {

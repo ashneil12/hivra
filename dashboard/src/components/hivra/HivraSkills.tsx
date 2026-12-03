@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { hermesMotion } from "@/components/ui/motion";
 import { useGraceCommit } from "@/components/ui/tactile";
+import { useMountedRef } from "@/hooks/primitives";
 import { useParams } from "next/navigation";
 import { Loader2, Sparkles, Boxes, Trash2, Plus } from "lucide-react";
 
@@ -34,21 +35,14 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
   const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
   const removingIdsRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const load = useCallback(() => {
     void listBoxSkills(boxUrl, token).then((loaded) => {
       if (mountedRef.current) setSkills(loaded);
     });
-  }, [boxUrl, token]);
+  }, [boxUrl, token, mountedRef]);
 
   useEffect(() => {
     load();
@@ -84,7 +78,7 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
         }
       }
     },
-    [boxUrl, token],
+    [boxUrl, token, mountedRef],
   );
 
   const {

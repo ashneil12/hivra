@@ -1,4 +1,9 @@
 import Stripe from "stripe";
+import {
+  getCheckoutPaymentIntentId,
+  getInvoiceSubscriptionId,
+  getSubscriptionPeriod,
+} from "./stripe-webhook-parsers";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   LEGACY_STRIPE_PRICE_IDS,
@@ -62,35 +67,6 @@ async function runLifecycleStatusWriteWithRetry(
   }
 }
 
-function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
-  const parentSub = invoice.parent?.subscription_details?.subscription;
-  if (typeof parentSub === "string") return parentSub;
-  if (parentSub && typeof parentSub === "object" && "id" in parentSub) {
-    return parentSub.id;
-  }
-  const legacy = (invoice as unknown as { subscription?: unknown }).subscription;
-  if (typeof legacy === "string") return legacy;
-  if (legacy && typeof legacy === "object" && "id" in legacy) {
-    return (legacy as { id: string }).id;
-  }
-  return null;
-}
-
-function getSubscriptionPeriod(subscription: Stripe.Subscription) {
-  const firstItem = subscription.items?.data?.[0];
-  const periodStart =
-    firstItem?.current_period_start ??
-    (subscription as unknown as { current_period_start?: number })
-      .current_period_start ??
-    subscription.start_date;
-  const periodEnd =
-    firstItem?.current_period_end ??
-    (subscription as unknown as { current_period_end?: number })
-      .current_period_end;
-
-  return { periodStart, periodEnd };
-}
-
 function getConfiguredStripePriceIds(planKey: PlanKey): string[] {
   const plan = PLANS[planKey];
   const priceIds = [plan.stripePriceId];
@@ -106,15 +82,6 @@ function getConfiguredStripePriceIds(planKey: PlanKey): string[] {
   // prices (subscriptions never migrate off the price they were created on).
   if (configured.length === 0) return configured;
   return [...configured, ...(LEGACY_STRIPE_PRICE_IDS[planKey] ?? [])];
-}
-
-function getCheckoutPaymentIntentId(session: Stripe.Checkout.Session): string | null {
-  const paymentIntent = session.payment_intent;
-  if (typeof paymentIntent === "string") return paymentIntent;
-  if (paymentIntent && typeof paymentIntent === "object" && "id" in paymentIntent) {
-    return paymentIntent.id;
-  }
-  return null;
 }
 
 export class StripeWebhookService {

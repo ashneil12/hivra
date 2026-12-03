@@ -44,7 +44,7 @@ import { ManageUsageCard } from "./manage/ManageUsageCard";
 import { HivraImportPanel } from "./manage/HivraImportPanel";
 import { MovedFromNotice } from "@/components/instances/MovedFromNotice";
 import {
-  ManageReachabilityNotice, ManageReachabilityProvider, ReportUnreachable, UNREACHABLE_CARD_LINE,
+  ManageReachabilityNotice, ManageReachabilityProvider, ReportUnreachable,
 } from "./manage/ManageReachability";
 import { isComputerMissingOnHostRow } from "@/lib/hivra/computer-usage-contract";
 import {
@@ -67,7 +67,7 @@ import { resizeBudget } from "@/lib/hivra/resize-budget";
 import { agentActivityPresentation } from "@/lib/hivra/agent-activity";
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
 import { providerRuntimeUpdateMessage } from "@/lib/hivra/provider-runtime-update-contract";
-import { getComputerTemplate, type ComputerTemplateDefinition } from "@/lib/hivra/computer-catalog";
+import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
 import {
   COMPUTER_PLACEMENT_LABEL, agentComputerPairLabel, computerPlacementFor,
 } from "@/lib/agent-computers/agent-surfaces";
@@ -79,173 +79,31 @@ import type { ChatReadiness } from "@/lib/hivra/chat-readiness";
 import { hasSafeHttpAccessUrl } from "@/lib/safe-http-url";
 import { agentSleepUiEnabled, agentSleepView } from "@/lib/hivra/agent-sleep-ui";
 import { ManageSleepSettings } from "./manage/ManageSleepSettings";
-
-// The server's resource-gate denial for browser-on-free (403 from launch/resize)
-// and the client-side pre-check below both funnel into the same paywall modal.
-const PAID_PLAN_DENIAL_RE = /requires a paid plan/i;
-
-const CPU_OPTS = [0.5, 1, 2, 4, 6, MAX_CPU];
-const RAM_OPTS = [1, 2, 4, 8, 16, 20, MAX_RAM];
-
-function resourceOptions(base: readonly number[], ...saved: Array<number | null | undefined>): number[] {
-  return Array.from(new Set([...base, ...saved.filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0)]))
-    .sort((a, b) => a - b);
-}
-
-/** What a Linux computer without a desktop says where the others mention the desktop. */
-const HEADLESS_LIFECYCLE_DETAIL: Record<string, string> = {
-  start: "Hivra is powering it on and waiting for its connection. This normally takes under a minute.",
-  restart: "Its terminal and files will disconnect briefly while Hivra confirms the reboot.",
-  force_restart: "Hivra is switching it off at once, then starting it again. Its terminal and files disconnect until it is back.",
-};
-
-const LIFECYCLE_PROGRESS: Record<string, { title: string; detail: string; section: ManageSectionId }> = {
-  start: {
-    title: "Starting the computer…",
-    detail: "Hivra is powering it on and waiting for the desktop connection. This normally takes under a minute.",
-    section: "overview",
-  },
-  stop: {
-    title: "Stopping the computer…",
-    detail: "Hivra is asking it to shut down and confirming that it is off.",
-    section: "overview",
-  },
-  restart: {
-    title: "Restarting the computer…",
-    detail: "The desktop will disconnect briefly while Hivra confirms the reboot.",
-    section: "overview",
-  },
-  force_stop: {
-    title: "Forcing the computer off…",
-    detail: "Hivra is switching it off at once and confirming that it is off.",
-    section: "advanced",
-  },
-  force_restart: {
-    title: "Forcing a restart…",
-    detail: "Hivra is switching it off at once, then starting it again. The desktop disconnects until it is back.",
-    section: "advanced",
-  },
-  "runtime-update": {
-    title: "Updating the connection service…",
-    detail: "Hivra is updating it in place. The computer keeps running, and this page reconnects to it when the update finishes.",
-    section: "updates",
-  },
-  // Update in Manage › Updates' agent software card: the same in-place update.
-  "cli-update": {
-    title: "Updating the connection service…",
-    detail: "Hivra is updating it in place, then updates the agent to its newest release once no reply is being written. The computer keeps running, and this page reconnects to it when the update finishes.",
-    section: "updates",
-  },
-};
-
-// Stop, Restart, Resize and Restore each power the computer off, which ends the
-// chat replies a Claude Code / Codex computer is still writing, so Manage asks
-// the computer first. A computer that does not answer within this window (or
-// predates the run API) is not asked about.
-const CHAT_RUNS_CHECK_MS = 4_000;
-type RunEndingAction = "stop" | "restart" | "resize" | "restore" | "force_stop" | "force_restart";
-type ForcePowerAction = "force_stop" | "force_restart";
-const RUN_ENDING: Record<RunEndingAction, { effect: string; proceed: string }> = {
-  stop: { effect: "Stopping the computer ends", proceed: "Stop anyway" },
-  restart: { effect: "Restarting the computer ends", proceed: "Restart anyway" },
-  resize: { effect: "Resizing restarts the computer, which ends", proceed: "Resize anyway" },
-  restore: { effect: "Restoring stops the computer, which ends", proceed: "Restore anyway" },
-  force_stop: { effect: "Forcing the computer off ends", proceed: "Force off" },
-  force_restart: { effect: "Forcing a restart ends", proceed: "Force restart" },
-};
-
-/**
- * Said about Stop only where Hivra switches a computer off when it doesn't
- * shut down in time: the computers that offer Force off (Proxmox, prepared).
- * My cloud's Stop only asks the provider to shut it down.
- */
-const STOP_SWITCHES_OFF = "If it doesn't shut down in time, Hivra switches it off.";
-
-// Force off and Force restart (Advanced), confirmed first because anything
-// not saved on the computer is lost.
-const FORCE_POWER: Record<ForcePowerAction, { button: string; title: (name: string) => string; detail: string }> = {
-  force_stop: {
-    button: "Force off",
-    title: (name) => `Force off ${name}?`,
-    detail: "This switches the computer off immediately, like pulling the plug. Anything not saved in open apps is lost. Stop already does this by itself if the computer doesn't shut down in time.",
-  },
-  force_restart: {
-    button: "Force restart",
-    title: (name) => `Force a restart of ${name}?`,
-    detail: "This switches the computer off immediately, like pulling the plug, then starts it again. Anything not saved in open apps is lost.",
-  },
-};
-
-/**
- * What the owner is told when Stop or Restart had to switch the computer off.
- * `waitedSeconds` is set only when the host waited the whole time for it; a
- * shutdown that failed sooner is reported without a number.
- */
-function switchedOffNotice(action: "stop" | "restart", waitedSeconds: number | null): string {
-  const shutDown = waitedSeconds ? `shut down within ${waitedSeconds} seconds` : "shut down";
-  return action === "stop"
-    ? `The computer didn't ${shutDown}, so Hivra switched it off.`
-    : `The computer didn't ${shutDown}, so Hivra switched it off before starting it again.`;
-}
-
-/**
- * A Stop or Restart notice stays while the computer is in the state it
- * describes, and goes once it moves on (Start after a Stop, Stop after a
- * Restart), wherever that change was made.
- */
-type PowerNotice = { agentId: string; text: string; keepWhile: readonly string[] };
-const POWER_NOTICE_KEEP_WHILE: Record<"stop" | "restart", readonly string[]> = {
-  stop: ["stopped"],
-  restart: ["provisioning", "running"],
-};
-
-function repliesInProgress(count: number): string {
-  return count === 1
-    ? "1 reply is still being written and will stop."
-    : `${count} replies are still being written and will stop.`;
-}
-
-function fmtNum(v: number): string {
-  return Number.isInteger(v) ? String(v) : v.toFixed(1);
-}
-
-function fmtDate(iso?: string): string {
-  if (!iso) return "—";
-  try {
-    const d = new Date(iso);
-    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) +
-      " · " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  } catch { return "—"; }
-}
-
-function computerHostingDisclaimer(template: ComputerTemplateDefinition): string {
-  return `${template.summary} It runs as an isolated VM with Hivra's authenticated access and lifecycle surfaces. Credentials may be stored on the computer. Hivra administrators retain infrastructure access on Hivra-managed hosts.`;
-}
-
-// Errors render beneath the control that failed, inside its section; when that
-// section isn't open, a banner above the sections says so and opens it.
-type ErrorSlot = "header" | "power" | "force" | "updates" | "restore" | "browser" | "model" | "permissions" | "tools" | "resources" | "danger";
-const ERROR_SLOT: Record<string, ErrorSlot> = {
-  rename: "header", start: "power", stop: "power", restart: "power", force_stop: "force", force_restart: "force", "runtime-update": "updates",
-  snapshot: "restore", restore: "restore", browser: "browser", model: "model", restrict: "permissions", "ask-first": "permissions",
-  mcp: "tools", resize: "resources", destroy: "danger",
-};
-const SLOT_SECTION: Record<ErrorSlot, ManageSectionId | null> = {
-  header: null, power: "overview", force: "advanced", updates: "updates", restore: "recovery", browser: "model", model: "model",
-  permissions: "model", tools: "model", resources: "resources", danger: "advanced",
-};
-function errorSlot(key: string): ErrorSlot | null {
-  if (key.startsWith("mcp-")) return "tools";
-  return ERROR_SLOT[key] ?? null;
-}
-
-const CHAT_READINESS_LINE: Record<ChatReadiness, string> = {
-  native_connected: "Signed in",
-  provider_configured: "Model connection set up in Model & tools",
-  sign_in_required: "Not signed in yet: open Chat to sign in",
-  upgrade_required: "Needs a connection service update (see Updates)",
-  unavailable: UNREACHABLE_CARD_LINE,
-};
+import {
+  CHAT_READINESS_LINE,
+  CHAT_RUNS_CHECK_MS,
+  CPU_OPTS,
+  FORCE_POWER,
+  HEADLESS_LIFECYCLE_DETAIL,
+  LIFECYCLE_PROGRESS,
+  PAID_PLAN_DENIAL_RE,
+  POWER_NOTICE_KEEP_WHILE,
+  RAM_OPTS,
+  RUN_ENDING,
+  SLOT_SECTION,
+  STOP_SWITCHES_OFF,
+  computerHostingDisclaimer,
+  errorSlot,
+  fmtDate,
+  fmtNum,
+  repliesInProgress,
+  resourceOptions,
+  switchedOffNotice,
+  type ErrorSlot,
+  type ForcePowerAction,
+  type PowerNotice,
+  type RunEndingAction,
+} from "./manage/manage-helpers";
 
 function SectionError({ message }: { message: string }) {
   const ref = useRef<HTMLDivElement>(null);

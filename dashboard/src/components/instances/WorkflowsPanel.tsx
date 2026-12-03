@@ -18,11 +18,9 @@
 // Persisted per-browser to localStorage so a user's list (adds, hides, restores,
 // and deletes) sticks.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   BarChart3,
-  ChevronDown,
-  ChevronRight,
   EyeOff,
   FileSpreadsheet,
   Globe,
@@ -30,18 +28,18 @@ import {
   Megaphone,
   Play,
   Plus,
-  RotateCcw,
   Search,
   Sparkles,
   Swords,
   Table2,
-  Trash2,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { captureClient } from '@/lib/telemetry/posthog-client';
 import { hermesMotion } from '@/components/ui/motion';
 import { useHitstopPress } from '@/components/ui/tactile';
+import { useDebouncedTimer } from '@/hooks/primitives';
+import { HiddenWorkflowsDrawer, WorkflowUndoBanner } from './WorkflowsPanelParts';
 
 const WORKFLOWS_KEY = 'hivra_workflows';
 
@@ -177,26 +175,13 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
   const [creating, setCreating] = useState(false);
   const [ran, setRan] = useState<string | null>(null);
   const [lastHidden, setLastHidden] = useState<{ id: string; title: string } | null>(null);
-  const ranTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hideUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { schedule: scheduleRanClear } = useDebouncedTimer();
+  const { schedule: scheduleHideUndoClear, cancel: cancelHideUndoClear } = useDebouncedTimer();
   // Start the drawer expanded only when the list mounts fully hidden, so the
   // "restore one below" empty-state copy is literally true on load.
   const [showHidden, setShowHidden] = useState(
     () => workflows.length > 0 && workflows.every((w) => w.hidden),
   );
-
-  useEffect(() => {
-    return () => {
-      if (ranTimerRef.current !== null) {
-        clearTimeout(ranTimerRef.current);
-        ranTimerRef.current = null;
-      }
-      if (hideUndoTimerRef.current !== null) {
-        clearTimeout(hideUndoTimerRef.current);
-        hideUndoTimerRef.current = null;
-      }
-    };
-  }, []);
 
   // Split into what shows on the list vs what's tucked away in the Hidden drawer.
   const visible = workflows.filter((w) => !w.hidden);
@@ -213,14 +198,12 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       if (sent) {
         captureClient('workflow_run', { surface: 'command_panel', workflow: wf.id });
         setRan(wf.id);
-        if (ranTimerRef.current !== null) clearTimeout(ranTimerRef.current);
-        ranTimerRef.current = setTimeout(() => {
-          ranTimerRef.current = null;
+        scheduleRanClear(() => {
           setRan((cur) => (cur === wf.id ? null : cur));
         }, 2200);
       }
     },
-    [onRunWorkflow],
+    [onRunWorkflow, scheduleRanClear],
   );
 
   const setHidden = useCallback(
@@ -239,15 +222,13 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       setHidden(id, true);
       captureClient('workflow_hidden', { surface: 'command_panel', workflow: id });
       if (target) {
-        if (hideUndoTimerRef.current !== null) clearTimeout(hideUndoTimerRef.current);
         setLastHidden({ id: target.id, title: target.title });
-        hideUndoTimerRef.current = setTimeout(() => {
-          hideUndoTimerRef.current = null;
+        scheduleHideUndoClear(() => {
           setLastHidden((cur) => (cur?.id === target.id ? null : cur));
         }, hermesMotion.tactile.coyoteUndoMs);
       }
     },
-    [workflows, setHidden],
+    [workflows, setHidden, scheduleHideUndoClear],
   );
 
   const restore = useCallback(
@@ -255,10 +236,7 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       setHidden(id, false);
       setLastHidden((cur) => {
         if (cur?.id !== id) return cur;
-        if (hideUndoTimerRef.current !== null) {
-          clearTimeout(hideUndoTimerRef.current);
-          hideUndoTimerRef.current = null;
-        }
+        cancelHideUndoClear();
         return null;
       });
       // Collapse the drawer if this empties it, so its open state can't linger
@@ -266,7 +244,7 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       if (hiddenWorkflows.length <= 1) setShowHidden(false);
       captureClient('workflow_restored', { surface: 'command_panel', workflow: id });
     },
-    [setHidden, hiddenWorkflows.length],
+    [setHidden, hiddenWorkflows.length, cancelHideUndoClear],
   );
 
   // Permanent delete — only reachable (behind a confirm) from inside the Hidden
@@ -276,16 +254,13 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       persist(workflows.filter((w) => w.id !== id));
       setLastHidden((cur) => {
         if (cur?.id !== id) return cur;
-        if (hideUndoTimerRef.current !== null) {
-          clearTimeout(hideUndoTimerRef.current);
-          hideUndoTimerRef.current = null;
-        }
+        cancelHideUndoClear();
         return null;
       });
       if (hiddenWorkflows.length <= 1) setShowHidden(false);
       captureClient('workflow_deleted', { surface: 'command_panel', workflow: id });
     },
-    [workflows, persist, hiddenWorkflows.length],
+    [workflows, persist, hiddenWorkflows.length, cancelHideUndoClear],
   );
 
   const addWorkflow = useCallback(
@@ -334,49 +309,7 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       )}
 
       {lastHidden ? (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="workflow-hide-undo"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            border: '1px solid var(--etched-border)',
-            background: 'var(--hg-fill-2)',
-            padding: '7px 10px',
-            fontSize: 11.5,
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            Hidden &quot;{lastHidden.title}&quot;
-          </span>
-          <button
-            type="button"
-            onClick={() => restore(lastHidden.id)}
-            data-testid="workflow-hide-undo-btn"
-            className="mono cmdp-row cmdp-small"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              border: '1px solid var(--etched-border)',
-              background: 'var(--hg-fill-1)',
-              color: 'var(--ink-black)',
-              fontSize: 9.5,
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              fontWeight: 800,
-              padding: '4px 8px',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            <RotateCcw size={11} aria-hidden="true" /> Undo
-          </button>
-        </div>
+        <WorkflowUndoBanner title={lastHidden.title} onUndo={() => restore(lastHidden.id)} />
       ) : null}
 
       {creating ? (
@@ -554,211 +487,6 @@ function WorkflowRow({
           </span>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * Collapsible "Hidden" drawer — where archived workflows live. Restore brings a
- * workflow back to the main list; the (deliberately secondary) Delete is the
- * only permanent-removal path, kept out of the main list so no single tap can
- * destroy a workflow.
- */
-function HiddenWorkflowsDrawer({
-  hidden,
-  open,
-  onToggle,
-  onRestore,
-  onDelete,
-}: {
-  hidden: StoredWorkflow[];
-  open: boolean;
-  onToggle: () => void;
-  onRestore: (id: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  return (
-    <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        data-testid="workflow-hidden-toggle"
-        className="mono cmdp-row cmdp-small"
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 6,
-          justifySelf: 'start',
-          border: 'none',
-          background: 'transparent',
-          color: 'var(--text-muted)',
-          fontSize: 10,
-          textTransform: 'uppercase',
-          letterSpacing: '0.1em',
-          fontWeight: 700,
-          padding: '4px 2px',
-          cursor: 'pointer',
-        }}
-      >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Hidden ({hidden.length})
-      </button>
-
-      {open ? (
-        <div style={{ display: 'grid', gap: 6 }}>
-          {hidden.map((wf) => (
-            <HiddenWorkflowRow
-              key={wf.id}
-              wf={wf}
-              onRestore={() => onRestore(wf.id)}
-              onDelete={() => onDelete(wf.id)}
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * A single archived-workflow row. Restore is the safe, primary action; the
- * permanent Delete is gated behind an inline "Delete permanently? / Confirm"
- * step with a distinct destructive tint, so an irreversible (localStorage-only,
- * no undo) removal can't happen on a single stray tap.
- */
-function HiddenWorkflowRow({
-  wf,
-  onRestore,
-  onDelete,
-}: {
-  wf: StoredWorkflow;
-  onRestore: () => void;
-  onDelete: () => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const DANGER = 'var(--hg-bad)';
-
-  return (
-    <div
-      data-testid={`workflow-hidden-row-${wf.id}`}
-      style={{
-        border: '1px solid var(--etched-border)',
-        background: 'var(--hg-fill-1)',
-        padding: '8px 10px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        minWidth: 0,
-      }}
-    >
-      <span
-        className="mono"
-        style={{
-          fontSize: 11.5,
-          fontWeight: 700,
-          color: confirming ? DANGER : 'var(--text-secondary)',
-          flex: '1 1 auto',
-          minWidth: 0,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {confirming ? 'Delete permanently?' : wf.title}
-      </span>
-
-      {confirming ? (
-        <>
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={`Confirm permanent delete of ${wf.title}`}
-            data-testid={`workflow-delete-confirm-${wf.id}`}
-            className="mono cmdp-row cmdp-small"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              border: `1px solid ${DANGER}`,
-              background: 'transparent',
-              color: DANGER,
-              fontSize: 9.5,
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              fontWeight: 800,
-              padding: '5px 8px',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            <Trash2 size={11} aria-hidden="true" /> Delete
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirming(false)}
-            aria-label="Cancel delete"
-            data-testid={`workflow-delete-cancel-${wf.id}`}
-            className="cmdp-icon-btn"
-            style={{
-              border: 'none',
-              background: 'transparent',
-              cursor: 'pointer',
-              color: 'var(--text-muted)',
-              padding: 2,
-              display: 'inline-flex',
-              flexShrink: 0,
-            }}
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </>
-      ) : (
-        <>
-          <button
-            type="button"
-            onClick={onRestore}
-            aria-label={`Restore ${wf.title}`}
-            data-testid={`workflow-restore-${wf.id}`}
-            className="mono cmdp-row cmdp-small"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              border: '1px solid var(--etched-border)',
-              background: 'transparent',
-              color: 'var(--ink-black)',
-              fontSize: 9.5,
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              fontWeight: 700,
-              padding: '5px 8px',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            <RotateCcw size={11} aria-hidden="true" /> Restore
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            aria-label={`Delete ${wf.title} permanently`}
-            title="Delete permanently"
-            data-testid={`workflow-delete-${wf.id}`}
-            className="cmdp-icon-btn"
-            style={{
-              border: 'none',
-              background: 'transparent',
-              cursor: 'pointer',
-              color: 'var(--text-muted)',
-              padding: 2,
-              display: 'inline-flex',
-              flexShrink: 0,
-            }}
-          >
-            <Trash2 size={12} aria-hidden="true" />
-          </button>
-        </>
-      )}
     </div>
   );
 }
