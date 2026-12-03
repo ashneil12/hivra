@@ -110,6 +110,8 @@ export async function GET(request: NextRequest) {
       .from("hermes_instances")
       .select("*")
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
+      .is("deleted_at", null)
       .neq("status", "deleted")
       .neq("lifecycle_state", "deleted")
       .order("created_at", { ascending: true })

@@ -121,6 +121,7 @@ describe("GET /api/billing/usage", () => {
       limit: jest.fn().mockReturnThis(),
       not: jest.fn().mockReturnThis(),
       neq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
       or: jest.fn().mockResolvedValue({ data: [], error: null }),
       maybeSingle: jest.fn(),
     };

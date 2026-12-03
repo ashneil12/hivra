@@ -597,4 +597,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261202233000", name: "lan_host_dev_commands" },
   { version: "20261203030000", name: "provider_release_admission_2026_12_03_1" },
   { version: "20261203030100", name: "managed_venice_ledger_sums" },
+  { version: "20261203030200", name: "billing_isolation_and_slot_limits" },
 ];

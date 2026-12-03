@@ -2740,7 +2740,34 @@ export class InstanceService {
       .not("status", "in", '("deleted")')
       .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
 
-    if ((agentCount || 0) >= sub.instance_limit) {
+    let combinedAgentCount = agentCount || 0;
+    let crossLaneHivraCpu = 0;
+    let crossLaneHivraRamMb = 0;
+    if (productSurface === "hermesos") {
+      const rpcDb = supabaseAdmin as unknown as {
+        rpc?: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
+      };
+      if (typeof rpcDb.rpc === "function") {
+        try {
+          const { data: usageData, error: usageErr } = await rpcDb.rpc("hivra_owner_compute_usage", {
+            p_owner: userId,
+          });
+          if (!usageErr && usageData && typeof usageData === "object") {
+            const u = usageData as { active_slots?: unknown; total_cpu?: unknown; total_ram_mb?: unknown };
+            if (typeof u.active_slots === "number" && Number.isFinite(u.active_slots)) {
+              combinedAgentCount = Math.max(combinedAgentCount, u.active_slots);
+            }
+            const rpcCpu = Number(u.total_cpu ?? 0);
+            const rpcRamMb = Number(u.total_ram_mb ?? 0);
+            if (Number.isFinite(rpcCpu)) crossLaneHivraCpu = rpcCpu;
+            if (Number.isFinite(rpcRamMb)) crossLaneHivraRamMb = rpcRamMb;
+          }
+        } catch {
+          // Best-effort cross-lane RPC in unit tests without the RPC mocked.
+        }
+      }
+    }
+    if (combinedAgentCount >= sub.instance_limit) {
       return {
         success: false,
         status: 403,
@@ -2849,6 +2876,7 @@ export class InstanceService {
         .select("cpu_limit, ram_limit")
         .eq("host_id", resolvedHost.id)
         .not("status", "in", '("deleted")')
+        .is("deleted_at", null)
         .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
       const usedCpu = (siblings || []).reduce(
         (acc, row) => acc + (row.cpu_limit || 0),
@@ -2911,8 +2939,14 @@ export class InstanceService {
     const existingInstanceCount = (existingInstances || []).length;
     const boostCpuPerInstance = veniceBoost ? VENICE_BOOST_CPU : 0;
     const boostRamPerInstance = veniceBoost ? VENICE_BOOST_RAM_MB : 0;
-    const usedCpuBase = usedCpuTotal - boostCpuPerInstance * existingInstanceCount;
-    const usedRamBase = usedRamTotal - boostRamPerInstance * existingInstanceCount;
+    const usedCpuBase = Math.max(
+      usedCpuTotal - boostCpuPerInstance * existingInstanceCount,
+      crossLaneHivraCpu - boostCpuPerInstance * existingInstanceCount,
+    );
+    const usedRamBase = Math.max(
+      usedRamTotal - boostRamPerInstance * existingInstanceCount,
+      crossLaneHivraRamMb - boostRamPerInstance * existingInstanceCount,
+    );
     const requestedCpuBase = cpuLimit - boostCpuPerInstance;
     const requestedRamBase = ramLimit - boostRamPerInstance;
 
@@ -3842,6 +3876,18 @@ export class InstanceService {
           }
         );
       }
+      // Revoke freshly minted managed Venice proxy key on failed provision so keys do not leak.
+      if (managedVeniceConfig?.proxyKeyId) {
+        try {
+          await supabaseAdmin
+            .from("managed_venice_proxy_keys")
+            .update({ status: "revoked", revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+            .eq("id", managedVeniceConfig.proxyKeyId)
+            .eq("user_id", userId);
+        } catch {
+          // Best-effort proxy key cleanup on rollback.
+        }
+      }
       // Rollback DB record
       const { error: rollbackError } = await supabaseAdmin.from("hermes_instances").delete().eq("id", instance.id);
       if (isVmidExhaustion) {
@@ -3928,8 +3974,8 @@ export class InstanceService {
     const infrastructure =
       "infrastructure" in result ? result.infrastructure : undefined;
     const finalConfig = infrastructure
-      ? { ...storedConfig, infrastructure }
-      : storedConfig;
+      ? { ...effectiveStoredConfig, infrastructure }
+      : effectiveStoredConfig;
 
     // Update DB with details. We capture the Supabase error response so a
     // silent constraint/RLS rejection doesn't masquerade as a 200 with an
@@ -4152,7 +4198,7 @@ export class InstanceService {
         // lifecycle + no infra columns — still lets the user self-clear.
         if (rollbackOutcome === "deleted") {
           const releasedConfig = stripProxmoxInfrastructure(
-            storedConfig,
+            effectiveStoredConfig,
             "post_provision_rollback",
           );
           const { error: markerError } = await supabaseAdmin

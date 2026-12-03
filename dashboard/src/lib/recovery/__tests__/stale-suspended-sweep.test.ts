@@ -74,6 +74,10 @@ function buildSupabaseMock(rows: Row[], subs: Sub[], updateMock: jest.Mock) {
   const subInUser = jest.fn().mockReturnValue({ in: subInStatus });
   const subSelect = jest.fn().mockReturnValue({ in: subInUser });
 
+  const emptyPaidLaneSelect = jest.fn().mockReturnValue({
+    in: jest.fn().mockResolvedValue({ data: [], error: null }),
+  });
+
   // Update query: from -> update -> .eq -> .eq -> .is
   const updateIs = jest.fn().mockResolvedValue({ error: null });
   const updateEq2 = jest.fn().mockReturnValue({ is: updateIs });
@@ -87,6 +91,9 @@ function buildSupabaseMock(rows: Row[], subs: Sub[], updateMock: jest.Mock) {
     from: jest.fn().mockImplementation((table: string) => {
       if (table === "hermes_subscriptions") {
         return { select: subSelect };
+      }
+      if (table === "apple_iap_subscriptions" || table === "yearly_token_subscriptions") {
+        return { select: emptyPaidLaneSelect };
       }
       return { select: instanceSelect, update: updateMock };
     }),

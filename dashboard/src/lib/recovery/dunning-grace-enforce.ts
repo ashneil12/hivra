@@ -93,7 +93,7 @@ const STOPPABLE_ENTITLEMENT_REASONS = ["subscription_past_due", "subscription_ca
 const SHUTDOWN_CALL_TIMEOUT_MS = 90_000;
 
 /** Lifecycle states that mean the slot is gone — never re-touch these. */
-const TERMINAL_LIFECYCLE_STATES = ["deleted", "deleting", "cold_archived"];
+const TERMINAL_LIFECYCLE_STATES = ["deleted", "deleting", "cold_archived", "pending_deletion", "archiving", "restoring"];
 
 export function isDunningGraceEnforceLive(
   env: NodeJS.ProcessEnv = process.env
@@ -125,6 +125,7 @@ interface EnforceCandidate {
   host_id: string | null;
   config: Record<string, unknown> | null;
   infrastructure_provider: string | null;
+  entitlement_reason?: string | null;
 }
 
 function resolveInfra(candidate: EnforceCandidate): ProxmoxInfrastructure | null {
@@ -196,10 +197,11 @@ export async function enforceGraceExpiredComputeStop(
   const { data: rows, error } = await db
     .from("hermes_instances")
     .select(
-      "id, user_id, proxmox_node, proxmox_vmid, host_id, config, infrastructure_provider"
+      "id, user_id, proxmox_node, proxmox_vmid, host_id, config, infrastructure_provider, entitlement_reason"
     )
     .eq("user_id", userId)
-    .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
+    .eq("product_surface", "hermesos")
+    .or(`entitlement_reason.is.null,entitlement_reason.in.(${STOPPABLE_ENTITLEMENT_REASONS.join(",")})`)
     .not("lifecycle_state", "in", `(${TERMINAL_LIFECYCLE_STATES.join(",")})`)
     .is("deleted_at", null);
 
@@ -240,11 +242,16 @@ export async function enforceGraceExpiredComputeStop(
       // The user may have paid while earlier computers in this batch were going
       // down (the resume flips the reason and starts the computer). Re-read this
       // row right before powering it off and leave it alone if it moved on.
-      const { data: stillEligible, error: recheckError } = await db
+      const recheckBase = db
         .from("hermes_instances")
         .select("id")
         .eq("id", candidate.id)
-        .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS);
+        .is("deleted_at", null);
+      const { data: stillEligible, error: recheckError } = await (
+        candidate.entitlement_reason === null
+          ? recheckBase.is("entitlement_reason", null)
+          : recheckBase.in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
+      );
       if (recheckError) throw new Error(recheckError.message || "eligibility re-check failed");
       if (!stillEligible || stillEligible.length === 0) continue;
 
@@ -279,7 +286,7 @@ export async function enforceGraceExpiredComputeStop(
         );
       }
 
-      const { error: updateError } = await db
+      const baseUpdate = db
         .from("hermes_instances")
         .update({
           status: "stopped",
@@ -291,9 +298,15 @@ export async function enforceGraceExpiredComputeStop(
           updated_at: nowIso,
         })
         .eq("id", candidate.id)
-        // CAS: only flip a row still at the pre-enforce reason, so a concurrent
-        // resume (invoice.paid) that already moved it isn't clobbered.
-        .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS);
+        .is("deleted_at", null);
+      // CAS: only flip a row still at the observed pre-enforce reason (or null
+      // for post-grace rows that were not suspended at T=0), so a concurrent
+      // resume (invoice.paid -> subscription_reactivated) is never clobbered.
+      const { error: updateError } = await (
+        candidate.entitlement_reason === null
+          ? baseUpdate.is("entitlement_reason", null)
+          : baseUpdate.in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
+      );
 
       if (updateError) {
         throw new Error(updateError.message || "reason flip failed after stop");
@@ -367,6 +380,7 @@ export async function sweepBillingSuspendedCompute(
   const { data, error } = await db
     .from("hermes_instances")
     .select("user_id")
+    .eq("product_surface", "hermesos")
     .eq("lifecycle_state", "suspended")
     .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
     .is("deleted_at", null)

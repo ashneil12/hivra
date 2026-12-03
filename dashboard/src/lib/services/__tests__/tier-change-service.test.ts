@@ -58,11 +58,14 @@ type PlannedAllocation = {
 
 function mockInstanceList(rows: unknown[]) {
   const allocations: PlannedAllocation[] = [];
-  fromMock.mockReturnValue({
-    select: jest.fn().mockReturnThis(),
-    eq: jest.fn().mockReturnThis(),
-    not: jest.fn().mockResolvedValue({ data: rows, error: null }),
-  });
+  const selectChain: Record<string, unknown> = {
+    select: jest.fn(() => selectChain),
+    eq: jest.fn(() => selectChain),
+    is: jest.fn(() => selectChain),
+    not: jest.fn(() => selectChain),
+    then: (resolve: (v: unknown) => void) => resolve({ data: rows, error: null }),
+  };
+  fromMock.mockReturnValue(selectChain);
   (supabaseAdmin!.rpc as jest.Mock).mockImplementation(async (name, args) => {
     if (name === "complete_hermes_instance_resize_allocation" || name === "rollback_hermes_instance_resize_allocation") {
       return { data: true, error: null };

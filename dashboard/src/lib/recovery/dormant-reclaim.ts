@@ -2,6 +2,7 @@ import "server-only";
 
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
+import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import { removeInstanceDnsBestEffort } from "@/lib/services/cloudflare-dns";
 import {
   archiveProxmoxDormantInstance,
@@ -201,6 +202,9 @@ async function fetchDormantCandidates(cutoffIso: string): Promise<DormantCandida
       ].join(", ")
     )
     .eq("lifecycle_state", "paused")
+    .eq("status", "stopped")
+    .is("deleted_at", null)
+    .is("archive_uri", null)
     // capacity_pressure parks (capacity-pressure-sweep) follow the same reaper
     // path as inactivity parks, so neither shape sits paused forever.
     // 'dormant_reclaiming' is the intermediate state a row holds AFTER its
@@ -742,6 +746,29 @@ export async function runDormantReclaimSweep(
         failureType: "dormant_reclaim_archive_dir_missing",
         requiredEnv: "HERMES_DORMANT_ARCHIVE_DIR",
       });
+      await deferCandidateInQueue({ candidate, nowIso, commit });
+      continue;
+    }
+
+    // Multi-lane paid entitlement guard: never reclaim an instance belonging to
+    // an active paying customer (Stripe, Apple IAP, Yearly Token, or Token Tier).
+    try {
+      const effectiveSub = await resolveEffectiveSubscription(candidate.user_id);
+      if (effectiveSub && effectiveSub.plan && effectiveSub.plan !== "free") {
+        skipped += 1;
+        log.info("dormant reclaim skipped paid-entitled user", {
+          source: LOG_SOURCE,
+          instanceId: candidate.id,
+          userId: candidate.user_id,
+          entitlementSource: effectiveSub.source,
+          entitlementPlan: effectiveSub.plan,
+        });
+        await deferCandidateInQueue({ candidate, nowIso, commit });
+        continue;
+      }
+    } catch {
+      // Fail closed on entitlement check failure: skip rather than risking a paying user's VM.
+      skipped += 1;
       await deferCandidateInQueue({ candidate, nowIso, commit });
       continue;
     }

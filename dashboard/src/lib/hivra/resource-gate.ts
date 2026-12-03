@@ -62,6 +62,8 @@ export async function loadCurrentComputeUsage(
         .from("hermes_instances")
         .select("id, cpu_limit, ram_limit, status")
         .eq("user_id", userId)
+        .eq("product_surface", "hermesos")
+        .is("deleted_at", null)
         .not("status", "in", '("deleted")')
         // Exclude gone/cold-archived base instances: their VM is destroyed but
         // the row is routinely left at status='stopped', so a status-only filter

@@ -36,6 +36,7 @@ function buildTableStub(rows: unknown[]) {
       eqCalls.push({ column, value });
       return stub;
     }),
+    is: jest.fn(() => stub),
     neq: jest.fn((column: string, value: string) => {
       neqCalls.push({ column, value });
       return Promise.resolve({ data: rows, error: null });

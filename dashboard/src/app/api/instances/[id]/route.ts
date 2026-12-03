@@ -1414,7 +1414,7 @@ export async function GET(
             trigger: "poll_provision_promote",
           });
         }
-      } else if (provisionedHetznerServerId(instance!) !== null) {
+      } else if (provisionedHetznerServerId(instance!) !== null && !instance!.host_id) {
         // Standard Hetzner-level sync for provisioning / running states. A
         // creation receipt (provisioning row with no gateway yet) is skipped:
         // the server is not this instance's live server until the metadata lands (F090).
@@ -2813,6 +2813,22 @@ export async function DELETE(
           failureType: "instance_delete_host_count_failed",
         });
       } else if ((liveInstancesOnHost ?? 0) === 0) {
+        try {
+          await deleteHetznerServer(instance!.hetzner_server_id);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (!msg.includes("→ 404")) {
+            log.error("shared host Hetzner delete failed after last instance removed", e, {
+              source: "instances",
+              route: "/api/instances/[id]",
+              method: "DELETE",
+              instanceId: id,
+              userId,
+              hostId: instance!.host_id,
+              hetznerServerId: instance!.hetzner_server_id,
+            });
+          }
+        }
         await supabaseAdmin!
           .from("hermes_hosts")
           .update({ status: "deleted" })
@@ -2826,6 +2842,28 @@ export async function DELETE(
           userId,
           hostId: instance!.host_id,
           remainingInstances: liveInstancesOnHost,
+        });
+      }
+    }
+
+    const mvProxyKeyId = (
+      (instance!.config as { managedVenice?: { proxyKeyId?: unknown } } | null)?.managedVenice?.proxyKeyId
+    );
+    if (typeof mvProxyKeyId === "string" && mvProxyKeyId.trim()) {
+      try {
+        await supabaseAdmin!
+          .from("managed_venice_proxy_keys")
+          .update({ status: "revoked", revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq("id", mvProxyKeyId.trim())
+          .eq("user_id", userId);
+      } catch (revokeErr) {
+        log.warn("failed to revoke managed Venice proxy key on instance delete", {
+          source: "instances",
+          route: "/api/instances/[id]",
+          instanceId: id,
+          userId,
+          proxyKeyId: mvProxyKeyId,
+          errorMessage: revokeErr instanceof Error ? revokeErr.message : String(revokeErr),
         });
       }
     }
