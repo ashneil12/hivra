@@ -267,7 +267,19 @@ export async function authorizeManagedVeniceChat(params: {
   // Cache hits cost ~6× less than full input on most models; without this
   // every cache-served token bills at the input rate and we over-bill users.
   // Static catalog is the fallback when /v1/models is unreachable.
-  const livePricing = await getVenicePricingMap();
+  // Kick off pricing, private-model policy, and duplicate-reference check concurrently
+  // to avoid 3 sequential round-trips before reservation.
+  const referenceId = params.referenceId ?? randomUUID();
+  const [livePricing, privateOnly, existingRefOwner] = await Promise.all([
+    getVenicePricingMap(),
+    checkManagedVeniceAgentPrivateOnly({
+      key: verifiedKey,
+      model: body.model,
+      endpoint,
+      source: "managed-venice-chat",
+    }),
+    params.referenceId ? loadManagedVeniceReservationOwner(params.referenceId) : Promise.resolve(null),
+  ]);
   const pricingMap = livePricing.map;
 
   let unsizedInputParts = 0;
@@ -296,27 +308,11 @@ export async function authorizeManagedVeniceChat(params: {
     throw error;
   }
 
-  // "Private models only": an agent whose owner turned it on may call only
-  // models Venice marks private. Checked here, after the model is known to be
-  // a real one and before any hold, so chat, Responses and the off-Vercel
-  // Worker (which authorizes through this function) are all covered. A no-op
-  // while MANAGED_VENICE_AGENT_PRIVATE_ONLY_ENABLED is off.
-  const privateOnly = await checkManagedVeniceAgentPrivateOnly({
-    key: verifiedKey,
-    model: body.model,
-    endpoint,
-    source: "managed-venice-chat",
-  });
   if (!privateOnly.allowed) {
     return { ok: false, response: managedVenicePrivateOnlyResponse(privateOnly) };
   }
 
-  // Catalog staleness check. We don't fail closed — Venice may have re-priced
-  // models since our last snapshot and we'd rather charge the old rate than
-  // 503 the user. But page hard so the operator can refresh the catalog
-  // before the drift compounds across many requests.
   const staleness = checkVeniceChatPricingCatalogStaleness();
-  // Warn once per catalog snapshot per process, not on every request.
   if (staleness.stale && staleness.updatedAt !== lastWarnedStaleCatalogAt) {
     lastWarnedStaleCatalogAt = staleness.updatedAt;
     log.warn(
@@ -336,11 +332,7 @@ export async function authorizeManagedVeniceChat(params: {
     );
   }
 
-  const referenceId = params.referenceId ?? randomUUID();
-  // A caller-chosen reference must be new, for every user: reusing one would
-  // find the old (possibly settled) hold and forward a request with nothing
-  // held for it, or touch another user's hold (#167 second review).
-  if (params.referenceId && (await loadManagedVeniceReservationOwner(params.referenceId))) {
+  if (params.referenceId && existingRefOwner) {
     return {
       ok: false,
       response: apiError("Duplicate request reference.", 409, {

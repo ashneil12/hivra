@@ -989,12 +989,26 @@ def main():
     except (json.JSONDecodeError, UnicodeDecodeError):
         fail("Invalid gVisor computer request")
     Path("/run/lock").mkdir(parents=True, exist_ok=True)
-    with open("/run/lock/hivra-gvisor-adapter.lock", "a+", encoding="ascii") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    operation = request.get("operation", "")
+    is_read_or_exec = operation in {"exec", "status"}
+    sandbox_lock_path = (
+        f"/run/lock/hivra-gvisor-sandbox-{request['sandboxId']}.lock"
+        if isinstance(request.get("sandboxId"), str) and request["sandboxId"]
+        else "/run/lock/hivra-gvisor-sandbox-global.lock"
+    )
+    with open("/run/lock/hivra-gvisor-adapter.lock", "a+", encoding="ascii") as host_lock,          open(sandbox_lock_path, "a+", encoding="ascii") as sandbox_lock:
+        # Concurrent exec/status across sandboxes share locks instead of serializing
+        # every tenant behind a single 60s command; lifecycle mutations still acquire
+        # exclusive host + per-sandbox locks for safe capacity admission.
+        if is_read_or_exec:
+            fcntl.flock(host_lock, fcntl.LOCK_SH)
+            fcntl.flock(sandbox_lock, fcntl.LOCK_SH)
+        else:
+            fcntl.flock(host_lock, fcntl.LOCK_EX)
+            fcntl.flock(sandbox_lock, fcntl.LOCK_EX)
         if dispatch_tier_guard(request):
             return
         name, volume, network = names(request)
-        operation = request["operation"]
         pull_options = None
         workspace_policy = None
         if "workload" in request and operation in {"create", "start"}:

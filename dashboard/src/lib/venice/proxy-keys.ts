@@ -403,6 +403,12 @@ export async function verifyManagedVeniceProxyKey(
   }
 
   const now = params.now ?? new Date();
+  const LAST_USED_TOUCH_INTERVAL_MS = 5 * 60_000;
+  const lastUsedMs = row.last_used_at ? Date.parse(row.last_used_at) : Number.NaN;
+  // Skip hot-row Postgres write lock when last_used_at was already recorded recently.
+  if (Number.isFinite(lastUsedMs) && now.getTime() - lastUsedMs < LAST_USED_TOUCH_INTERVAL_MS) {
+    return asVerifiedKey(row);
+  }
   const { data: updated, error: updateError } = await table(
     client,
     "managed_venice_proxy_keys"

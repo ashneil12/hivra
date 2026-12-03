@@ -220,9 +220,9 @@ function identityGuard(expectedAdapterSha: string, expectedRuntimeSha: string, r
 identity_fail() { printf 'HIVRA_GVISOR_IDENTITY_MISMATCH\\n' >&2; exit 1; }
 [ "$(stat -c '%U:%G:%a' '${ADAPTER}')" = 'root:root:700' ] || identity_fail
 [ "$(sha256sum '${ADAPTER}' | awk '{print $1}')" = '${expectedAdapterSha}' ] || identity_fail
-[ "$(sha256sum /usr/local/bin/runsc | awk '{print $1}')" = '${expectedRuntimeSha}' ] || identity_fail
 [ "$(readlink -f "$(/usr/bin/docker info --format '{{(index .Runtimes "runsc").Path}}')")" = /usr/local/bin/runsc ] || identity_fail
 [ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/gvisor-bin.sha256)" = 'root:root:600' ] || identity_fail
+awk -v expected='${expectedRuntimeSha}' '($2 == "/usr/local/bin/runsc" || $2 == "usr/local/bin/runsc") && $1 == expected { ok=1 } END { exit !ok }' /opt/hivra/gvisor-adapter/gvisor-bin.sha256 || identity_fail
 (cd / && sha256sum -c /opt/hivra/gvisor-adapter/gvisor-bin.sha256 >/dev/null) || identity_fail
 ${runAdapter}`;
 }

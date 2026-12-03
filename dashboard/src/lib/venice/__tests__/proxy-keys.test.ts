@@ -275,6 +275,39 @@ describe("managed Venice proxy keys", () => {
     );
   });
 
+  it("skips redundant last_used_at update within the 5-minute throttle window", async () => {
+    const { db, tables } = createMemoryDb();
+    const created = await createManagedVeniceProxyKey(
+      { userId: "user_throttle", name: "Hot key", randomBytes: fixedRandomBytes, env },
+      db,
+    );
+    const t0 = new Date("2026-05-12T12:00:00.000Z");
+    const first = await verifyManagedVeniceProxyKey(
+      { plaintextKey: created.plaintextKey, env, now: t0 },
+      db,
+    );
+    expect(first?.id).toBe(created.id);
+    expect(tables.managed_venice_proxy_keys[0].last_used_at).toBe(t0.toISOString());
+
+    // 60 seconds later: returns verified key without issuing a hot-row UPDATE
+    const t1 = new Date("2026-05-12T12:01:00.000Z");
+    const second = await verifyManagedVeniceProxyKey(
+      { plaintextKey: created.plaintextKey, env, now: t1 },
+      db,
+    );
+    expect(second?.id).toBe(created.id);
+    expect(tables.managed_venice_proxy_keys[0].last_used_at).toBe(t0.toISOString());
+
+    // 6 minutes later: refreshes last_used_at
+    const t2 = new Date("2026-05-12T12:06:00.000Z");
+    const third = await verifyManagedVeniceProxyKey(
+      { plaintextKey: created.plaintextKey, env, now: t2 },
+      db,
+    );
+    expect(third?.id).toBe(created.id);
+    expect(tables.managed_venice_proxy_keys[0].last_used_at).toBe(t2.toISOString());
+  });
+
   it("verifies a valid key and updates last_used_at", async () => {
     const { db, tables } = createMemoryDb();
     const created = await createManagedVeniceProxyKey(

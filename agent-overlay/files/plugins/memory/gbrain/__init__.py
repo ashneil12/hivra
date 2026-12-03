@@ -115,6 +115,7 @@ class _Client:
         self.timeout = timeout
         self._id = 0
         self._id_lock = threading.Lock()
+        self._session = None
 
     @property
     def endpoint(self) -> str:
@@ -170,17 +171,21 @@ class _Client:
                     return str(block["text"])
         return None
 
+    def _http_session(self):
+        if self._session is None:
+            import requests
+            self._session = requests.Session()
+        return self._session
+
     def call(self, name: str, arguments: Dict[str, Any]) -> Any:
         """Invoke an MCP tool and return the parsed result payload."""
-        import requests
-
         rpc = {
             "jsonrpc": "2.0",
             "id": self._next_id(),
             "method": "tools/call",
             "params": {"name": name, "arguments": arguments},
         }
-        resp = requests.post(
+        resp = self._http_session().post(
             self.endpoint,
             json=rpc,
             headers=self._headers(),
@@ -304,24 +309,33 @@ class GBrainProvider(MemoryProvider):
         t.start()
 
     def _prefetch_worker(self, sid: str, gen: int, query: str) -> None:
-        parts: List[str] = []
+        from concurrent.futures import ThreadPoolExecutor
+
         client = self._client
         if not client:
             return
-        try:
-            volunteered = client.volunteer_context(query)
-            text = self._stringify(volunteered)
-            if text:
-                parts.append(f"[GBrain Volunteered Context]\n{text}")
-        except Exception as exc:
-            logger.debug("GBrain volunteer_context failed: %s", exc)
-        try:
-            results = client.search(query, limit=5)
-            text = self._stringify(results)
-            if text:
-                parts.append(f"[GBrain Search]\n{text}")
-        except Exception as exc:
-            logger.debug("GBrain search prefetch failed: %s", exc)
+
+        def fetch_volunteered() -> Optional[str]:
+            try:
+                text = self._stringify(client.volunteer_context(query))
+                return f"[GBrain Volunteered Context]\n{text}" if text else None
+            except Exception as exc:
+                logger.debug("GBrain volunteer_context failed: %s", exc)
+                return None
+
+        def fetch_search() -> Optional[str]:
+            try:
+                text = self._stringify(client.search(query, limit=5))
+                return f"[GBrain Search]\n{text}" if text else None
+            except Exception as exc:
+                logger.debug("GBrain search prefetch failed: %s", exc)
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_vol = pool.submit(fetch_volunteered)
+            f_sea = pool.submit(fetch_search)
+            parts = [p for p in (f_vol.result(), f_sea.result()) if p]
+
         with self._lock:
             if self._prefetch_gen.get(sid) == gen:
                 self._prefetch_results[sid] = (gen, "\n\n".join(parts))
