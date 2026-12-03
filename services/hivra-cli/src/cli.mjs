@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import { runDoctor } from "./doctor.mjs";
+import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
   installHivraForAgents,
   uninstallHivraForAgents,
 } from "./agent-installer.mjs";
-import { loadCliConfig, loadOrCreateHostIdentity, saveCliConfig } from "./config.mjs";
+import { loadCliConfig, loadOrCreateHostIdentity, saveCliConfig, stripTrailingSlashes } from "./config.mjs";
 import { startHostDaemon } from "./host-daemon.mjs";
 import {
   exchangeOneTimeCode,
@@ -91,6 +92,12 @@ function helpText() {
     "  hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2] [--json]",
     "  hivra jobs list|logs|kill <host-name-or-id> [job-id] [--tail 200] [--json]",
     "  hivra services [list] <host-name-or-id> [--json]",
+    "  hivra sync <list|create|now|pause|resume|remove> [args...] [--json]",
+    "  hivra tailnet status [--json]",
+    "  hivra previews <list|create|remove> [args...] [--json]",
+    "  hivra models <list|add|remove|env> [args...] [--json]",
+    "  hivra secrets <list|set|remove> [args...] [--json]",
+    "  hivra fleet <services|pin-service|dispatch> [args...] [--json]",
     "  hivra auth keys|revoke <key-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
@@ -494,6 +501,8 @@ export async function runCli(
       command,
       cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
       timeoutSeconds: Number(flags.timeout || 60),
+      secretsEnv: typeof flags["secrets-env"] === "string" ? flags["secrets-env"] : undefined,
+      projectSlug: typeof flags.project === "string" ? flags.project : undefined,
     });
     if (json) {
       emit(res, { json: true, stdout });
@@ -559,6 +568,8 @@ export async function runCli(
         command,
         cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
         env,
+        secretsEnv: typeof flags["secrets-env"] === "string" ? flags["secrets-env"] : undefined,
+        projectSlug: typeof flags.project === "string" ? flags.project : undefined,
       });
       emit(res, { json, stdout });
       return res.command?.status === "completed" ? 0 : 1;
@@ -627,6 +638,232 @@ export async function runCli(
       }
     }
     return res.command?.status === "completed" ? 0 : 1;
+  }
+
+  if (cmd === "tailnet") {
+    const status = detectTailnetStatus();
+    emit(status, { json, stdout });
+    return 0;
+  }
+
+  if (cmd === "sync") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "list") {
+      const projects = await client.listFleetProjects();
+      emit({ count: projects.length, projects }, { json, stdout });
+      return 0;
+    }
+    if (sub === "create") {
+      const hostName = typeof flags.host === "string" ? flags.host : positionals[2];
+      const alphaPath = typeof flags.path === "string" ? flags.path : positionals[3];
+      const slug = typeof flags.slug === "string" ? flags.slug : "";
+      const name = typeof flags.name === "string" ? flags.name : slug;
+      if (!hostName || !alphaPath || !slug) {
+        throw new Error("Usage: hivra sync create --slug <slug> --host <host> --path <dir> [--peer user@host:/dir] [--mode two-way-safe]");
+      }
+      const host = await client.resolveHostId(hostName);
+      const peerTargets = typeof flags.peer === "string"
+        ? flags.peer.split(",").map((t) => t.trim()).filter(Boolean).map((target) => ({ target }))
+        : [];
+      const created = await client.createFleetProject({
+        name,
+        slug,
+        alphaHostId: host.id,
+        alphaPath,
+        peerTargets,
+        syncMode: typeof flags.mode === "string" ? flags.mode : "two-way-safe",
+      });
+      emit(created, { json, stdout });
+      return 0;
+    }
+    if (sub === "now" || sub === "status" || sub === "pause" || sub === "resume") {
+      const idOrSlug = positionals[2];
+      if (!idOrSlug) throw new Error(`Usage: hivra sync ${sub} <project-id-or-slug>`);
+      const projects = await client.listFleetProjects();
+      const target = projects.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
+      if (!target) throw new Error(`Shared project "${idOrSlug}" not found.`);
+      const action = sub === "now" ? "sync_now" : sub;
+      const res = await client.triggerFleetProject(target.id, action);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (sub === "remove" || sub === "delete") {
+      const id = positionals[2];
+      if (!id) throw new Error("Usage: hivra sync remove <project-id>");
+      const res = await client.deleteFleetProject(id);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra sync <list|create|now|status|pause|resume|remove>");
+  }
+
+  if (cmd === "previews") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "list") {
+      const previews = await client.listFleetPreviews();
+      emit({ count: previews.length, previews }, { json, stdout });
+      return 0;
+    }
+    if (sub === "create") {
+      const hostName = typeof flags.host === "string" ? flags.host : positionals[2];
+      const port = Number(flags.port ?? positionals[3]);
+      const slug = typeof flags.slug === "string" ? flags.slug : `app-${port}`;
+      const label = typeof flags.label === "string" ? flags.label : slug;
+      if (!hostName || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error("Usage: hivra previews create --host <host> --port <port> [--slug <slug>] [--label <name>]");
+      }
+      const host = await client.resolveHostId(hostName);
+      const preview = await client.createFleetPreview({
+        hostId: host.id,
+        label,
+        slug,
+        targetPort: port,
+        accessMode: typeof flags.access === "string" ? flags.access : "owner-only",
+      });
+      emit(preview, { json, stdout });
+      return 0;
+    }
+    if (sub === "remove" || sub === "delete") {
+      const id = positionals[2];
+      if (!id) throw new Error("Usage: hivra previews remove <preview-id>");
+      emit(await client.deleteFleetPreview(id), { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra previews <list|create|remove>");
+  }
+
+  if (cmd === "models") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "list") {
+      const accounts = await client.listFleetModels();
+      emit({ count: accounts.length, accounts }, { json, stdout });
+      return 0;
+    }
+    if (sub === "env") {
+      const cfg = loadCliConfig(stateDir);
+      if (!cfg.url) throw new Error("Not signed in. Run `hivra login --url https://hivra.cloud` first.");
+      const baseUrl = `${stripTrailingSlashes(cfg.url)}/api/infrastructure/fleet/models`;
+      const payload = {
+        gatewayCompletionsUrl: `${baseUrl}/completions`,
+        OPENAI_BASE_URL: baseUrl,
+        OPENAI_API_KEY: cfg.token || "<run hivra login>",
+      };
+      if (json) {
+        emit(payload, { json: true, stdout });
+      } else {
+        stdout.write(`export OPENAI_BASE_URL="${payload.OPENAI_BASE_URL}"\nexport OPENAI_API_KEY="${payload.OPENAI_API_KEY}"\n`);
+      }
+      return 0;
+    }
+    if (sub === "add") {
+      const provider = typeof flags.provider === "string" ? flags.provider : "";
+      const label = typeof flags.label === "string" ? flags.label : provider;
+      const envVar = typeof flags["api-key-env"] === "string" ? flags["api-key-env"].trim() : "";
+      const apiKey = envVar ? process.env[envVar]?.trim() : undefined;
+      const hostName = typeof flags.host === "string" ? flags.host : undefined;
+      if (!provider) throw new Error("Usage: hivra models add --provider openai|anthropic|openrouter|ollama-host|vllm-host --label <name> [--api-key-env VAR | --host <name>]");
+      let hostId;
+      if (hostName) {
+        hostId = (await client.resolveHostId(hostName)).id;
+      }
+      const models = typeof flags.models === "string" ? flags.models.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      const created = await client.createFleetModelAccount({
+        label,
+        provider,
+        ...(apiKey ? { apiKey } : {}),
+        ...(hostId ? { hostId } : {}),
+        models,
+        priority: flags.priority !== undefined ? Number(flags.priority) : 100,
+      });
+      emit(created, { json, stdout });
+      return 0;
+    }
+    if (sub === "remove" || sub === "delete") {
+      const id = positionals[2];
+      if (!id) throw new Error("Usage: hivra models remove <account-id>");
+      emit(await client.deleteFleetModelAccount(id), { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra models <list|add|remove|env>");
+  }
+
+  if (cmd === "secrets") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "list") {
+      const secrets = await client.listFleetSecrets();
+      emit({ count: secrets.length, secrets }, { json, stdout });
+      return 0;
+    }
+    if (sub === "set") {
+      const keyName = positionals[2];
+      const fromEnv = typeof flags["from-env"] === "string" ? flags["from-env"].trim() : keyName;
+      const value = fromEnv ? process.env[fromEnv] : undefined;
+      if (!keyName || !value) {
+        throw new Error("Usage: hivra secrets set <KEY_NAME> --from-env <LOCAL_ENV_VAR> [--env default] [--project slug]");
+      }
+      const saved = await client.upsertFleetSecret({
+        keyName,
+        value,
+        environment: typeof flags.env === "string" ? flags.env : "default",
+        projectSlug: typeof flags.project === "string" ? flags.project : "",
+      });
+      emit(saved, { json, stdout });
+      return 0;
+    }
+    if (sub === "remove" || sub === "delete") {
+      const id = positionals[2];
+      if (!id) throw new Error("Usage: hivra secrets remove <secret-id>");
+      emit(await client.deleteFleetSecret(id), { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra secrets <list|set|remove>");
+  }
+
+  if (cmd === "fleet") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!sub || sub === "services") {
+      const services = await client.listFleetServices();
+      emit({ count: services.length, services }, { json, stdout });
+      return 0;
+    }
+    if (sub === "pin-service") {
+      const hostName = typeof flags.host === "string" ? flags.host : positionals[2];
+      const name = typeof flags.name === "string" ? flags.name : positionals[3];
+      if (!hostName || !name) {
+        throw new Error("Usage: hivra fleet pin-service --host <host> --name <name> [--kind service|nas-share|runner|dashboard|database|model-server] [--port 8080]");
+      }
+      const host = await client.resolveHostId(hostName);
+      const pinned = await client.createFleetService({
+        hostId: host.id,
+        name,
+        kind: typeof flags.kind === "string" ? flags.kind : "service",
+        port: flags.port !== undefined ? Number(flags.port) : undefined,
+        healthPath: typeof flags["health-path"] === "string" ? flags["health-path"] : undefined,
+        shareUri: typeof flags["share-uri"] === "string" ? flags["share-uri"] : undefined,
+        mountPoint: typeof flags["mount-point"] === "string" ? flags["mount-point"] : undefined,
+      });
+      emit(pinned, { json, stdout });
+      return 0;
+    }
+    if (sub === "dispatch") {
+      const command = positionals.slice(2).join(" ").trim();
+      if (!command) {
+        throw new Error("Usage: hivra fleet dispatch <command...> [--role main-hub|cloud-overflow] [--gpu] [--min-ram 16] [--secrets-env default] [--project slug]");
+      }
+      const res = await client.dispatchFleetWorkload({
+        command,
+        cwd: typeof flags.cwd === "string" ? flags.cwd : undefined,
+        preferredRole: typeof flags.role === "string" ? flags.role : undefined,
+        requireGpu: Boolean(flags.gpu),
+        minMemoryGb: flags["min-ram"] !== undefined ? Number(flags["min-ram"]) : undefined,
+        allowCloudOverflow: flags["no-overflow"] ? false : true,
+        secretsEnv: typeof flags["secrets-env"] === "string" ? flags["secrets-env"] : undefined,
+        projectSlug: typeof flags.project === "string" ? flags.project : undefined,
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra fleet <services|pin-service|dispatch>");
   }
 
   if (cmd === "auth") {

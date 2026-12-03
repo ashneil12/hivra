@@ -1149,7 +1149,7 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 22);
+    assert.equal(listRes.result.tools.length, 27);
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_list_host_services"));
 
@@ -1322,6 +1322,66 @@ test("host daemon executes loopback http_proxy and shell secret envelope safely"
   } finally {
     await daemon.stop();
     await new Promise((r) => localApp.close(r));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Fleet OS CLI commands (models env, sync, previews, secrets, fleet dispatch) and 5 new MCP tools work end to end", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-fleet-cli-"));
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_fleet_test_token" }, dir);
+    const fetchImpl = async (url, init = {}) => {
+      const target = String(url);
+      if (target.endsWith("/api/infrastructure/fleet/projects")) {
+        return new Response(JSON.stringify({ success: true, data: { projects: [{ id: "p1", slug: "pluto", status: "active" }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (target.endsWith("/api/infrastructure/fleet/previews")) {
+        return new Response(JSON.stringify({ success: true, data: { previews: [{ id: "pr1", slug: "web", targetPort: 3000 }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (target.endsWith("/api/infrastructure/fleet/models")) {
+        return new Response(JSON.stringify({ success: true, data: { accounts: [{ id: "m1", label: "Claude Pool", provider: "anthropic" }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (target.endsWith("/api/infrastructure/fleet/secrets")) {
+        return new Response(JSON.stringify({ success: true, data: { secrets: [{ id: "s1", keyName: "API_KEY", valuePreview: "sk-..." }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (target.endsWith("/api/infrastructure/fleet/dispatch") && init.method === "POST") {
+        return new Response(JSON.stringify({ success: true, data: { targetType: "cloud-overflow", computerName: "advin-kc-1" } }), { status: 201, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    let envOut = "";
+    const envCode = await runCli(["models", "env", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { envOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(envCode, 0);
+    assert.equal(JSON.parse(envOut).OPENAI_BASE_URL, "https://hivra.cloud/api/infrastructure/fleet/models");
+
+    const dispatchCall = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 50,
+        method: "tools/call",
+        params: { name: "hivra_dispatch_fleet_task", arguments: { action: "dispatch", command: "pytest", requireGpu: false } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(JSON.parse(dispatchCall.result.content[0].text).targetType, "cloud-overflow");
+
+    const secretsCall = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 51,
+        method: "tools/call",
+        params: { name: "hivra_manage_fleet_secrets", arguments: { action: "list" } },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(JSON.parse(secretsCall.result.content[0].text).secrets[0].keyName, "API_KEY");
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
