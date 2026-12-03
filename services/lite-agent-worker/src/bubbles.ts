@@ -11,6 +11,54 @@
 
 export const BUBBLE_BREAK = "<<<BUBBLE>>>";
 
+const DSML_OPEN_MARKERS = ["<｜DSML｜", "<|DSML|"] as const;
+const DSML_CLOSE_BLOCKS = [
+  "</｜DSML｜function_calls>",
+  "</｜DSML｜calls>",
+  "</|DSML|function_calls>",
+  "</|DSML|calls>",
+] as const;
+
+/**
+ * Strips leaked DeepSeek DSML XML tool-call markup linearly (no backtracking
+ * regexes) when a model attempts an inline tool invocation on a no-tools round.
+ */
+export function sanitizeModelReply(raw: string): string {
+  if (!raw.includes("DSML")) return raw;
+  let out = "";
+  let pos = 0;
+  while (pos < raw.length) {
+    let nextIdx = -1;
+    for (const marker of DSML_OPEN_MARKERS) {
+      const found = raw.indexOf(marker, pos);
+      if (found !== -1 && (nextIdx === -1 || found < nextIdx)) {
+        nextIdx = found;
+      }
+    }
+    if (nextIdx === -1) {
+      out += raw.slice(pos);
+      break;
+    }
+    out += raw.slice(pos, nextIdx);
+    let closeEnd = -1;
+    for (const closer of DSML_CLOSE_BLOCKS) {
+      const idx = raw.indexOf(closer, nextIdx);
+      if (idx !== -1) {
+        const end = idx + closer.length;
+        if (closeEnd === -1 || end < closeEnd) closeEnd = end;
+      }
+    }
+    if (closeEnd !== -1) {
+      pos = closeEnd;
+      continue;
+    }
+    // Truncated unclosed DSML block at end of output: drop the leaked tail.
+    break;
+  }
+  return out.trim();
+}
+
+
 function containsStructuredBlock(text: string): boolean {
   if (/```/.test(text)) return true;
   const lines = text.split("\n");
@@ -24,7 +72,7 @@ function containsStructuredBlock(text: string): boolean {
  * breaking fenced code blocks, tables, or list blocks.
  */
 export function splitIntoBubbles(markdown: string, maxBubbles = 4): string[] {
-  const trimmed = markdown.trim();
+  const trimmed = sanitizeModelReply(markdown).trim();
   if (!trimmed) return [];
   const cap = Math.max(1, Math.min(8, Math.floor(maxBubbles)));
 

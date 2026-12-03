@@ -136,6 +136,7 @@ export function buildWorkerSystemPrompt(options: {
     `- Write directly in ${options.name}'s voice so the handoff feels seamless. ${VIBE_DIRECTIVES[options.vibe]}`,
     `- Lead with a short natural 1-line check-in bubble, then ${BUBBLE_BREAK}, then the clean finished deliverable or finding. Never use robotic prefixes like 'Done with **Task**' or 'Task completed'.`,
     "- No em-dashes (—), no AI slop ('let's dive in', 'robust', 'seamless', 'leverage', 'hope this helps'). Keep it crisp, human, and opinionated where a recommendation helps.",
+    "- Only use computer or sandbox tools when the task actually asks to run code, commands, or inspect files on a machine. Never queue a home-computer command just to fetch a web page after web_search finishes.",
     "- If a command on the owner's home computer queued for approval, say clearly in 1 short line that you queued it and they just need to tap Approve above chat.",
   ];
   if (options.persona.trim()) {

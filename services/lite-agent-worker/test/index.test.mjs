@@ -1895,3 +1895,22 @@ test('blocks HOME_EXEC_PREFIX bypass via dispatch_task and scopes cancel_task to
   const tasksAfter = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
   assert.equal(tasksAfter.body.tasks[0].status, 'awaiting_approval');
 });
+
+test('strips leaked DeepSeek DSML tool XML linearly on final no-tools rounds', async (t) => {
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: () =>
+      reply(
+        'Here is the clean answer.<<<BUBBLE>>>Neon wins for low traffic.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="remember">\n<｜DSML｜ parameter name="note">leaked</｜DSML｜ parameter>',
+      ),
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Quick pricing check',
+  });
+  assert.equal(res.status, 200);
+  assert.ok(!res.body.reply.content.includes('DSML'), 'DSML XML must never leak to chat');
+  assert.ok(!res.body.reply.content.includes('invoke name='), 'leaked tool tag must be stripped');
+  assert.deepEqual(res.body.reply.bubbles, ['Here is the clean answer.', 'Neon wins for low traffic.']);
+});

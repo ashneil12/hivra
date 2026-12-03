@@ -18,7 +18,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 
-import { BUBBLE_BREAK, splitIntoBubbles, toTelegramHtml } from "./bubbles";
+import { BUBBLE_BREAK, sanitizeModelReply, splitIntoBubbles, toTelegramHtml } from "./bubbles";
 import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend } from "./brain";
 import {
   callManagedInferenceBridge,
@@ -606,7 +606,9 @@ async function callModel(
   qa = false,
   toolDefs: readonly unknown[] = TOOLS,
   temperature?: number,
+  maxTokens = 1500,
 ): Promise<CompletionChoice> {
+  const effectiveMaxTokens = qa ? 128 : maxTokens;
   if (provider.kind === "managed-bridge") {
     const res = await callManagedInferenceBridge(provider.bridge, {
       account: provider.owner,
@@ -614,7 +616,7 @@ async function callModel(
       messages,
       ...(withTools ? { tools: toolDefs } : {}),
       ...(typeof temperature === "number" && !qa ? { temperature } : {}),
-      maxTokens: qa ? 128 : 1500,
+      maxTokens: effectiveMaxTokens,
     });
     if (!res.ok) {
       if (res.status === 402 || res.status === 429) {
@@ -643,7 +645,7 @@ async function callModel(
         messages,
         ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
         ...(typeof temperature === "number" && !qa ? { temperature } : {}),
-        max_tokens: qa ? 128 : 1500,
+        max_tokens: effectiveMaxTokens,
         stream: false,
       }),
     });
@@ -1454,16 +1456,26 @@ export class LiteAgent extends DurableObject<Env> {
       for (let round = 0; round <= MAX_BACKGROUND_TOOL_ROUNDS; round++) {
         if (this.isTaskCancelled(taskId)) return;
         const allowTools = workerToolDefs.length > 0 && round < MAX_BACKGROUND_TOOL_ROUNDS;
-        const choice = await callModel(provider, messages, allowTools, false, workerToolDefs, WORKER_TEMPERATURE);
+        const choice = await callModel(
+          provider,
+          messages,
+          allowTools,
+          false,
+          workerToolDefs,
+          allowTools ? WORKER_TEMPERATURE : CHAT_TEMPERATURE,
+          2400,
+        );
         if (this.isTaskCancelled(taskId)) return;
         if (!allowTools || choice.toolCalls.length === 0) {
-          resultText = (choice.content ?? "").trim() || "All set on that task.";
+          resultText = sanitizeModelReply(choice.content ?? "") || "All set on that task.";
           break;
         }
         messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
-        for (const call of choice.toolCalls) {
+        const isLastToolRound = round === MAX_BACKGROUND_TOOL_ROUNDS - 1;
+        for (let idx = 0; idx < choice.toolCalls.length; idx++) {
           if (this.isTaskCancelled(taskId)) return;
-          const toolResult = allowedWorkerTools.has(call.function.name)
+          const call = choice.toolCalls[idx];
+          let toolResult = allowedWorkerTools.has(call.function.name)
             ? await this.runTool(owner, call, {
                 sessionId: existing.session_id,
                 provider,
@@ -1473,6 +1485,9 @@ export class LiteAgent extends DurableObject<Env> {
                 searchBudget,
               })
             : `error: tool ${call.function.name} is not available to background workers`;
+          if (isLastToolRound && idx === choice.toolCalls.length - 1) {
+            toolResult += "\n\n[Final tool round finished. Write your final natural reply directly to the owner now without calling any more tools.]";
+          }
           messages.push({ role: "tool", tool_call_id: call.id, content: toolResult });
         }
       }
@@ -2287,27 +2302,33 @@ export class LiteAgent extends DurableObject<Env> {
       if (choice.billing) latestBilling = mergeBillingReceipt(latestBilling, choice.billing);
       if (choice.model) resolvedModel = choice.model;
       if (choice.toolCalls.length === 0 || !withTools) {
-        const text = (choice.content ?? "").trim();
+        const text = sanitizeModelReply(choice.content ?? "");
         if (!text) throw new Error(`model ${provider.id} sent an empty reply`);
         return { text, model: resolvedModel, ...(latestBilling ? { billing: latestBilling } : {}) };
       }
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
-      for (const call of choice.toolCalls) {
+      const isLastToolRound = round === MAX_TOOL_ROUNDS - 1;
+      for (let idx = 0; idx < choice.toolCalls.length; idx++) {
+        const call = choice.toolCalls[idx];
+        let toolResult = await this.runTool(owner, call, {
+          sessionId: ctx.sessionId,
+          provider,
+          maxConcurrentTasks: ctx.maxConcurrentTasks,
+          memoryMode,
+          allowWebSearch: ctx.allowWebSearch,
+          searchBudget,
+          onBilling: (b) => {
+            latestBilling = mergeBillingReceipt(latestBilling, b);
+          },
+          onSideEffect: ctx.onSideEffect,
+        });
+        if (isLastToolRound && idx === choice.toolCalls.length - 1) {
+          toolResult += "\n\n[Final tool round finished. Reply directly to the owner now without calling any more tools.]";
+        }
         messages.push({
           role: "tool",
           tool_call_id: call.id,
-          content: await this.runTool(owner, call, {
-            sessionId: ctx.sessionId,
-            provider,
-            maxConcurrentTasks: ctx.maxConcurrentTasks,
-            memoryMode,
-            allowWebSearch: ctx.allowWebSearch,
-            searchBudget,
-            onBilling: (b) => {
-              latestBilling = mergeBillingReceipt(latestBilling, b);
-            },
-            onSideEffect: ctx.onSideEffect,
-          }),
+          content: toolResult,
         });
       }
     }
