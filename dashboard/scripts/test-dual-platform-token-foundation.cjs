@@ -30,6 +30,8 @@ const FOLLOW_UP = "20260923203000_reconcile_token_base_any_allowed_token.sql";
 const LOT_INDEX = "20260923204000_managed_venice_token_lots_unique_quote_any_token.sql";
 // Hosted computers are paid only: the reset stops granting token_base.
 const NO_TOKEN_BASE = "20261028200000_remove_token_base_tier.sql";
+// Billing isolation and slot limits: exclude workspace_cloud and soft-deleted/cold-archived rows.
+const BILLING_ISOLATION = "20261203030200_billing_isolation_and_slot_limits.sql";
 const HERMESOS = "0x95ccfd2b81a9667b0cc979992632f98fc853eba3";
 const HIVRA = "0x1111111111111111111111111111111111111111";
 const ACTIVATED_AT = "2026-10-01T00:00:00.000Z";
@@ -62,9 +64,28 @@ async function prepareTokenFixture(db) {
       grace_period_ends_at timestamptz, updated_at timestamptz not null);
     create table public.hermes_instances (
       id uuid primary key default gen_random_uuid(), user_id text not null,
+      product_surface text not null default 'hermesos',
+      deleted_at timestamptz,
+      lifecycle_state text default 'active',
       status text not null, resource_tier text, cpu_limit numeric, ram_limit integer,
       tier_change_pending boolean not null default false,
       updated_at timestamptz not null default now());
+    create table public.hivra_agents (
+      id uuid primary key default gen_random_uuid(), user_id text not null,
+      deployment_mode text not null default 'hivra-managed',
+      status text not null default 'running',
+      type text,
+      cpu numeric default 0,
+      ram integer default 0);
+    create table public.hivra_agent_attachments (
+      id uuid primary key default gen_random_uuid(), user_id text not null,
+      source_id uuid not null,
+      phase text not null default 'attached');
+    create function public.lock_hivra_owner_agent_slots(p_owner text)
+      returns void language plpgsql as $$ begin null; end $$;
+    create function public.insert_hivra_managed_agent(
+      p_row jsonb, p_agent_limit integer, p_cpu_overcommit_ratio numeric default null, p_skip_sleep boolean default false
+    ) returns jsonb language plpgsql as $$ begin return jsonb_build_object('status', 'inserted'); end $$;
   `);
   for (const name of PREREQUISITES) await db.exec(read(name));
 }
@@ -376,6 +397,32 @@ async function main() {
     assert.equal(await reset("user_hivra_only", at(AFTER, 300_000)), "credit_base");
     assert.equal(await reset("user_new", at(AFTER, 300_000)), "operator", "a paid yearly plan still entitles");
     assert.equal(await reset("user_late_seen", at(AFTER, 300_000)), "operator", "an eligible Pro row still entitles");
+
+    // ── billing isolation and slot limits ──────────────────────────────
+    await db.exec(read(BILLING_ISOLATION));
+    await db.exec(read(BILLING_ISOLATION)); // rerun-safe
+    await db.query(
+      `insert into hermes_instances (user_id, product_surface, deleted_at, lifecycle_state, status, resource_tier, cpu_limit, ram_limit)
+       values ('user_isolated', 'hermesos', null, 'active', 'running', 'fleet', 4, 8192),
+              ('user_isolated', 'workspace_cloud', null, 'active', 'running', 'ws_cloud_power', 4, 8192),
+              ('user_isolated', 'hermesos', $1, 'active', 'running', 'fleet', 4, 8192),
+              ('user_isolated', 'hermesos', null, 'cold_archived', 'stopped', 'fleet', 4, 8192)`,
+      [AFTER]
+    );
+    assert.equal(await reset("user_isolated", at(AFTER, 360_000)), "credit_base");
+    assert.deepEqual(
+      await all(
+        `select product_surface, deleted_at is not null as is_deleted, lifecycle_state, resource_tier
+         from hermes_instances where user_id = 'user_isolated' order by product_surface, is_deleted, lifecycle_state`
+      ),
+      [
+        { product_surface: "hermesos", is_deleted: false, lifecycle_state: "active", resource_tier: "credit_base" },
+        { product_surface: "hermesos", is_deleted: false, lifecycle_state: "cold_archived", resource_tier: "fleet" },
+        { product_surface: "hermesos", is_deleted: true, lifecycle_state: "active", resource_tier: "fleet" },
+        { product_surface: "workspace_cloud", is_deleted: false, lifecycle_state: "active", resource_tier: "ws_cloud_power" },
+      ]
+    );
+    assert.equal((await one(`select public.hivra_owner_agent_slot_count('user_isolated') n`)).n, 1);
 
     // ── grants ─────────────────────────────────────────────────────────
     for (const signature of [

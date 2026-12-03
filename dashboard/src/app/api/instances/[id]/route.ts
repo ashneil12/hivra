@@ -2814,22 +2814,6 @@ export async function DELETE(
           failureType: "instance_delete_host_count_failed",
         });
       } else if ((liveInstancesOnHost ?? 0) === 0) {
-        try {
-          await deleteHetznerServer(instance!.hetzner_server_id);
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (!msg.includes("→ 404")) {
-            log.error("shared host Hetzner delete failed after last instance removed", e, {
-              source: "instances",
-              route: "/api/instances/[id]",
-              method: "DELETE",
-              instanceId: id,
-              userId,
-              hostId: instance!.host_id,
-              hetznerServerId: instance!.hetzner_server_id,
-            });
-          }
-        }
         await supabaseAdmin!
           .from("hermes_hosts")
           .update({ status: "deleted" })

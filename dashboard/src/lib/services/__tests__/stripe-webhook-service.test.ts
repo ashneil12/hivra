@@ -1237,14 +1237,16 @@ describe("StripeWebhookService", () => {
         return builder;
       });
 
-      await StripeWebhookService.handleSubscriptionChange({
-        id: "sub_1",
-        customer: "cus_1",
-        status: "active",
-        start_date: 1000,
-        metadata: { user_id: "user_1", plan: "operator" },
-        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
-      } as unknown as Stripe.Subscription);
+      await expect(
+        StripeWebhookService.handleSubscriptionChange({
+          id: "sub_1",
+          customer: "cus_1",
+          status: "active",
+          start_date: 1000,
+          metadata: { user_id: "user_1", plan: "operator" },
+          items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+        } as unknown as Stripe.Subscription)
+      ).rejects.toThrow("subscription-upsert-secret-leak");
 
       expect(log.error).toHaveBeenCalledWith(
         "failed to upsert subscription",

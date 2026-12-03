@@ -239,6 +239,15 @@ export function runManagedVeniceWalletRpc(
         error: null,
       };
     }
+    if (fn === "get_managed_venice_monthly_spend_micro_usd") {
+      const uid = String(args.p_user_id ?? "");
+      const since = String(args.p_since ?? "");
+      const total = store
+        .rows("managed_venice_usage_events")
+        .filter((r) => r.user_id === uid && String(r.created_at ?? "") >= since)
+        .reduce((sum: number, r: Row) => sum + numberOf(r.charged_micro_usd), 0);
+      return { data: total, error: null };
+    }
     return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
   } catch (error) {
     const walletRpcError = (error as { walletRpcError?: WalletRpcError }).walletRpcError;

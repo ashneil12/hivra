@@ -217,10 +217,6 @@ const nextConfig: NextConfig = {
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
-    "/api/ops/hivra/provisioner-bundle": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-    ],
     "/api/cron/sync-managed-provisioner-bundles": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",

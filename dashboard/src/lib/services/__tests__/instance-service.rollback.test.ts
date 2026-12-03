@@ -1270,7 +1270,9 @@ describe("InstanceService.createInstance rollback handling", () => {
     const siblingCapacityQuery = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnValue({
-        not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+        not: jest.fn().mockReturnValue({
+          is: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+        }),
       }),
     };
     const resourceUsageQuery = {
@@ -1397,7 +1399,9 @@ describe("InstanceService.createInstance rollback handling", () => {
     const siblingCapacityQuery = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnValue({
-        not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+        not: jest.fn().mockReturnValue({
+          is: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+        }),
       }),
     };
     const resourceUsageQuery = {
@@ -1532,7 +1536,9 @@ describe("InstanceService.createInstance rollback handling", () => {
     const siblingCapacityQuery = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnValue({
-        not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+        not: jest.fn().mockReturnValue({
+          is: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+        }),
       }),
     };
     const insertQuery = {
