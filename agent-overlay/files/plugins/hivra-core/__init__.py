@@ -78,6 +78,42 @@ def _install_venice_overlay() -> None:
         logging.getLogger(__name__).warning("hivra-core: venice base-url overlay not installed", exc_info=True)
 
 
+# Hivra add-only tool modules under tools/. Upstream v0.23.6+ switched
+# discover_builtin_tools() from filesystem globbing to an explicit _TOOL_MODULES
+# tuple, so importing these here ensures all Hivra overlay tools self-register
+# into the global ToolRegistry on both v0.23.5 (idempotent) and v0.23.6+.
+_OVERLAY_TOOL_MODULES = (
+    "tools.venice_extras_tool",
+    "tools.image_edit_tool",
+    "tools.audio_generate_tool",
+    "tools.browser_sidecar",
+    "tools.embed_tool",
+    "tools.multimodal_config_tool",
+    "tools.venice_characters_tool",
+)
+
+
+def _register_overlay_tools() -> None:
+    """Import Hivra add-only tool modules so their registry.register() calls run."""
+    import importlib
+    import logging
+
+    try:
+        from agent.safe_worker_policy import safe_worker_enabled
+
+        if safe_worker_enabled():
+            return
+    except ImportError:
+        pass
+
+    log = logging.getLogger(__name__)
+    for mod_name in _OVERLAY_TOOL_MODULES:
+        try:
+            importlib.import_module(mod_name)
+        except Exception:
+            log.warning("hivra-core: failed to import overlay tool module %s", mod_name, exc_info=True)
+
+
 def _apply_runtime_seams() -> None:
     """Metering decorators and the held-lock guard, wrapped onto stock upstream callables."""
     try:
@@ -92,6 +128,7 @@ def _apply_runtime_seams() -> None:
 
 def register(ctx) -> None:
     _apply_runtime_seams()
+    _register_overlay_tools()
     _install_venice_overlay()
     ctx.register_system_prompt_section("hivra-bankr-wallet", _bankr_wallet_guidance)
     ctx.register_system_prompt_section("hivra-media-generation", _media_guidance)

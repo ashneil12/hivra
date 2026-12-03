@@ -374,3 +374,41 @@ class TestMediaConfigHonoring:
         assert sent.get("style_preset") == "Neon Punk"
 
 
+class TestHivraCoreOverlayToolRegistration:
+    """Upstream v0.23.6+ uses an explicit _TOOL_MODULES tuple in discover_builtin_tools(),
+    so hivra-core must import all Hivra add-only tools/*.py modules unless safe_worker is active."""
+
+    def test_hivra_core_loads_all_overlay_tool_modules(self, monkeypatch):
+        import importlib
+        import importlib.util
+
+        plugin_path = REPO / "plugins" / "hivra-core" / "__init__.py"
+        spec = importlib.util.spec_from_file_location("_test_hivra_core_mod", plugin_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        imported = []
+        monkeypatch.setattr(importlib, "import_module", lambda name: imported.append(name))
+        monkeypatch.setenv("HERMES_SAFE_WORKER", "0")
+        mod._register_overlay_tools()
+        assert set(imported) == set(mod._OVERLAY_TOOL_MODULES)
+
+    def test_hivra_core_skips_overlay_tools_when_safe_worker_enabled(self, monkeypatch):
+        import importlib
+        import importlib.util
+        import sys
+        import types
+
+        plugin_path = REPO / "plugins" / "hivra-core" / "__init__.py"
+        spec = importlib.util.spec_from_file_location("_test_hivra_core_safe", plugin_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        fake_policy = types.SimpleNamespace(safe_worker_enabled=lambda: True)
+        monkeypatch.setitem(sys.modules, "agent.safe_worker_policy", fake_policy)
+        imported = []
+        monkeypatch.setattr(importlib, "import_module", lambda name: imported.append(name))
+        mod._register_overlay_tools()
+        assert imported == []
+
+

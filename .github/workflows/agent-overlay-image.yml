@@ -21,7 +21,7 @@ on:
       upstream_tag:
         description: 'Upstream NousResearch/hermes-agent release tag'
         required: false
-        default: 'v0.23.5'
+        default: 'v0.23.6'
         type: string
       overlay_version:
         description: 'Hivra overlay version suffix'
@@ -29,9 +29,9 @@ on:
         default: 'hivra.1'
         type: string
       upstream_ref:
-        description: 'Upstream Docker Hub image ref to resolve by digest'
+        description: 'Upstream Docker Hub image ref to resolve by digest (defaults to upstream_tag)'
         required: false
-        default: 'stable'
+        default: ''
         type: string
 
 permissions:
@@ -61,9 +61,9 @@ jobs:
           INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
         run: |
           set -euo pipefail
-          UPSTREAM_TAG="${INPUT_UPSTREAM_TAG:-v0.23.5}"
+          UPSTREAM_TAG="${INPUT_UPSTREAM_TAG:-v0.23.6}"
           OVERLAY_VERSION="${INPUT_OVERLAY_VERSION:-hivra.1}"
-          HIVRA_UPSTREAM_REF="${INPUT_UPSTREAM_REF:-stable}"
+          HIVRA_UPSTREAM_REF="${INPUT_UPSTREAM_REF:-${UPSTREAM_TAG}}"
 
           for pair in "UPSTREAM_TAG=$UPSTREAM_TAG" "OVERLAY_VERSION=$OVERLAY_VERSION" "HIVRA_UPSTREAM_REF=$HIVRA_UPSTREAM_REF"; do
             k="${pair%%=*}"

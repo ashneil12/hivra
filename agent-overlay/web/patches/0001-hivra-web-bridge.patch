@@ -301,15 +301,15 @@ diff --git a/apps/desktop/src/app/settings/providers-settings.tsx b/apps/desktop
 index c31e047137..f9a7212786 100644
 --- a/apps/desktop/src/app/settings/providers-settings.tsx
 +++ b/apps/desktop/src/app/settings/providers-settings.tsx
-@@ -13,6 +13,7 @@ import {
-   providerTitle,
+@@ -14,6 +14,7 @@ import {
    sortProviders
  } from '@/components/onboarding'
+ import { connectedAccountEmail } from '@/components/onboarding/providers'
 +import { VeniceRecommendedCard } from '@/components/onboarding/venice-recommended-card' // hermes-fork: venice-card
  import { Button } from '@/components/ui/button'
  import { RowButton } from '@/components/ui/row-button'
  import { SearchField } from '@/components/ui/search-field'
-@@ -188,7 +189,9 @@ function OAuthPicker({
+@@ -191,7 +192,9 @@ function OAuthPicker({
        <p className="-mt-2 mb-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
          {p.intro}
        </p>
