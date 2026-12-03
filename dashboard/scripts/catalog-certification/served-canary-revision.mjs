@@ -11,10 +11,11 @@ export async function resolveServedRevision({ projectId, get }) {
     throw new Error("[served-canary-revision] deployment is not the configured READY Git Canary alias");
   }
   const { gitSource, meta } = deployment;
+  const ALLOWED_CANARY_REPOS = new Set(["hivra-cloud", "hivra"]);
   if (gitSource?.type !== "github" || gitSource.ref !== "canary" || !/^[0-9a-f]{40}$/.test(gitSource.sha ?? "")
-    || meta?.githubHost !== "github.com" || meta.githubOrg !== "ashneil12" || meta.githubRepo !== "hivra"
+    || meta?.githubHost !== "github.com" || meta.githubOrg !== "ashneil12" || !ALLOWED_CANARY_REPOS.has(meta.githubRepo)
     || meta.githubCommitRef !== "canary" || meta.githubCommitSha !== gitSource.sha) {
-    throw new Error("[served-canary-revision] deployment does not prove an exact ashneil12/hivra Canary Git revision");
+    throw new Error("[served-canary-revision] deployment does not prove an exact ashneil12/hivra-cloud or ashneil12/hivra Canary Git revision");
   }
   return { deploymentId, host: CANARY_HOST, sha: gitSource.sha, projectId };
 }

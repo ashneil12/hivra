@@ -77,6 +77,8 @@ it("offers certified apps only to customers and preserves the serial certifier's
 
 it("requires both exact Canary metadata and an authenticated, configured owner", () => {
   expect(canCertifyCatalog(OWNER, { ...process.env, ...CANARY })).toBe(true);
+  expect(canCertifyCatalog(OWNER, { ...process.env, ...CANARY, VERCEL_GIT_REPO_SLUG: "hivra-cloud" })).toBe(true);
+  expect(canCertifyCatalog(OWNER, { ...process.env, ...CANARY, VERCEL_GIT_REPO_SLUG: "other" })).toBe(false);
   expect(canCertifyCatalog(null, { ...process.env, ...CANARY })).toBe(false);
   expect(canCertifyCatalog("user_Other", { ...process.env, ...CANARY })).toBe(false);
   expect(canCertifyCatalog(OWNER, { ...process.env, ...CANARY, VERCEL_PROJECT_PRODUCTION_URL: "hivra.cloud" })).toBe(false);
