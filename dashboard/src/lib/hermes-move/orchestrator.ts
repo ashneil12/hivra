@@ -135,6 +135,8 @@ export interface MoveStore {
   /** Take the advance lease if it is free or expired. Null when someone else holds it. */
   claimLease(id: string, leaseUntil: string, nowIso: string): Promise<MoveRow | null>;
   patchMove(id: string, patch: MovePatch): Promise<void>;
+  /** Update the move only while this worker still holds the exact claimed lease token. */
+  patchMoveIfLease(id: string, expectedLeaseUntil: string, patch: MovePatch): Promise<boolean>;
   /** Compare-and-set on state, for undo. Null when the state had changed. */
   transitionMove(id: string, fromState: MoveState, patch: MovePatch): Promise<MoveRow | null>;
   activeMoveForInstance(instanceId: string): Promise<MoveRow | null>;
@@ -310,22 +312,44 @@ function offerMessage(reason: MoveOfferReason): string {
  * Run one unit of work on a move. Idempotent: a call that cannot take the lease
  * (another call is mid-step) changes nothing and returns the row as it is.
  */
+class MoveLeaseLostError extends Error {
+  constructor(moveId: string) {
+    super(`move lease lost for ${moveId}`);
+    this.name = "MoveLeaseLostError";
+  }
+}
+
+async function patchFencedOrThrow(store: MoveStore, moveId: string, leaseToken: string, patch: MovePatch): Promise<void> {
+  const updated = await store.patchMoveIfLease(moveId, leaseToken, patch);
+  if (!updated) throw new MoveLeaseLostError(moveId);
+}
+
 export async function advanceMove(moveId: string, deps: MoveDeps): Promise<MoveRow | null> {
-  const now = deps.now();
   const current = await deps.store.getMove(moveId);
   if (!current || !isActiveMove(current)) return current;
+  const claimNow = deps.now();
   const leaseMs = current.state === "queued" || (current.state === "launching" && current.step === "creating") ? LAUNCH_LEASE_MS : LEASE_MS;
-  const claimed = await deps.store.claimLease(moveId, new Date(now.getTime() + leaseMs).toISOString(), now.toISOString());
-  if (!claimed) return current;
+  const leaseUntil = new Date(claimNow.getTime() + leaseMs).toISOString();
+  const claimed = await deps.store.claimLease(moveId, leaseUntil, claimNow.toISOString());
+  if (!claimed) return (await deps.store.getMove(moveId)) ?? current;
+  const leaseToken = claimed.lease_until ?? leaseUntil;
 
   let patch: MovePatch;
   try {
-    patch = await runStep(claimed, deps);
+    patch = await runStep(claimed, deps, leaseToken);
   } catch (err) {
+    if (err instanceof MoveLeaseLostError) {
+      log.warn("hermes move lease lost during step", { source: "hermes-move", moveId, state: claimed.state, step: claimed.step });
+      return deps.store.getMove(moveId);
+    }
     patch = await handleStepError(claimed, err, deps);
   }
   const done = { ...patch, lease_until: null, updated_at: deps.now().toISOString() };
-  await deps.store.patchMove(moveId, done);
+  const committed = await deps.store.patchMoveIfLease(moveId, leaseToken, done);
+  if (!committed) {
+    log.warn("hermes move lease lost before step commit", { source: "hermes-move", moveId, state: claimed.state, step: claimed.step });
+    return deps.store.getMove(moveId);
+  }
   return { ...claimed, ...done };
 }
 
@@ -346,13 +370,13 @@ async function escalate(row: MoveRow, failureType: string, technical: string, de
   return beginRollback(row, { failureType, reason, technical, fromPack: row.state === "queued" || row.state === "launching", stopNew: row.state === "unpacking" }, deps);
 }
 
-async function runStep(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function runStep(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const key = `${row.state}/${row.step}`;
   if (row.step.startsWith("rollback-") || row.step.startsWith("undo-")) return runRestoreStep(row, deps);
   switch (key) {
-    case "queued/queued": return stepStartLaunch(row, deps);
+    case "queued/queued": return stepStartLaunch(row, deps, leaseToken);
     case "launching/creating": return stepRecoverLaunch(row, deps);
-    case "launching/starting": return stepWaitForComputer(row, deps);
+    case "launching/starting": return stepWaitForComputer(row, deps, leaseToken);
     case "packing/pack-running": return stepWatchPack(row, deps);
     case "uploading/upload-running": return stepWatchUpload(row, deps);
     case "unpacking/unpack-running": return stepWatchUnpack(row, deps);
@@ -468,7 +492,7 @@ async function failBeforeChange(row: MoveRow, failureType: string, reason: strin
   };
 }
 
-async function stepStartLaunch(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function stepStartLaunch(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
   const offer = moveOffer(instance, null);
   if (!offer.available) {
@@ -479,7 +503,7 @@ async function stepStartLaunch(row: MoveRow, deps: MoveDeps): Promise<MovePatch>
   // server can encrypt one), so it gets its key here, before anything is packed.
   const keyPatch: MovePatch = row.key_encrypted ? {} : { key_encrypted: deps.encrypt(deps.randomKeyHex()) };
   // Recorded first: a launch that outlives this call can be found again by its time.
-  await deps.store.patchMove(row.id, { state: "launching", step: "creating", message: "Setting up the new computer.", step_started_at: startedAt, step_attempts: 0, ...keyPatch });
+  await patchFencedOrThrow(deps.store, row.id, leaseToken, { state: "launching", step: "creating", message: "Setting up the new computer.", step_started_at: startedAt, step_attempts: 0, ...keyPatch });
   let response: Response;
   try {
     response = await deps.launch(row.user_id, launchBody(instance), { moveFromInstanceId: instance.id });
@@ -515,7 +539,7 @@ async function stepRecoverLaunch(row: MoveRow, deps: MoveDeps): Promise<MovePatc
   return failBeforeChange(row, "move_launch_lost", "The new computer could not be set up.", "launch did not report back and created nothing", deps, false);
 }
 
-async function stepWaitForComputer(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function stepWaitForComputer(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   let agent = await newAgent(row, deps);
   if (agent.status === "provisioning") {
     agent = await deps.observeLaunch(row.user_id, agent).catch((e) => {
@@ -532,19 +556,19 @@ async function stepWaitForComputer(row: MoveRow, deps: MoveDeps): Promise<MovePa
     }
     return {};
   }
-  return startPack(row, agent, deps);
+  return startPack(row, agent, deps, leaseToken);
 }
 
 // ---------------------------------------------------------------- pack
 
-async function startPack(row: MoveRow, agent: AgentRow, deps: MoveDeps): Promise<MovePatch> {
+async function startPack(row: MoveRow, agent: AgentRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
   if (instance.status !== "running") {
     return failBeforeChange(row, "move_old_not_running", "Your agent was not running when the move reached it.", `old status ${instance.status}`, deps, true);
   }
+  await patchFencedOrThrow(deps.store, row.id, leaseToken, { prev_instance_status: instance.status });
   // Stopped (paused) first so the old lane's restart and health crons leave it alone while it is packed.
   await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch("stopped", { now: deps.now() }));
-  await deps.store.patchMove(row.id, { prev_instance_status: instance.status });
   const res = await deps.sshOld(instance, buildPackCommand({ moveId: row.id, instanceId: instance.id, keyHex: keyHex(row, deps) }), 60_000);
   if (!startedOk(res)) {
     await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(instance.status ?? "running", { now: deps.now() }));

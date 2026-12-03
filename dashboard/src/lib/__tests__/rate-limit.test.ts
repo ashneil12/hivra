@@ -252,19 +252,73 @@ describe("reserveRateLimit", () => {
     expect(reserveRateLimit("reserve_concurrent", config).success).toBe(true);
   });
 
-  test("keeps a run that is still going through the hourly cleanup", () => {
+  test("keeps a run that is still within maxInFlightMs through the hourly cleanup", () => {
     dateNowSpy.mockRestore();
     jest.useFakeTimers({ now: 3_000_000_000 });
     try {
       jest.isolateModules(() => {
         // A fresh module so its cleanup interval runs on the fake clock.
         const { reserveRateLimit: reserve } = jest.requireActual("../rate-limit") as typeof import("../rate-limit");
-        const running = reserve("reserve_cleanup", config);
+        const longConfig = { ...config, maxInFlightMs: 3 * 60 * 60_000 };
+        const running = reserve("reserve_cleanup", longConfig);
         if (!running.success) throw new Error("expected a reservation");
         jest.advanceTimersByTime(2 * 60 * 60_000);
-        expect(reserve("reserve_cleanup", config)).toMatchObject({ success: false, inFlight: true });
+        expect(reserve("reserve_cleanup", longConfig)).toMatchObject({ success: false, inFlight: true });
         running.settle("failed");
-        expect(reserve("reserve_cleanup", config).success).toBe(true);
+        expect(reserve("reserve_cleanup", longConfig).success).toBe(true);
+      });
+    } finally {
+      jest.useRealTimers();
+      dateNowSpy = jest.spyOn(Date, "now").mockImplementation(() => now);
+    }
+  });
+
+  test("expires an abandoned reservation after maxInFlightMs and keeps late settle safe", () => {
+    const bounded = { limit: 1, windowMs: 60_000, maxInFlightMs: 5 * 60_000 };
+    const abandoned = reserveRateLimit("reserve_abandoned", bounded);
+    if (!abandoned.success) throw new Error("expected a reservation");
+
+    now += 4 * 60_000;
+    expect(reserveRateLimit("reserve_abandoned", bounded)).toMatchObject({
+      success: false,
+      inFlight: true,
+      reason: "in_flight",
+    });
+
+    now += 60_001;
+    const replacement = reserveRateLimit("reserve_abandoned", bounded);
+    if (!replacement.success) throw new Error("expected abandoned slot to expire");
+
+    // Late settle from the expired reservation must not release or corrupt the replacement.
+    abandoned.settle("failed");
+    expect(reserveRateLimit("reserve_abandoned", bounded)).toMatchObject({
+      success: false,
+      inFlight: true,
+      reason: "in_flight",
+    });
+
+    replacement.settle("failed");
+    expect(reserveRateLimit("reserve_abandoned", bounded).success).toBe(true);
+  });
+
+  test("evicts abandoned reservations during periodic cleanup once maxInFlightMs elapses", () => {
+    dateNowSpy.mockRestore();
+    jest.useFakeTimers({ now: 3_500_000_000 });
+    try {
+      jest.isolateModules(() => {
+        const { reserveRateLimit: reserve } = jest.requireActual("../rate-limit") as typeof import("../rate-limit");
+        const abandoned = reserve("reserve_cleanup_expired", config);
+        if (!abandoned.success) throw new Error("expected a reservation");
+        // Default maxInFlightMs is 30m for a 15m window; after 2h cleanup evicts the stale entry.
+        jest.advanceTimersByTime(2 * 60 * 60_000);
+        const next = reserve("reserve_cleanup_expired", config);
+        expect(next.success).toBe(true);
+        // Settling the already-expired reservation does not affect the new one.
+        abandoned.settle("succeeded");
+        expect(reserve("reserve_cleanup_expired", config)).toMatchObject({
+          success: false,
+          inFlight: true,
+        });
       });
     } finally {
       jest.useRealTimers();

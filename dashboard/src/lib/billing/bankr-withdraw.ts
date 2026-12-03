@@ -550,31 +550,41 @@ export async function withdrawAllHermesTokensForUser(
     claimId = (claim as { id: string }).id;
   }
 
+  let claimFinalized = false;
   const finalizeClaim = async (
     finalStatus: "submitted" | "failed" | "cancelled",
     fields: { tx_hash?: string | null; error_message?: string | null } = {}
   ) => {
-    if (!supabaseAdmin || !claimId) return;
-    const { error } = await supabaseAdmin
-      .from("bankr_withdrawals")
-      .update({
-        status: finalStatus,
-        tx_hash: fields.tx_hash ?? null,
-        error_message: fields.error_message ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", claimId);
+    if (!supabaseAdmin || !claimId || claimFinalized) return;
+    claimFinalized = true;
+    try {
+      const { error } = await supabaseAdmin
+        .from("bankr_withdrawals")
+        .update({
+          status: finalStatus,
+          tx_hash: fields.tx_hash ?? null,
+          error_message: fields.error_message ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", claimId);
 
-    if (error) {
-      // This update is the only thing that frees the durable per-user
-      // in_flight lock; supabase-js resolves (not throws) on error, so a
-      // failed release was silently swallowed, permanently wedging the user's
-      // withdraw lock. Surface it (do not throw — on 'submitted' the transfer
-      // already succeeded). A TTL/on-chain reconciler is the recommended
-      // follow-up to auto-clear stale in_flight rows.
+      if (error) {
+        log.error(
+          "hermesos withdrawal claim release failed; in_flight lock may be stuck",
+          error,
+          {
+            source: "bankr-withdraw",
+            failureType: "withdrawal_claim_release_failed",
+            claimId,
+            finalStatus,
+            txHash: fields.tx_hash ?? null,
+          }
+        );
+      }
+    } catch (releaseErr) {
       log.error(
         "hermesos withdrawal claim release failed; in_flight lock may be stuck",
-        error,
+        releaseErr,
         {
           source: "bankr-withdraw",
           failureType: "withdrawal_claim_release_failed",
@@ -586,80 +596,111 @@ export async function withdrawAllHermesTokensForUser(
     }
   };
 
-  // Mint a single-use API key scoped to the user's stored withdraw
-  // address only. Always release the in_flight claim if minting throws.
-  let apiKey: string | null;
+  let apiKey: string;
+  let gasTopup: EnsureWalletGasResult | undefined;
   try {
-    apiKey = await mintScopedTransferApiKey({
-      bankrWalletId,
-      recipientAddress: recipient,
-      env: params.env,
-      fetchImpl: params.fetchImpl,
-    });
-  } catch (mintErr) {
-    const mintErrorMessage =
-      mintErr instanceof Error ? mintErr.message : String(mintErr);
-    await finalizeClaim("failed", { error_message: mintErrorMessage });
-    return {
-      status: "transfer_failed",
-      errorMessage: mintErrorMessage,
-      recipientAddress: recipient,
-      amountRaw: balance.balanceRaw,
-      amountDisplay: balance.balanceDisplay,
-    };
-  }
-  if (!apiKey) {
-    await finalizeClaim("cancelled", {
-      error_message: "Bankr partner not configured (api key mint failed)",
-    });
-    return { status: "not_configured", errorMessage: "Bankr partner not configured." };
-  }
-
-  // Just-in-time gas sponsorship. Bankr lock wallets get 0 native ETH
-  // at provisioning, so /wallet/transfer fails with
-  // "insufficient_funds_for_gas" until we top up. If treasury env is
-  // unset we get status="not_configured" and let the Bankr error
-  // surface untouched (preview/dev clue that prod env vars are needed).
-  let gasTopup: EnsureWalletGasResult;
-  try {
-    gasTopup = await ensureWalletHasGas({
-      walletAddress: wallet.address,
-      rpcUrl: params.rpcUrl,
-      env: params.env,
-      clients: params.treasuryGasClients,
-    });
-  } catch (gasErr) {
-    const gasErrorMessage =
-      gasErr instanceof Error
-        ? `Gas sponsorship failed: ${gasErr.message}`
-        : String(gasErr);
-    await finalizeClaim("failed", { error_message: gasErrorMessage });
-    return {
-      status: "transfer_failed",
-      errorMessage: gasErrorMessage,
-      recipientAddress: recipient,
-      amountRaw: balance.balanceRaw,
-      amountDisplay: balance.balanceDisplay,
-    };
-  }
-
-  if (params.beforeTransfer) {
+    let mintedKey: string | null;
     try {
-      if (!claimId) throw new Error("Withdrawal claim was not recorded");
-      await params.beforeTransfer(BigInt(balance.balanceRaw), claimId);
-    } catch (prepareErr) {
-      const prepareErrorMessage =
-        prepareErr instanceof Error ? prepareErr.message : String(prepareErr);
-      await finalizeClaim("cancelled", { error_message: prepareErrorMessage });
+      mintedKey = await mintScopedTransferApiKey({
+        bankrWalletId,
+        recipientAddress: recipient,
+        env: params.env,
+        fetchImpl: params.fetchImpl,
+      });
+    } catch (mintErr) {
+      const mintErrorMessage =
+        mintErr instanceof Error ? mintErr.message : String(mintErr);
+      log.error("bankr withdrawal pre-transfer failed; releasing in_flight claim", mintErr, {
+        source: "bankr-withdraw",
+        failureType: "withdrawal_pre_transfer_failed",
+        stage: "mint_api_key",
+        claimId,
+        userId: params.userId,
+      });
+      await finalizeClaim("failed", { error_message: mintErrorMessage });
       return {
         status: "transfer_failed",
-        errorMessage: prepareErrorMessage,
+        errorMessage: mintErrorMessage,
         recipientAddress: recipient,
         amountRaw: balance.balanceRaw,
         amountDisplay: balance.balanceDisplay,
-        gasTopup,
       };
     }
+
+    if (!mintedKey) {
+      await finalizeClaim("cancelled", {
+        error_message: "Bankr partner not configured (api key mint failed)",
+      });
+      return { status: "not_configured", errorMessage: "Bankr partner not configured." };
+    }
+    apiKey = mintedKey;
+
+    try {
+      gasTopup = await ensureWalletHasGas({
+        walletAddress: wallet.address,
+        rpcUrl: params.rpcUrl,
+        env: params.env,
+        clients: params.treasuryGasClients,
+      });
+    } catch (gasErr) {
+      const gasErrorMessage =
+        gasErr instanceof Error
+          ? `Gas sponsorship failed: ${gasErr.message}`
+          : String(gasErr);
+      log.error("bankr withdrawal pre-transfer failed; releasing in_flight claim", gasErr, {
+        source: "bankr-withdraw",
+        failureType: "withdrawal_pre_transfer_failed",
+        stage: "gas_topup",
+        claimId,
+        userId: params.userId,
+      });
+      await finalizeClaim("failed", { error_message: gasErrorMessage });
+      return {
+        status: "transfer_failed",
+        errorMessage: gasErrorMessage,
+        recipientAddress: recipient,
+        amountRaw: balance.balanceRaw,
+        amountDisplay: balance.balanceDisplay,
+      };
+    }
+
+    if (params.beforeTransfer) {
+      try {
+        if (!claimId) throw new Error("Withdrawal claim was not recorded");
+        await params.beforeTransfer(BigInt(balance.balanceRaw), claimId);
+      } catch (prepareErr) {
+        const prepareErrorMessage =
+          prepareErr instanceof Error ? prepareErr.message : String(prepareErr);
+        await finalizeClaim("cancelled", { error_message: prepareErrorMessage });
+        return {
+          status: "transfer_failed",
+          errorMessage: prepareErrorMessage,
+          recipientAddress: recipient,
+          amountRaw: balance.balanceRaw,
+          amountDisplay: balance.balanceDisplay,
+          gasTopup,
+        };
+      }
+    }
+  } catch (preTransferErr) {
+    const errorMessage =
+      preTransferErr instanceof Error ? preTransferErr.message : String(preTransferErr);
+    log.error("bankr withdrawal pre-transfer failed; releasing in_flight claim", preTransferErr, {
+      source: "bankr-withdraw",
+      failureType: "withdrawal_pre_transfer_failed",
+      stage: "pre_transfer",
+      claimId,
+      userId: params.userId,
+    });
+    await finalizeClaim("failed", { error_message: errorMessage });
+    return {
+      status: "transfer_failed",
+      errorMessage,
+      recipientAddress: recipient,
+      amountRaw: balance.balanceRaw,
+      amountDisplay: balance.balanceDisplay,
+      ...(gasTopup ? { gasTopup } : {}),
+    };
   }
 
   let txHash: string | null;
@@ -696,6 +737,14 @@ export async function withdrawAllHermesTokensForUser(
         gasTopup,
       };
     }
+    log.error("bankr withdrawal transfer outcome uncertain; keeping in_flight claim held", transferErr, {
+      source: "bankr-withdraw",
+      failureType: "withdrawal_transfer_outcome_uncertain",
+      claimId,
+      userId: params.userId,
+      recipientAddress: recipient,
+      amountRaw: balance.balanceRaw,
+    });
     return {
       status: "transfer_failed",
       errorMessage: `Withdrawal pending verification: ${transferErrorMessage}. Withdrawals stay locked until the outcome is confirmed; try again later.`,

@@ -41,6 +41,7 @@ type DbChain = {
   select: (...args: unknown[]) => DbChain;
   single: () => Promise<{ data: unknown; error: QueryError }>;
   eq: (...args: unknown[]) => DbChain;
+  or: (...args: unknown[]) => DbChain;
   then: Promise<{ data?: unknown; error: QueryError }>["then"];
 };
 
@@ -307,10 +308,12 @@ export async function deriveReservedCreditBalance(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ): Promise<number> {
   const client = requireDb(db);
+  const nowIso = new Date().toISOString();
   const { data, error } = await table(client, "credit_reservations")
     .select("amount_credits")
     .eq("user_id", userId)
-    .eq("status", "active");
+    .eq("status", "active")
+    .or(`expires_at.is.null,expires_at.gt.${nowIso}`);
 
   if (error) {
     throw new Error(error.message || "Failed to derive reserved credit balance");
@@ -444,22 +447,43 @@ export async function createCreditReservation(
       expires_at: params.expiresAt || null,
       updated_at: now,
     },
-    { onConflict: "user_id,reason,reference_id" }
+    { onConflict: "user_id,reason,reference_id", ignoreDuplicates: true }
   ) as DbChain;
 
-  const { data, error } = await query
-    .select("id, amount_credits, status")
-    .single();
-
-  if (error || !data) {
-    throw new Error(error?.message || "Failed to create credit reservation");
+  const { data, error } = await query.select("id, amount_credits, status");
+  if (error) {
+    throw new Error(error.message || "Failed to create credit reservation");
   }
 
-  const row = data as { id: string; amount_credits: number; status: string };
+  type ReservationRow = { id: string; amount_credits: number; status: string };
+  const inserted = (Array.isArray(data) ? data[0] : data) as ReservationRow | undefined;
+  if (inserted) {
+    return {
+      id: inserted.id,
+      amountCredits: inserted.amount_credits,
+      status: inserted.status,
+    };
+  }
+
+  const { data: existingData, error: existingError } = await table(client, "credit_reservations")
+    .select("id, amount_credits, status")
+    .eq("user_id", params.userId)
+    .eq("reason", params.reason)
+    .eq("reference_id", params.referenceId);
+
+  if (existingError) {
+    throw new Error(existingError.message || "Failed to read existing credit reservation");
+  }
+
+  const existing = (Array.isArray(existingData) ? existingData[0] : existingData) as ReservationRow | undefined;
+  if (!existing) {
+    throw new Error("Failed to create credit reservation");
+  }
+
   return {
-    id: row.id,
-    amountCredits: row.amount_credits,
-    status: row.status,
+    id: existing.id,
+    amountCredits: existing.amount_credits,
+    status: existing.status,
   };
 }
 

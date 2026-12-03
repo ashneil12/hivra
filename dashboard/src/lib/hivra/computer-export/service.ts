@@ -20,6 +20,7 @@ type AgentRow = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PART_SIZE = 64 * 1024 * 1024;
 const UPLOAD_LINK_SECONDS = 12 * 60 * 60;
+const EXPORT_TIMEOUT_MS = UPLOAD_LINK_SECONDS * 1000;
 
 export interface ComputerExportSettings {
   enabled: boolean;
@@ -127,11 +128,21 @@ export async function startComputerExport(userId: string, agentId: string, passp
   if (agent.status !== "running" || agent.operation_id) {
     throw new ComputerExportError("Start the computer and wait for its current operation to finish.", 409);
   }
-  const since = new Date(Date.now() - settings.cooldownHours * 3_600_000).toISOString();
-  const recent = await supabaseAdmin!.from("hivra_computer_exports").select("id,status,created_at")
-    .eq("agent_id", agentId).gte("created_at", since).neq("status", "failed").limit(1);
+  const nowMs = Date.now();
+  const since = new Date(nowMs - settings.cooldownHours * 3_600_000).toISOString();
+  const recent = await supabaseAdmin!.from("hivra_computer_exports")
+    .select("id,status,created_at,object_key,upload_id")
+    .eq("agent_id", agentId).gte("created_at", since).neq("status", "failed").limit(10);
   if (recent.error) throw new ComputerExportError("Export history is unavailable.", 503);
-  if ((recent.data ?? []).length > 0) {
+  let blocking = false;
+  for (const existing of recent.data ?? []) {
+    if (existing.status === "running" && nowMs - Date.parse(String(existing.created_at)) > EXPORT_TIMEOUT_MS) {
+      await failExport(bucket, existing, "The export took too long and was stopped.");
+      continue;
+    }
+    blocking = true;
+  }
+  if (blocking) {
     throw new ComputerExportError("This computer was exported recently. Use that download, or try again later.", 429);
   }
 
@@ -140,12 +151,27 @@ export async function startComputerExport(userId: string, agentId: string, passp
   const partLimit = Math.ceil((settings.maxGiB * 1024 ** 3) / PART_SIZE);
   const uploadId = await startMultipartUpload(bucket, objectKey);
   const expiresAt = new Date(Date.now() + settings.keepDays * 86_400_000).toISOString();
-  const insert = await supabaseAdmin!.from("hivra_computer_exports").insert({
-    id, user_id: userId, agent_id: agentId, object_key: objectKey, upload_id: uploadId,
-    part_size: PART_SIZE, part_limit: partLimit, status: "running", expires_at: expiresAt,
-  }).select("*").single();
-  if (insert.error || !insert.data) {
+  let insertedRow: Record<string, unknown> | null = null;
+  let insertError: { code?: string } | null = null;
+  try {
+    const insert = await supabaseAdmin!.from("hivra_computer_exports").insert({
+      id, user_id: userId, agent_id: agentId, object_key: objectKey, upload_id: uploadId,
+      part_size: PART_SIZE, part_limit: partLimit, status: "running", expires_at: expiresAt,
+    }).select("*").single();
+    insertError = insert.error as { code?: string } | null;
+    insertedRow = (insert.data as Record<string, unknown> | null) ?? null;
+  } catch (error) {
     await abortMultipartUpload(bucket, objectKey, uploadId).catch(() => undefined);
+    if ((error as { code?: string } | null)?.code === "23505") {
+      throw new ComputerExportError("This computer was exported recently. Use that download, or try again later.", 429);
+    }
+    throw new ComputerExportError("The export could not be recorded.", 503);
+  }
+  if (insertError || !insertedRow) {
+    await abortMultipartUpload(bucket, objectKey, uploadId).catch(() => undefined);
+    if (insertError?.code === "23505") {
+      throw new ComputerExportError("This computer was exported recently. Use that download, or try again later.", 429);
+    }
     throw new ComputerExportError("The export could not be recorded.", 503);
   }
   const partUrls = Array.from({ length: partLimit }, (_, i) => presignExportUrl(bucket, {
@@ -156,15 +182,15 @@ export async function startComputerExport(userId: string, agentId: string, passp
   try {
     answer = await runOnComputer(userId, agent, { action: "start", exportId: id, passphrase, partSize: PART_SIZE, partUrls }, 90_000);
   } catch (error) {
-    await failExport(bucket, insert.data, "The computer could not start the export.");
+    await failExport(bucket, insertedRow, "The computer could not start the export.");
     throw error;
   }
   if (answer.ok !== true) {
-    await failExport(bucket, insert.data, "The computer refused the export.");
+    await failExport(bucket, insertedRow, "The computer refused the export.");
     log.warn("Computer export refused by the guest", { source: "computer-export", exportId: id, reason: String(answer.error ?? "") });
     throw new ComputerExportError("The computer could not start the export.", 409);
   }
-  return view(insert.data);
+  return view(insertedRow);
 }
 
 async function failExport(bucket: ExportBucketConfig, row: Record<string, unknown>, failure: string) {
@@ -198,7 +224,7 @@ export async function getComputerExport(userId: string, exportId: string,
     return getReadyView(bucket, row);
   }
   if (row.status !== "running") return view(row);
-  if (Date.now() - Date.parse(String(row.created_at)) > 12 * 3_600_000) {
+  if (Date.now() - Date.parse(String(row.created_at)) > EXPORT_TIMEOUT_MS) {
     await failExport(bucket, row, "The export took too long and was stopped.");
     return view({ ...row, status: "failed", failure: "The export took too long and was stopped." });
   }
@@ -218,12 +244,44 @@ export async function getComputerExport(userId: string, exportId: string,
     throw new ComputerExportError("Invalid export progress.", 503);
   }
   const parts = parseParts(answer.parts, Number(row.part_limit));
-  await completeMultipartUpload(bucket, String(row.object_key), String(row.upload_id), parts);
+  try {
+    await completeMultipartUpload(bucket, String(row.object_key), String(row.upload_id), parts);
+  } catch (error) {
+    const reread = await supabaseAdmin!.from("hivra_computer_exports").select("*")
+      .eq("id", exportId).eq("user_id", userId).maybeSingle();
+    if (!reread.error && reread.data?.status === "ready") {
+      return resolvedReadyView(bucket, reread.data);
+    }
+    if (!reread.error && reread.data?.status === "failed") {
+      return view(reread.data);
+    }
+    throw error;
+  }
   const update = await supabaseAdmin!.from("hivra_computer_exports")
     .update({ status: "ready", byte_count: bytes, sha256: answer.sha256, completed_at: new Date().toISOString() })
     .eq("id", exportId).eq("status", "running").select("*").maybeSingle();
-  const ready = update.data ?? { ...row, status: "ready", byte_count: bytes, sha256: answer.sha256 };
-  return getReadyView(bucket, ready);
+  if (update.error) {
+    throw new ComputerExportError("The export could not be finalized.", 503);
+  }
+  if (!update.data) {
+    const reread = await supabaseAdmin!.from("hivra_computer_exports").select("*")
+      .eq("id", exportId).eq("user_id", userId).maybeSingle();
+    if (!reread.error && reread.data?.status === "ready") {
+      return resolvedReadyView(bucket, reread.data);
+    }
+    if (!reread.error && reread.data) {
+      return view(reread.data);
+    }
+    throw new ComputerExportError("Export not found.", 404);
+  }
+  return resolvedReadyView(bucket, update.data);
+}
+
+function resolvedReadyView(bucket: ExportBucketConfig, row: Record<string, unknown>): ComputerExportView {
+  if (Date.parse(String(row.expires_at)) <= Date.now()) {
+    return view(row, { failure: "This download has expired." });
+  }
+  return getReadyView(bucket, row);
 }
 
 function getReadyView(bucket: ExportBucketConfig, row: Record<string, unknown>): ComputerExportView {

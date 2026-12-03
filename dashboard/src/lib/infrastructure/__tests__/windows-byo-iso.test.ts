@@ -17,6 +17,7 @@ import {
   WindowsByoIsoLaunchSchema,
   WindowsByoIsoError,
   buildWindowsIsoInventoryScript,
+  buildWindowsIsoDownloadStartScript,
   buildWindowsIsoDownloadStatusScript,
   buildWindowsIsoProvisionScript,
   buildWindowsIsoReconciliationScript,
@@ -376,7 +377,7 @@ printf '${mediaEvidence.fileIdentitySha256}  -\n'
 
   it("binds the generated provisioner to one operation and customer ISO", () => {
     const script = buildWindowsIsoProvisionScript(input, operationId, agentId, "a".repeat(64), context());
-    expect(script).toContain("flock -x");
+    expect(script).toContain("flock -x -w 60 9");
     expect(script).toContain("HIVRA_WINDOWS_RESULT");
     expect(script).toContain(`hivra-bind-${"a".repeat(32)}`);
     expect(script).toContain("local:iso/Win11_24H2_English_x64.iso");
@@ -385,5 +386,94 @@ printf '${mediaEvidence.fileIdentitySha256}  -\n'
     expect(script.indexOf("verify_iso ||", script.indexOf("flock -x"))).toBeLessThan(script.indexOf("qm create"));
     expect(script).not.toContain("Microsoft.com");
     expect(buildWindowsIsoReconciliationScript(input, operationId, agentId, bindingHash)).not.toContain("qm create");
+  });
+
+  it("bounds every flock with -w 60 and closes FD 9 before qm create, qm start, and systemd-run", () => {
+    const provision = buildWindowsIsoProvisionScript(input, operationId, agentId, bindingHash, context());
+    const reconcile = buildWindowsIsoReconciliationScript(input, operationId, agentId, bindingHash);
+    const download = buildWindowsIsoDownloadStartScript(
+      { storage: "local" },
+      requestId,
+      "Win11_25H2_English_x64.iso",
+      "windows-11",
+    );
+
+    for (const script of [provision, reconcile, download]) {
+      expect(spawnSync("/bin/bash", ["-n"], { input: script, encoding: "utf8" })).toMatchObject({ status: 0, stderr: "" });
+      const flockLines = script.split("\n").filter((line) => /\bflock\b/.test(line));
+      expect(flockLines.length).toBeGreaterThanOrEqual(1);
+      for (const line of flockLines) {
+        expect(line).toMatch(/flock -x -w 60 9 \|\| \{ echo [a-z-]+ >&2; exit 11; \}/);
+      }
+    }
+
+    expect(provision).toMatch(/qm create[\s\S]*?9>&- >\/dev\/null/);
+    expect(provision).toContain('qm start "$VMID" 9>&- >/dev/null');
+    expect(reconcile).toContain('qm start "$found" 9>&- >/dev/null');
+    expect(download).toMatch(/systemd-run[\s\S]*?' 9>&-; then/);
+  });
+
+  it("actually closes FD 9 in child qm and systemd-run processes while the parent holds the lock", () => {
+    const fixture = mkdtempSync(path.join(tmpdir(), "hivra-win-fd9-"));
+    try {
+      const bin = path.join(fixture, "bin");
+      const lockPath = path.join(fixture, "windows-launch.lock");
+      const isoPath = path.join(fixture, "Win11_24H2_English_x64.iso");
+      const logPath = path.join(fixture, "calls.log");
+      mkdirSync(bin);
+      writeFileSync(isoPath, "iso");
+
+      writeFileSync(path.join(bin, "pvesm"), `#!/bin/sh
+case "$1" in
+  path) printf '%s\n' '${isoPath}' ;;
+  *) exit 1 ;;
+esac
+`);
+      writeFileSync(path.join(bin, "stat"), `#!/bin/sh
+printf '2049\t77881\t${mediaEvidence.sizeBytes}\t${mediaEvidence.modifiedAtSeconds}\t${mediaEvidence.modifiedAtSeconds + 12}\n'
+`);
+      writeFileSync(path.join(bin, "sha256sum"), `#!/bin/sh
+cat >/dev/null
+printf '${mediaEvidence.fileIdentitySha256}  -\n'
+`);
+      writeFileSync(path.join(bin, "flock"), `#!/bin/sh
+printf 'flock:%s\n' "$*" >> '${logPath}'
+exit 0
+`);
+      writeFileSync(path.join(bin, "qm"), `#!/usr/bin/env bash
+cmd="$1"
+case "$cmd" in
+  status) exit 1 ;;
+  create|start)
+    if (true >&9) 2>/dev/null; then
+      echo "FD9_LEAKED:$cmd" >&2
+      exit 99
+    fi
+    printf 'qm:%s:fd9_closed\n' "$cmd" >> '${logPath}'
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+`);
+      for (const name of ["pvesm", "stat", "sha256sum", "flock", "qm"]) chmodSync(path.join(bin, name), 0o755);
+
+      const script = buildWindowsIsoProvisionScript(input, operationId, agentId, bindingHash, context())
+        .replace("/run/lock/hivra-windows-launch.lock", lockPath)
+        .replace("/etc/pve/qemu-server/*.conf", path.join(fixture, "empty-*.conf"));
+      const executed = spawnSync("/bin/bash", ["-c", script], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+      });
+      expect({ status: executed.status, stderr: executed.stderr }).toEqual({ status: 0, stderr: "" });
+      expect(executed.stdout.trim()).toBe("HIVRA_WINDOWS_RESULT\t200");
+      const calls = spawnSync("/bin/cat", [logPath], { encoding: "utf8" }).stdout.trim().split("\n");
+      expect(calls).toEqual([
+        "flock:-x -w 60 9",
+        "qm:create:fd9_closed",
+        "qm:start:fd9_closed",
+      ]);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 });
