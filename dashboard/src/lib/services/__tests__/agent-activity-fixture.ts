@@ -24,7 +24,7 @@
  */
 
 import { spawnSync, type SpawnSyncReturns } from "child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -174,7 +174,7 @@ export function createActivityBox(prefix: string, instanceId: string = FIXTURE_I
       return Object.assign(result, { elapsedMs: Date.now() - started });
     },
     execTargets() {
-      const log = spawnSync("cat", [execLog], { encoding: "utf8" }).stdout;
+      const log = existsSync(execLog) ? readFileSync(execLog, "utf8") : "";
       return log
         .split("\n")
         .filter(Boolean)
