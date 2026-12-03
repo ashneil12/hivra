@@ -25,11 +25,37 @@ export function resolveBrainBackendAdapter(
   env: Record<string, string | undefined> = process.env,
 ): ResolvedBrainBackend {
   if (config?.backend === "gbrain" && config.gbrainEndpoint) {
-    const serverToken =
-      env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() ||
-      (typeof config.gbrainPoolProfile?.bearerToken === "string"
+    const orgToken =
+      typeof config.gbrainPoolProfile?.bearerToken === "string"
         ? config.gbrainPoolProfile.bearerToken.trim()
-        : "");
+        : "";
+    const hostingMode =
+      typeof config.gbrainPoolProfile?.hostingMode === "string"
+        ? config.gbrainPoolProfile.hostingMode
+        : null;
+    const managedOrigin = (() => {
+      const raw = env.HIVRA_GBRAIN_MANAGED_ENDPOINT?.trim();
+      if (!raw) return null;
+      try {
+        return new URL(raw).origin;
+      } catch {
+        return null;
+      }
+    })();
+    const endpointOrigin = (() => {
+      try {
+        return new URL(config.gbrainEndpoint).origin;
+      } catch {
+        return null;
+      }
+    })();
+    // Never forward the platform-wide HIVRA_GBRAIN_BEARER_TOKEN to BYO/user-controlled endpoints.
+    const mayUsePlatformToken =
+      hostingMode !== "byo_self_hosted" &&
+      (managedOrigin ? endpointOrigin === managedOrigin : true);
+    const serverToken =
+      (mayUsePlatformToken ? env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() : "") ||
+      orgToken;
     if (!serverToken) {
       throw new AgentNetworkError("gbrain backend credentials are not configured", 503);
     }

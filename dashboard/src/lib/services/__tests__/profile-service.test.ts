@@ -333,7 +333,12 @@ describe('ProfileService', () => {
       );
       expect(sshExec).toHaveBeenCalledWith(
         expect.any(String),
-        expect.stringContaining('. /opt/data/profiles/my-agent-2/.env'),
+        expect.not.stringContaining('. /opt/data/profiles/my-agent-2/.env'),
+        expect.any(Object)
+      );
+      expect(sshExec).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringContaining('gateway-supervisor.sh'),
         expect.any(Object)
       );
       expect(sshExec).toHaveBeenCalledWith(

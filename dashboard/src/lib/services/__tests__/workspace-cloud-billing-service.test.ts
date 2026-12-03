@@ -174,5 +174,24 @@ describe("workspace-cloud-billing-service", () => {
       expect(instanceFilters).toContainEqual(["eq", "product_surface", "workspace_cloud"]);
       expect(instanceFilters).toContainEqual(["is", "deleted_at", null]);
     });
+
+    it("does not wipe active pool or suspend instances when a superseded subscription matches 0 rows", async () => {
+      const { upsertPool } = await import("@/lib/pools/pool-service");
+      const select = jest.fn().mockResolvedValue({ data: [], error: null });
+      const eq = jest.fn().mockReturnValue({ select });
+      const update = jest.fn().mockReturnValue({ eq });
+      const instanceUpdate = jest.fn();
+
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        if (table === "workspace_cloud_subscriptions") return { update };
+        if (table === "hermes_instances") return { update: instanceUpdate };
+        return { update: jest.fn() };
+      });
+
+      await handleWorkspaceCloudSubscriptionDeleted(makeSubscription({ id: "sub_old_superseded" }));
+
+      expect(upsertPool).not.toHaveBeenCalled();
+      expect(instanceUpdate).not.toHaveBeenCalled();
+    });
   });
 });

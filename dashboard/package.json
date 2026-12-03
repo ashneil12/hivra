@@ -83,6 +83,7 @@
     "smoke:live-instance": "node scripts/live-instance-smoke.cjs",
     "verify": "node ../scripts/release/public-tree-hygiene.mjs && npm run lint && npm run typecheck && npm run test:ci && npm run build",
     "verify:public-artifact": "node ../scripts/release/check-dashboard-public-artifact.mjs .next .next.nosync",
+    "verify:formal": "node --test ../formal/verify.test.mjs && node ../formal/verify.mjs",
     "test:e2e": "playwright test",
     "test:e2e:public": "playwright test --project=public",
     "test:e2e:update": "playwright test --update-snapshots",

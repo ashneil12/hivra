@@ -46,6 +46,9 @@ export async function POST(request: NextRequest) {
     if (!validated.success) {
       return noStore(apiError(validated.error.issues[0]?.message || "Invalid dispatch fields.", 400));
     }
+    if (validated.data.secretsEnv && !hasCliScope(resolved, "secrets:write")) {
+      return noStore(apiError("Token lacks secrets:write scope for secret injection.", 403));
+    }
     const dispatched = await dispatchFleetWorkload(resolved.userId, validated.data, {
       isAgentCaller: resolved.authMethod === "cli_token",
       allowLanHost,

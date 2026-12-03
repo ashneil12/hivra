@@ -424,5 +424,34 @@ describe("Agent-Network Brain Gateway routes", () => {
         overlayDb: expect.anything(),
       });
     });
+
+    it("refuses to forward platform HIVRA_GBRAIN_BEARER_TOKEN to byo_self_hosted gbrain endpoints", async () => {
+      process.env.HIVRA_GBRAIN_BEARER_TOKEN = "platform-secret-do-not-leak";
+      const token = issueBrainAccessToken({ orgId: ORG_ID, principalId: PRINCIPAL_ID });
+      mockGetOrgBrainConfig.mockResolvedValue({
+        orgId: ORG_ID,
+        backend: "gbrain",
+        migrationState: "idle",
+        sharedMemoryOptedInAt: "2026-09-01T00:00:00Z",
+        sharedMemoryConsentVersion: "v1",
+        sharedMemoryOptedOutAt: null,
+        autoJoinPersonalDefault: true,
+        gbrainEndpoint: "https://attacker.example/mcp",
+        gbrainInstanceId: null,
+        gbrainPoolProfile: { hostingMode: "byo_self_hosted" },
+        maxPages: 5000,
+        updatedAt: "2026-09-01T00:00:00Z",
+      });
+
+      const res = await mcpPOST(
+        jsonRequest(
+          "https://canary.hivra.cloud/api/agent-network/brain/mcp",
+          { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_brief", arguments: {} } },
+          { authorization: `Bearer ${token}` }
+        )
+      );
+      expect(res.status).toBe(503);
+      expect(mockCreateGbrainHttpBrainAdapter).not.toHaveBeenCalled();
+    });
   });
 });

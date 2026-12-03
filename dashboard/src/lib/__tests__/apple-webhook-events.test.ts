@@ -83,9 +83,11 @@ describe("beginAppleWebhookEvent", () => {
       },
       error: null,
     });
-    const inFilter = jest.fn().mockResolvedValue({ error: null });
+    const selectClaimed = jest.fn().mockResolvedValue({ data: [{ notification_uuid: "uuid-1" }], error: null });
+    const inFilter = jest.fn().mockReturnValue({ select: selectClaimed });
+    const eqUpdatedAt = jest.fn().mockReturnValue({ in: inFilter });
     const update = jest.fn().mockReturnValue({
-      eq: jest.fn().mockReturnValue({ in: inFilter }),
+      eq: jest.fn().mockReturnValue({ eq: eqUpdatedAt }),
     });
     fromMock.mockReturnValue({
       insert,
@@ -97,7 +99,50 @@ describe("beginAppleWebhookEvent", () => {
 
     const result = await beginAppleWebhookEvent("uuid-1", "EXPIRED");
     expect(result).toBe("reserved");
+    expect(eqUpdatedAt).toHaveBeenCalledWith("updated_at", staleUpdatedAt);
     expect(update).toHaveBeenCalled();
+  });
+
+  it("returns duplicate when CAS reclaim matches 0 rows because another worker finished", async () => {
+    const staleUpdatedAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+    const insert = jest
+      .fn()
+      .mockResolvedValue({ error: { code: "23505", message: "dup" } });
+    const select = jest.fn().mockReturnThis();
+    const maybeSingle = jest
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          notification_uuid: "uuid-1",
+          status: "failed",
+          updated_at: staleUpdatedAt,
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          notification_uuid: "uuid-1",
+          status: "processed",
+          updated_at: new Date().toISOString(),
+        },
+        error: null,
+      });
+    const selectClaimed = jest.fn().mockResolvedValue({ data: [], error: null });
+    const inFilter = jest.fn().mockReturnValue({ select: selectClaimed });
+    const eqUpdatedAt = jest.fn().mockReturnValue({ in: inFilter });
+    const update = jest.fn().mockReturnValue({
+      eq: jest.fn().mockReturnValue({ eq: eqUpdatedAt }),
+    });
+    fromMock.mockReturnValue({
+      insert,
+      select,
+      eq: jest.fn().mockReturnThis(),
+      maybeSingle,
+      update,
+    });
+
+    const result = await beginAppleWebhookEvent("uuid-1", "EXPIRED");
+    expect(result).toBe("duplicate");
   });
 
   it("returns untracked when the table does not exist", async () => {

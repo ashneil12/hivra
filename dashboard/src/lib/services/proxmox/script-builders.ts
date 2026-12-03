@@ -1563,7 +1563,7 @@ export function buildProxmoxDeleteScript(params: {
   const powerDown = params.refuseIfRunning
     ? `  vm_state="$( (qm status ${params.vmid} 2>/dev/null || true) | sed -n 's/^status:[[:space:]]*//p' | head -1)"
   if [ "$vm_state" != "stopped" ]; then
-    echo "HERMES_PROXMOX_DELETE_VM_RUNNING_REFUSED ${params.vmid} state=$vm_state" >&2
+    echo "${DELETE_RUNNING_REFUSED_MARKER} ${params.vmid} state=$vm_state" >&2
     exit 44
   fi
 `
@@ -1857,6 +1857,7 @@ echo HERMES_PROXMOX_ORPHAN_CLEANUP done
 `;
 }
 /** Stderr marker for a dormant archive refused because the guest is not exactly stopped. */
+export const DELETE_RUNNING_REFUSED_MARKER = "HERMES_PROXMOX_DELETE_VM_RUNNING_REFUSED";
 export const DORMANT_ARCHIVE_NOT_STOPPED_MARKER = "HERMES_DORMANT_ARCHIVE_VM_NOT_STOPPED";
 
 export function buildProxmoxDormantArchiveScript(params: {

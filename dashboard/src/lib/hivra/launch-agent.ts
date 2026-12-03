@@ -2719,8 +2719,13 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       vmidEnd: hermesStandby?.vmid ?? vmidEnd,
       subnetPrefix: networkConfig.subnetPrefix,
     });
-    const allocationIdentity = hermesStandby && (observedIdentity?.receipt !== "allocated"
-      || observedIdentity.ip !== hermesStandby.privateIp) ? null : observedIdentity;
+    const allocationIdentity = hermesStandby
+      ? (observedIdentity?.receipt === "allocated" && observedIdentity.ip === hermesStandby.privateIp
+          ? observedIdentity
+          : (!result.ok
+              ? { vmid: hermesStandby.vmid, ip: hermesStandby.privateIp, receipt: "selected" as const }
+              : null))
+      : observedIdentity;
     if (!result.ok) {
       let providerAbsenceVerified = false;
       let terminalPersisted = false;
@@ -2766,9 +2771,12 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           detail: { reason: "ssh_kickoff_compensated", vmid: allocationIdentity?.vmid ?? null },
         });
       } else {
-        await retainAmbiguousProvisionOperation(
-          result.error || result.stderr || "Provision kickoff outcome is unknown.",
-        );
+        const safeKickoffError = result.error
+          ? redactSensitiveCommandOutput(result.error, 300)
+          : result.stderr
+            ? redactSensitiveCommandOutput(result.stderr, 300)
+            : "Provision kickoff outcome is unknown.";
+        await retainAmbiguousProvisionOperation(safeKickoffError);
       }
       log.error("hivra agent provision kickoff failed", new Error(result.error || "ssh failed"), {
         source: "hivra/agents",
@@ -2803,7 +2811,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     const ip = allocationIdentity?.receipt === "allocated" ? allocationIdentity.ip : null;
     if (!vmid || !ip) {
       await retainAmbiguousProvisionOperation(
-        ("valid allocation receipt missing: " + (result.stdout || "")).slice(0, 300),
+        ("valid allocation receipt missing: " + redactSensitiveCommandOutput(result.stdout || "", 260)).slice(0, 300),
       );
       return apiError("The provider allocation receipt is missing; recovery will reconcile this launch.", 502);
     }
@@ -2951,11 +2959,27 @@ printf 'HIVRA_ALLOCATION_VERIFIED %s\\n' ${vmid}`;
       ), env, {
         timeoutMs: (HIVRA_LAUNCH_FOLLOW_UP_LOCK_WAIT_SECONDS + 60) * 1000,
       });
-      const terminalPersisted = rollback.ok
-        ? await releaseProvisionOperation(cpuLimitResult.error || "cpu limit apply failed", true)
-        : await retainAmbiguousProvisionOperation(
+      let terminalPersisted = false;
+      if (rollback.ok) {
+        terminalPersisted = await releaseProvisionOperation(
+          redactSensitiveCommandOutput(cpuLimitResult.error || "cpu limit apply failed", 300),
+          true,
+        );
+        if (!terminalPersisted) {
+          terminalPersisted = await completeHivraAgentDelete({
+            userId,
+            agentId: agent.id,
+            operationId: provisionOperationId,
+          }).catch(() => false);
+        }
+      } else {
+        await retainAmbiguousProvisionOperation(
+          redactSensitiveCommandOutput(
             rollback.error || rollback.stderr || "Resource-cap rollback could not be verified.",
-          ).then(() => false);
+            300,
+          ),
+        );
+      }
       if (rollback.ok && terminalPersisted) {
         await releaseProvisionIntent();
         await releaseTunnelForFailedProvision();
