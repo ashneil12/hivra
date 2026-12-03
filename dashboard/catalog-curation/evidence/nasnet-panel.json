@@ -1,0 +1,131 @@
+{
+  "slug": "nasnet-panel",
+  "checkedAt": "2026-12-03T05:38:17.162Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nasnet-community/nasnet-panel is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "nasnet-community/nasnet-panel",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nasnet-community/nasnet-panel:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nasnet-community/nasnet-panel:latest",
+        "digest": "sha256:18f612bf7b02586e870c9db5b2a71ba8ed623989cc28756400dbc8953df58264",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nasnet-panel-kmx1cu",
+        "hostPort": 3889,
+        "image": "ghcr.io/nasnet-community/nasnet-panel:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nasnet-panel-kmx1cu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3889:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nasnet-panel-kmx1cu-data:/data",
+          "ghcr.io/nasnet-community/nasnet-panel:latest"
+        ],
+        "pullStdout": "ulling fs layer\nfd47e2e91f79: Verifying Checksum\nfd47e2e91f79: Download complete\n523ebb5396d2: Verifying Checksum\n523ebb5396d2: Download complete\nb15e10619bff: Verifying Checksum\nb15e10619bff: Download complete\n523ebb5396d2: Pull complete\nfd47e2e91f79: Pull complete\nb15e10619bff: Pull complete\nDigest: sha256:18f612bf7b02586e870c9db5b2a71ba8ed623989cc28756400dbc8953df58264\nStatus: Downloaded newer image for ghcr.io/nasnet-community/nasnet-panel:latest\nghcr.io/nasnet-community/nasnet-panel:latest\n",
+        "runStdout": "f1cc6d5431b58dd00fa0f20863965bad3a6753fcd1d8c58a3e616a7c514cfffa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "31.12MiB / 7.747GiB",
+        "memBytes": 32631685
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nasnet-panel-kmx1cu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59938,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Nasnet Panel</title><link rel=icon type=image/png href=/favicon.png><link rel=apple-touch-icon href=/apple-touch-icon.png><link rel=manifest href=/manifest.json><meta name=color-scheme content=\"dark light\"><script>!function(){try{var e=localStorage.getItem(\"nasnet-panel.th",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Nasnet Panel</title><link rel=icon type=image/png href=/favicon.png><link rel=apple-touch-icon href=/apple-touch-icon.png><link rel=manifest href=/manifest.json><meta name=c"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 31.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 32631685,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

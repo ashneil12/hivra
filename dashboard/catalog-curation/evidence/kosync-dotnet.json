@@ -1,0 +1,132 @@
+{
+  "slug": "kosync-dotnet",
+  "checkedAt": "2026-12-03T07:01:48.531Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jberlyn/kosync-dotnet is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "jberlyn/kosync-dotnet",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jberlyn/kosync-dotnet:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jberlyn/kosync-dotnet:latest",
+        "digest": "sha256:051903a2c94719c9dd8fd757bfc5cda2cc50de6a232728b2706756dbdedab0dd",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.4s",
+      "evidence": {
+        "container": "hivra-verify-kosync-dotnet-dyfh1k",
+        "hostPort": 4144,
+        "image": "ghcr.io/jberlyn/kosync-dotnet:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kosync-dotnet-dyfh1k",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4144:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kosync-dotnet-dyfh1k-data:/data",
+          "ghcr.io/jberlyn/kosync-dotnet:latest"
+        ],
+        "pullStdout": "ac: Download complete\nf633870c53f1: Verifying Checksum\nf633870c53f1: Download complete\n5de55e5ef9c0: Pull complete\nb1b06a34ff37: Pull complete\na9e3501c0687: Pull complete\n5b21c644d8ac: Pull complete\n721ee22bc4c9: Pull complete\nf633870c53f1: Pull complete\n803f15a346ff: Pull complete\n86cdbb9d2d02: Pull complete\nDigest: sha256:051903a2c94719c9dd8fd757bfc5cda2cc50de6a232728b2706756dbdedab0dd\nStatus: Downloaded newer image for ghcr.io/jberlyn/kosync-dotnet:latest\nghcr.io/jberlyn/kosync-dotnet:latest\n",
+        "runStdout": "ebf55dde0336fdb4f68c102565b7f1f8984645736638ebcdb873313926f5175a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.4,
+          "attempts": 2
+        },
+        "memUsage": "30.77MiB / 7.747GiB",
+        "memBytes": 32264684
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kosync-dotnet-dyfh1k",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61141,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "kosync-dotnet server is running.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 30.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 32264684,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

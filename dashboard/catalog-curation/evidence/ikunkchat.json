@@ -1,0 +1,136 @@
+{
+  "slug": "ikunkchat",
+  "checkedAt": "2026-12-03T05:37:36.421Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Wing900/ikunKChat is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Wing900/ikunKChat",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wing900/ikunkchat:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wing900/ikunkchat:latest",
+        "digest": "sha256:f23f7ad362b348432f5fa34d40aecf67d59e6726c0b86b1edba5fd60763683fb",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ikunkchat-ql4ddd",
+        "hostPort": 3881,
+        "image": "ghcr.io/wing900/ikunkchat:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ikunkchat-ql4ddd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3881:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ikunkchat-ql4ddd-data:/data",
+          "ghcr.io/wing900/ikunkchat:latest"
+        ],
+        "pullStdout": "a00fe: Pull complete\n10cbc192f783: Pull complete\n634f1d1ce0f7: Pull complete\n83fbf849ee89: Pull complete\n67ee53160b56: Verifying Checksum\n67ee53160b56: Download complete\n662c8d6f6620: Verifying Checksum\n662c8d6f6620: Download complete\n662c8d6f6620: Pull complete\n32369676de62: Pull complete\n67ee53160b56: Pull complete\nDigest: sha256:f23f7ad362b348432f5fa34d40aecf67d59e6726c0b86b1edba5fd60763683fb\nStatus: Downloaded newer image for ghcr.io/wing900/ikunkchat:latest\nghcr.io/wing900/ikunkchat:latest\n",
+        "runStdout": "195455790d0705518a64a8624666e0945d5756a55a11e59da43e1a6e2f2c5aa0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "14.08MiB / 7.747GiB",
+        "memBytes": 14763950
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ikunkchat-ql4ddd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59513,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg?v=2\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#F8F9FA\" />\n    <meta name=\"description\" content=\"A chat application powered by Gemini\" />\n    <meta name=\"google-site-verification\" content=\"FkO",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Cq8W4ut1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.29.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14763950,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

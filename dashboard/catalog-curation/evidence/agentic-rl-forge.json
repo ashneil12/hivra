@@ -1,0 +1,135 @@
+{
+  "slug": "agentic-rl-forge",
+  "checkedAt": "2026-12-03T07:38:21.007Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ssddxg/agentic-rl-forge is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ssddxg/agentic-rl-forge",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ssddxg/agentic-rl-forge:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ssddxg/agentic-rl-forge:latest",
+        "digest": "sha256:32592a29c7da509fd564800c3c286699485f06ca864c7b157b88d9ec7e2bfa7b",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-agentic-rl-forge-7f4ktf",
+        "hostPort": 4236,
+        "image": "ghcr.io/ssddxg/agentic-rl-forge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-agentic-rl-forge-7f4ktf",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4236:7860",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-agentic-rl-forge-7f4ktf-agentic-rl-forge-data:/app/data",
+          "ghcr.io/ssddxg/agentic-rl-forge:latest"
+        ],
+        "pullStdout": "oad complete\nb0dc7f87bef1: Verifying Checksum\nb0dc7f87bef1: Download complete\naaa6493dd37b: Verifying Checksum\nf072f58012e5: Pull complete\n3764a9a7d1e8: Pull complete\nb0dc7f87bef1: Pull complete\n06ad939ed42b: Pull complete\n9332785904b8: Pull complete\n4f4fb700ef54: Pull complete\naaa6493dd37b: Pull complete\nDigest: sha256:32592a29c7da509fd564800c3c286699485f06ca864c7b157b88d9ec7e2bfa7b\nStatus: Downloaded newer image for ghcr.io/ssddxg/agentic-rl-forge:latest\nghcr.io/ssddxg/agentic-rl-forge:latest\n",
+        "runStdout": "d8b1f143548b6ceffec2413a08cdac764278289811c7b49666b8beae0f9a88da",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "109.2MiB / 7.747GiB",
+        "memBytes": 114504499
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-agentic-rl-forge-7f4ktf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61228,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"color-scheme\" content=\"light dark\">\n    <meta name=\"theme-color\" content=\"#f4f7fb\">\n    <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"error\":{\"code\":\"http_error\",\"message\":\"Method Not Allowed\",\"requestId\":\"c993027799e7966f54bd828b\"}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 109.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 114504499,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,148 @@
+{
+  "slug": "marewood",
+  "checkedAt": "2026-12-03T06:33:22.170Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xusenlin/marewood is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "xusenlin/marewood",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xusenlin/marewood:1.2-node16 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/xusenlin/marewood:1.2-node16",
+        "digest": "sha256:74ddac33da9640c111fbe5837324f33c8619ad16e53d4103acaca12ed7190906",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-marewood-v6xnoi",
+        "hostPort": 4044,
+        "image": "ghcr.io/xusenlin/marewood:1.2-node16",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-marewood-v6xnoi",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4044:8088",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-marewood-v6xnoi-marewood-data-16:/marewood/resources",
+          "ghcr.io/xusenlin/marewood:1.2-node16"
+        ],
+        "pullStdout": "28f82e: Verifying Checksum\n25283828f82e: Download complete\neee371b9ce3f: Pull complete\n93b3025fe103: Pull complete\nd9059661ce70: Pull complete\n6792d535ffa4: Pull complete\nb03cbb5ca0f1: Pull complete\n42f8b5a67328: Pull complete\n03decbe4495f: Pull complete\ne42c4b506add: Pull complete\n25283828f82e: Pull complete\nDigest: sha256:74ddac33da9640c111fbe5837324f33c8619ad16e53d4103acaca12ed7190906\nStatus: Downloaded newer image for ghcr.io/xusenlin/marewood:1.2-node16\nghcr.io/xusenlin/marewood:1.2-node16\n",
+        "runStdout": "5d9189031d859ba34f7bccbda770ff365eac55e7fa55d4d1330d800bb109fe6e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "28.65MiB / 7.747GiB",
+        "memBytes": 30041702
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-marewood-v6xnoi",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 301 / -> 301 /public -> 200 /public/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65369,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 301,
+            "location": "/public"
+          },
+          {
+            "hop": 2,
+            "path": "/public",
+            "status": 301,
+            "location": "/public/"
+          },
+          {
+            "hop": 3,
+            "path": "/public/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/public/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./logo.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>MareWood</title>\n    <script type=\"module\" crossorigin src=\"./assets/index-51c76e68.js\"></script>\n    <link rel=\"stylesheet\" href=\"./assets/index-7b6ee434.css\">\n  </head>\n  <body",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/public/assets/index-51c76e68.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30041702,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "notesme",
+  "checkedAt": "2026-12-03T05:23:48.132Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "stban1983/notesme is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "stban1983/notesme",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stban1983/notesme:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stban1983/notesme:latest",
+        "digest": "sha256:ea72f1d00132ccac32a74c42c1a9bbe74d2c1e32cf6073cde62d8a8ea97102c6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.6s",
+      "evidence": {
+        "container": "hivra-verify-notesme-o0yzei",
+        "hostPort": 3831,
+        "image": "ghcr.io/stban1983/notesme:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-notesme-o0yzei",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3831:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-notesme-o0yzei-data:/app/data",
+          "ghcr.io/stban1983/notesme:latest"
+        ],
+        "pullStdout": "e\n94e6789aef53: Verifying Checksum\n94e6789aef53: Download complete\n04f886017a72: Pull complete\n40028eda5c69: Pull complete\n59e89a7e13cc: Pull complete\nac53991d00c8: Pull complete\n7e6eb0766ed1: Pull complete\n94e6789aef53: Pull complete\n49f064f39a92: Pull complete\neefa2230d380: Pull complete\n1677d060c0db: Pull complete\nDigest: sha256:ea72f1d00132ccac32a74c42c1a9bbe74d2c1e32cf6073cde62d8a8ea97102c6\nStatus: Downloaded newer image for ghcr.io/stban1983/notesme:latest\nghcr.io/stban1983/notesme:latest\n",
+        "runStdout": "d2cfe06744f4896dae5a6241da1511199207453a7f21363382f9acabb9c89a50",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.6,
+          "attempts": 4
+        },
+        "memUsage": "53.24MiB / 7.747GiB",
+        "memBytes": 55826186
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-notesme-o0yzei",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55048,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\r\n<html lang=\"en\" data-theme=\"dark\">\r\n<head>\r\n    <meta charset=\"UTF-8\">\r\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\r\n    <title>NotesMe</title>\r\n    <link rel=\"manifest\" href=\"/manifest.json\">\r\n    <meta name=\"theme-color\" content=\"#0f0f13\">\r\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\r\n    <link rel=\"icon\" href=\"/static/logo.svg\" type=\"im",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 53.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 55826186,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

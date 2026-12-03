@@ -1,0 +1,136 @@
+{
+  "slug": "streamforge",
+  "checkedAt": "2026-12-03T05:57:25.924Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ashveebee/streamforge is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ashveebee/streamforge",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ashveebee/streamforge:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ashveebee/streamforge:latest",
+        "digest": "sha256:ba052da7c50a731803e0ae3e6e2cd95bf58ddcc7bd01380c3c96019c718d40d8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-streamforge-dchj4b",
+        "hostPort": 3936,
+        "image": "ghcr.io/ashveebee/streamforge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-streamforge-dchj4b",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3936:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-streamforge-dchj4b-streamforge-data:/data",
+          "ghcr.io/ashveebee/streamforge:latest"
+        ],
+        "pullStdout": "952dff9528e: Download complete\n79acb826898f: Pull complete\n4ab6a07618aa: Pull complete\n1a8ae198b212: Pull complete\na17456f23191: Pull complete\n17954bb8e815: Pull complete\n8d512237489b: Pull complete\n4996852e0dc2: Pull complete\n483c0fbb054e: Pull complete\nfd632ffe1bc5: Pull complete\n2952dff9528e: Pull complete\nDigest: sha256:ba052da7c50a731803e0ae3e6e2cd95bf58ddcc7bd01380c3c96019c718d40d8\nStatus: Downloaded newer image for ghcr.io/ashveebee/streamforge:latest\nghcr.io/ashveebee/streamforge:latest\n",
+        "runStdout": "3dc4203583ba24e4c55e001a8e2f5d6a040637e44e340164bd62fc32d7f0b806",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "65.01MiB / 7.747GiB",
+        "memBytes": 68167926
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-streamforge-dchj4b",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50334,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#07080d\" />\n    <meta name=\"color-scheme\" content=\"dark\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"manifest\" href=\"/manifest.webmanifest\" />",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Brycxzdf.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 65.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 68167926,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

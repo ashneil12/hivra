@@ -1,0 +1,135 @@
+{
+  "slug": "gameshelf",
+  "checkedAt": "2026-12-03T05:34:28.494Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ShannonWetnight/GameShelf is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ShannonWetnight/GameShelf",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/shannonwetnight/gameshelf:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/shannonwetnight/gameshelf:latest",
+        "digest": "sha256:49549ced88ec1c4576fea318ea71f6e8b1dd962c64c7c9f8db38d24599e33b5d",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-gameshelf-7dflnn",
+        "hostPort": 3852,
+        "image": "ghcr.io/shannonwetnight/gameshelf:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gameshelf-7dflnn",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3852:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gameshelf-7dflnn-games:/games",
+          "ghcr.io/shannonwetnight/gameshelf:latest"
+        ],
+        "pullStdout": "\nbbb352c174b7: Download complete\n0589ed62303e: Verifying Checksum\n0589ed62303e: Download complete\nfb94f4e43490: Verifying Checksum\nfb94f4e43490: Download complete\ne2de96513ba9: Pull complete\nbbb352c174b7: Pull complete\n6c88d6c5a81d: Pull complete\n0589ed62303e: Pull complete\nfb94f4e43490: Pull complete\nDigest: sha256:49549ced88ec1c4576fea318ea71f6e8b1dd962c64c7c9f8db38d24599e33b5d\nStatus: Downloaded newer image for ghcr.io/shannonwetnight/gameshelf:latest\nghcr.io/shannonwetnight/gameshelf:latest\n",
+        "runStdout": "36731b46ab4f2069250cf86fba7ab3f1c5e1feb83ad15ce1cdb4f9d4d4bccd7b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "45.8MiB / 7.747GiB",
+        "memBytes": 48024781
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gameshelf-7dflnn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58142,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>GameShelf</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <link rel=\"stylesheet\" href=\"/styles.css\">\n</head>\n<body>\n  <header class=\"gs-header\">\n    <div class=\"gs-header-row\">\n      <button id=\"gs-refresh-trigger\" class=\"gs-refresh\" type=\"button\" aria-label=\"Refresh game library\">\n        <i",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 45.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 48024781,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
