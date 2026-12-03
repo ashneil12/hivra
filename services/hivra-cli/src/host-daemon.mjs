@@ -163,19 +163,53 @@ export async function startHostDaemon({
   let heartbeatTimer = null;
   let pollTimer = null;
   let pollingBusy = false;
+  const localCeilings = {
+    allowRemoteCommands: Boolean(allowRemoteCommands),
+    allowScreenStream: Boolean(allowScreenStream),
+    lanDiscoverable: Boolean(lanDiscoverable),
+    agentIsolationMode: agentIsolationMode === "docker-subnet" ? "docker-subnet" : "host",
+    agentEgressPolicy: agentEgressPolicy === "offline" ? "offline" : agentEgressPolicy,
+    workspaceRoot: typeof workspaceRoot === "string" ? workspaceRoot.trim() : "",
+  };
   let hostSettings = {
     lidClosedAwake: lidClosed,
-    allowRemoteCommands,
-    allowScreenStream,
+    allowRemoteCommands: localCeilings.allowRemoteCommands,
+    allowScreenStream: localCeilings.allowScreenStream,
     allowAgents: true,
-    lanDiscoverable,
-    agentIsolationMode,
+    lanDiscoverable: localCeilings.lanDiscoverable,
+    agentIsolationMode: localCeilings.agentIsolationMode,
     agentSubnetCidr,
-    agentEgressPolicy,
-    workspaceRoot,
+    agentEgressPolicy: localCeilings.agentEgressPolicy,
+    workspaceRoot: localCeilings.workspaceRoot,
     maxAgentCpu: 2,
     maxAgentMemoryGb: 4,
   };
+
+  function applyRemoteHostSettings(remote) {
+    const merged = { ...hostSettings, ...remote };
+    if (!localCeilings.allowRemoteCommands) merged.allowRemoteCommands = false;
+    if (!localCeilings.allowScreenStream) merged.allowScreenStream = false;
+    if (!localCeilings.lanDiscoverable) merged.lanDiscoverable = false;
+    if (localCeilings.agentIsolationMode === "docker-subnet") {
+      merged.agentIsolationMode = "docker-subnet";
+    }
+    if (localCeilings.agentEgressPolicy === "offline") {
+      merged.agentEgressPolicy = "offline";
+    }
+    if (localCeilings.workspaceRoot) {
+      const candidateRoot = typeof merged.workspaceRoot === "string" ? merged.workspaceRoot.trim() : "";
+      if (!candidateRoot) {
+        merged.workspaceRoot = localCeilings.workspaceRoot;
+      } else {
+        try {
+          merged.workspaceRoot = assertWithinWorkspace(localCeilings.workspaceRoot, candidateRoot);
+        } catch {
+          merged.workspaceRoot = localCeilings.workspaceRoot;
+        }
+      }
+    }
+    hostSettings = merged;
+  }
 
   const powerResult = applyPower
     ? applyPowerPolicy({ lidClosed, keepAwake, dryRun: false, cliDir })
@@ -185,18 +219,18 @@ export async function startHostDaemon({
     lidClosedAwake: Boolean(lidClosed && (powerResult.applied || !applyPower)),
   });
   let stopped = false;
-  const refreshCapabilitiesAsync = async () => {
+  const refreshCapabilitiesAsync = async ({ reuseBase = false } = {}) => {
     if (stopped) return;
     try {
       const next = await collectLocalCapabilitiesAsync({
         lidClosedAwake: Boolean(lidClosed && (powerResult.applied || !applyPower)),
+        baseCapabilities: reuseBase ? capabilities : null,
       });
       if (!stopped) capabilities = next;
     } catch {
       // Keep previous capability snapshot on transient probe error.
     }
   };
-  void refreshCapabilitiesAsync();
   const jobManager = new HostJobManager();
   const sshFingerprintSha256 = createHash("sha256")
     .update(identity.publicKeyPem)
@@ -246,12 +280,15 @@ export async function startHostDaemon({
 
       let child;
       let tempEnvFile = null;
+      let containerName = null;
+      let isDetachedGroup = false;
       try {
-        const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+        const wsRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
         if (hostSettings.agentIsolationMode === "docker-subnet") {
+          containerName = `hivra-cmd-${randomUUID().slice(0, 12)}`;
           tempEnvFile = writeEphemeralEnvFile(mergedEnv, os.tmpdir());
           const dockerArgs = buildIsolatedDockerExecArgs({
-            workspaceRoot: workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces"),
+            workspaceRoot: wsRoot || path.join(os.homedir(), ".hivra", "workspaces"),
             cwd,
             command,
             networkName: DEFAULT_AGENT_NETWORK_NAME,
@@ -259,18 +296,21 @@ export async function startHostDaemon({
             maxCpu: hostSettings.maxAgentCpu || 2,
             maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
             envFilePath: tempEnvFile,
+            containerName,
           });
           child = spawn("docker", dockerArgs, {
             env: process.env,
             stdio: ["ignore", "pipe", "pipe"],
           });
         } else {
-          const spawnCwd = workspaceRoot ? assertWithinWorkspace(workspaceRoot, cwd || "") : (cwd || undefined);
+          const spawnCwd = wsRoot ? assertWithinWorkspace(wsRoot, cwd || "") : (cwd || undefined);
           const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
           const shellArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
+          isDetachedGroup = process.platform !== "win32";
           child = spawn(shellBin, shellArgs, {
             cwd: spawnCwd,
             env: scrubSensitiveHostEnv(process.env, mergedEnv),
+            detached: isDetachedGroup,
             stdio: ["ignore", "pipe", "pipe"],
           });
         }
@@ -290,10 +330,46 @@ export async function startHostDaemon({
       let stdout = "";
       let stderr = "";
       let timedOut = false;
+      let settled = false;
+      let sigkillTimer = null;
       const cap = 65536;
+      const cleanupEnv = () => {
+        if (tempEnvFile) {
+          try { rmSync(tempEnvFile, { force: true }); } catch {}
+          tempEnvFile = null;
+        }
+      };
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (sigkillTimer) clearTimeout(sigkillTimer);
+        cleanupEnv();
+        resolve(result);
+      };
       const timer = setTimeout(() => {
         timedOut = true;
-        try { child.kill("SIGTERM"); } catch {}
+        if (containerName) {
+          try { execFile("docker", ["rm", "-f", containerName], { timeout: 5_000 }, () => {}); } catch {}
+        }
+        try {
+          if (isDetachedGroup && child.pid) process.kill(-child.pid, "SIGTERM");
+          else child.kill("SIGTERM");
+        } catch {
+          try { child.kill("SIGTERM"); } catch {}
+        }
+        sigkillTimer = setTimeout(() => {
+          try {
+            if (isDetachedGroup && child.pid) process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {
+            try { child.kill("SIGKILL"); } catch {}
+          }
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish({ status: "timed_out", exitCode: 124, stdout, stderr: stderr || "Command timed out." });
+        }, 2000);
+        sigkillTimer.unref?.();
       }, Math.max(5, Math.min(300, timeoutSeconds)) * 1000);
 
       child.stdout?.on("data", (chunk) => {
@@ -302,22 +378,12 @@ export async function startHostDaemon({
       child.stderr?.on("data", (chunk) => {
         if (stderr.length < cap) stderr += chunk.toString("utf8").slice(0, cap - stderr.length);
       });
-      const cleanupEnv = () => {
-        if (tempEnvFile) {
-          try { rmSync(tempEnvFile, { force: true }); } catch {}
-          tempEnvFile = null;
-        }
-      };
       child.on("error", (err) => {
-        clearTimeout(timer);
-        cleanupEnv();
-        resolve({ status: "failed", exitCode: 1, stdout, stderr: err.message });
+        finish({ status: "failed", exitCode: 1, stdout, stderr: err.message });
       });
       child.on("close", (code) => {
-        clearTimeout(timer);
-        cleanupEnv();
         const exitCode = typeof code === "number" ? code : 1;
-        resolve({
+        finish({
           status: timedOut ? "timed_out" : exitCode === 0 ? "completed" : "failed",
           exitCode,
           stdout,
@@ -330,8 +396,12 @@ export async function startHostDaemon({
   const MAX_HOST_FILE_BYTES = 256 * 1024;
   const MAX_PROXY_BODY_BYTES = 512 * 1024;
 
-  function executeLoopbackHttpProxy(rawPayload) {
+  function executeLoopbackHttpProxy(rawPayload, { timeoutSeconds = 15 } = {}) {
     return new Promise((resolve) => {
+      if (hostSettings.agentEgressPolicy === "offline") {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Loopback proxy is disabled when host egress policy is offline." });
+        return;
+      }
       let payload;
       try {
         payload = typeof rawPayload === "string" ? JSON.parse(rawPayload) : rawPayload;
@@ -344,14 +414,28 @@ export async function startHostDaemon({
         resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy port must be 1..65535." });
         return;
       }
+      if (typeof actualDaemonPort === "number" && port === actualDaemonPort) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy cannot target the Hivra host daemon port." });
+        return;
+      }
       const method = String(payload?.method || "GET").toUpperCase();
       if (!["GET", "HEAD", "POST"].includes(method)) {
         resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy only supports GET, HEAD, or POST." });
         return;
       }
       const rawPath = String(payload?.path || "/");
-      if (!rawPath.startsWith("/") || /[\r\n\0]/.test(rawPath)) {
-        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy path must start with '/' and contain no newlines." });
+      let pathValid = rawPath.startsWith("/") && rawPath.length <= 2048;
+      if (pathValid) {
+        for (let i = 0; i < rawPath.length; i += 1) {
+          const code = rawPath.charCodeAt(i);
+          if (code <= 0x20 || code >= 0x7f) {
+            pathValid = false;
+            break;
+          }
+        }
+      }
+      if (!pathValid) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy path must start with '/' and contain only printable ASCII characters." });
         return;
       }
       const reqHeaders = {};
@@ -370,55 +454,104 @@ export async function startHostDaemon({
         resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy request body exceeds 512 KB cap." });
         return;
       }
-      if (bodyBuf) reqHeaders["content-length"] = String(bodyBuf.length);
+      if (bodyBuf) {
+        reqHeaders["content-length"] = String(bodyBuf.length);
+      } else if (method === "POST") {
+        reqHeaders["content-length"] = "0";
+      }
 
-      const req = http.request(
-        {
-          hostname: "127.0.0.1",
-          port,
-          method,
-          path: rawPath,
-          headers: reqHeaders,
-          timeout: 12_000,
-        },
-        (res) => {
-          const chunks = [];
-          let total = 0;
-          let truncated = false;
-          res.on("data", (chunk) => {
-            if (total >= MAX_PROXY_BODY_BYTES) {
-              truncated = true;
-              return;
-            }
-            const remaining = MAX_PROXY_BODY_BYTES - total;
-            const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-            chunks.push(slice);
-            total += slice.length;
-            if (chunk.length > remaining) truncated = true;
-          });
-          res.on("end", () => {
-            const full = Buffer.concat(chunks);
-            resolve({
-              status: "completed",
-              exitCode: 0,
-              stdout: "",
-              stderr: "",
-              resultJson: {
-                statusCode: res.statusCode ?? 200,
-                contentType: String(res.headers["content-type"] || "application/octet-stream"),
-                bodyBase64: full.toString("base64"),
-                bytes: full.length,
-                truncated,
-              },
+      const timeoutMs = Math.max(5_000, Math.min(60_000, Math.round((Number(timeoutSeconds) || 15) * 1000)));
+      let settled = false;
+      let req;
+      const done = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(wallTimer);
+        resolve(result);
+      };
+      const wallTimer = setTimeout(() => {
+        const err = new Error(`Loopback service timed out after ${Math.round(timeoutMs / 1000)}s.`);
+        try { req?.destroy(err); } catch {}
+        done({ status: "timed_out", exitCode: 124, stdout: "", stderr: err.message });
+      }, timeoutMs);
+
+      try {
+        req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port,
+            method,
+            path: rawPath,
+            headers: reqHeaders,
+            timeout: timeoutMs,
+          },
+          (res) => {
+            const chunks = [];
+            let total = 0;
+            let truncated = false;
+            const finishResponse = () => {
+              const full = Buffer.concat(chunks);
+              done({
+                status: "completed",
+                exitCode: 0,
+                stdout: "",
+                stderr: "",
+                resultJson: {
+                  statusCode: res.statusCode ?? 200,
+                  contentType: String(res.headers["content-type"] || "application/octet-stream"),
+                  bodyBase64: full.toString("base64"),
+                  bytes: full.length,
+                  truncated,
+                },
+              });
+            };
+            res.on("data", (chunk) => {
+              if (settled) return;
+              const remaining = MAX_PROXY_BODY_BYTES - total;
+              if (remaining <= 0) {
+                truncated = true;
+                finishResponse();
+                res.destroy();
+                req.destroy();
+                return;
+              }
+              const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+              chunks.push(slice);
+              total += slice.length;
+              if (chunk.length > remaining || total >= MAX_PROXY_BODY_BYTES) {
+                truncated = chunk.length > remaining;
+                if (truncated) {
+                  finishResponse();
+                  res.destroy();
+                  req.destroy();
+                }
+              }
             });
-          });
-        },
-      );
+            res.on("end", finishResponse);
+            res.on("error", (err) => {
+              done({
+                status: "failed",
+                exitCode: 1,
+                stdout: "",
+                stderr: err instanceof Error ? err.message : String(err),
+              });
+            });
+          },
+        );
+      } catch (err) {
+        done({
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
       req.on("timeout", () => {
-        req.destroy(new Error("Loopback service timed out after 12s."));
+        req.destroy(new Error(`Loopback service timed out after ${Math.round(timeoutMs / 1000)}s.`));
       });
       req.on("error", (err) => {
-        resolve({
+        done({
           status: "failed",
           exitCode: 1,
           stdout: "",
@@ -537,7 +670,8 @@ export async function startHostDaemon({
           execFile("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "60", tmpPath], { timeout: 10_000 }, () => finish(null));
         });
       } else if (process.platform === "win32") {
-        const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save('${tmpPath}',[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`;
+        const safePsPath = tmpPath.replaceAll("'", "''");
+        const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save('${safePsPath}',[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`;
         execFile("powershell", ["-NoProfile", "-Command", ps], { timeout: 15_000 }, (err) => finish(err));
       } else {
         execFile("scrot", [tmpPath], { timeout: 15_000 }, (err) => {
@@ -572,7 +706,7 @@ export async function startHostDaemon({
       const parsed = await response.json().catch(() => ({}));
       const data = parsed?.data ?? parsed;
       if (data?.settings && typeof data.settings === "object") {
-        hostSettings = { ...hostSettings, ...data.settings };
+        applyRemoteHostSettings(data.settings);
       }
       const cmd = data?.command;
       if (cmd && typeof cmd.id === "string") {
@@ -628,14 +762,18 @@ export async function startHostDaemon({
             result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
           }
         } else if (cmd.kind === "job_kill") {
-          try {
-            const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
-              ? JSON.parse(cmd.command)
-              : { jobId: String(cmd.command || "").trim() };
-            const killed = jobManager.kill(payload.jobId);
-            result = { status: "completed", exitCode: 0, stdout: `Stopped ${killed.id}`, stderr: "", resultJson: { job: killed } };
-          } catch (err) {
-            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            try {
+              const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+                ? JSON.parse(cmd.command)
+                : { jobId: String(cmd.command || "").trim() };
+              const killed = jobManager.kill(payload.jobId);
+              result = { status: "completed", exitCode: 0, stdout: `Stopped ${killed.id}`, stderr: "", resultJson: { job: killed } };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
           }
         } else if (cmd.kind === "service_list") {
           if (!hostSettings.allowRemoteCommands) {
@@ -652,7 +790,9 @@ export async function startHostDaemon({
           }
         } else if (cmd.kind === "http_proxy") {
           result = hostSettings.allowRemoteCommands
-            ? await executeLoopbackHttpProxy(cmd.command)
+            ? await executeLoopbackHttpProxy(cmd.command, {
+                timeoutSeconds: typeof cmd.timeoutSeconds === "number" ? cmd.timeoutSeconds : 15,
+              })
             : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote preview proxy disabled in host settings." };
         } else if (cmd.kind === "sync_apply") {
           if (!hostSettings.allowRemoteCommands) {
@@ -778,12 +918,14 @@ export async function startHostDaemon({
 
   const httpServer = http.createServer(async (req, res) => {
     const json = (status, body) => {
+      if (res.writableEnded) return;
       res.writeHead(status, {
         "content-type": "application/json",
         "cache-control": "no-store",
       });
       res.end(JSON.stringify(body));
     };
+    try {
 
     if (req.method === "GET" && req.url === "/v1/health") {
       return json(200, {
@@ -849,7 +991,12 @@ export async function startHostDaemon({
           });
         }
       } else if (rawHubUrl && heartbeatToken) {
-        const safeHub = assertSafeHubUrl(rawHubUrl);
+        let safeHub;
+        try {
+          safeHub = assertSafeHubUrl(rawHubUrl);
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : "Invalid hub URL." });
+        }
         identity = updateHostIdentity({ pairedHubUrl: safeHub, heartbeatToken }, cliDir);
         scheduleHeartbeats();
         void sendHeartbeat();
@@ -872,6 +1019,9 @@ export async function startHostDaemon({
     }
 
     return json(404, { error: "Not found" });
+    } catch (error) {
+      return json(500, { error: error instanceof Error ? error.message : "Host daemon error." });
+    }
   });
 
   await new Promise((resolve, reject) => {
@@ -934,6 +1084,7 @@ export async function startHostDaemon({
       sshPort: 22,
       sshHostFingerprintSha256: `SHA256:${sshFingerprintSha256}`,
       capabilities,
+      settings: { ...hostSettings },
     };
   }
 
@@ -988,6 +1139,10 @@ export async function startHostDaemon({
   }
 
   scheduleHeartbeats();
+  const initialProbeTimer = setTimeout(() => {
+    void refreshCapabilitiesAsync({ reuseBase: true });
+  }, 25);
+  initialProbeTimer.unref?.();
 
   return {
     nodeId: identity.nodeId,

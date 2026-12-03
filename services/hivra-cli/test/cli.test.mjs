@@ -1358,7 +1358,7 @@ test("Fleet OS CLI commands (models env, sync, previews, secrets, fleet dispatch
       stderr: { write: () => {} },
     });
     assert.equal(envCode, 0);
-    assert.equal(JSON.parse(envOut).OPENAI_BASE_URL, "https://hivra.cloud/api/infrastructure/fleet/models");
+    assert.equal(JSON.parse(envOut).OPENAI_BASE_URL, "https://hivra.cloud/api/infrastructure/fleet/models/v1");
 
     const dispatchCall = await handleMcpMessage(
       {

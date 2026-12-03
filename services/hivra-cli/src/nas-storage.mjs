@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 
 const SHARE_URI_REGEX = /^(smb|nfs):\/\/([A-Za-z0-9._-]+)(:[0-9]{1,5})?(\/[A-Za-z0-9._/@-]+)$/;
 
@@ -41,6 +41,20 @@ export function listMountedNasShares({ execImpl = execFileSync, platform = proce
   }
 }
 
+export async function listMountedNasSharesAsync({ platform = process.platform } = {}) {
+  if (platform === "win32") return [];
+  const raw = await new Promise((resolve) => {
+    try {
+      execFile("df", ["-Pk"], { encoding: "utf8", timeout: 1_500 }, (err, stdout) => {
+        resolve(err ? null : stdout);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+  return raw ? parseDfNetworkShares(raw) : [];
+}
+
 export function planNasMount({ shareUri, mountPoint, platform = process.platform } = {}) {
   const cleanUri = String(shareUri || "").trim();
   const match = cleanUri.match(SHARE_URI_REGEX);
@@ -53,19 +67,27 @@ export function planNasMount({ shareUri, mountPoint, platform = process.platform
   }
   const protocol = match[1];
   const host = match[2];
+  const rawPort = match[3] ? match[3].slice(1) : "";
+  const portNum = rawPort ? Number.parseInt(rawPort, 10) : null;
+  if (portNum !== null && (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)) {
+    throw new Error("Share URI port must be between 1 and 65535.");
+  }
   const exportPath = match[4];
 
   if (platform === "darwin") {
     if (protocol === "smb") {
       return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount_smbfs", cleanUri, cleanMount] };
     }
-    return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount_nfs", `${host}:${exportPath}`, cleanMount] };
+    const nfsOpts = portNum ? ["-o", `port=${portNum}`] : [];
+    return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount_nfs", ...nfsOpts, `${host}:${exportPath}`, cleanMount] };
   }
   if (platform === "linux") {
     if (protocol === "smb") {
-      return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount", "-t", "cifs", `//${host}${exportPath}`, cleanMount] };
+      const cifsOpts = portNum ? ["-o", `port=${portNum}`] : [];
+      return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount", "-t", "cifs", ...cifsOpts, `//${host}${exportPath}`, cleanMount] };
     }
-    return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount", "-t", "nfs", `${host}:${exportPath}`, cleanMount] };
+    const nfsOpts = portNum ? ["-o", `port=${portNum}`] : [];
+    return { protocol, shareUri: cleanUri, mountPoint: cleanMount, command: ["mount", "-t", "nfs", ...nfsOpts, `${host}:${exportPath}`, cleanMount] };
   }
   return {
     protocol,

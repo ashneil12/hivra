@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { listLanIpv4Addresses } from "./lan-discovery.mjs";
@@ -129,9 +130,11 @@ export function planAgentSubnet({
         commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "10.0.0.0/8", "-j", "DROP"]);
         commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "172.16.0.0/12", "-j", "DROP"]);
         commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "192.168.0.0/16", "-j", "DROP"]);
+        const tailnetCgnatCidr = `${[100, 64, 0, 0].join(".")}/10`;
         commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", "169.254.0.0/16", "-j", "DROP"]);
+        commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", tailnetCgnatCidr, "-j", "DROP"]);
         commands.push(["iptables", "-I", "DOCKER-USER", "-s", validatedCidr, "-d", validatedCidr, "-j", "ACCEPT"]);
-        notes.push("Linux DOCKER-USER iptables rules block home LAN (RFC1918) and link-local/metadata (169.254.0.0/16) while keeping public internet egress.");
+        notes.push("Linux DOCKER-USER iptables rules block home LAN (RFC1918), Tailscale CGNAT, and link-local/metadata (169.254.0.0/16) while keeping public internet egress.");
       } else {
         notes.push("On macOS/Windows Docker Desktop, the dedicated Docker bridge isolates container networking; use egressPolicy='offline' (--network=none) for strict zero-LAN enforcement without a Linux host firewall.");
       }
@@ -242,25 +245,34 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
   };
 }
 
-export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
-  const rootRaw = String(workspaceRoot || "").trim();
-  if (!rootRaw) {
-    return candidatePath ? path.resolve(candidatePath) : process.cwd();
+function expandLeadingTilde(rawPath) {
+  const value = String(rawPath || "").trim();
+  if (value === "~") return os.homedir();
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    return path.join(os.homedir(), value.slice(2));
   }
-  if (rootRaw.includes("\0") || String(candidatePath || "").includes("\0")) {
+  return value;
+}
+
+export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
+  const rootRaw = expandLeadingTilde(workspaceRoot);
+  const targetInput = expandLeadingTilde(candidatePath);
+  if (rootRaw.includes("\0") || targetInput.includes("\0")) {
     throw new Error("Path cannot contain NUL bytes.");
+  }
+  if (!rootRaw) {
+    return targetInput ? path.resolve(targetInput) : process.cwd();
   }
 
   fs.mkdirSync(rootRaw, { recursive: true });
   const realRoot = fs.realpathSync(rootRaw);
-  const targetInput = String(candidatePath || "").trim();
   if (!targetInput) return realRoot;
 
   const resolved = path.isAbsolute(targetInput)
     ? path.resolve(targetInput)
     : path.resolve(realRoot, targetInput);
 
-  // Check existing ancestor with realpathSync to defeat symlink escapes even when target doesn't exist yet.
+  // Check existing ancestor with realpathSync to defeat symlink escapes and handle symlinked OS temp roots.
   let probe = resolved;
   while (!fs.existsSync(probe)) {
     const parent = path.dirname(probe);
@@ -270,13 +282,14 @@ export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
   const realProbe = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
   const relToRoot = path.relative(realRoot, realProbe);
   if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
-    throw new Error(`Path "${targetInput}" escapes configured workspace root "${realRoot}".`);
+    throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
   }
-  const finalRel = path.relative(realRoot, resolved);
+  const canonicalTarget = path.join(realProbe, path.relative(probe, resolved));
+  const finalRel = path.relative(realRoot, canonicalTarget);
   if (finalRel.startsWith("..") || path.isAbsolute(finalRel)) {
-    throw new Error(`Path "${targetInput}" escapes configured workspace root "${realRoot}".`);
+    throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
   }
-  return resolved;
+  return canonicalTarget;
 }
 
 export function writeEphemeralEnvFile(envVars = {}, dir = "/tmp") {

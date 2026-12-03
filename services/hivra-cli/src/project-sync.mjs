@@ -23,8 +23,14 @@ export function validatePeerTarget(peerTarget) {
   if (!clean || clean.length > 512) {
     throw new Error("Peer sync target cannot be empty or exceed 512 characters.");
   }
-  if (clean.startsWith("-") || /[\0\r\n]/.test(clean)) {
+  if (clean.startsWith("-") || /[\0\r\n\s]/.test(clean)) {
     throw new Error("Peer sync target contains forbidden characters or leading dash.");
+  }
+  const isRemoteScheme = /^(?:ssh|docker):\/\/[A-Za-z0-9._@:-]+\/.+/.test(clean);
+  const isUserHostPath = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+/.test(clean);
+  const isHostPath = /^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(clean);
+  if (!isRemoteScheme && !isUserHostPath && !isHostPath) {
+    throw new Error("Peer sync target must use a remote transport (user@host:/path, ssh://..., or docker://...) — bare local paths are not allowed.");
   }
   return clean;
 }
@@ -134,8 +140,8 @@ export function getProjectSyncStatus({ slug = null, execImpl = execFileSync } = 
   if (!probe.installed) {
     return { ok: false, mutagenInstalled: false, sessions: [], installHint: probe.installHint };
   }
+  const filterBase = slug ? mutagenSessionName(slug) : null;
   const args = ["sync", "list", "--template", "{{json .}}"];
-  if (slug) args.push(mutagenSessionName(slug));
   try {
     const raw = String(
       execImpl("mutagen", args, {
@@ -145,15 +151,18 @@ export function getProjectSyncStatus({ slug = null, execImpl = execFileSync } = 
       }) || "",
     ).trim();
     const parsed = raw ? JSON.parse(raw) : [];
-    const list = (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean).map((s) => ({
-      name: s.name || null,
-      identifier: s.identifier || null,
-      status: s.status || "unknown",
-      paused: Boolean(s.paused),
-      conflicts: Array.isArray(s.conflicts) ? s.conflicts.length : 0,
-      alpha: s.alpha?.path || null,
-      beta: s.beta?.path || null,
-    }));
+    const list = (Array.isArray(parsed) ? parsed : [parsed])
+      .filter(Boolean)
+      .map((s) => ({
+        name: s.name || null,
+        identifier: s.identifier || null,
+        status: s.status || "unknown",
+        paused: Boolean(s.paused),
+        conflicts: Array.isArray(s.conflicts) ? s.conflicts.length : 0,
+        alpha: s.alpha?.path || null,
+        beta: s.beta?.path || null,
+      }))
+      .filter((s) => !filterBase || s.name === filterBase || (typeof s.name === "string" && s.name.startsWith(`${filterBase}-`)));
     return { ok: true, mutagenInstalled: true, sessions: list };
   } catch (err) {
     return {

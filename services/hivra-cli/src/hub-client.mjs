@@ -230,7 +230,9 @@ export class HubClient {
     });
     const parsed = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(parsed?.error || `Hub request ${method} ${pathname} failed (${response.status}).`);
+      const err = new Error(parsed?.error || `Hub request ${method} ${pathname} failed (${response.status}).`);
+      err.status = response.status;
+      throw err;
     }
     return parsed;
   }
@@ -249,14 +251,22 @@ export class HubClient {
     return response.json().catch(() => ({ status: response.ok ? "healthy" : "unhealthy" }));
   }
 
+  async listLanHosts() {
+    const lanHostsRes = await this.request("/api/infrastructure/lan-hosts");
+    return lanHostsRes?.data?.hosts ?? lanHostsRes?.hosts ?? [];
+  }
+
   async listHosts() {
-    const [connectionsRes, lanHostsRes] = await Promise.all([
-      this.request("/api/infrastructure/connections").catch(() => ({ data: { connections: [] } })),
-      this.request("/api/infrastructure/lan-hosts").catch(() => ({ data: { hosts: [] } })),
+    const [connectionsRes, lanHosts] = await Promise.all([
+      this.request("/api/infrastructure/connections").catch((err) => {
+        if (err && err.status === 401) throw err;
+        return { data: { connections: [] } };
+      }),
+      this.listLanHosts(),
     ]);
     return {
       connections: connectionsRes?.data?.connections ?? connectionsRes?.connections ?? [],
-      lanHosts: lanHostsRes?.data?.hosts ?? lanHostsRes?.hosts ?? [],
+      lanHosts,
     };
   }
 
@@ -338,12 +348,16 @@ export class HubClient {
           lanHosts: Array.isArray(data.lanHosts) ? data.lanHosts : [],
         };
       }
-    } catch {
+    } catch (err) {
+      if (!err || err.status !== 404) throw err;
       // Fallback for older hubs without /api/cli/computers.
     }
     const [agentsRes, hosts] = await Promise.all([
-      this.request("/api/hivra/agents").catch(() => ({ agents: [] })),
-      this.listHosts().catch(() => ({ lanHosts: [] })),
+      this.request("/api/hivra/agents").catch((err) => {
+        if (err && err.status === 404) return { agents: [] };
+        throw err;
+      }),
+      this.listHosts(),
     ]);
     return {
       computers: agentsRes?.agents ?? agentsRes?.data?.agents ?? [],
@@ -429,7 +443,7 @@ export class HubClient {
   }
 
   async resolveHostId(hostNameOrId) {
-    const { lanHosts } = await this.listHosts();
+    const lanHosts = await this.listLanHosts();
     const needle = String(hostNameOrId || "").trim().toLowerCase();
     const match = (lanHosts || []).find(
       (h) =>
@@ -467,6 +481,21 @@ export class HubClient {
   async listHostCommands(hostId, limit = 20) {
     const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?limit=${limit}`);
     return res?.data?.commands ?? res?.commands ?? [];
+  }
+
+  async getHostCommand(hostId, commandId) {
+    try {
+      const res = await this.request(
+        `/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?commandId=${encodeURIComponent(commandId)}`,
+      );
+      if (res?.data?.command) return res.data.command;
+      const list = res?.data?.commands ?? res?.commands ?? [];
+      return list.find((c) => c.id === commandId) ?? null;
+    } catch (err) {
+      if (err && err.status !== 404 && err.status !== 400) throw err;
+      const list = await this.listHostCommands(hostId, 20);
+      return list.find((c) => c.id === commandId) ?? null;
+    }
   }
 
   async readHostFile(hostNameOrId, remotePath, { waitMs = 30_000 } = {}) {
@@ -545,13 +574,15 @@ export class HubClient {
     });
   }
 
-  async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, secretsEnv, projectSlug, waitMs = 30_000 } = {}) {
+  async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, secretsEnv, projectSlug, waitMs } = {}) {
     const host = await this.resolveHostId(hostNameOrId);
     const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds, secretsEnv, projectSlug });
-    const deadline = Date.now() + waitMs;
+    const effectiveWaitMs = typeof waitMs === "number"
+      ? waitMs
+      : Math.max(30_000, (Number(timeoutSeconds) || 60) * 1000 + 10_000);
+    const deadline = Date.now() + effectiveWaitMs;
     while (Date.now() < deadline) {
-      const list = await this.listHostCommands(host.id, 20);
-      const found = list.find((c) => c.id === queued.id);
+      const found = await this.getHostCommand(host.id, queued.id);
       if (found && (found.status === "completed" || found.status === "failed" || found.status === "timed_out" || found.status === "cancelled")) {
         return { host, command: found };
       }
