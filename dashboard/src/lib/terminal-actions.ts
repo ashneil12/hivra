@@ -1,0 +1,136 @@
+export type PalettePromptKind = "input" | "pick" | "confirm";
+
+export interface PalettePickItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  detail?: string;
+  selected?: boolean;
+}
+
+export interface PalettePromptRequest {
+  promptId: string;
+  kind: PalettePromptKind;
+  title: string;
+  placeholder?: string;
+  value?: string;
+  confirmLabel?: string;
+  items?: PalettePickItem[];
+  multiple?: boolean;
+}
+
+export interface PalettePromptResponse {
+  promptId: string;
+  cancelled: boolean;
+  value?: string;
+  values?: string[];
+  confirmed?: boolean;
+}
+
+export type ActionArgType = "string" | "string?" | "number" | "number?" | "boolean" | "boolean?";
+
+export interface DeclarativeTerminalAction {
+  name: string;
+  title: string;
+  description?: string;
+  category?: string;
+  keywords?: string[];
+  args?: Record<string, ActionArgType>;
+  commandTemplate?: string;
+}
+
+export type KeyModeName = "normal" | "resize" | "navigate";
+
+export function validateActionArgs(
+  action: DeclarativeTerminalAction,
+  provided: Record<string, unknown>
+): { ok: true; coerced: Record<string, string> } | { ok: false; error: string } {
+  const schema = action.args ?? {};
+  const coerced: Record<string, string> = {};
+
+  for (const key of Object.keys(provided)) {
+    if (!(key in schema)) {
+      return { ok: false, error: `Unknown argument "${key}" for action "${action.name}"` };
+    }
+  }
+
+  for (const [key, spec] of Object.entries(schema)) {
+    const optional = spec.endsWith("?");
+    const baseType = optional ? spec.slice(0, -1) : spec;
+    const val = provided[key];
+    if (val === undefined || val === null || val === "") {
+      if (!optional) {
+        return { ok: false, error: `Missing required argument "${key}" for action "${action.name}"` };
+      }
+      continue;
+    }
+    if (baseType === "number") {
+      const n = typeof val === "number" ? val : Number(val);
+      if (!Number.isFinite(n)) {
+        return { ok: false, error: `Argument "${key}" must be a number` };
+      }
+      coerced[key] = String(n);
+    } else if (baseType === "boolean") {
+      if (typeof val === "boolean") {
+        coerced[key] = val ? "true" : "false";
+      } else if (val === "true" || val === "false") {
+        coerced[key] = val;
+      } else {
+        return { ok: false, error: `Argument "${key}" must be a boolean` };
+      }
+    } else {
+      coerced[key] = String(val);
+    }
+  }
+
+  return { ok: true, coerced };
+}
+
+export function renderActionCommand(template: string, args: Record<string, string>): string {
+  return template.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => args[key] ?? "");
+}
+
+export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
+  {
+    name: "new_tab",
+    title: "Terminal: New Tab",
+    description: "Open another persistent shell tab in this workspace",
+    category: "Terminal",
+    keywords: ["shell", "window", "open"],
+  },
+  {
+    name: "rename_tab",
+    title: "Terminal: Rename Active Tab…",
+    description: "Give the current terminal tab a task label (e.g. tests, logs, api)",
+    category: "Terminal",
+    keywords: ["label", "title"],
+  },
+  {
+    name: "nav_back",
+    title: "Navigate: Back to Previous Pane",
+    description: "Jump to the terminal tab you visited before this one (Cmd+[)",
+    category: "Navigate",
+    keywords: ["history", "previous"],
+  },
+  {
+    name: "nav_forward",
+    title: "Navigate: Forward to Next Pane",
+    description: "Step forward in terminal navigation history (Cmd+])",
+    category: "Navigate",
+    keywords: ["history", "next"],
+  },
+  {
+    name: "copy_agent_setup",
+    title: "Agent Stack: Copy Hivra Setup Command",
+    description: "Copy `hivra agent setup --tier workspace-coop --mcp` so local agents learn the Hivra stack",
+    category: "Agents",
+    keywords: ["claude", "codex", "skill", "hook", "mcp"],
+  },
+  {
+    name: "copy_attach_command",
+    title: "BYOT: Copy `hivra attach` Command",
+    description: "Attach from Ghostty, iTerm2, Warp, Kitty, or VS Code into this computer's session",
+    category: "Terminal",
+    keywords: ["ghostty", "iterm", "rex", "attach"],
+  },
+];

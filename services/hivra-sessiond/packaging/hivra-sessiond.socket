@@ -1,0 +1,12 @@
+[Unit]
+Description=Hivra Session Daemon Socket (on-demand & zero-downtime upgrade activation)
+
+[Socket]
+ListenStream=/run/hivra/sessiond.sock
+SocketUser=bux
+SocketGroup=bux
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

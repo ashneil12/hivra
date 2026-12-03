@@ -1,13 +1,40 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Terminal as TerminalIcon, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Command,
+  Loader2,
+  Plus,
+  ShieldAlert,
+  Terminal as TerminalIcon,
+  X,
+} from "lucide-react";
 
 import { TerminalPanel } from "@/components/TerminalPanel";
+import { CommandPalettePrompt } from "@/components/hivra/CommandPalettePrompt";
+import { NeedsAttentionInbox } from "@/components/hivra/NeedsAttentionInbox";
+import { useTerminalAttentionCleanup } from "@/hooks/useTerminalAttentionCleanup";
+import {
+  TerminalNavigationHistory,
+  clearBlockAttention,
+  publishBlockAttention,
+} from "@/lib/attention-inbox-store";
+import { sanitizeDisplayUri, type TabProgramStatusSummary } from "@/lib/program-status";
+import {
+  BUILTIN_TERMINAL_ACTIONS,
+  type DeclarativeTerminalAction,
+  type PalettePromptRequest,
+  type PalettePromptResponse,
+} from "@/lib/terminal-actions";
 import {
   openTerminalWorkspaceTab,
   closeTerminalWorkspaceTab,
   readStoredTerminalWorkspaceState,
+  renameTerminalWorkspaceTab,
   setTerminalWorkspaceActiveTab,
   writeStoredTerminalWorkspaceState,
   type TerminalWorkspaceState,
@@ -77,48 +104,244 @@ function loadInitialWorkspace(instanceId: string): TerminalWorkspaceState {
   );
 }
 
+function createSeededNavHistory(instanceId: string, initialTabId: string): TerminalNavigationHistory {
+  const history = new TerminalNavigationHistory();
+  history.visit({ instanceId, tabId: initialTabId });
+  return history;
+}
+
 export function ShellTerminalWorkspace({
   instanceId,
   isActive,
 }: ShellTerminalWorkspaceProps) {
   const initialWorkspace = useMemo(() => loadInitialWorkspace(instanceId), [instanceId]);
   const [workspace, setWorkspace] = useState<TerminalWorkspaceState>(initialWorkspace);
+  const workspaceRef = useRef<TerminalWorkspaceState>(initialWorkspace);
   const [renderedTabIds, setRenderedTabIds] = useState<string[]>(() => [initialWorkspace.activeTabId]);
+  const [programStatuses, setProgramStatuses] = useState<Record<string, TabProgramStatusSummary | null>>({});
+  const programStatusesRef = useRef<Record<string, TabProgramStatusSummary | null>>({});
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [activePrompt, setActivePrompt] = useState<PalettePromptRequest | null>(null);
+  const pendingFileDownloadRef = useRef<string | null>(null);
+  const [navState, setNavState] = useState({ canGoBack: false, canGoForward: false });
+  const navHistoryRef = useRef<TerminalNavigationHistory | null>(null);
+
+  useTerminalAttentionCleanup(instanceId);
 
   useEffect(() => {
     writeStoredTerminalWorkspaceState(instanceId, workspace);
   }, [instanceId, workspace]);
+
+  const ensureNavHistory = useCallback(() => {
+    if (!navHistoryRef.current) {
+      navHistoryRef.current = createSeededNavHistory(instanceId, workspaceRef.current.activeTabId);
+    }
+    return navHistoryRef.current;
+  }, [instanceId]);
+
+  const syncNavState = useCallback(() => {
+    const history = ensureNavHistory();
+    setNavState({
+      canGoBack: history.canGoBack(),
+      canGoForward: history.canGoForward(),
+    });
+  }, [ensureNavHistory]);
 
   const activeTab = useMemo(
     () => workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null,
     [workspace]
   );
 
+  const activateTabInternal = useCallback(
+    (tabId: string, recordHistory: boolean) => {
+      const nextWorkspace = syncWorkspaceStatuses(
+        setTerminalWorkspaceActiveTab(workspaceRef.current, tabId)
+      );
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
+      if (recordHistory) {
+        ensureNavHistory().visit({ instanceId, tabId });
+        syncNavState();
+      }
+    },
+    [ensureNavHistory, instanceId, syncNavState]
+  );
+
   const handleOpenTab = useCallback(() => {
-    const nextWorkspace = syncWorkspaceStatuses(openTerminalWorkspaceTab(workspace));
+    const nextWorkspace = syncWorkspaceStatuses(openTerminalWorkspaceTab(workspaceRef.current));
+    workspaceRef.current = nextWorkspace;
     setWorkspace(nextWorkspace);
     setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
-  }, [workspace]);
+    ensureNavHistory().visit({ instanceId, tabId: nextWorkspace.activeTabId });
+    syncNavState();
+  }, [ensureNavHistory, instanceId, syncNavState]);
 
-  const handleActivateTab = useCallback((tabId: string) => {
-    const nextWorkspace = syncWorkspaceStatuses(setTerminalWorkspaceActiveTab(workspace, tabId));
-    setWorkspace(nextWorkspace);
-    setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
-  }, [workspace]);
+  const handleActivateTab = useCallback(
+    (tabId: string) => {
+      activateTabInternal(tabId, true);
+    },
+    [activateTabInternal]
+  );
 
-  const handleCloseTab = useCallback((tabId: string) => {
-    const nextWorkspace = syncWorkspaceStatuses(closeTerminalWorkspaceTab(workspace, tabId));
-    setWorkspace(nextWorkspace);
-    setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
-  }, [workspace]);
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      clearBlockAttention(instanceId, tabId);
+      setProgramStatuses((prev) => {
+        if (!(tabId in prev)) return prev;
+        const next = { ...prev };
+        delete next[tabId];
+        programStatusesRef.current = next;
+        return next;
+      });
+      setActivePrompt((cur) => (cur?.promptId === `rename_${tabId}` ? null : cur));
+      const nextWorkspace = syncWorkspaceStatuses(
+        closeTerminalWorkspaceTab(workspaceRef.current, tabId)
+      );
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      setRenderedTabIds((currentIds) => mergeRenderedTabIds(currentIds, nextWorkspace));
+      const history = ensureNavHistory();
+      history.remove({ instanceId, tabId });
+      history.visit({ instanceId, tabId: nextWorkspace.activeTabId });
+      syncNavState();
+    },
+    [ensureNavHistory, instanceId, syncNavState]
+  );
+
+  const handleNavigateBack = useCallback(() => {
+    const prev = ensureNavHistory().back();
+    syncNavState();
+    if (prev && prev.instanceId === instanceId) {
+      activateTabInternal(prev.tabId, false);
+    }
+  }, [activateTabInternal, ensureNavHistory, instanceId, syncNavState]);
+
+  const handleNavigateForward = useCallback(() => {
+    const next = ensureNavHistory().forward();
+    syncNavState();
+    if (next && next.instanceId === instanceId) {
+      activateTabInternal(next.tabId, false);
+    }
+  }, [activateTabInternal, ensureNavHistory, instanceId, syncNavState]);
+
+  const handleWorkspaceKeyDown = useCallback(
+    (event: ReactKeyboardEvent) => {
+      if (!isActive) return;
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if (event.metaKey && !event.shiftKey && event.key === "[" && ensureNavHistory().canGoBack()) {
+        event.preventDefault();
+        handleNavigateBack();
+      } else if (event.metaKey && !event.shiftKey && event.key === "]" && ensureNavHistory().canGoForward()) {
+        event.preventDefault();
+        handleNavigateForward();
+      }
+    },
+    [ensureNavHistory, handleNavigateBack, handleNavigateForward, isActive]
+  );
+
+  const handleProgramStatusChange = useCallback(
+    (tabId: string, summary: TabProgramStatusSummary | null) => {
+      const nextMap = { ...programStatusesRef.current, [tabId]: summary };
+      programStatusesRef.current = nextMap;
+      setProgramStatuses(nextMap);
+      const tabTitle = workspaceRef.current.tabs.find((t) => t.id === tabId)?.title ?? tabId;
+      publishBlockAttention(instanceId, tabId, tabTitle, summary);
+    },
+    [instanceId]
+  );
+
+  const handleRemoteFileLink = useCallback((uri: string, potentiallyExecutable: boolean) => {
+    if (!potentiallyExecutable) {
+      window.open(uri, "_blank", "noopener,noreferrer");
+      return;
+    }
+    pendingFileDownloadRef.current = uri;
+    setActivePrompt({
+      promptId: `file_exec_${Date.now()}`,
+      kind: "confirm",
+      title: `Executable file link detected: ${sanitizeDisplayUri(uri)}`,
+      confirmLabel: "Allow download",
+    });
+  }, []);
+
+  const handleSelectAction = useCallback(
+    (action: DeclarativeTerminalAction) => {
+      setPaletteOpen(false);
+      switch (action.name) {
+        case "new_tab":
+          handleOpenTab();
+          break;
+        case "rename_tab":
+          if (activeTab) {
+            setActivePrompt({
+              promptId: `rename_${activeTab.id}`,
+              kind: "input",
+              title: "Rename active tab",
+              placeholder: "e.g. tests, logs, codex",
+              value: activeTab.title,
+              confirmLabel: "Rename tab",
+            });
+          }
+          break;
+        case "nav_back":
+          handleNavigateBack();
+          break;
+        case "nav_forward":
+          handleNavigateForward();
+          break;
+        case "copy_agent_setup":
+          navigator.clipboard?.writeText("hivra agent setup --tier workspace-coop --mcp").catch(() => undefined);
+          break;
+        case "copy_attach_command":
+          navigator.clipboard?.writeText(`hivra attach ${instanceId}`).catch(() => undefined);
+          break;
+      }
+    },
+    [activeTab, handleNavigateBack, handleNavigateForward, handleOpenTab, instanceId]
+  );
+
+  const handleResolvePrompt = useCallback(
+    (response: PalettePromptResponse) => {
+      setActivePrompt(null);
+      if (response.promptId.startsWith("file_exec_")) {
+        const uri = pendingFileDownloadRef.current;
+        pendingFileDownloadRef.current = null;
+        if (!response.cancelled && response.confirmed && uri) {
+          window.open(uri, "_blank", "noopener,noreferrer");
+        }
+        return;
+      }
+      if (response.cancelled) return;
+      if (response.promptId.startsWith("rename_") && response.value?.trim()) {
+        const tabId = response.promptId.slice("rename_".length);
+        const trimmed = response.value.trim();
+        const nextWorkspace = renameTerminalWorkspaceTab(workspaceRef.current, tabId, trimmed);
+        workspaceRef.current = nextWorkspace;
+        setWorkspace(nextWorkspace);
+        const existingStatus = programStatusesRef.current[tabId];
+        if (existingStatus) {
+          publishBlockAttention(instanceId, tabId, trimmed, existingStatus);
+        }
+      }
+    },
+    [instanceId]
+  );
 
   if (!activeTab) {
     return null;
   }
 
+  const { canGoBack, canGoForward } = navState;
+
   return (
     <div
       data-testid="shell-terminal-workspace"
+      onKeyDown={handleWorkspaceKeyDown}
       style={{
         height: "100%",
         display: "grid",
@@ -128,6 +351,7 @@ export function ShellTerminalWorkspace({
         color: "#e5e7eb",
         borderRadius: 14,
         overflow: "hidden",
+        position: "relative",
       }}
     >
       <style>{SHELL_TABS_TOUCH_CSS}</style>
@@ -156,21 +380,32 @@ export function ShellTerminalWorkspace({
         >
           {workspace.tabs.map((tab) => {
             const isTabActive = tab.id === workspace.activeTabId;
+            const prog = programStatuses[tab.id];
+            const statusTooltip = prog
+              ? [prog.app, prog.state, prog.kind ? `(${prog.kind})` : null, prog.msg].filter(Boolean).join(" · ")
+              : undefined;
 
             return (
               <div
                 key={tab.id}
                 data-testid={`shell-terminal-tab-${tab.id}`}
                 data-active={isTabActive ? "true" : "false"}
+                data-program-status={prog?.state ?? "none"}
+                title={statusTooltip}
                 className="shell-terminal-tab"
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 2,
                   minWidth: 0,
-                  maxWidth: 220,
+                  maxWidth: 240,
                   borderRadius: 7,
-                  border: "1px solid transparent",
+                  border:
+                    prog?.state === "blocked"
+                      ? "1px solid rgba(251, 191, 36, 0.45)"
+                      : prog?.state === "error"
+                        ? "1px solid rgba(248, 113, 113, 0.45)"
+                        : "1px solid transparent",
                   background: isTabActive ? "rgba(255, 255, 255, 0.10)" : "transparent",
                 }}
               >
@@ -194,15 +429,18 @@ export function ShellTerminalWorkspace({
                     fontWeight: isTabActive ? 700 : 500,
                   }}
                 >
-                  <TerminalIcon size={13} aria-hidden="true" style={{ color: tab.status === "active" ? "#e5e7eb" : "rgba(148, 163, 184, 0.62)", flexShrink: 0 }} />
-                  <span
-                    style={{
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
+                  {prog?.state === "working" ? (
+                    <Loader2 size={13} aria-hidden="true" style={{ color: "#38bdf8", flexShrink: 0, animation: "spin 1s linear infinite" }} />
+                  ) : prog?.state === "blocked" ? (
+                    <ShieldAlert size={13} aria-hidden="true" style={{ color: "#fbbf24", flexShrink: 0 }} />
+                  ) : prog?.state === "error" ? (
+                    <AlertCircle size={13} aria-hidden="true" style={{ color: "#f87171", flexShrink: 0 }} />
+                  ) : prog?.state === "done" ? (
+                    <CheckCircle2 size={13} aria-hidden="true" style={{ color: "#34d399", flexShrink: 0 }} />
+                  ) : (
+                    <TerminalIcon size={13} aria-hidden="true" style={{ color: tab.status === "active" ? "#e5e7eb" : "rgba(148, 163, 184, 0.62)", flexShrink: 0 }} />
+                  )}
+                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {tab.title}
                   </span>
                 </button>
@@ -237,28 +475,111 @@ export function ShellTerminalWorkspace({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenTab}
-          aria-label="Open another terminal tab"
-          title="New tab"
-          className="shell-terminal-new-tab"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 32,
-            height: 32,
-            borderRadius: 7,
-            border: "1px solid rgba(255, 255, 255, 0.12)",
-            background: "rgba(255, 255, 255, 0.06)",
-            color: "#e5e7eb",
-            cursor: "pointer",
-            flexShrink: 0,
-          }}
-        >
-          <Plus size={16} />
-        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          {(canGoBack || canGoForward) && (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+              <button
+                type="button"
+                aria-label="Navigate back to previous pane"
+                title="Navigate back (Cmd+[)"
+                disabled={!canGoBack}
+                onClick={handleNavigateBack}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 28,
+                  height: 28,
+                  borderRadius: 7,
+                  border: "1px solid rgba(255, 255, 255, 0.12)",
+                  background: "rgba(255, 255, 255, 0.06)",
+                  color: canGoBack ? "#e5e7eb" : "#475569",
+                  cursor: canGoBack ? "pointer" : "default",
+                }}
+              >
+                <ArrowLeft size={13} />
+              </button>
+              <button
+                type="button"
+                aria-label="Navigate forward to next pane"
+                title="Navigate forward (Cmd+])"
+                disabled={!canGoForward}
+                onClick={handleNavigateForward}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 28,
+                  height: 28,
+                  borderRadius: 7,
+                  border: "1px solid rgba(255, 255, 255, 0.12)",
+                  background: "rgba(255, 255, 255, 0.06)",
+                  color: canGoForward ? "#e5e7eb" : "#475569",
+                  cursor: canGoForward ? "pointer" : "default",
+                }}
+              >
+                <ArrowRight size={13} />
+              </button>
+            </div>
+          )}
+
+          <NeedsAttentionInbox
+            instanceId={instanceId}
+            onSelectItem={(item) => {
+              handleActivateTab(item.tabId);
+              if (item.summary.state !== "blocked") {
+                const nextMap = { ...programStatusesRef.current, [item.tabId]: null };
+                programStatusesRef.current = nextMap;
+                setProgramStatuses(nextMap);
+              }
+            }}
+          />
+
+          <button
+            type="button"
+            aria-label="Open terminal command palette"
+            title="Command palette (Cmd+Shift+P)"
+            onClick={() => setPaletteOpen((v) => !v)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 30,
+              height: 30,
+              borderRadius: 7,
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              background: "rgba(255, 255, 255, 0.06)",
+              color: "#e5e7eb",
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            <Command size={13} />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenTab}
+            aria-label="Open another terminal tab"
+            title="New tab"
+            className="shell-terminal-new-tab"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 32,
+              height: 32,
+              borderRadius: 7,
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              background: "rgba(255, 255, 255, 0.06)",
+              color: "#e5e7eb",
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            <Plus size={16} />
+          </button>
+        </div>
       </div>
 
       <div
@@ -270,6 +591,17 @@ export function ShellTerminalWorkspace({
           overflow: "hidden",
         }}
       >
+        {isActive && (
+          <CommandPalettePrompt
+            open={paletteOpen}
+            actions={BUILTIN_TERMINAL_ACTIONS}
+            activePrompt={activePrompt}
+            onClose={() => setPaletteOpen(false)}
+            onSelectAction={handleSelectAction}
+            onResolvePrompt={handleResolvePrompt}
+          />
+        )}
+
         {renderedTabIds.map((tabId) => {
           const tab = workspace.tabs.find((entry) => entry.id === tabId);
           if (!tab) {
@@ -296,6 +628,8 @@ export function ShellTerminalWorkspace({
                 isActive={isActive && isTabActive}
                 sessionMode="shell"
                 surfaceKey={tab.id}
+                onProgramStatusChange={(summary) => handleProgramStatusChange(tab.id, summary)}
+                onRemoteFileLink={handleRemoteFileLink}
               />
             </div>
           );
