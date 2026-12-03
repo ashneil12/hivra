@@ -12,7 +12,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { matchesMedia, useMediaQuery } from "@/lib/client/media-query";
-import { captureClient } from "@/lib/telemetry/posthog-client";
 import { PanelLeft, Plus, RotateCcw } from "lucide-react";
 
 import { agentSleepUiEnabled } from "@/lib/hivra/agent-sleep-ui";

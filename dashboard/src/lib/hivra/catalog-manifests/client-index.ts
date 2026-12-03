@@ -31,7 +31,7 @@ export type CompactCatalogTuple = readonly [
   certified: 0 | 1,
 ];
 
-const TUPLES = rawMeta as readonly CompactCatalogTuple[];
+const TUPLES = rawMeta as unknown as readonly CompactCatalogTuple[];
 
 const TUPLE_BY_ID: ReadonlyMap<string, CompactCatalogTuple> = new Map(
   TUPLES.map((t) => [t[0], t]),

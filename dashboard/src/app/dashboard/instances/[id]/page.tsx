@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, CalendarClock, ExternalLink, Loader2, PanelRightOpen, Radio, RotateCcw, Send, ServerCog, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
 import { captureClient } from "@/lib/telemetry/posthog-client";
-import { captureClient } from "@/lib/telemetry/posthog-client";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ShellTerminalWorkspace } from "@/components/ShellTerminalWorkspace";
 import { TerminalPanel } from "@/components/TerminalPanel";
