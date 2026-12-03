@@ -1,7 +1,7 @@
 "use client";
 
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/NavigationLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import {
@@ -14,6 +14,7 @@ import {
   Server,
 } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { useHitstopPress, useImpactFrame } from "@/components/ui/tactile";
 
 import {
   DeploymentDestinationControl,
@@ -553,6 +554,15 @@ function tileDescription(tile: ChooseTile, managedLinuxSandboxEligible: boolean)
     : tile.description;
 }
 
+function tileHostingScent(subject: ReturnType<typeof launchProfileFitSubject>, selfHosted: boolean): string | null {
+  if (selfHosted) return "My server";
+  const hasCloud = subject.hivraCloud !== "unavailable";
+  if (hasCloud && subject.ownServer) return "Hivra Cloud · My server";
+  if (hasCloud) return "Hivra Cloud";
+  if (subject.ownServer) return "My server";
+  return null;
+}
+
 /** The owner's Capacity page, opened for this runtime when it can use a
  * server they connect. */
 function capacitySetupHrefFor(profileId: LaunchProfileId | null): string {
@@ -670,6 +680,15 @@ type LaunchedScreenProps = {
 function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave, onStartNew }: LaunchedScreenProps) {
   const { ready, checking, recheck, failed } = readiness;
   const [startedAt] = useState(() => Date.now());
+  const { active: readyImpactActive, className: readyImpactClass, trigger: triggerReadyImpact } = useImpactFrame("ok");
+  const prevReadyRef = useRef(ready);
+
+  useEffect(() => {
+    if (!prevReadyRef.current && ready) {
+      triggerReadyImpact();
+    }
+    prevReadyRef.current = ready;
+  }, [ready, triggerReadyImpact]);
   if (failed) {
     return (
       <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
@@ -685,7 +704,13 @@ function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave,
   }
   return (
     <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
-      <span className={styles.successIcon}><Check size={24} aria-hidden /></span>
+      <span
+        className={[styles.successIcon, readyImpactClass].filter(Boolean).join(" ")}
+        data-testid="launch-success-icon"
+        data-impact={readyImpactActive ? "ok" : undefined}
+      >
+        <Check size={24} aria-hidden />
+      </span>
       <span className={styles.eyebrow}>{ready ? "Ready" : "Setting up"}</span>
       <h1 id="launch-accepted-heading">{ready ? "Your agent's computer is ready." : `${name} is setting up.`}</h1>
       <p>{ready
@@ -766,6 +791,7 @@ export function LaunchJourney(
   },
 ) {
   const router = useRouter();
+  const primaryHitstop = useHitstopPress();
   const searchParams = useSearchParams();
   const { isLoaded: authLoaded, userId } = useAuth();
   // Drafts are saved per owner in this browser; undefined until auth says who.
@@ -2349,9 +2375,13 @@ export function LaunchJourney(
   const primary = (label: string, onClick: () => void, disabled = false) => (
     <button
       type="button"
-      className={styles.primaryAction}
+      className={[styles.primaryAction, primaryHitstop.className].filter(Boolean).join(" ")}
       data-testid="launch-primary-action"
-      onClick={onClick}
+      data-hitstop={primaryHitstop.active ? "true" : undefined}
+      onClick={() => {
+        primaryHitstop.trigger();
+        onClick();
+      }}
       disabled={disabled}
     >
       {label} <ArrowRight size={15} aria-hidden />
@@ -2386,6 +2416,7 @@ export function LaunchJourney(
       && subject.hivraCloud !== "plan"
       && !fitEvidence.targetsLoading && !fitEvidence.targetsError
       && !ownServerHolds(subject, fitEvidence.targets);
+    const hostingScent = !starter ? tileHostingScent(subject, selfHosted) : null;
     const button = (
       <button
         key={tile.id}
@@ -2404,7 +2435,12 @@ export function LaunchJourney(
               {starter.hosting ? <small>{starter.hosting}</small> : null}
               {starter.id === "hermes" && fit?.tone === "fits" ? <small className={styles.tileHint}>Recommended for general work</small> : null}
             </>
-          ) : <small>{tileDescription(tile, managedLinuxSandboxEligible)}</small>}
+          ) : (
+            <>
+              <small>{tileDescription(tile, managedLinuxSandboxEligible)}</small>
+              {hostingScent ? <span className={styles.tileMeta}>{hostingScent}</span> : null}
+            </>
+          )}
         </span>
         {needsServer ? null : <FitBadge fit={fit} />}
       </button>

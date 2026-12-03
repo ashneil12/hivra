@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
+import { useHitstopPress } from "@/components/ui/tactile";
 import { manageButtonGhost, manageLabel, manageSpin } from "./manage-styles";
 
 /**
@@ -41,6 +42,7 @@ export function ManageDangerZone({
   const [ack, setAck] = useState(false);
   const [typed, setTyped] = useState("");
   const shownAt = useRef(0);
+  const destroyHitstop = useHitstopPress();
   // Focus the name field only with a fine pointer: on touch the keyboard would
   // open before the acknowledgement checkbox and cover the Destroy controls.
   const inputRef = useRef<HTMLInputElement>(null);
@@ -91,8 +93,11 @@ export function ManageDangerZone({
               <button
                 type="button"
                 disabled={busy || !ready}
+                className={destroyHitstop.className || undefined}
+                data-hitstop={destroyHitstop.active ? "true" : undefined}
                 onClick={() => {
                   if (!ready || Date.now() - shownAt.current < armDelayMs) return;
+                  destroyHitstop.trigger();
                   onConfirm();
                 }}
                 style={{ border: "1px solid var(--hg-bad)", background: ready ? "var(--hg-bad)" : "transparent", color: ready ? "#fff" : "var(--text-muted)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 800, padding: "10px 16px", minHeight: 40, cursor: busy || !ready ? "default" : "pointer", display: "inline-flex", alignItems: "center", gap: 7 }}

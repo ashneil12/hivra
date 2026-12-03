@@ -21,6 +21,7 @@
 // Update now button.
 
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -32,6 +33,7 @@ import {
   type RefObject,
 } from "react";
 import { Check, ChevronDown, ChevronRight, Gauge, Search, Sparkles, Star, Terminal } from "lucide-react";
+import { hermesMotion } from "@/components/ui/motion";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { cliTitle, effortLabel, isEffortLevel, type BoxModelOption, type EffortLevel } from "@/lib/hivra/agent-models";
 import { Popover, type PopoverAnchor } from "./Popover";
@@ -130,6 +132,12 @@ function EffortTileShimmer() {
 }
 
 // ---- helpers -----------------------------------------------------------------
+
+function isSameSubmenu(current: Submenu | null, entry: MenuEntry): boolean {
+  if (!current) return false;
+  if (entry.kind === "model") return current.kind === "models";
+  return current.kind === "setting" && current.setting.id === entry.setting.id;
+}
 
 function settingValueLabel(setting: ModelSetting): string {
   return setting.options.find((option) => option.value === setting.value)?.label ?? setting.value;
@@ -255,6 +263,14 @@ export function ModelPicker({
   const openRef = useRef(open);
   const recentOpenRef = useRef(false);
   const lastHotkey = useRef(0);
+  const submenuSwitchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelSubmenuSwitch = useCallback(() => {
+    if (submenuSwitchTimer.current !== null) {
+      clearTimeout(submenuSwitchTimer.current);
+      submenuSwitchTimer.current = null;
+    }
+  }, []);
+  useEffect(() => cancelSubmenuSwitch, [cancelSubmenuSwitch]);
   const { noteOpen, pick: pickEffort, closeNote } = useEffortPick({ effortReady, effortUpdate, onEffortChange });
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -284,6 +300,7 @@ export function ModelPicker({
   }, [source, favorites, query, tab, model, cliKind, title]);
 
   const dismiss = (restore: boolean) => {
+    cancelSubmenuSwitch();
     setOpen(false);
     setRecentMenu(null);
     setSubmenu(null);
@@ -307,6 +324,7 @@ export function ModelPicker({
       });
     const list = remembered.some((item) => item.id === current.id) ? remembered : [...remembered, current].slice(0, 6);
     const selectedIndex = list.findIndex((item) => item.id === current.id);
+    cancelSubmenuSwitch();
     setOpen(false);
     setSubmenu(null);
     setRecentActive(selectedIndex >= 0 ? selectedIndex : 0);
@@ -323,14 +341,17 @@ export function ModelPicker({
 
   // Opening starts on the agent's tab, with a fresh search and the stars as last saved.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      cancelSubmenuSwitch();
+      return;
+    }
     setTab("agent");
     setActive(0);
     // Beside the picker only the models are left: open their list directly instead of one more hover step.
     setSubmenu(controlsBeside ? { kind: "models" } : null);
     setQuery("");
     setFavorites(loadFavoriteModels());
-  }, [open, controlsBeside]);
+  }, [open, controlsBeside, cancelSubmenuSwitch]);
 
   useEffect(() => {
     if (!open) return;
@@ -422,8 +443,12 @@ export function ModelPicker({
     setActiveModel(0);
   };
 
-  const showEntrySubmenu = (entry: MenuEntry) => setSubmenu(entry.kind === "model" ? { kind: "models" } : { kind: "setting", setting: entry.setting });
+  const showEntrySubmenu = (entry: MenuEntry) => {
+    cancelSubmenuSwitch();
+    setSubmenu(entry.kind === "model" ? { kind: "models" } : { kind: "setting", setting: entry.setting });
+  };
   const moveEntry = (direction: 1 | -1) => {
+    cancelSubmenuSwitch();
     setSubmenu(null);
     setActive((index) => (index + direction + entries.length) % entries.length);
   };
@@ -454,6 +479,7 @@ export function ModelPicker({
     }
     if (event.key === "ArrowLeft") {
       event.preventDefault();
+      cancelSubmenuSwitch();
       setSubmenu(null);
       return;
     }
@@ -503,6 +529,7 @@ export function ModelPicker({
       onActive={setActiveModel}
       onPick={pickModel}
       onToggleFavorite={toggleFavorite}
+      onMouseEnter={cancelSubmenuSwitch}
     />
   );
 
@@ -570,10 +597,23 @@ export function ModelPicker({
                   data-active={highlighted || undefined}
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => {
+                    if (submenu == null || isSameSubmenu(submenu, entry)) {
+                      setActive(index);
+                      showEntrySubmenu(entry);
+                      return;
+                    }
+                    cancelSubmenuSwitch();
+                    submenuSwitchTimer.current = setTimeout(() => {
+                      submenuSwitchTimer.current = null;
+                      setActive(index);
+                      showEntrySubmenu(entry);
+                    }, hermesMotion.tactile.coyoteSubmenuMs);
+                  }}
+                  onMouseLeave={cancelSubmenuSwitch}
+                  onClick={() => {
                     setActive(index);
                     showEntrySubmenu(entry);
                   }}
-                  onClick={() => showEntrySubmenu(entry)}
                   className={`${styles.row} ${highlighted ? styles.rowOn : ""}`}
                 >
                   <span className={styles.rowLabel}>{isModel ? "Model" : entry.setting.label}</span>
@@ -605,7 +645,10 @@ export function ModelPicker({
               layer={SUBMENU_LAYER}
               role="menu"
               aria-label={submenu.setting.label}
-              onMouseEnter={() => setSubmenu(submenu)}
+              onMouseEnter={() => {
+                cancelSubmenuSwitch();
+                setSubmenu(submenu);
+              }}
               data-model-picker
               className={styles.menu}
             >
@@ -814,6 +857,7 @@ function ModelFlyout({
   onActive,
   onPick,
   onToggleFavorite,
+  onMouseEnter,
 }: {
   anchor: PopoverAnchor;
   side: "right" | "top" | "bottom";
@@ -831,6 +875,7 @@ function ModelFlyout({
   onActive: (index: number) => void;
   onPick: (model: ChatModel) => void;
   onToggleFavorite: (id: string) => void;
+  onMouseEnter?: () => void;
 }) {
   const activeRef = useRef<HTMLButtonElement>(null);
   const title = cliTitle(cliKind);
@@ -920,6 +965,7 @@ function ModelFlyout({
       aria-label="Models"
       ignore={SELF}
       onDismiss={onDismiss}
+      onMouseEnter={onMouseEnter}
       onKeyDown={(event) => {
         // Keyboard nav once focus leaves the search field (which stops its own
         // keys). Scoped to the list so the rail keeps its buttons.

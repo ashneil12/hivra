@@ -9,8 +9,9 @@
 // the agent's reasoning as a muted line that opens onto the full text.
 // Failures show inside the rows and as a muted "· 1 failed", never as a headline.
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronRight, Globe, Minus, Pencil, Search, Terminal, Wrench, X } from "lucide-react";
+import { useImpactFrame } from "@/components/ui/tactile";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { AssistantMarkdown } from "./AgentMarkdown";
 import { Shimmer } from "./Shimmer";
@@ -36,8 +37,23 @@ function statusOf(tool: ToolChip, streaming: boolean, interrupted: boolean) {
 }
 
 function StatusMark({ tool, unconfirmed, label }: { tool: ToolChip; unconfirmed: boolean; label: string }) {
+  const { active: impactActive, className: impactClassName, trigger: triggerImpact } = useImpactFrame("ok");
+  const prevStatusRef = useRef(tool.status);
+
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = tool.status;
+    if (prev === "running" && tool.status === "done" && !unconfirmed) {
+      triggerImpact();
+    }
+  }, [tool.status, unconfirmed, triggerImpact]);
+
   return (
-    <span className={styles.toolStatus} aria-hidden>
+    <span
+      className={[styles.toolStatus, impactClassName].filter(Boolean).join(" ")}
+      data-impact={impactActive ? "ok" : undefined}
+      aria-hidden
+    >
       {unconfirmed ? (
         <span className={styles.toolStatusText}>{label}</span>
       ) : tool.status === "running" ? (

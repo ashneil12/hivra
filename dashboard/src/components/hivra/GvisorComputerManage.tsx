@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2, Play, RefreshCw, Square, TerminalSquare } from "lucide-react";
+import { useHitstopPress, useImpactFrame } from "@/components/ui/tactile";
 import type { HivraAgent } from "@/lib/hivra/agent-api";
 import { gvisorIsolationDisclosure } from "@/lib/hivra/gvisor-computer-contract";
 import { COMPUTER_PLACEMENT_LABEL, computerPlacementFor } from "@/lib/agent-computers/agent-surfaces";
@@ -76,6 +77,8 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
   const [ram, setRam] = useState(agent.ram);
   const [command, setCommand] = useState("python --version && id && pwd && ls -la");
   const [commandResult, setCommandResult] = useState<{ exitCode: number; stdout: string; stderr: string } | null>(null);
+  const execHitstop = useHitstopPress();
+  const exitImpact = useImpactFrame("ok");
   const disclosure = gvisorIsolationDisclosure();
   const manage = agent.manage;
   const sections = manage?.sections ?? FALLBACK_SECTIONS;
@@ -126,7 +129,9 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
     try {
       const argv = ["/bin/sh", "-lc", command.trim()];
       const data = await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor/exec`, { method: "POST", body: JSON.stringify({ argv }) });
-      setCommandResult(data.result as typeof commandResult);
+      const result = data.result as { exitCode: number; stdout: string; stderr: string } | null;
+      setCommandResult(result);
+      if (result?.exitCode === 0) exitImpact.trigger();
       if (observation?.tierState === "sleeping") await refresh();
     } catch (cause) { setError({ slot: "terminal", message: cause instanceof Error ? cause.message : "Command failed." }); }
     finally { setBusy(null); }
@@ -261,11 +266,40 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
             autoCapitalize="none" autoCorrect="off" spellCheck={false}
             rows={5} maxLength={4096} style={{ ...control, fontFamily: "var(--font-mono)" }} /></label>
           <small>Python 3.13 and a POSIX shell are available. Commands run as a non-root user in the private persistent /workspace directory, with a 60-second limit and bounded output.</small>
-          <button style={button} disabled={Boolean(busy) || (!sleeping && observation?.state !== "running") || !command.trim()} onClick={() => void execute()}>
+          <button
+            style={button}
+            className={execHitstop.className || undefined}
+            data-hitstop={execHitstop.active ? "true" : undefined}
+            disabled={Boolean(busy) || (!sleeping && observation?.state !== "running") || !command.trim()}
+            onClick={() => {
+              execHitstop.trigger();
+              void execute();
+            }}
+          >
             <TerminalSquare size={14} />{sleeping ? "Wake and run in /workspace" : "Run in /workspace"}</button>
           {progressIn("command")}
           {errorFor("terminal")}
-          {commandResult ? <div><div>Exit {commandResult.exitCode}</div><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 260, overflow: "auto" }}>{commandResult.stdout}{commandResult.stderr}</pre></div> : null}
+          {commandResult ? (
+            <div>
+              <div
+                className={commandResult.exitCode === 0 ? exitImpact.className || undefined : undefined}
+                data-impact={commandResult.exitCode === 0 && exitImpact.active ? "ok" : undefined}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: "2px 8px",
+                  borderRadius: 6,
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: commandResult.exitCode === 0 ? "var(--hg-ok)" : "var(--hg-bad)",
+                }}
+              >
+                Exit {commandResult.exitCode}
+              </div>
+              <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 260, overflow: "auto" }}>{commandResult.stdout}{commandResult.stderr}</pre>
+            </div>
+          ) : null}
         </section>
       </ManagePanel>
 

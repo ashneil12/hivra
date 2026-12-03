@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 import { AgentTurn } from "../AgentTurn";
@@ -45,6 +45,22 @@ describe("AgentTurn", () => {
     fireEvent.click(screen.getByRole("button", { name: "Good response" }));
     expect(onRate).toHaveBeenCalledWith(1, "up");
     expect(screen.getByRole("button", { name: "Bad response" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("fires a single-beat impact frame on successful message copy while keeping the button icon-only", async () => {
+    jest.useFakeTimers();
+    try {
+      turn({ role: "assistant", text: "Done.", tools: [] });
+      const copy = screen.getByRole("button", { name: "Copy message" });
+      expect(copy).not.toHaveAttribute("data-impact");
+      await act(async () => { fireEvent.click(copy); });
+      expect(copy).toHaveAttribute("data-impact", "ok");
+      expect(copy).not.toHaveTextContent(/\S/);
+      act(() => { jest.advanceTimersByTime(260); });
+      expect(copy).not.toHaveAttribute("data-impact");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("offers no actions while a reply is still streaming, and shows the live step", () => {

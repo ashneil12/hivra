@@ -18,7 +18,7 @@
 // Persisted per-browser to localStorage so a user's list (adds, hides, restores,
 // and deletes) sticks.
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   ChevronDown,
@@ -40,6 +40,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { captureClient } from '@/lib/telemetry/posthog-client';
+import { hermesMotion } from '@/components/ui/motion';
+import { useHitstopPress } from '@/components/ui/tactile';
 
 const WORKFLOWS_KEY = 'hivra_workflows';
 
@@ -174,11 +176,27 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [creating, setCreating] = useState(false);
   const [ran, setRan] = useState<string | null>(null);
+  const [lastHidden, setLastHidden] = useState<{ id: string; title: string } | null>(null);
+  const ranTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Start the drawer expanded only when the list mounts fully hidden, so the
   // "restore one below" empty-state copy is literally true on load.
   const [showHidden, setShowHidden] = useState(
     () => workflows.length > 0 && workflows.every((w) => w.hidden),
   );
+
+  useEffect(() => {
+    return () => {
+      if (ranTimerRef.current !== null) {
+        clearTimeout(ranTimerRef.current);
+        ranTimerRef.current = null;
+      }
+      if (hideUndoTimerRef.current !== null) {
+        clearTimeout(hideUndoTimerRef.current);
+        hideUndoTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Split into what shows on the list vs what's tucked away in the Hidden drawer.
   const visible = workflows.filter((w) => !w.hidden);
@@ -195,7 +213,11 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
       if (sent) {
         captureClient('workflow_run', { surface: 'command_panel', workflow: wf.id });
         setRan(wf.id);
-        window.setTimeout(() => setRan((cur) => (cur === wf.id ? null : cur)), 2200);
+        if (ranTimerRef.current !== null) clearTimeout(ranTimerRef.current);
+        ranTimerRef.current = setTimeout(() => {
+          ranTimerRef.current = null;
+          setRan((cur) => (cur === wf.id ? null : cur));
+        }, 2200);
       }
     },
     [onRunWorkflow],
@@ -213,15 +235,32 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
   // action on each row.
   const hide = useCallback(
     (id: string) => {
+      const target = workflows.find((w) => w.id === id);
       setHidden(id, true);
       captureClient('workflow_hidden', { surface: 'command_panel', workflow: id });
+      if (target) {
+        if (hideUndoTimerRef.current !== null) clearTimeout(hideUndoTimerRef.current);
+        setLastHidden({ id: target.id, title: target.title });
+        hideUndoTimerRef.current = setTimeout(() => {
+          hideUndoTimerRef.current = null;
+          setLastHidden((cur) => (cur?.id === target.id ? null : cur));
+        }, hermesMotion.tactile.coyoteUndoMs);
+      }
     },
-    [setHidden],
+    [workflows, setHidden],
   );
 
   const restore = useCallback(
     (id: string) => {
       setHidden(id, false);
+      setLastHidden((cur) => {
+        if (cur?.id !== id) return cur;
+        if (hideUndoTimerRef.current !== null) {
+          clearTimeout(hideUndoTimerRef.current);
+          hideUndoTimerRef.current = null;
+        }
+        return null;
+      });
       // Collapse the drawer if this empties it, so its open state can't linger
       // and auto-reveal the next time a workflow is hidden.
       if (hiddenWorkflows.length <= 1) setShowHidden(false);
@@ -235,6 +274,14 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
   const destroy = useCallback(
     (id: string) => {
       persist(workflows.filter((w) => w.id !== id));
+      setLastHidden((cur) => {
+        if (cur?.id !== id) return cur;
+        if (hideUndoTimerRef.current !== null) {
+          clearTimeout(hideUndoTimerRef.current);
+          hideUndoTimerRef.current = null;
+        }
+        return null;
+      });
       if (hiddenWorkflows.length <= 1) setShowHidden(false);
       captureClient('workflow_deleted', { surface: 'command_panel', workflow: id });
     },
@@ -285,6 +332,52 @@ export function WorkflowsPanel({ onRunWorkflow }: WorkflowsPanelProps) {
           />
         ))
       )}
+
+      {lastHidden ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="workflow-hide-undo"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            border: '1px solid var(--etched-border)',
+            background: 'var(--hg-fill-2)',
+            padding: '7px 10px',
+            fontSize: 11.5,
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            Hidden &quot;{lastHidden.title}&quot;
+          </span>
+          <button
+            type="button"
+            onClick={() => restore(lastHidden.id)}
+            data-testid="workflow-hide-undo-btn"
+            className="mono cmdp-row cmdp-small"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              border: '1px solid var(--etched-border)',
+              background: 'var(--hg-fill-1)',
+              color: 'var(--ink-black)',
+              fontSize: 9.5,
+              textTransform: 'uppercase',
+              letterSpacing: '0.08em',
+              fontWeight: 800,
+              padding: '4px 8px',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <RotateCcw size={11} aria-hidden="true" /> Undo
+          </button>
+        </div>
+      ) : null}
 
       {creating ? (
         <CreateWorkflowForm onAdd={addWorkflow} onCancel={() => setCreating(false)} />
@@ -344,6 +437,8 @@ function WorkflowRow({
   onHide: () => void;
   onToggleSample: () => void;
 }) {
+  const runHitstop = useHitstopPress();
+
   return (
     <div
       data-testid={`workflow-row-${wf.id}`}
@@ -390,9 +485,14 @@ function WorkflowRow({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button
           type="button"
-          onClick={onRun}
+          onClick={() => {
+            runHitstop.trigger();
+            onRun();
+          }}
+          title="Send this workflow prompt to chat"
           data-testid={`workflow-run-${wf.id}`}
-          className="mono cmdp-row cmdp-small"
+          data-hitstop={runHitstop.active ? 'true' : undefined}
+          className={['mono cmdp-row cmdp-small', runHitstop.className].filter(Boolean).join(' ')}
           style={{
             border: '1px solid var(--ink-black)',
             background: justRan ? 'transparent' : 'var(--ink-black)',
@@ -408,7 +508,8 @@ function WorkflowRow({
             gap: 6,
           }}
         >
-          {justRan ? <Sparkles size={11} /> : <Play size={11} />} {justRan ? 'Sent to chat' : 'Run'}
+          {justRan ? <Sparkles size={11} aria-hidden="true" /> : <Play size={11} aria-hidden="true" />}
+          <span aria-live="polite">{justRan ? 'Sent to chat' : 'Run'}</span>
         </button>
         {meta ? (
           <button
