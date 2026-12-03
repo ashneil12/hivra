@@ -378,7 +378,7 @@ describe("Batch 5 regressions", () => {
         batchSize: 1,
         loadSecureInstance: async (id) =>
           id === "live-1"
-            ? ({ instance: { id, gateway_url: "https://live.test" }, apiServerKey: "k", instanceIpv4: "10.0.0.1", error: null } as never)
+            ? ({ instance: { id, gateway_url: "https://live.test" }, apiServerKey: "k", instanceIpv4: "198.51.100.10", error: null } as never)
             : null,
         listBoxJobs: async () => [],
         createBoxBriefJob: async () => true,
@@ -391,7 +391,7 @@ describe("Batch 5 regressions", () => {
         batchSize: 1,
         loadSecureInstance: async (id) =>
           id === "live-1"
-            ? ({ instance: { id, gateway_url: "https://live.test" }, apiServerKey: "k", instanceIpv4: "10.0.0.1", error: null } as never)
+            ? ({ instance: { id, gateway_url: "https://live.test" }, apiServerKey: "k", instanceIpv4: "198.51.100.10", error: null } as never)
             : null,
         countBoxJobs: async () => 0,
         createBoxStandingTask: async () => true,

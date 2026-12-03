@@ -27,8 +27,8 @@ describe("POST /api/instances/[id]/workspaces/upload", () => {
     jest.clearAllMocks();
     mockAuth.mockResolvedValue({ userId: "user_1" });
     mockGetGuestSshForInstance.mockResolvedValue({
-      ip: "10.0.0.5",
-      guestTarget: { host: "pve1" },
+      ip: "198.51.100.5",
+      guestTarget: { host: "fixturenode1" },
     });
   });
 
