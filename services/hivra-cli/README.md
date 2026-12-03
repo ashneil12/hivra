@@ -1,6 +1,6 @@
 # `@hivra/cli`
 
-Zero-dependency Node.js (20+ ESM) CLI, isolated spare-laptop Host Mode daemon (Docker agent subnet + workspace jail + async background jobs + local AI/GPU & listening service discovery), UDP LAN auto-discovery, coding-agent MCP auto-installer, `hivra doctor` diagnostics, and 22-tool stdio MCP server for Hivra.
+Zero-dependency Node.js (20+ ESM) CLI, isolated spare-laptop Host Mode daemon (Docker agent subnet + workspace jail + async background jobs + local AI/GPU & listening service discovery), UDP LAN auto-discovery, coding-agent MCP auto-installer, `hivra doctor` diagnostics, and 27-tool stdio MCP server for Hivra.
 
 ## Quick start
 
@@ -26,7 +26,7 @@ node services/hivra-cli/bin/hivra.mjs jobs start "Spare Laptop" "npm run build"
 node services/hivra-cli/bin/hivra.mjs services "Spare Laptop"
 node services/hivra-cli/bin/hivra.mjs auth keys
 
-# 5. Run the 22-tool stdio MCP server directly
+# 5. Run the 27-tool stdio MCP server directly
 node services/hivra-cli/bin/hivra.mjs mcp
 ```
 

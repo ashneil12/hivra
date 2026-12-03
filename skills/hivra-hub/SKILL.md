@@ -18,7 +18,14 @@ description: Turn any Windows, macOS, or Linux laptop into a lid-closed Hivra Ho
 2. Hivra authenticates via a 1-time code and wires the **22-tool** `hivra` stdio MCP server + skill into every detected coding agent (**T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity**).
 3. Run `hivra doctor` anytime to verify auth, active scopes, coding-agent MCP configs, Docker subnet health, local AI runtimes, and paired hosts.
 
-### Exposed MCP tools (22 total)
+### Exposed MCP tools (27 total)
+
+**Fleet OS — Shared Projects, Previews, Model Gateway, Secrets & Overflow Dispatch**
+- `hivra_manage_project_sync` — manage shared project folders synced across computers via Mutagen (`list`, `create`, `sync_now`, `pause`, `resume`, `delete`)
+- `hivra_manage_preview_links` — inspect Tailscale tailnet status and create/list/delete owner-authenticated Private Preview Links for local host ports
+- `hivra_fleet_models` — list pooled Fleet Model Gateway accounts & failover cooldowns, register local Ollama/vLLM hosts, or send routed completions
+- `hivra_manage_fleet_secrets` — audit encrypted Fleet Secrets metadata (never returns raw values); pass `secretsEnv` to exec/jobs/dispatch for zero-disk injection
+- `hivra_dispatch_fleet_task` — manage pinned network services & NAS shares, check health, or dispatch workloads to the best matching online host with automatic Hivra Cloud overflow
 
 **Diagnostics & Discovery**
 - `hivra_doctor` — end-to-end health check (Hub auth & scopes, fleet, 6 coding agents, Docker subnet, GPU/Ollama/LM Studio/vLLM)
@@ -76,6 +83,14 @@ hivra jobs list "Spare Laptop"
 hivra jobs logs "Spare Laptop" job-xxxx --tail 100
 hivra jobs kill "Spare Laptop" job-xxxx
 hivra services "Spare Laptop"
+
+# Fleet OS: Mutagen project sync, Private Preview Links, Model Gateway, Fleet Secrets & Overflow Dispatch
+hivra sync create --slug pluto --host "linux-machine" --path ~/Projects/pluto --peer ash@mac-machine:~/Projects/pluto
+hivra previews create --host "linux-machine" --port 3000 --slug web-dev
+hivra tailnet status
+hivra models env
+hivra secrets set DATABASE_URL --from-env DATABASE_URL --env default --project pluto
+hivra fleet dispatch "pytest -q" --role main-hub --secrets-env default --project pluto
 
 # Audit or revoke your CLI/agent key
 hivra auth keys

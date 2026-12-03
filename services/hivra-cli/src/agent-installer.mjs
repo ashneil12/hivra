@@ -15,12 +15,13 @@ export const DEFAULT_HUB_SKILL_MD = [
   "",
   "# Hivra Computers, Cloud Sandboxes & Isolated Spare-Laptop Hosts",
   "",
-  "You have the 22-tool **hivra** MCP server connected. Use it for cloud subagent sandboxes and paired home/GPU laptops:",
+  "You have the 27-tool **hivra** MCP server connected. Use it for cloud subagent sandboxes, isolated home/GPU laptops, and Fleet OS (Mutagen sync, private previews, pooled model gateway, encrypted secrets, network services & cloud overflow):",
   "",
   "1. Diagnostics & Fleet: call `hivra_doctor`, `hivra_list_computers`, or `hivra_list_hosts` (includes GPU, Ollama/LM Studio/vLLM models, and isolation mode).",
   "2. Cloud Sandboxes: call `hivra_launch_computer`, `hivra_exec_on_computer`, and `hivra_computer_lifecycle` (inspect/start/stop/resize/delete).",
   "3. Paired Home Hosts: call `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_list_host_services`, and `hivra_capture_host_screen`.",
-  "4. Security & Governance: call `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_list_cli_keys`, `hivra_discover_lan_hosts`, and `hivra_pair_lan_host`.",
+  "4. Fleet OS: call `hivra_manage_project_sync`, `hivra_manage_preview_links`, `hivra_fleet_models`, `hivra_manage_fleet_secrets`, and `hivra_dispatch_fleet_task`.",
+  "5. Security & Governance: call `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_list_cli_keys`, `hivra_discover_lan_hosts`, and `hivra_pair_lan_host`.",
   "",
 ].join("\n");
 
