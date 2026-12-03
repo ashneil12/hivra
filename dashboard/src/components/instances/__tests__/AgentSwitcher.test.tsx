@@ -5,8 +5,9 @@ import { AgentSwitcher } from '../AgentSwitcher';
 import { listAgents } from '@/lib/hivra/agent-api';
 
 const push = jest.fn();
+const prefetch = jest.fn();
 let mockWorkspace: { enabled: boolean; ownerKey: string | null } = { enabled: false, ownerKey: null };
-jest.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push, prefetch }) }));
 jest.mock('@/components/layout/NativeWorkspaceBridge', () => ({ useNativeWorkspace: () => mockWorkspace }));
 jest.mock('@/lib/hivra/agent-api', () => ({ listAgents: jest.fn() }));
 
@@ -16,21 +17,41 @@ beforeEach(() => {
   jest.mocked(listAgents).mockResolvedValue([]);
   global.fetch = jest.fn().mockImplementation(async (path: string) => ({ ok: true,
     json: async () => path === '/api/instances?summary=true'
-      ? { success: true, data: [{ id: 'item', name: 'Writer', status: 'running' }, { id: 'other', name: 'Helper', status: 'running' }] }
+      ? { success: true, data: [{ id: 'item', name: 'Writer', status: 'running' }, { id: 'other', name: 'Helper', status: 'stopped' }] }
       : {},
   }));
   jest.spyOn(window, 'open').mockReturnValue(null);
 });
 afterEach(() => jest.restoreAllMocks());
 
-it('preserves the existing web switcher, browser buttons and resource navigation', async () => {
+it('preserves the existing web switcher, browser buttons, status labels, prefetching, and launch navigation', async () => {
   render(<AgentSwitcher activeKind="hermes" activeId="item" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Agents: show agent switcher' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Writer: show agent switcher' }));
   expect(screen.getByRole('link', { name: 'Open console' })).toHaveAttribute('href', '/dashboard/instances/item/console');
   expect(screen.getByRole('button', { name: 'View live browser' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Import cookies' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Switch agent' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /Helper/ }));
+
+  const currentRow = screen.getByRole('menuitemradio', { name: /Writer/ });
+  const otherRow = screen.getByRole('menuitemradio', { name: /Helper/ });
+  expect(currentRow).toHaveTextContent('Running');
+  expect(otherRow).toHaveTextContent('Stopped');
+
+  fireEvent.mouseEnter(currentRow);
+  expect(prefetch).not.toHaveBeenCalled();
+
+  fireEvent.mouseEnter(otherRow);
+  fireEvent.focus(otherRow);
+  expect(prefetch).toHaveBeenCalledTimes(1);
+  expect(prefetch).toHaveBeenCalledWith('/dashboard/instances/other');
+
+  const deployBtn = screen.getByRole('button', { name: '+ Deploy another agent' });
+  fireEvent.mouseEnter(deployBtn);
+  fireEvent.click(deployBtn);
+  expect(prefetch).toHaveBeenCalledWith('/dashboard/launch');
+  expect(push).toHaveBeenCalledWith('/dashboard/launch');
+
+  fireEvent.click(otherRow);
   expect(push).toHaveBeenCalledWith('/dashboard/instances/other');
   expect(listAgents).toHaveBeenCalledTimes(1);
 });
@@ -98,9 +119,9 @@ it('keeps Hivra Browser access in its own resource surface', () => {
 it('keeps the console link to Hermes agents and accepts a CSS top offset', async () => {
   jest.mocked(listAgents).mockResolvedValue([]);
   const { container } = render(<AgentSwitcher activeKind="hermes" activeId="item" top="calc(4px + 1px)" />);
-  const handle = await screen.findByRole('button', { name: 'Agents: show agent switcher' });
+  const handle = await screen.findByRole('button', { name: 'Writer: show agent switcher' });
   expect(handle.parentElement).toHaveStyle({ top: 'calc(4px + 1px)' });
-  expect(within(handle).getByText('Agents')).toBeInTheDocument();
+  expect(within(handle).getByText('Writer')).toBeInTheDocument();
   fireEvent.click(handle);
   expect(container.querySelector('a[href="/dashboard/instances/item/console"]')).not.toBeNull();
 });
@@ -110,9 +131,9 @@ it('hosts only the collapsed handle in a toolbar slot and expands in place', asy
   document.body.appendChild(host);
   try {
     const view = render(<div data-testid="chat-column"><AgentSwitcher activeKind="hermes" activeId="item" showConsole={false} handleHost={host} /></div>);
-    const handle = await within(host).findByRole('button', { name: 'Agents: show agent switcher' });
+    const handle = await within(host).findByRole('button', { name: 'Writer: show agent switcher' });
     // The visible label is part of the accessible name.
-    expect(handle.getAttribute('aria-label')).toContain(within(handle).getByText('Agents').textContent);
+    expect(handle.getAttribute('aria-label')).toContain(within(handle).getByText('Writer').textContent);
     expect(within(view.getByTestId('chat-column')).queryByRole('button', { name: /show agent switcher/i })).not.toBeInTheDocument();
 
     fireEvent.click(handle);
@@ -122,7 +143,7 @@ it('hosts only the collapsed handle in a toolbar slot and expands in place', asy
     expect(host).toBeEmptyDOMElement();
 
     fireEvent.click(within(column).getByRole('button', { name: 'Hide agent switcher' }));
-    expect(within(host).getByRole('button', { name: 'Agents: show agent switcher' })).toBeInTheDocument();
+    expect(within(host).getByRole('button', { name: 'Writer: show agent switcher' })).toBeInTheDocument();
   } finally {
     host.remove();
   }

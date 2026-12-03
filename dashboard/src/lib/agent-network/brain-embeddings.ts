@@ -255,8 +255,6 @@ async function fetchRemoteEmbedding(
   opts: { apiKey?: string | null; isOpenRouter?: boolean; fetchImpl?: typeof fetch; timeoutMs?: number }
 ): Promise<{ model: string; vector: number[] } | null> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), opts.timeoutMs ?? 5000);
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
@@ -268,7 +266,7 @@ async function fetchRemoteEmbedding(
       method: "POST",
       headers,
       body: JSON.stringify({ model, input: input.slice(0, 8000) }),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 5000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as {
@@ -290,8 +288,6 @@ async function fetchRemoteEmbedding(
     return null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

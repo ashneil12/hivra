@@ -11,6 +11,7 @@
 
 import { useId, useState } from "react";
 import { Check, ChevronRight, Globe, Minus, Pencil, Search, Terminal, Wrench, X } from "lucide-react";
+import { useImpactOnValueTransition } from "@/components/ui/tactile";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { AssistantMarkdown } from "./AgentMarkdown";
 import { Shimmer } from "./Shimmer";
@@ -36,8 +37,18 @@ function statusOf(tool: ToolChip, streaming: boolean, interrupted: boolean) {
 }
 
 function StatusMark({ tool, unconfirmed, label }: { tool: ToolChip; unconfirmed: boolean; label: string }) {
+  const { active: impactActive, className: impactClassName } = useImpactOnValueTransition(
+    tool.status,
+    (prev, next) => prev === "running" && next === "done" && !unconfirmed,
+    "ok",
+  );
+
   return (
-    <span className={styles.toolStatus} aria-hidden>
+    <span
+      className={[styles.toolStatus, impactClassName].filter(Boolean).join(" ")}
+      data-impact={impactActive ? "ok" : undefined}
+      aria-hidden
+    >
       {unconfirmed ? (
         <span className={styles.toolStatusText}>{label}</span>
       ) : tool.status === "running" ? (

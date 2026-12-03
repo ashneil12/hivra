@@ -152,4 +152,23 @@ describe("ProfileService.syncProfiles failure handling", () => {
     expect(mockDelete).toHaveBeenCalledTimes(1);
     expect(mockDeleteIn).toHaveBeenCalledWith("id", ["p_gone"]);
   });
+
+  it("preserves the underlying SyntaxError as cause when sync output is invalid JSON", async () => {
+    (sshExec as jest.Mock).mockResolvedValue({
+      ok: true,
+      stdout: "[not valid json]",
+      stderr: "",
+    });
+
+    let caught: unknown;
+    try {
+      await ProfileService.syncProfiles("inst_123", "user_123");
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toMatch(/^Failed to parse profile sync output:/);
+    expect((caught as Error).cause).toBeInstanceOf(SyntaxError);
+  });
 });

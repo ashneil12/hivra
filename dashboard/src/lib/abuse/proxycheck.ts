@@ -60,17 +60,11 @@ export async function lookupIp(ip: string): Promise<NetworkSignals | null> {
 
   let response: Response;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      response = await fetch(url, {
-        method: "GET",
-        signal: controller.signal,
-        headers: { Accept: "application/json" },
-      });
-    } finally {
-      clearTimeout(timeout);
-    }
+    response = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { Accept: "application/json" },
+    });
   } catch (err) {
     log.warn("proxycheck request failed", {
       source: LOG_SOURCE,

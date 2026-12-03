@@ -1074,7 +1074,7 @@ export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];
 // can never drift from what is actually registered.
 {
   const manifestIds = UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => manifest.id).sort();
-  const listedIds = [...UNIVERSAL_CATALOG_IDS].sort();
+  const listedIds = UNIVERSAL_CATALOG_IDS.toSorted();
   if (manifestIds.length !== listedIds.length || manifestIds.some((id, index) => id !== listedIds[index])) {
     throw new Error("UNIVERSAL_CATALOG_IDS is out of sync with UNIVERSAL_CATALOG_MANIFESTS");
   }

@@ -255,14 +255,12 @@ function isRetryableConnectionError(err: unknown): boolean {
 
 function createConnection(ip: string): Promise<Client> {
     const conn = new Client();
-    let settleReady: ((value: Client) => void) | null = null;
-    let settleError: ((reason?: unknown) => void) | null = null;
     let readySettled = false;
-
-    const readyPromise = new Promise<Client>((resolve, reject) => {
-        settleReady = resolve;
-        settleError = reject;
-    });
+    const {
+        promise: readyPromise,
+        resolve: settleReady,
+        reject: settleError,
+    } = Promise.withResolvers<Client>();
 
     const entry: PooledSshConnection = {
         conn,
@@ -276,13 +274,13 @@ function createConnection(ip: string): Promise<Client> {
     const settleReject = (reason: unknown) => {
         if (readySettled) return;
         readySettled = true;
-        settleError?.(reason);
+        settleError(reason);
     };
 
     const settleResolve = (client: Client) => {
         if (readySettled) return;
         readySettled = true;
-        settleReady?.(client);
+        settleReady(client);
     };
 
     const connectTimeout = setTimeout(() => {

@@ -6,6 +6,7 @@ import { StatusText } from "@/components/ui/StatusText";
 import { createPortal } from "react-dom";
 import { Bot, Monitor, Search, X } from "lucide-react";
 import { recentShortcutsShown, switcherGroups } from "@/lib/workspace/recent-order";
+import { recentSurfaceLabel } from "@/lib/workspace/recent-presentation";
 import { listRecents } from "@/lib/workspace/recents";
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
 import {
@@ -24,6 +25,7 @@ export interface DashboardResourceSwitcherProps {
   loading: boolean;
   errors: Record<DashboardResourceSource, string | null>;
   onSelect: (resource: DashboardResource) => void;
+  onPrefetch?: (resource: DashboardResource) => void;
   onClose: () => void;
   onBrowse?: () => void;
   onRefresh: () => void;
@@ -61,7 +63,7 @@ function useAttachedResources(): DashboardResource[] {
  * 1–9 open that Recent entry, except on a touch screen, where no hint shows
  * them and a digit types.
  */
-export function DashboardResourceSwitcher({ resources, currentUid = null, loading, errors, onSelect, onClose, onBrowse, onRefresh }: DashboardResourceSwitcherProps) {
+export function DashboardResourceSwitcher({ resources, currentUid = null, loading, errors, onSelect, onPrefetch, onClose, onBrowse, onRefresh }: DashboardResourceSwitcherProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -79,6 +81,7 @@ export function DashboardResourceSwitcher({ resources, currentUid = null, loadin
   );
   const ordered = groups.flatMap((group) => group.items);
   const recent = groups.find((group) => group.key === "recent")?.items ?? [];
+  const recentByUid = useMemo(() => new Map(recents.map((visit) => [visit.uid, visit])), [recents]);
   const active = Math.min(activeIndex, Math.max(0, ordered.length - 1));
   const activeItem = ordered[active];
   const hasError = Boolean(errors.hermes || errors.hivra);
@@ -137,12 +140,17 @@ export function DashboardResourceSwitcher({ resources, currentUid = null, loadin
             const index = ordered.indexOf(item);
             const Icon = item.kind === "agent" ? Bot : Monitor;
             const duplicate = listed.some((other) => other.uid !== item.uid && other.name === item.name);
-            const detail = duplicate ? `${item.description} · ${item.source} · ${item.id.slice(-8)}` : `${item.description} · ${item.kind === "agent" ? "Agent" : "Computer"}`;
+            const baseDetail = duplicate ? `${item.description} · ${item.source} · ${item.id.slice(-8)}` : `${item.description} · ${item.kind === "agent" ? "Agent" : "Computer"}`;
+            const recentVisit = group.key === "recent" ? recentByUid.get(item.uid) : undefined;
+            const surfaceLabel = recentVisit ? recentSurfaceLabel(recentVisit.tab, { kind: item.source, resourceKind: item.kind }) : null;
+            const detail = surfaceLabel ? `${baseDetail} · ${surfaceLabel}` : baseDetail;
             const shortcut = shortcuts && group.key === "recent" && !query && position < 9 ? String(position + 1) : undefined;
             const current = item.uid === currentUid;
             return <button type="button" id={`${listId}-${index}`} key={item.uid} role="option" aria-selected={index === active}
               aria-current={current ? "true" : undefined} aria-keyshortcuts={shortcut}
-              className={styles.switcherResult} title={`${item.description} · ${item.uid}`} onClick={() => onSelect(item)}>
+              className={styles.switcherResult} title={`${item.description} · ${item.uid}`}
+              onMouseEnter={() => onPrefetch?.(item)} onFocus={() => onPrefetch?.(item)}
+              onClick={() => onSelect(item)}>
               <span className={`${styles.statusDot} ${styles.resultDot}`} data-state={item.status} aria-hidden />
               <Icon size={17} aria-hidden /><span className={styles.resourceCopy}><strong>{item.name}</strong>
                 <small>{detail}</small></span>

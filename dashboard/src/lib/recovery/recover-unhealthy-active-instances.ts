@@ -578,7 +578,7 @@ export async function runRecoverUnhealthyActiveInstancesSweep(): Promise<Recover
 
   // Sort by firstUnhealthyAt ascending so the longest-broken instances
   // are repaired first when MAX_REPAIRS_PER_RUN bites.
-  const sorted = [...candidates].sort((a, b) => {
+  const sorted = candidates.toSorted((a, b) => {
     const at = Date.parse(a.firstUnhealthyAt);
     const bt = Date.parse(b.firstUnhealthyAt);
     return (Number.isFinite(at) ? at : Infinity) -

@@ -87,3 +87,52 @@ it("never asks for a Codex agent", async () => {
   await act(async () => undefined);
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes("ask-first"))).toBe(false);
 });
+
+it("flips Ask me first optimistically and rolls back cleanly on error", async () => {
+  let resolvePut!: (res: unknown) => void;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/ask-first")) {
+      if (init?.method === "PUT") return new Promise((resolve) => { resolvePut = resolve; });
+      return Promise.resolve(ok({ available: true, enabled: false }));
+    }
+    if (String(url).includes("/inbox-allow-rules")) {
+      return Promise.resolve(ok({ rules: [] }));
+    }
+    return Promise.resolve({ ok: false, json: async () => ({}) });
+  });
+  renderManage(claudeRow);
+  const toggle = await screen.findByRole("switch", { name: "Ask me first" });
+  fireEvent.click(toggle);
+
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect(toggle).toHaveAttribute("aria-busy", "true");
+
+  await act(async () => {
+    resolvePut({ ok: false, json: async () => ({ error: "Ask me first failed" }) });
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Ask me first failed");
+  expect(screen.getByRole("switch", { name: "Ask me first" })).toHaveAttribute("aria-checked", "false");
+});
+
+it("removes an Always allowed rule optimistically and restores it if DELETE fails", async () => {
+  let resolveDelete!: (res: unknown) => void;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/ask-first")) return Promise.resolve(ok({ available: true, enabled: true }));
+    if (String(url).includes("/inbox-allow-rules")) {
+      if (init?.method === "DELETE") return new Promise((resolve) => { resolveDelete = resolve; });
+      return Promise.resolve(ok({ rules: [{ id: "r1", tool: "Bash", command: "npm test" }] }));
+    }
+    return Promise.resolve({ ok: false, json: async () => ({}) });
+  });
+  renderManage(claudeRow);
+  expect(await screen.findByText("npm test")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.queryByText("npm test")).not.toBeInTheDocument();
+
+  await act(async () => {
+    resolveDelete({ ok: false, json: async () => ({}) });
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't remove that rule");
+  expect(screen.getByText("npm test")).toBeVisible();
+});

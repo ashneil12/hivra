@@ -553,7 +553,7 @@ export async function POST(req: NextRequest) {
     // that differs in either gets its own session instead of a replay.
     const returnKey = returnTo ? `_r${keyDigest(returnTo)}` : "";
     const expiredKey = expiredSessionIds.length
-      ? `_x${keyDigest([...expiredSessionIds].sort().join(","))}`
+      ? `_x${keyDigest(expiredSessionIds.toSorted().join(","))}`
       : "";
     const ladderKeyPart = ladderSale ? `_l${PLAN_LADDER_ID}` : "";
     const trialKeyPart = trial ? "_t" : "";

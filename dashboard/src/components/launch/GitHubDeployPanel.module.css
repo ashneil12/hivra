@@ -97,6 +97,34 @@
   cursor: not-allowed;
 }
 
+.spinner {
+  animation: githubDeploySpin 1s linear infinite;
+}
+
+@keyframes githubDeploySpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+.status {
+  margin-top: 0.65rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .error {
   margin-top: 0.75rem;
   padding: 0.65rem 0.8rem;
@@ -320,6 +348,20 @@
 
 .fieldFull {
   grid-column: 1 / -1;
+}
+
+.optionalDetails {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  border-top: 1px solid var(--etched-border);
+  padding-top: 0.65rem;
+}
+
+.optionalDetails summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .licenseBox {

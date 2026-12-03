@@ -415,7 +415,7 @@ export function ReleasesConsole() {
   }, [load]);
 
   const releases = useMemo(
-    () => [...(data?.releases ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+    () => (data?.releases ?? []).toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
     [data]
   );
   const newestRepo = releases[0]?.image_repo ?? '';

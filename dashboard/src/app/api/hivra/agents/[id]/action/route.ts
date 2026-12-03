@@ -105,54 +105,7 @@ import { lifecycleBusyResponse, lifecycleFailureResponse } from "@/lib/hivra/lif
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
 import { markAgentAwake, wakeForUserAction, type WakeForActionResult } from "@/lib/hivra/sleep-aware";
 import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
-
-function clampInt(v: unknown, def: number, min: number, max: number): number {
-  const n = Math.floor(Number(v));
-  if (!Number.isFinite(n)) return def;
-  return Math.min(max, Math.max(min, n));
-}
-
-function clampCpu(v: unknown, def: number, min: number, max: number): number {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return def;
-  const halfStep = Math.round(n * 2) / 2;
-  return Math.min(max, Math.max(min, halfStep));
-}
-
-function clampStr(v: unknown, max: number): string | null {
-  const s = typeof v === "string" ? v.trim() : "";
-  return s ? s.slice(0, max) : null;
-}
-
-// How a stop ended, printed by the host: "graceful" (the computer shut itself
-// down in time), "forced <waited> <budget>" (qm shutdown gave up after
-// <waited> seconds, measured on the host, of the <budget> it was given, so
-// qm stop switched it off) or "already" (it was off). Only "forced" changes
-// what the owner is told.
-const STOP_MODE_LINE = /^HIVRA_STOP_MODE (graceful|forced|already)\b(.*)$/m;
-
-/**
- * How Stop or Restart ended. `waitedSeconds` (the budget) only when qm
- * shutdown used the whole budget, i.e. the computer didn't shut down in time;
- * a shutdown that failed sooner (the guest refused, or the host couldn't ask
- * it) switched it off with no wait to report.
- */
-type StopOutcome = { forced: true; waitedSeconds?: number };
-
-function stopOutcome(stdout: string | undefined): StopOutcome | null {
-  const match = STOP_MODE_LINE.exec(stdout || "");
-  if (match?.[1] !== "forced") return null;
-  const [waited, budget] = match[2].trim().split(/\s+/).map(Number);
-  // `date +%s` steps in whole seconds, so a full wait can read one short.
-  const timedOut = Number.isInteger(waited) && Number.isInteger(budget) && budget > 0 && waited >= budget - 1;
-  return { forced: true, ...(timedOut ? { waitedSeconds: budget } : {}) };
-}
-
-/** The History reason for a Stop or Restart that had to switch the computer off. */
-function stopOutcomeEvent(outcome: StopOutcome | null): { detail?: { forced: true; reason: "shutdown_timeout" | "shutdown_failed" } } {
-  if (!outcome) return {};
-  return { detail: { forced: true, reason: outcome.waitedSeconds ? "shutdown_timeout" : "shutdown_failed" } };
-}
+import { clampCpu, clampInt, clampStr, stopOutcome, stopOutcomeEvent } from "./action-helpers";
 
 // Force off: switch the computer off at once, without asking it to shut
 // down. --overrule-shutdown also ends a shutdown already under way (PVE 8.1

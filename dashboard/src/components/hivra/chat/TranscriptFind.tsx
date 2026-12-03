@@ -127,7 +127,7 @@ export function TranscriptFind({ messages, scrollRef, rootRef }: {
             setActive(0);
           }}
           onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
               step(event.shiftKey ? -1 : 1);
             }

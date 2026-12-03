@@ -39,6 +39,26 @@ describe("sanitizeManagedSessionEvent", () => {
       data: { request_id: "req_2", payload: { action: "HITL_ACTION_GITHUB_CREATE_PR" } } });
     expect(legacy?.data).toMatchObject({ requestId: "req_2", action: "HITL_ACTION_GITHUB_CREATE_PR" });
   });
+
+  it("ignores empty or blank command/argv arrays and falls through to later descriptor fields", () => {
+    const emptyCommand = sanitizeManagedSessionEvent({
+      eventId: "e1", runId: "r", at: null, type: "run.tool_call_started",
+      data: { tool_call_id: "t1", name: "edit", arguments: { command: [], file_path: "/workspace/src/index.ts" } },
+    });
+    expect(emptyCommand?.data).toEqual({ toolCallId: "t1", label: "src/index.ts" });
+
+    const blankCommand = sanitizeManagedSessionEvent({
+      eventId: "e2", runId: "r", at: null, type: "run.tool_call_started",
+      data: { tool_call_id: "t2", name: "edit", arguments: { command: ["   ", ""], path: "/workspace/README.md" } },
+    });
+    expect(blankCommand?.data).toEqual({ toolCallId: "t2", label: "README.md" });
+
+    const emptyArgv = sanitizeManagedSessionEvent({
+      eventId: "e3", runId: "r", at: null, type: "run.tool_call_started",
+      data: { tool_call_id: "t3", name: "search", arguments: { argv: [], query: "billing" } },
+    });
+    expect(emptyArgv?.data).toEqual({ toolCallId: "t3", label: "billing" });
+  });
 });
 
 describe("applyManagedSessionEvent", () => {

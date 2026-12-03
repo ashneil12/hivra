@@ -11,6 +11,7 @@ import { CookieImportModal } from '@/components/instances/CookieImportModal';
 import { useNativeWorkspace } from '@/components/layout/NativeWorkspaceBridge';
 import styles from './AgentSwitcher.module.css';
 import {
+  unifiedStateLabel,
   unifyAll,
   type HermesInstanceLite,
   type UnifiedAgent,
@@ -147,6 +148,7 @@ function WebAgentSwitcher({
   // collapse chevron returns to the handle. Deliberately NOT persisted: every
   // page lands small, and an expand is a transient, user-initiated reveal.
   const [expanded, setExpanded] = useState(false);
+  const prefetchedRef = useRef(new Set<string>());
 
   useEffect(() => {
     let mounted = true;
@@ -231,6 +233,12 @@ function WebAgentSwitcher({
     persistStickyOpen(false);
   }
 
+  function prefetchHref(href: string) {
+    if (prefetchedRef.current.has(href)) return;
+    prefetchedRef.current.add(href);
+    router.prefetch?.(href);
+  }
+
   function switchTo(agent: UnifiedAgent) {
     if (agent.uid === activeUid) {
       closePanel();
@@ -253,11 +261,13 @@ function WebAgentSwitcher({
   // doesn't cover the embedded chat's corner controls. Click to expand. Touch
   // pointers get a 44px handle with a visible AGENTS label (see the CSS module).
   if (!expanded) {
+    const handleName = active?.name ?? 'Agents';
     const handle = (
       <button
         type="button"
-        aria-label="Agents: show agent switcher"
+        aria-label={`${handleName}: show agent switcher`}
         aria-expanded={false}
+        title={`Switch agent (${handleName})`}
         onClick={() => setExpanded(true)}
         className={styles.handle}
       >
@@ -266,7 +276,21 @@ function WebAgentSwitcher({
           className={styles.handleDot}
           style={{ backgroundColor: active?.dot ?? 'var(--text-muted)' }}
         />
-        <span aria-hidden="true" className={styles.handleLabel}>Agents</span>
+        <span
+          aria-hidden="true"
+          className={styles.handleLabel}
+          style={{
+            display: 'inline-block',
+            maxWidth: 140,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            textTransform: 'none',
+            letterSpacing: '0',
+          }}
+        >
+          {handleName}
+        </span>
         <ChevronDown size={13} className={styles.handleChevron} />
       </button>
     );
@@ -380,12 +404,15 @@ function WebAgentSwitcher({
           <div className={styles.menuList}>
             {agents.map((agent) => {
               const isActive = agent.uid === activeUid;
+              const statusLabel = unifiedStateLabel(agent.state);
               return (
                 <button
                   key={agent.uid}
                   type="button"
                   role="menuitemradio"
                   aria-checked={isActive}
+                  onMouseEnter={() => { if (!isActive) prefetchHref(hrefFor(agent)); }}
+                  onFocus={() => { if (!isActive) prefetchHref(hrefFor(agent)); }}
                   onClick={() => switchTo(agent)}
                   className={`${styles.menuItem} ${isActive ? styles.menuItemActive : ''}`}
                 >
@@ -395,11 +422,13 @@ function WebAgentSwitcher({
                     style={{ backgroundColor: agent.dot }}
                   />
                   <span className={styles.menuItemName}>{agent.name}</span>
+                  <span
+                    className={styles.menuItemVendor}
+                    style={{ textTransform: 'none', letterSpacing: '0.02em', fontWeight: 500 }}
+                  >
+                    {statusLabel}
+                  </span>
                   <span className={styles.menuItemVendor}>
-                    {/* Vendor, not typeLabel: a Hivra box named "Claude Code"
-                        would otherwise read "Claude Code · CLAUDE CODE". Vendor
-                        ("Anthropic"/"OpenAI") disambiguates; Hermes is unchanged
-                        (its vendor IS "Hermes"). */}
                     {isActive ? 'Current' : agent.vendor}
                   </span>
                 </button>
@@ -409,7 +438,9 @@ function WebAgentSwitcher({
 
           <button
             type="button"
-            onClick={() => router.push('/dashboard')}
+            onMouseEnter={() => prefetchHref('/dashboard/launch')}
+            onFocus={() => prefetchHref('/dashboard/launch')}
+            onClick={() => router.push('/dashboard/launch')}
             className={styles.deploy}
           >
             + Deploy another agent

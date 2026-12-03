@@ -43,9 +43,9 @@ it("shows the setting off, turns it on, and reports the saved state", async () =
   expect(screen.queryByText(/is not marked private/)).not.toBeInTheDocument();
 
   fireEvent.click(toggle);
-  await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true"));
+  expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
   expect(screen.getByText(/On\. This agent can only use models Venice marks private/)).toBeInTheDocument();
-  expect(screen.getByText("Private models only is on. It applies to the next request.")).toBeInTheDocument();
+  expect(await screen.findByText("Private models only is on. It applies to the next request.")).toBeInTheDocument();
   expect(onChange).toHaveBeenLastCalledWith(true);
   const [, init] = fetchMock.mock.calls[1] as [string, RequestInit];
   expect(init.method).toBe("PUT");
@@ -68,6 +68,30 @@ it("keeps the shown state and explains when a save fails", async () => {
   fireEvent.click(await screen.findByRole("switch"));
   expect(await screen.findByRole("alert")).toHaveTextContent("This setting changed while it was being saved. Try again.");
   expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  expect(onChange).not.toHaveBeenCalledWith(true);
+});
+
+it("flips aria-checked optimistically without calling onChange early, and rolls back on failure", async () => {
+  let resolvePut!: (res: Response) => void;
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(answer(200, { success: true, data: view() }))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolvePut = resolve; }));
+  global.fetch = fetchMock as unknown as typeof fetch;
+
+  const onChange = jest.fn();
+  render(<AgentPrivateModelsOnly agentId="a1" onChange={onChange} />);
+  const toggle = await screen.findByRole("switch");
+  onChange.mockClear();
+
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect(toggle).toHaveAttribute("aria-busy", "true");
+  expect(onChange).not.toHaveBeenCalledWith(true);
+
+  resolvePut(answer(409, { success: false, error: "Could not save right now." }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save right now.");
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(toggle).not.toHaveAttribute("aria-busy");
   expect(onChange).not.toHaveBeenCalledWith(true);
 });
 

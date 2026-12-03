@@ -45,6 +45,7 @@ describe("the registry", () => {
     for (const profile of [COMPUTER_PROFILE, ...AGENT_WAKE_PROFILES]) expect(() => assertAgentWakeProfile(profile)).not.toThrow();
     expect(() => assertAgentWakeProfile({ ...COMPUTER_PROFILE, activity: [{ path: "~/../etc", depth: 1, budget: 1 }] })).toThrow();
     expect(() => assertAgentWakeProfile({ ...COMPUTER_PROFILE, busy: [{}] })).toThrow();
+    expect(() => assertAgentWakeProfile({ ...COMPUTER_PROFILE, busy: [{ comm: [] }] })).toThrow();
     expect(() => assertAgentWakeProfile({ ...COMPUTER_PROFILE, wake: { telegram: { tag: "x:discord", credential: [{ kind: "env", path: "~/.env", key: "A" }], catchUp: { kind: "none" } } } })).toThrow();
     expect(() => assertAgentWakeProfile({ ...COMPUTER_PROFILE, appPorts: [70000] })).toThrow();
   });

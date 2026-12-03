@@ -57,19 +57,13 @@ async function requestAllModels(key: string | null, signal: AbortSignal): Promis
 
 async function fetchStatedPrivacy(): Promise<Map<string, VenicePrivacy>> {
   const resolvedKey = resolveManagedVeniceUpstreamKey({ endpoint: "/api/v1/models?type=all" });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  let json: { data?: unknown };
-  try {
-    let response = await requestAllModels(resolvedKey?.key ?? null, controller.signal);
-    if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
-      response = await requestAllModels(null, controller.signal);
-    }
-    if (!response.ok) throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
-    json = (await response.json()) as { data?: unknown };
-  } finally {
-    clearTimeout(timer);
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  let response = await requestAllModels(resolvedKey?.key ?? null, signal);
+  if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
+    response = await requestAllModels(null, signal);
   }
+  if (!response.ok) throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
+  const json = (await response.json()) as { data?: unknown };
 
   const stated = new Map<string, VenicePrivacy>();
   for (const item of Array.isArray(json.data) ? json.data : []) {

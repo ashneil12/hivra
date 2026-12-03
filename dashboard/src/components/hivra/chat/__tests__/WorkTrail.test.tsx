@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 import { within } from "@testing-library/react";
@@ -68,6 +68,33 @@ describe("WorkTrail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show activity" }));
     expect(screen.getByRole("button", { name: "Bash · ls — Running" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Hide activity" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("fires a single-beat impact frame on live running -> done transition, never on initially-done historical tools", () => {
+    jest.useFakeTimers();
+    try {
+      const { container: historicalContainer } = render(
+        <WorkTrail hasText tools={[tool({ id: "hist-1", name: "Bash", detail: "ls", status: "done" })]} />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Used 1 tool" }));
+      expect(historicalContainer.querySelector("[data-impact]")).toBeNull();
+
+      const { container: liveContainer, rerender } = render(
+        <WorkTrail streaming hasText={false} tools={[tool({ id: "live-1", name: "Bash", detail: "npm test", status: "running" })]} />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Show activity" }));
+      expect(liveContainer.querySelector("[data-impact]")).toBeNull();
+
+      rerender(
+        <WorkTrail streaming hasText={false} tools={[tool({ id: "live-1", name: "Bash", detail: "npm test", status: "done" })]} />
+      );
+      expect(liveContainer.querySelector('[data-impact="ok"]')).not.toBeNull();
+
+      act(() => { jest.advanceTimersByTime(260); });
+      expect(liveContainer.querySelector("[data-impact]")).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

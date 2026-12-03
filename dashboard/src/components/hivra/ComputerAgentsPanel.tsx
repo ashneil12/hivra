@@ -376,7 +376,7 @@ export function ComputerAgentsPanel({ computerId, computerName, autoOpenAdd }: {
     </div>;
   } else if (current && live(current)) {
     const steps = attachProgressSteps(current.receipts);
-    const latest = [...steps].reverse().find((step) => step.at)?.at ?? current.createdAt;
+    const latest = steps.findLast((step) => step.at)?.at ?? current.createdAt;
     const released = current.leaseReleased === true;
     const interrupted = Boolean(current.interruptReason);
     const stale = !interrupted && now - Date.parse(latest) > ATTACH_UNCONFIRMED_AFTER_MS;

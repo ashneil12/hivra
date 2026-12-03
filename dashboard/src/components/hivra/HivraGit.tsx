@@ -185,7 +185,7 @@ export function HivraGit({ boxUrl, token, dir = "." }: { boxUrl: string; token?:
         <input
           value={newBranch}
           onChange={(e) => setNewBranch(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && newBranch.trim()) void checkout(newBranch.trim(), true); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && newBranch.trim()) void checkout(newBranch.trim(), true); }}
           placeholder="new branch…"
           aria-label="New branch name"
           autoCapitalize="none"
@@ -253,7 +253,7 @@ export function HivraGit({ boxUrl, token, dir = "." }: { boxUrl: string; token?:
               <input
                 value={msg}
                 onChange={(e) => setMsg(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void commit(); }}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void commit(); }}
                 placeholder="Commit message…"
                 aria-label="Commit message"
                 enterKeyHint="done"

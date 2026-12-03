@@ -1,7 +1,7 @@
 "use client";
 
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/NavigationLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import {
@@ -14,6 +14,8 @@ import {
   Server,
 } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { useHitstopPress } from "@/components/ui/tactile";
+import { LaunchedScreen, SentAgo } from "./LaunchedScreen";
 
 import {
   DeploymentDestinationControl,
@@ -27,7 +29,7 @@ import { parseLaunchTargetHandoff } from "@/components/dashboard/welcome/launch-
 import { useHermesWorkspaceReadiness } from "@/components/dashboard/welcome/useHermesWorkspaceReady";
 import { useAgentRunningReadiness } from "@/components/dashboard/welcome/useAgentRunningReadiness";
 import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";
-import { useInterval, useOncePerKey } from "@/hooks/primitives";
+import { useOncePerKey } from "@/hooks/primitives";
 import { ManagedVeniceDepositModal } from "@/components/billing/ManagedVeniceDepositModal";
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
 import { formatDigitalOceanBalance, listManagedSessions } from "@/lib/hivra/managed-session-client";
@@ -553,6 +555,15 @@ function tileDescription(tile: ChooseTile, managedLinuxSandboxEligible: boolean)
     : tile.description;
 }
 
+function tileHostingScent(subject: ReturnType<typeof launchProfileFitSubject>, selfHosted: boolean): string | null {
+  if (selfHosted) return "My server";
+  const hasCloud = subject.hivraCloud !== "unavailable";
+  if (hasCloud && subject.ownServer) return "Hivra Cloud · My server";
+  if (hasCloud) return "Hivra Cloud";
+  if (subject.ownServer) return "My server";
+  return null;
+}
+
 /** The owner's Capacity page, opened for this runtime when it can use a
  * server they connect. */
 function capacitySetupHrefFor(profileId: LaunchProfileId | null): string {
@@ -594,19 +605,6 @@ function observedLaunchText(observation: LaunchObservation | null, resend: boole
   return resend
     ? "Sent to Hivra. Waiting for Hivra to record the request."
     : "Sent to Hivra. It answers once the computer is created, which can take a few minutes.";
-}
-
-function elapsedSince(at: number, now: number): string {
-  const seconds = Math.max(0, Math.floor((now - at) / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-/** Time since the request was sent: an observed fact, never a guess at progress.
- * It owns its own clock so the rest of the journey does not re-render each second. */
-function SentAgo({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useInterval(() => setNow(Date.now()), 1000);
-  return <>{elapsedSince(since, now)}</>;
 }
 
 /** Records a funnel moment once it is on screen, once per key: later
@@ -652,77 +650,6 @@ function Stepper({ current }: { current: number }) {
 
 type ResumeChoice = { stored: LaunchDraft; fresh: LaunchDraft };
 
-type LaunchedScreenProps = {
-  name: string;
-  href: string;
-  readiness: { ready: boolean; checking: boolean; recheck: () => void; failed?: boolean };
-  /** The primary action once the agent answers. */
-  readyLabel: string;
-  /** A secondary link shown once ready, when the agent has one. */
-  extraLink?: { href: string; label: string };
-  onLeave: () => void;
-  onStartNew: () => void;
-};
-
-/** The calm screen after an agent launch: Setting up, then Ready. The primary
- * action is offered only once the agent can answer; until then the owner can
- * still open it to watch it start. */
-function LaunchedScreen({ name, href, readiness, readyLabel, extraLink, onLeave, onStartNew }: LaunchedScreenProps) {
-  const { ready, checking, recheck, failed } = readiness;
-  const [startedAt] = useState(() => Date.now());
-  if (failed) {
-    return (
-      <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
-        <span className={styles.eyebrow}>Didn&apos;t start</span>
-        <h1 id="launch-accepted-heading">{name} couldn&apos;t start.</h1>
-        <p>Something went wrong while setting up its computer. Open it to see what happened and remove it, then try again.</p>
-        <Link className={styles.secondaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
-          Open {name}
-        </Link>
-        <button type="button" className={styles.outcomeLink} onClick={onStartNew}>Launch something else</button>
-      </section>
-    );
-  }
-  return (
-    <section className={`${styles.stage} ${styles.outcome}`} aria-labelledby="launch-accepted-heading" aria-live="polite">
-      <span className={styles.successIcon}><Check size={24} aria-hidden /></span>
-      <span className={styles.eyebrow}>{ready ? "Ready" : "Setting up"}</span>
-      <h1 id="launch-accepted-heading">{ready ? "Your agent's computer is ready." : `${name} is setting up.`}</h1>
-      <p>{ready
-        ? "Open your agent and start working. You can return to the same computer from your browser whenever it's running."
-        : "Setting up your computer and starting the app. You can safely close this tab, and we'll email you the moment it's live and ready to open."}</p>
-      {ready ? (
-        <>
-          <Link className={styles.primaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
-            {readyLabel} <ArrowRight size={15} aria-hidden />
-          </Link>
-          {extraLink ? <Link className={styles.outcomeLink} href={extraLink.href} onClick={onLeave}>{extraLink.label}</Link> : null}
-        </>
-      ) : (
-        <>
-          {checking ? (
-            <p className={styles.observed} role="status">
-              <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0, verticalAlign: "middle" }}>
-                <ThinkingOrb state="connecting" size={20} />
-              </span>{" "}
-              Checking whether you can open your agent (<SentAgo since={startedAt} />)
-            </p>
-          ) : (
-            <p className={styles.observed} role="status">
-              Hivra couldn&apos;t confirm that your agent was ready to open and has stopped checking.{" "}
-              <button type="button" className={styles.outcomeLink} onClick={recheck}>Check again</button>
-            </p>
-          )}
-          <Link className={styles.secondaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
-            Open {name} now
-          </Link>
-        </>
-      )}
-      <button type="button" className={styles.outcomeLink} onClick={onStartNew}>Launch something else</button>
-    </section>
-  );
-}
-
 /** A Hermes agent on the instances lane. Ready when its workspace answers. */
 function HermesLaunched({ name, instanceId, href, onLeave, onStartNew }: {
   name: string; instanceId: string; href: string; onLeave: () => void; onStartNew: () => void;
@@ -766,6 +693,7 @@ export function LaunchJourney(
   },
 ) {
   const router = useRouter();
+  const primaryHitstop = useHitstopPress();
   const searchParams = useSearchParams();
   const { isLoaded: authLoaded, userId } = useAuth();
   // Drafts are saved per owner in this browser; undefined until auth says who.
@@ -2349,9 +2277,13 @@ export function LaunchJourney(
   const primary = (label: string, onClick: () => void, disabled = false) => (
     <button
       type="button"
-      className={styles.primaryAction}
+      className={[styles.primaryAction, primaryHitstop.className].filter(Boolean).join(" ")}
       data-testid="launch-primary-action"
-      onClick={onClick}
+      data-hitstop={primaryHitstop.active ? "true" : undefined}
+      onClick={() => {
+        primaryHitstop.trigger();
+        onClick();
+      }}
       disabled={disabled}
     >
       {label} <ArrowRight size={15} aria-hidden />
@@ -2386,6 +2318,7 @@ export function LaunchJourney(
       && subject.hivraCloud !== "plan"
       && !fitEvidence.targetsLoading && !fitEvidence.targetsError
       && !ownServerHolds(subject, fitEvidence.targets);
+    const hostingScent = !starter ? tileHostingScent(subject, selfHosted) : null;
     const button = (
       <button
         key={tile.id}
@@ -2404,7 +2337,12 @@ export function LaunchJourney(
               {starter.hosting ? <small>{starter.hosting}</small> : null}
               {starter.id === "hermes" && fit?.tone === "fits" ? <small className={styles.tileHint}>Recommended for general work</small> : null}
             </>
-          ) : <small>{tileDescription(tile, managedLinuxSandboxEligible)}</small>}
+          ) : (
+            <>
+              <small>{tileDescription(tile, managedLinuxSandboxEligible)}</small>
+              {hostingScent ? <span className={styles.tileMeta}>{hostingScent}</span> : null}
+            </>
+          )}
         </span>
         {needsServer ? null : <FitBadge fit={fit} />}
       </button>
@@ -2859,7 +2797,7 @@ export function LaunchJourney(
                   autoCorrect="off"
                   spellCheck={false}
                   enterKeyHint="done"
-                  onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                  onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
                   onChange={event => {
                     autoNameRef.current = null;
                     updateDraft({ name: event.target.value });

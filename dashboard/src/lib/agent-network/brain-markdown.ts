@@ -385,7 +385,7 @@ function validateSafeRelativePath(filePath: string): void {
 }
 
 function computeBundleDigest(files: readonly Pick<BrainMarkdownBundleFile, "path" | "sha256">[]): string {
-  const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const sorted = files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const manifest = sorted.map((f) => `${f.path}\0${f.sha256}`).join("\n");
   return sha256Hex(manifest);
 }

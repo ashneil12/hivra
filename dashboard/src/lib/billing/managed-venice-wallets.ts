@@ -1,4 +1,14 @@
 import { requireDb } from "@/lib/billing/db-utils";
+import {
+  asBigInt,
+  asNumber,
+  holdProxyKeyId,
+  isInsufficientBalanceDbError,
+  isUniqueViolation,
+  requireNonNegativeMicroUsd,
+  requirePositiveMicroUsd,
+  requireUserId,
+} from "./managed-venice-wallet-helpers";
 import { supabaseAdmin } from "@/lib/supabase";
 import { appendManagedVeniceFinancialEvent } from "./managed-venice-financial-events";
 import { agentSpendCapErrorFromDb } from "@/lib/billing/managed-venice-agent-spend-caps";
@@ -115,40 +125,8 @@ export class ManagedVeniceBalanceHeldError extends ManagedVeniceInsufficientBala
 // 20260606140000_managed_venice_reservation_balance_guard) raise this marker
 // when a concurrent insert would overdraft. Map it back to the typed error so a
 // race-loss surfaces identically to the application-level pre-check.
-function isInsufficientBalanceDbError(error: QueryError): boolean {
-  return Boolean(error?.message?.includes("managed_venice_insufficient_balance"));
-}
-
 function table(db: SupabaseLike, name: string): DbTable {
   return db.from(name) as DbTable;
-}
-
-function requireUserId(userId: string) {
-  if (!userId.trim()) {
-    throw new Error("Managed Venice wallet user ID is required");
-  }
-}
-
-function requirePositiveMicroUsd(value: number, label: string) {
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new Error(`${label} must be a positive integer microdollar amount`);
-  }
-}
-
-function requireNonNegativeMicroUsd(value: number, label: string) {
-  if (!Number.isInteger(value) || value < 0) {
-    throw new Error(`${label} must be a non-negative integer microdollar amount`);
-  }
-}
-
-function asNumber(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function asBigInt(value: string | number | bigint | null | undefined): bigint {
-  if (typeof value === "bigint") return value;
-  if (typeof value === "number") return BigInt(Math.trunc(value));
-  return BigInt(value || "0");
 }
 
 async function selectUserRows<T>(
@@ -396,17 +374,6 @@ async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLi
       availableMicroUsd: Math.max(0, cardTotal - cardReserved),
     },
   };
-}
-
-function isUniqueViolation(error: { code?: string; message?: string } | null | undefined): boolean {
-  return error?.code === "23505" || /duplicate key|unique constraint/i.test(error?.message || "");
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function holdProxyKeyId(metadata: Record<string, unknown> | undefined): string | null {
-  const id = metadata?.proxyKeyId;
-  return typeof id === "string" && UUID_RE.test(id) ? id : null;
 }
 
 export async function createManagedVeniceReservation(

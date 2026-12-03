@@ -518,4 +518,61 @@ describe("withdrawHermesTokensForInstance", () => {
     expect(result.errorMessage).toMatch(/does not match/i);
     expect(mockSubmitTransfer).not.toHaveBeenCalled();
   });
+
+  it("finalizes the in_flight claim when a pre-transfer hook throws before submitting to Bankr", async () => {
+    const db = makeClaimDb();
+    const result = await withdrawHermesTokensForInstance({
+      instanceId: "inst_123",
+      userId: "user_123",
+      expectedRecipient: "0x1111111111111111111111111111111111111111",
+      amountDisplay: "2500000",
+      db,
+      beforeTransfer: async () => {
+        throw new Error("pre-transfer check unavailable (503)");
+      },
+    });
+
+    expect(result).toMatchObject({
+      status: "transfer_failed",
+      errorMessage: "pre-transfer check unavailable (503)",
+    });
+    expect(mockSubmitTransfer).not.toHaveBeenCalled();
+    const from = (db as unknown as { from: jest.Mock }).from;
+    const updateFns = [...new Set(from.mock.results.map((r) => r.value.update as jest.Mock))];
+    const updates = updateFns.flatMap((u) => u.mock.calls);
+    expect(updates).toEqual([
+      [expect.objectContaining({ status: "cancelled", error_message: "pre-transfer check unavailable (503)" })],
+    ]);
+  });
+
+  it("finalizes the in_flight claim on explicit-token pre-transfer failure without calling Bankr", async () => {
+    const db = makeClaimDb();
+    const result = await withdrawBaseTokenForInstance({
+      instanceId: "inst_123",
+      userId: "user_123",
+      recipientAddress: "0x1111111111111111111111111111111111111111",
+      amountDisplay: "2.5",
+      token: {
+        symbol: "USDC",
+        tokenAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        decimals: 6,
+      },
+      db,
+      beforeTransfer: async () => {
+        throw new Error("network timeout before submit");
+      },
+    });
+
+    expect(result).toMatchObject({
+      status: "transfer_failed",
+      errorMessage: "network timeout before submit",
+    });
+    expect(mockSubmitTransfer).not.toHaveBeenCalled();
+    const from = (db as unknown as { from: jest.Mock }).from;
+    const updateFns = [...new Set(from.mock.results.map((r) => r.value.update as jest.Mock))];
+    const updates = updateFns.flatMap((u) => u.mock.calls);
+    expect(updates).toEqual([
+      [expect.objectContaining({ status: "cancelled", error_message: "network timeout before submit" })],
+    ]);
+  });
 });

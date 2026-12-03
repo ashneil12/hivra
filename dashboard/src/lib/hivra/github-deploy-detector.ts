@@ -838,7 +838,7 @@ function tryDetectFromCompose(
     if (appCandidates.length === 0) continue;
 
     // Pick primary web service by scoring app candidates.
-    const sortedAppCandidates = [...appCandidates].sort(
+    const sortedAppCandidates = appCandidates.toSorted(
       (a, b) => scoreWebServiceCandidate(b, repoName) - scoreWebServiceCandidate(a, repoName),
     );
     const webService = sortedAppCandidates[0];

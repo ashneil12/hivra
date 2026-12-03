@@ -149,8 +149,7 @@ async function handlePost(req: NextRequest) {
   if (req.signal.aborted) onClientAbort();
   const onDeadline = () => void reader.cancel().catch(() => undefined);
   deadline.addEventListener("abort", onDeadline, { once: true });
-  let markSettled!: () => void;
-  const settled = new Promise<void>((resolve) => (markSettled = resolve));
+  const { promise: settled, resolve: markSettled } = Promise.withResolvers<void>();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const forward = (value: Uint8Array) => {

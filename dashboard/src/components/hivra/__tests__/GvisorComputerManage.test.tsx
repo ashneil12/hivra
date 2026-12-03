@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { hermesMotion } from "@/components/ui/motion";
 import { GvisorComputerManage } from "../GvisorComputerManage";
 import type { HivraAgent } from "@/lib/hivra/agent-api";
 import { manageCapabilitiesFor } from "@/lib/hivra/manage-capabilities";
@@ -200,4 +201,40 @@ it("updates a Linux Sandbox from Updates after asking, keeping the workspace", a
   fireEvent.click(within(confirm).getByRole("button", { name: "Update" }));
   await waitFor(() => expect(actionCalls("update_runtime")).toHaveLength(1));
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
+});
+
+it("triggers hitstop on Run and an ok impact frame only when a command finishes with Exit 0", async () => {
+  jest.useFakeTimers();
+  try {
+    let nextExitCode = 0;
+    mockFetch.mockImplementation(async (url: string) => String(url).endsWith("/gvisor")
+      ? jsonResponse({ success: true, data: { observation: { state: "running" } } })
+      : String(url).endsWith("/gvisor/exec")
+        ? jsonResponse({ success: true, data: { result: { exitCode: nextExitCode, stdout: "done", stderr: "" } } })
+        : jsonResponse({ success: true, data: { events: [] } }));
+
+    render(<GvisorComputerManage agent={agent} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+    openSection("Run a command");
+    const run = screen.getByRole("button", { name: "Run in /workspace" });
+    await waitFor(() => expect(run).toBeEnabled());
+
+    fireEvent.click(run);
+    expect(run).toHaveAttribute("data-hitstop", "true");
+
+    const exitZero = await screen.findByText("Exit 0");
+    expect(exitZero).toHaveAttribute("data-impact", "ok");
+
+    act(() => {
+      jest.advanceTimersByTime(hermesMotion.tactile.impactMs);
+    });
+    expect(exitZero).not.toHaveAttribute("data-impact");
+    expect(run).not.toHaveAttribute("data-hitstop");
+
+    nextExitCode = 1;
+    fireEvent.click(run);
+    const exitOne = await screen.findByText("Exit 1");
+    expect(exitOne).not.toHaveAttribute("data-impact");
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -136,10 +136,7 @@ export async function POST(req: NextRequest) {
         { failureType: "withdraw_already_in_flight" }
       );
     }
-    let releaseLock: () => void = () => {};
-    const lockHolder = new Promise<void>((resolve) => {
-      releaseLock = resolve;
-    });
+    const { promise: lockHolder, resolve: releaseLock } = Promise.withResolvers<void>();
     inFlightByUser.set(userId, lockHolder);
 
     let result;

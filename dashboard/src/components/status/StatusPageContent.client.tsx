@@ -60,15 +60,13 @@ const LINKS: readonly ActionLink[] = [
 // `credentials: "omit"` guarantees the ping carries no session cookie, so the
 // status page never issues an authenticated request.
 async function probe(path: string): Promise<Status> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const startedAt = Date.now();
   try {
     const res = await fetch(path, {
       method: "GET",
       cache: "no-store",
       credentials: "omit",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const elapsedMs = Date.now() - startedAt;
     if (!res.ok) return "degraded";
@@ -76,8 +74,6 @@ async function probe(path: string): Promise<Status> {
     return "operational";
   } catch {
     return "down";
-  } finally {
-    clearTimeout(timer);
   }
 }
 

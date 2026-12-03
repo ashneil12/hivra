@@ -2567,6 +2567,7 @@ describe("stale unpaid quote expiry", () => {
         { transfers: Array<{ logTimestampSec: number | null }> }
       >
     )?.[HERMESOS_TOKEN_ADDRESS.toLowerCase()]?.transfers;
+    expect(day2Transfers).toHaveLength(3);
     expect(day2Transfers?.every((entry) => entry.logTimestampSec !== null)).toBe(true);
   });
 

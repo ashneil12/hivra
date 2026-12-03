@@ -80,4 +80,22 @@ describe("ManageChannelWake", () => {
     fireEvent.click(toggle);
     expect(await screen.findByRole("alert")).toHaveTextContent("password");
   });
+
+  it("flips optimistically while saving and rolls back cleanly on failure", async () => {
+    mockFetch.mockReturnValueOnce(reply({ available: true, enabled: false }));
+    render(<ManageChannelWake agentId="agent-1" disabled={false} />);
+    const toggle = await screen.findByRole("switch", { name: "Wake on Matrix messages" });
+
+    let rejectPatch!: (err: Error) => void;
+    mockFetch.mockReturnValueOnce(new Promise((_res, rej) => { rejectPatch = rej; }));
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveAttribute("aria-busy", "true");
+
+    rejectPatch(new Error("Matrix wake unavailable."));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Matrix wake unavailable.");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).not.toHaveAttribute("aria-busy");
+  });
 });

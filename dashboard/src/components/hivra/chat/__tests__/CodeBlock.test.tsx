@@ -33,19 +33,26 @@ describe("chat CodeBlock", () => {
     expect(body).toHaveTextContent("export const SAVE_VERSION = 3;");
   });
 
-  it("copies the code, says so for a moment, then goes back to the copy icon", async () => {
+  it("copies the code, fires an impact frame, says so for a moment, then goes back to the copy icon", async () => {
     render(<CodeBlock language="sh" value={"npm test\n"} />);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy code" })); });
+    const button = screen.getByRole("button", { name: "Copy code" });
+    expect(button).not.toHaveAttribute("data-impact");
+    await act(async () => { fireEvent.click(button); });
     expect(copyTextToClipboard).toHaveBeenCalledWith("npm test\n");
-    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    const copiedButton = screen.getByRole("button", { name: "Copied" });
+    expect(copiedButton).toHaveAttribute("data-impact", "ok");
+    act(() => { jest.advanceTimersByTime(260); });
+    expect(copiedButton).not.toHaveAttribute("data-impact");
     act(() => { jest.advanceTimersByTime(2100); });
     expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
   });
 
-  it("stays on the copy icon when the browser refuses the copy", async () => {
+  it("stays on the copy icon without firing an impact frame when the browser refuses the copy", async () => {
     (copyTextToClipboard as jest.Mock).mockResolvedValue(false);
     render(<CodeBlock language="sh" value="ls" />);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy code" })); });
+    const button = screen.getByRole("button", { name: "Copy code" });
+    await act(async () => { fireEvent.click(button); });
     expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(button).not.toHaveAttribute("data-impact");
   });
 });

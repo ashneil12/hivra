@@ -85,7 +85,7 @@ function isMistakeEpisode(ep: BrainEpisodeNode): boolean {
 }
 
 function proposalDedupeKey(kind: string, targetIds: string[], slug?: string): string {
-  const sortedIds = [...targetIds].sort().join(",");
+  const sortedIds = targetIds.toSorted().join(",");
   return `${kind}:${sortedIds}:${slug ?? ""}`;
 }
 

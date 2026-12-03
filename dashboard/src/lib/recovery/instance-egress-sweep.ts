@@ -88,14 +88,12 @@ async function probeInstanceEgress(input: {
   const targets = (input.targets ?? DEFAULT_EGRESS_TARGETS).join(",");
   const probeUrl = `${trimTrailingSlashes(input.gatewayUrl)}/api/health/egress?targets=${encodeURIComponent(targets)}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(probeUrl, {
       method: "GET",
       redirect: "manual",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${input.apiServerKey}`,
       },
@@ -108,8 +106,6 @@ async function probeInstanceEgress(input: {
       endpointError: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
       targets: [],
     };
-  } finally {
-    clearTimeout(timer);
   }
 
   if (response.status === 404) {

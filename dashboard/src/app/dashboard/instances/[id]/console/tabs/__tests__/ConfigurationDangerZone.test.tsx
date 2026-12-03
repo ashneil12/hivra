@@ -82,4 +82,17 @@ describe('ConfigurationDangerZone', () => {
     expect(container.contains(dialog)).toBe(false);
     expect(document.body.contains(dialog)).toBe(true);
   });
+
+  it('ignores Enter while an IME composition is active on the confirmation input', () => {
+    const onDelete = jest.fn();
+    render(<Harness onDelete={onDelete} />);
+
+    const input = screen.getByRole('textbox', { name: /type the instance id to confirm/i });
+    fireEvent.change(input, { target: { value: INSTANCE_ID } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(onDelete).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: false });
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
 });

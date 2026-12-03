@@ -238,11 +238,7 @@ export default async function OpsPage(props: {
     return true;
   });
   const events = filteredEvents.slice(0, limit);
-  const groupedEvents = events.reduce<Record<string, DecoratedOpsEvent[]>>((acc, event) => {
-    if (!acc[event.source]) acc[event.source] = [];
-    acc[event.source].push(event);
-    return acc;
-  }, {});
+  const groupedEvents = Object.groupBy(events, (event) => event.source);
 
   const totalSuffix = capHit ? '+' : '';
   const summary = {
@@ -493,7 +489,7 @@ export default async function OpsPage(props: {
               <p style={{ color: 'var(--text-secondary)' }}>No incidents match the current filter.</p>
             </div>
           ) : (
-            Object.entries(groupedEvents).map(([source, sourceEvents]) => (
+            Object.entries(groupedEvents).map(([source, sourceEvents = []]) => (
               <OpsSourceGroup key={source} source={source} incidentCount={sourceEvents.length}>
                 {sourceEvents.map((event) => {
                     const metadata = formatMetadata(event.metadata);

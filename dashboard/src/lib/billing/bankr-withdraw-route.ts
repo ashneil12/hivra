@@ -199,10 +199,8 @@ export function createBankrWithdrawHandler(lane: BankrWithdrawLane) {
           failureType: failureType("already_in_flight"),
         });
       }
-      let releaseLock: () => void = () => {};
-      lane.inFlight.set(lockKey, new Promise<void>((resolve) => {
-        releaseLock = resolve;
-      }));
+      const { promise: lockHolder, resolve: releaseLock } = Promise.withResolvers<void>();
+      lane.inFlight.set(lockKey, lockHolder);
 
       let result: InstanceBankrWithdrawResult;
       let asset: string = "HERMESOS";

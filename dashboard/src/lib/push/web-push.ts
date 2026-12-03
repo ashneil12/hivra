@@ -324,20 +324,14 @@ async function defaultFetchTransport(
   endpoint: string,
   init: { headers: Record<string, string>; body: Buffer },
 ): Promise<WebPushTransportResponse> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: init.headers,
-      body: new Uint8Array(init.body),
-      signal: controller.signal,
-    });
-    const text = await res.text().catch(() => "");
-    return { status: res.status, body: text };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: init.headers,
+    body: new Uint8Array(init.body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await res.text().catch(() => "");
+  return { status: res.status, body: text };
 }
 
 export async function sendWebPushNotifications(
