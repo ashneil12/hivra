@@ -5,7 +5,9 @@ import { detectCodingAgents } from "./agent-installer.mjs";
 import { loadCliConfig, resolveCliDir } from "./config.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
+import { detectMutagen } from "./project-sync.mjs";
 import { DEFAULT_AGENT_NETWORK_NAME, inspectAgentSubnet } from "./sandbox-network.mjs";
+import { detectTailnetStatus } from "./tailnet.mjs";
 
 export async function runDoctor({
   cliDir,
@@ -151,6 +153,18 @@ export async function runDoctor({
     detail: `GPU: ${gpuText}; Local AI: ${rtText}; CLIs: ${tools.join(", ") || "none"}.`,
     fix: null,
     meta: { gpu, runtimes, tools },
+  });
+
+  // 6. Tailnet mesh & Mutagen shared-project sync readiness
+  const tailnet = detectTailnetStatus({ execImpl });
+  const mutagen = detectMutagen({ execImpl });
+  checks.push({
+    id: "mesh-sync",
+    name: "Tailnet mesh & Mutagen project sync",
+    status: tailnet.active || mutagen.installed ? "pass" : "warn",
+    detail: `Tailnet: ${tailnet.active ? `active (${tailnet.dnsName || tailnet.ipv4 || "connected"})` : "not detected (Hivra HTTPS preview tunnel still works)"}; Mutagen: ${mutagen.installed ? `installed (${mutagen.version})` : "not installed"}.`,
+    fix: !mutagen.installed ? `Optional for live two-way project sync: ${mutagen.installHint}` : null,
+    meta: { tailnet, mutagen },
   });
 
   const failed = checks.filter((c) => c.status === "fail").length;

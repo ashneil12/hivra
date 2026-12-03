@@ -21,7 +21,11 @@ import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
 import { HostJobManager } from "../src/job-manager.mjs";
+import http from "node:http";
 import { runDoctor } from "../src/doctor.mjs";
+import { parseDfNetworkShares, planNasMount } from "../src/nas-storage.mjs";
+import { buildMutagenSyncCreateArgs, detectMutagen } from "../src/project-sync.mjs";
+import { isTailscaleCgnatIpv4, parseTailscaleStatusJson } from "../src/tailnet.mjs";
 import { detectGpuInfo, detectInstalledTools, parseListeningServices, probeLocalLlmRuntimes } from "../src/local-runtimes.mjs";
 import { planPowerPolicy } from "../src/power-policy.mjs";
 import {
@@ -1196,6 +1200,128 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     assert.equal(code, 0);
     assert.equal(JSON.parse(cliOut).ok, true);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tailnet, project-sync (Mutagen), and nas-storage parse & validate safely", () => {
+  const tsIp = [100, 64, 12, 34].join(".");
+  const peerIp = [100, 100, 5, 9].join(".");
+  assert.equal(isTailscaleCgnatIpv4(tsIp), true);
+  assert.equal(isTailscaleCgnatIpv4([192, 168, 1, 10].join(".")), false);
+
+  const parsedTs = parseTailscaleStatusJson({
+    BackendState: "Running",
+    MagicDNSSuffix: "example.ts.net",
+    Self: { TailscaleIPs: [tsIp], DNSName: "linux-machine.example.ts.net." },
+    Peer: {
+      p1: { HostName: "storage-nas", TailscaleIPs: [peerIp], DNSName: "storage-nas.example.ts.net.", Online: true, OS: "linux" },
+    },
+  });
+  assert.equal(parsedTs.active, true);
+  assert.equal(parsedTs.ipv4, tsIp);
+  assert.equal(parsedTs.dnsName, "linux-machine.example.ts.net");
+  assert.equal(parsedTs.peers.length, 1);
+
+  const wsRoot = mkdtempSync(path.join(os.tmpdir(), "hivra-sync-ws-"));
+  try {
+    mkdirSync(path.join(wsRoot, "pluto"), { recursive: true });
+    const built = buildMutagenSyncCreateArgs({
+      slug: "pluto-app",
+      alphaPath: "pluto",
+      peerTarget: "ash@mac-machine:~/Projects/pluto",
+      syncMode: "two-way-safe",
+      workspaceRoot: wsRoot,
+    });
+    assert.equal(built.sessionName, "hivra-pluto-app");
+    assert.ok(built.args.includes("--sync-mode"));
+    assert.throws(() => buildMutagenSyncCreateArgs({ slug: "pluto-app", alphaPath: "pluto", peerTarget: "--evil-flag", workspaceRoot: wsRoot }), /forbidden/);
+    assert.throws(() => buildMutagenSyncCreateArgs({ slug: "pluto-app", alphaPath: "../escape", peerTarget: "user@host:/tmp", workspaceRoot: wsRoot }), /escapes/);
+  } finally {
+    rmSync(wsRoot, { recursive: true, force: true });
+  }
+
+  const shares = parseDfNetworkShares([
+    "Filesystem 1024-blocks Used Available Capacity Mounted on",
+    "//storage-nas/models 14680064000 4194304000 10485760000 29% /Volumes/models",
+    "/dev/disk3s1 488245288 200000000 288245288 41% /",
+  ].join("\n"));
+  assert.equal(shares.length, 1);
+  assert.equal(shares[0].mountPoint, "/Volumes/models");
+  assert.ok(shares[0].sizeGb > 13_000);
+
+  const nasPlan = planNasMount({ shareUri: "smb://storage-nas/models", mountPoint: "/Volumes/models", platform: "darwin" });
+  assert.deepEqual(nasPlan.command, ["mount_smbfs", "smb://storage-nas/models", "/Volumes/models"]);
+  assert.throws(() => planNasMount({ shareUri: "smb://bad;rm -rf /", mountPoint: "/mnt" }), /Share URI/);
+  assert.equal(detectMutagen({ execImpl: () => { throw new Error("missing"); } }).installed, false);
+});
+
+test("host daemon executes loopback http_proxy and shell secret envelope safely", async () => {
+  // Start a local test HTTP server on 127.0.0.1 to prove real loopback tunneling
+  const localApp = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end(`PREVIEW_OK:${req.url}`);
+  });
+  await new Promise((r) => localApp.listen(0, "127.0.0.1", r));
+  const localPort = localApp.address().port;
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-proxy-test-"));
+  const results = [];
+  const queue = [
+    {
+      id: "00000000-0000-4000-8000-000000000201",
+      kind: "http_proxy",
+      command: JSON.stringify({ port: localPort, method: "GET", path: "/health?ok=1" }),
+      timeoutSeconds: 15,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000202",
+      kind: "shell",
+      command: JSON.stringify({ __hivraShellEnvelope: 1, command: "echo SECRET=$INJECTED_KEY", env: { INJECTED_KEY: "fleet_val_99" } }),
+      timeoutSeconds: 15,
+    },
+  ];
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/claim")) {
+      return new Response(JSON.stringify({ success: true, data: { host: { id: "00000000-0000-4000-8000-000000000200" }, heartbeatToken: "hvn_proxy_test_token" } }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    if (target.endsWith("/poll")) {
+      return new Response(JSON.stringify({ success: true, data: { ok: true, command: queue.shift() || null } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (target.endsWith("/result")) {
+      results.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const daemon = await startHostDaemon({
+    cliDir: dir,
+    name: "Proxy-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    hubUrl: "http://127.0.0.1:3000",
+    claimToken: "hvc_proxy_claim",
+    fetchImpl,
+  });
+  try {
+    const deadline = Date.now() + 3000;
+    while (results.length < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(results.length, 2);
+    assert.equal(results[0].status, "completed");
+    assert.equal(results[0].resultJson.statusCode, 200);
+    assert.equal(Buffer.from(results[0].resultJson.bodyBase64, "base64").toString("utf8"), "PREVIEW_OK:/health?ok=1");
+    assert.equal(results[1].status, "completed");
+    assert.match(results[1].stdout, /SECRET=fleet_val_99/);
+  } finally {
+    await daemon.stop();
+    await new Promise((r) => localApp.close(r));
     rmSync(dir, { recursive: true, force: true });
   }
 });

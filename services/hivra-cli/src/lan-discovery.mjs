@@ -3,6 +3,8 @@ import { randomBytes, randomInt } from "node:crypto";
 import dgram from "node:dgram";
 import os from "node:os";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
+import { listMountedNasShares } from "./nas-storage.mjs";
+import { detectTailnetStatus } from "./tailnet.mjs";
 
 export const HIVRA_LAN_PROTOCOL = "hivra-lan-v1";
 export const HIVRA_MULTICAST_ADDR = "224.0.0.251";
@@ -76,9 +78,21 @@ export function collectLocalCapabilities({ lidClosedAwake = false, includeTools 
 export async function collectLocalCapabilitiesAsync({ lidClosedAwake = false, fetchImpl = globalThis.fetch } = {}) {
   const base = collectLocalCapabilities({ lidClosedAwake });
   const localLlmRuntimes = await probeLocalLlmRuntimes({ fetchImpl });
+  const tailnetRaw = detectTailnetStatus();
+  const tailnet = tailnetRaw.active
+    ? {
+        active: true,
+        ipv4: tailnetRaw.ipv4 ?? null,
+        dnsName: tailnetRaw.dnsName ?? null,
+        tailnetName: tailnetRaw.tailnetName ?? null,
+      }
+    : undefined;
+  const nasMounts = listMountedNasShares();
   return {
     ...base,
     ...(localLlmRuntimes.length > 0 ? { localLlmRuntimes } : {}),
+    ...(tailnet ? { tailnet } : {}),
+    ...(nasMounts.length > 0 ? { nasMounts } : {}),
   };
 }
 
