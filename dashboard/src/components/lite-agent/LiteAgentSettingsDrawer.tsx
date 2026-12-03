@@ -501,7 +501,7 @@ export function LiteAgentSettingsDrawer({
                   onClick={() => {
                     setMessage(null);
                     onTabChange("credits");
-                    tabBtnRefs.current[3]?.focus();
+                    tabBtnRefs.current[4]?.focus();
                   }}
                 >
                   Change

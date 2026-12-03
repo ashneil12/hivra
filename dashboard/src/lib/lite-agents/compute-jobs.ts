@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
+import { linkTarget } from "@/lib/agent-links/eligibility";
 import { loadOwnedRow } from "@/lib/agent-links/store";
 import { GvisorComputerError, mutateGvisorComputer } from "@/lib/hivra/gvisor-computer-service";
 import { wakeAgentForUserAction } from "@/lib/hivra/sleep-aware";
@@ -10,7 +11,6 @@ import {
   listLiteComputeTargets,
   MAX_ARG_CHARS,
   MAX_TOOL_OUTPUT_CHARS,
-  shellQuoteArg,
   truncateComputeOutput,
   UUID_PATTERN,
   validateComputeArgv,
@@ -21,6 +21,49 @@ const JOB_ID_PATTERN = /^job-[0-9a-f]{16}$/;
 const DETACHED_JOB_DIR_BASE = "/tmp/hivra-lite-jobs";
 const DETACHED_JOB_START_TIMEOUT_SECONDS = 25;
 const DETACHED_JOB_POLL_TIMEOUT_SECONDS = 20;
+
+const DETACHED_LAUNCHER_SCRIPT = [
+  "set -e",
+  "umask 077",
+  'DIR="$1"; USE_WORKDIR="$2"; WORKDIR="$3"; shift 3',
+  'mkdir -p "$DIR"',
+  'RUN_INNER=\'DIR="$1"; USE_WORKDIR="$2"; WORKDIR="$3"; shift 3; if [ "$USE_WORKDIR" = "1" ]; then cd -- "$WORKDIR" || { printf "workdir not found: %s\\n" "$WORKDIR" >&2; printf "126\\n" > "$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"; exit 126; }; fi; ( "$@" ); rc=$?; printf "%s\\n" "$rc" > "$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"\'',
+  'if command -v setsid >/dev/null 2>&1; then setsid /bin/bash -lc "$RUN_INNER" _ "$DIR" "$USE_WORKDIR" "$WORKDIR" "$@" </dev/null >"$DIR/log" 2>&1 & else nohup /bin/bash -lc "$RUN_INNER" _ "$DIR" "$USE_WORKDIR" "$WORKDIR" "$@" </dev/null >"$DIR/log" 2>&1 & fi',
+  "PID=$!",
+  'printf "%s\\n" "$PID" > "$DIR/pid"',
+  'printf "HIVRA_DETACHED_PID=%s\\n" "$PID"',
+].join("\n");
+
+const DETACHED_POLL_SCRIPT = [
+  'DIR="$1"; TAIL_LINES="$2"; MAX_BYTES="$3"; DO_CANCEL="$4"',
+  'if [ ! -d "$DIR" ]; then printf "HIVRA_JOB_STATE=not_found\\n"; exit 0; fi',
+  'RAW_PID="$(cat "$DIR/pid" 2>/dev/null || true)"',
+  'PID=""',
+  'case "$RAW_PID" in [1-9]*) if [ "$RAW_PID" -gt 1 ] 2>/dev/null; then PID="$RAW_PID"; fi ;; esac',
+  'if [ "$DO_CANCEL" = "1" ]; then',
+  '  if [ -f "$DIR/exit" ]; then',
+  '    printf "HIVRA_JOB_STATE=finished\\nHIVRA_JOB_EXIT=%s\\n" "$(cat "$DIR/exit" 2>/dev/null || true)"',
+  '  elif [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then',
+  '    kill -TERM -- "-$PID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null || true',
+  '    sleep 1',
+  '    kill -KILL -- "-$PID" 2>/dev/null || kill -KILL "$PID" 2>/dev/null || true',
+  '    printf "143\\n" > "$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"',
+  '    printf "HIVRA_JOB_STATE=cancelled\\nHIVRA_JOB_EXIT=143\\n"',
+  '  else',
+  '    printf "HIVRA_JOB_STATE=exited_unknown\\n"',
+  '  fi',
+  'else',
+  '  if [ -f "$DIR/exit" ]; then',
+  '    printf "HIVRA_JOB_STATE=finished\\nHIVRA_JOB_EXIT=%s\\n" "$(cat "$DIR/exit" 2>/dev/null || true)"',
+  '  elif [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then',
+  '    printf "HIVRA_JOB_STATE=running\\n"',
+  '  else',
+  '    printf "HIVRA_JOB_STATE=exited_unknown\\n"',
+  '  fi',
+  'fi',
+  'printf -- "---HIVRA_JOB_LOG---\\n"',
+  'if [ -f "$DIR/log" ]; then tail -n "$TAIL_LINES" "$DIR/log" | tail -c "$MAX_BYTES"; fi',
+].join("\n");
 
 export type StartLiteCloudComputerResult =
   | {
@@ -52,8 +95,12 @@ export async function startLiteCloudComputer(
     if (!row) {
       return { ok: false, status: 404, code: "computer_not_found", error: "computer_not_found" };
     }
+    const side = linkTarget(row);
+    if (!side.ok) {
+      return { ok: false, status: 400, code: "unsupported_target", error: side.reason };
+    }
     const kind: LiteComputeTarget["kind"] =
-      row.computer_substrate === "gvisor" ? "gvisor_sandbox" : "cloud_computer";
+      side.lane === "gvisor" ? "gvisor_sandbox" : "cloud_computer";
     const baseTarget: LiteComputeTarget = {
       id: row.id,
       kind,
@@ -229,30 +276,29 @@ export async function startLiteDetachedJob(input: {
   if (workdir === "invalid") {
     return { ok: false, status: 400, error: "invalid_workdir" };
   }
+  if (argv.length > 25) {
+    return { ok: false, status: 400, error: "invalid_argv" };
+  }
 
   const jobId = `job-${randomBytes(8).toString("hex")}`;
   const jobDir = `${DETACHED_JOB_DIR_BASE}/${jobId}`;
-  const quotedCmd = argv.map(shellQuoteArg).join(" ");
-  const cdPart = workdir
-    ? `cd ${shellQuoteArg(workdir)} || { printf 'workdir not found: %s\\n' ${shellQuoteArg(workdir)} >&2; printf '126\\n' > ${shellQuoteArg(`${jobDir}/exit.tmp`)} && mv ${shellQuoteArg(`${jobDir}/exit.tmp`)} ${shellQuoteArg(`${jobDir}/exit`)}; exit 126; }; `
-    : "";
-  const innerScript = `${cdPart}${quotedCmd}; rc=$?; printf '%s\\n' "$rc" > ${shellQuoteArg(`${jobDir}/exit.tmp`)} && mv ${shellQuoteArg(`${jobDir}/exit.tmp`)} ${shellQuoteArg(`${jobDir}/exit`)}`;
-  const launcher = [
-    "umask 077",
-    `DIR=${shellQuoteArg(jobDir)}`,
-    'mkdir -p "$DIR"',
-    `nohup /bin/bash -lc ${shellQuoteArg(innerScript)} </dev/null >"$DIR/log" 2>&1 &`,
-    "PID=$!",
-    'printf \'%s\\n\' "$PID" > "$DIR/pid"',
-    'printf \'HIVRA_DETACHED_PID=%s\\n\' "$PID"',
-  ].join("; ");
+  const execArgv = [
+    "/bin/bash",
+    "-c",
+    DETACHED_LAUNCHER_SCRIPT,
+    "_",
+    jobDir,
+    workdir ? "1" : "0",
+    workdir ?? ".",
+    ...argv,
+  ];
 
   const execRes =
     input.targetKind === "cloud_computer"
-      ? await execLiteCloudComputer(input.ownerId, input.targetId, ["/bin/bash", "-c", launcher], {
+      ? await execLiteCloudComputer(input.ownerId, input.targetId, execArgv, {
           timeoutSeconds: DETACHED_JOB_START_TIMEOUT_SECONDS,
         })
-      : await execLiteGvisorSandbox(input.ownerId, input.targetId, ["/bin/bash", "-c", launcher]);
+      : await execLiteGvisorSandbox(input.ownerId, input.targetId, execArgv);
 
   if (!execRes.ok) {
     return execRes;
@@ -266,12 +312,15 @@ export async function startLiteDetachedJob(input: {
   }
   const pidMatch = /HIVRA_DETACHED_PID=(\d+)/.exec(execRes.stdout);
   const pid = pidMatch ? Number.parseInt(pidMatch[1], 10) : null;
+  if (pid === null || !Number.isFinite(pid) || pid <= 1) {
+    return { ok: false, status: 500, error: "detached_job_pid_missing" };
+  }
   return {
     ok: true,
     jobId,
     targetKind: input.targetKind,
     targetId: input.targetId,
-    pid: Number.isFinite(pid) ? pid : null,
+    pid,
     status: "running",
   };
 }
@@ -300,24 +349,23 @@ export async function pollLiteDetachedJob(input: {
       : 80;
   const cancel = input.cancel === true;
   const jobDir = `${DETACHED_JOB_DIR_BASE}/${jobId}`;
-
-  const pollScript = [
-    `DIR=${shellQuoteArg(jobDir)}`,
-    'if [ ! -d "$DIR" ]; then printf \'HIVRA_JOB_STATE=not_found\\n\'; exit 0; fi',
-    'PID="$(cat "$DIR/pid" 2>/dev/null || true)"',
-    cancel
-      ? 'if [ ! -f "$DIR/exit" ] && [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then kill -TERM "$PID" 2>/dev/null || true; sleep 1; kill -KILL "$PID" 2>/dev/null || true; printf \'143\\n\' > "$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"; printf \'HIVRA_JOB_STATE=cancelled\\nHIVRA_JOB_EXIT=143\\n\'; else printf \'HIVRA_JOB_STATE=finished\\nHIVRA_JOB_EXIT=%s\\n\' "$(cat "$DIR/exit" 2>/dev/null || echo 0)"; fi'
-      : 'if [ -f "$DIR/exit" ]; then printf \'HIVRA_JOB_STATE=finished\\nHIVRA_JOB_EXIT=%s\\n\' "$(cat "$DIR/exit" 2>/dev/null || echo 0)"; elif [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then printf \'HIVRA_JOB_STATE=running\\n\'; else printf \'HIVRA_JOB_STATE=exited_unknown\\n\'; fi',
-    'printf \'---HIVRA_JOB_LOG---\\n\'',
-    `if [ -f "$DIR/log" ]; then tail -n ${tailLines} "$DIR/log" | tail -c ${MAX_TOOL_OUTPUT_CHARS}; fi`,
-  ].join("; ");
+  const execArgv = [
+    "/bin/bash",
+    "-c",
+    DETACHED_POLL_SCRIPT,
+    "_",
+    jobDir,
+    String(tailLines),
+    String(MAX_TOOL_OUTPUT_CHARS),
+    cancel ? "1" : "0",
+  ];
 
   const execRes =
     input.targetKind === "cloud_computer"
-      ? await execLiteCloudComputer(input.ownerId, input.targetId, ["/bin/bash", "-c", pollScript], {
+      ? await execLiteCloudComputer(input.ownerId, input.targetId, execArgv, {
           timeoutSeconds: DETACHED_JOB_POLL_TIMEOUT_SECONDS,
         })
-      : await execLiteGvisorSandbox(input.ownerId, input.targetId, ["/bin/bash", "-c", pollScript]);
+      : await execLiteGvisorSandbox(input.ownerId, input.targetId, execArgv);
 
   if (!execRes.ok) {
     return execRes;

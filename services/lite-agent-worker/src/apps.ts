@@ -18,11 +18,10 @@ export function resolveAppsConfig(env: {
   if (!rawUrl || !secret || secret.length < MIN_SECRET_LENGTH) return null;
   try {
     const parsed = new URL(rawUrl);
-    if (
-      parsed.protocol !== "https:" &&
-      parsed.hostname !== "127.0.0.1" &&
-      parsed.hostname !== "localhost"
-    ) {
+    const isLocalHttp =
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+    if (parsed.protocol !== "https:" && !isLocalHttp) {
       return null;
     }
     return {

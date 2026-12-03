@@ -111,6 +111,8 @@ export function LiteAgentComposioCard({
     [composioKey.hasKey],
   );
 
+  const searchQueryRef = useRef("");
+
   const loadCatalog = useCallback(() => {
     if (catalogLoadedRef.current || catalogLoading) return;
     catalogLoadedRef.current = true;
@@ -119,7 +121,21 @@ export function LiteAgentComposioCard({
       .then((res) => (res.ok ? res.json() : null))
       .then((json: { data?: { apps?: CatalogApp[] } } | null) => {
         const list = json?.data?.apps;
-        if (Array.isArray(list)) setCatalog(list);
+        if (Array.isArray(list)) {
+          setCatalog(list);
+          const q = searchQueryRef.current.trim().toLowerCase();
+          if (q) {
+            const matched = list
+              .filter(
+                (app) =>
+                  app.name.toLowerCase().includes(q) ||
+                  app.slug.toLowerCase().includes(q) ||
+                  app.category.toLowerCase().includes(q),
+              )
+              .slice(0, 12);
+            checkCatalogConnectedBatch(matched);
+          }
+        }
       })
       .catch(() => {
         catalogLoadedRef.current = false;
@@ -127,7 +143,7 @@ export function LiteAgentComposioCard({
       .finally(() => {
         setCatalogLoading(false);
       });
-  }, [catalogLoading]);
+  }, [catalogLoading, checkCatalogConnectedBatch]);
 
   const allConnected = useMemo(() => {
     const merged = new Set(connectedApps.apps);
@@ -246,7 +262,7 @@ export function LiteAgentComposioCard({
                 href="https://app.composio.dev"
                 target="_blank"
                 rel="noopener noreferrer"
-                className={styles.inlineLink}
+                className={styles.composioInlineLink}
               >
                 Composio <ExternalLink size={11} aria-hidden="true" />
               </a>{" "}
@@ -348,6 +364,7 @@ export function LiteAgentComposioCard({
                 onChange={(e) => {
                   loadCatalog();
                   const next = e.target.value;
+                  searchQueryRef.current = next;
                   setSearchQuery(next);
                   const q = next.trim().toLowerCase();
                   if (q && catalog.length > 0) {
@@ -373,8 +390,9 @@ export function LiteAgentComposioCard({
           {filteredCatalog.length > 0 && (
             <div className={styles.composioSearchList}>
               {filteredCatalog.map((app) => {
-                const isConnected = allConnected.has(app.slug);
-                const isLaunching = composioConnect.launching === app.slug;
+                const slugLower = app.slug.toLowerCase();
+                const isConnected = allConnected.has(slugLower);
+                const isLaunching = composioConnect.launching?.toLowerCase() === slugLower;
                 return (
                   <div key={app.slug} className={styles.composioSearchRow}>
                     <span className={styles.inlineActionLogo}>
@@ -386,9 +404,10 @@ export function LiteAgentComposioCard({
                     </div>
                     <button
                       type="button"
+                      aria-label={`${isConnected ? "Reconnect" : "Connect"} ${app.name}`}
                       className={isConnected ? styles.taskNeutralBtn : styles.primaryPillSmall}
                       disabled={isLaunching}
-                      onClick={() => void handleConnectApp(app.slug, app.name)}
+                      onClick={() => void handleConnectApp(slugLower, app.name)}
                     >
                       {isConnected ? "Reconnect" : isLaunching ? "Opening…" : "Connect"}
                     </button>

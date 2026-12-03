@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Bell, Check, Play, Plus, Sparkles, Trash2 } from "lucide-react";
 
 import type { useWebPushNotifications } from "@/lib/pwa/web-push-client";
@@ -59,6 +59,7 @@ export function LiteAgentCheckinsPanel({
   const [schedInterval, setSchedInterval] = useState(1440);
   const [schedChannel, setSchedChannel] = useState<ScheduleChannel>("web");
   const [confirmDeleteScheduleId, setConfirmDeleteScheduleId] = useState<string | null>(null);
+  const proactiveRadioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const findExistingScheduleByTitle = (title: string) => {
     const normalized = title.trim().toLowerCase();
@@ -87,27 +88,41 @@ export function LiteAgentCheckinsPanel({
               ["quiet", "Quiet"],
               ["off", "Off"],
             ] as const
-          ).map(([mode, label]) => {
+          ).map(([mode, label], idx, all) => {
             const active = (agent.proactiveMode ?? "on") === mode;
+            const selectMode = (nextMode: ProactiveMode) =>
+              void onPatch(
+                { proactiveMode: nextMode },
+                nextMode === "on"
+                  ? `${agent.name} will check in proactively when something is genuinely useful.`
+                  : nextMode === "quiet"
+                    ? "Quiet mode on — only your explicit check-ins will run."
+                    : "Proactive nudges turned off.",
+              );
             return (
               <button
                 key={mode}
+                ref={(el) => {
+                  proactiveRadioRefs.current[idx] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={active}
+                tabIndex={active ? 0 : -1}
                 data-selected={active ? "true" : "false"}
                 className={styles.modelSourceTab}
                 disabled={busy}
-                onClick={() =>
-                  void onPatch(
-                    { proactiveMode: mode satisfies ProactiveMode },
-                    mode === "on"
-                      ? `${agent.name} will check in proactively when something is genuinely useful.`
-                      : mode === "quiet"
-                        ? "Quiet mode on — only your explicit check-ins will run."
-                        : "Proactive nudges turned off.",
-                  )
-                }
+                onKeyDown={(e) => {
+                  let delta = 0;
+                  if (e.key === "ArrowRight" || e.key === "ArrowDown") delta = 1;
+                  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") delta = -1;
+                  else return;
+                  e.preventDefault();
+                  const nextIdx = (idx + delta + all.length) % all.length;
+                  proactiveRadioRefs.current[nextIdx]?.focus();
+                  selectMode(all[nextIdx][0]);
+                }}
+                onClick={() => selectMode(mode)}
               >
                 {label}
               </button>

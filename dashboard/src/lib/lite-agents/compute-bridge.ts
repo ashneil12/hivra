@@ -1,6 +1,7 @@
 import "server-only";
 
 import { execRefusalCopy, runLinkedCommand } from "@/lib/agent-links/exec";
+import { linkTarget } from "@/lib/agent-links/eligibility";
 import { loadOwnedRow } from "@/lib/agent-links/store";
 import { decryptSecret } from "@/lib/crypto";
 import { randomUUID } from "node:crypto";
@@ -150,6 +151,13 @@ export async function execLiteCloudComputer(
     const row = await loadOwnedRow(ownerId, computerId);
     if (!row) {
       return { ok: false, status: 404, error: "computer_not_found" };
+    }
+    if (row.computer_substrate === "gvisor") {
+      return { ok: false, status: 400, error: "target_kind_mismatch" };
+    }
+    const side = linkTarget(row);
+    if (!side.ok || side.lane !== "proxmox") {
+      return { ok: false, status: 400, error: "unsupported_target" };
     }
     const command = argv.map(shellQuote).join(" ");
     const timeoutSeconds =

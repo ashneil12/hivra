@@ -18,7 +18,7 @@ import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import type { Agent, EnsureSandboxResponse } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
-function useModalBehavior(open: boolean, onClose: () => void, containerRef: React.RefObject<HTMLDivElement | null>) {
+export function useModalBehavior(open: boolean, onClose: () => void, containerRef: React.RefObject<HTMLDivElement | null>) {
   const closeRef = useRef(onClose);
   useEffect(() => {
     closeRef.current = onClose;
@@ -350,7 +350,7 @@ export function ComputeSetupModal({
                         <button
                           type="button"
                           className={styles.secondaryBtn}
-                          style={{ padding: "2px 9px", fontSize: "12px", minHeight: "26px" }}
+                          style={{ padding: "3px 10px", fontSize: "12px", minHeight: "30px" }}
                           disabled={startingComputerId !== null}
                           onClick={async () => {
                             if (!onStartCloudComputer) return;

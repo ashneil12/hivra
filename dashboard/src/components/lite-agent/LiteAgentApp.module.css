@@ -1540,15 +1540,19 @@
 }
 
 .segmentedTab {
+  min-width: 0;
   min-height: 30px;
-  padding: 4px 6px;
+  padding: 4px 3px;
   border: 0;
   border-radius: 8.5px;
   background: transparent;
   color: var(--lite-sub);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
@@ -1944,6 +1948,16 @@
 
   .header {
     padding: 8px 12px 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .headerSide {
+    gap: 5px;
+  }
+
+  .headerIdentity {
+    max-width: 100%;
   }
 
   .glassCircleBtn {
@@ -2710,6 +2724,10 @@
 
 .targetName {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12.5px;
   font-weight: 550;
 }
@@ -3028,6 +3046,7 @@
 
 .inlineActionsWrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 6px;
   max-width: min(360px, 100%);
@@ -3035,6 +3054,7 @@
 
 .quickReplyStack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -3055,7 +3075,7 @@
 
 .quickReplyBtn:hover:not(:disabled) {
   background: var(--lite-in-bg);
-  border-color: color-mix(in srgb, var(--lite-accent, #2563eb) 48%, var(--lite-hair-strong));
+  border-color: color-mix(in srgb, var(--lite-bubble-bg) 48%, var(--lite-hair-strong));
 }
 
 .quickReplyBtn:disabled {
@@ -3065,12 +3085,13 @@
 
 .inlineActionCard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 12px;
   border-radius: 16px;
   border: 1px solid var(--lite-hair-strong);
   background: color-mix(in srgb, var(--lite-in-bg) 78%, var(--lite-stage-bg));
-  max-width: 280px;
+  max-width: min(280px, 100%);
 }
 
 .inlineActionHead {
@@ -3142,6 +3163,7 @@
   font-size: 12px;
   line-height: 1.4;
   color: var(--lite-sub);
+  overflow-wrap: anywhere;
 }
 
 .inlineActionBtn,
@@ -3293,10 +3315,12 @@
   font-size: 11.5px;
   color: var(--lite-sub);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .composioSetupBox {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -3318,8 +3342,8 @@
   color: var(--lite-ink);
 }
 
-.inlineLink {
-  color: var(--lite-accent, #2563eb);
+.composioInlineLink {
+  color: var(--lite-bubble-bg);
   font-weight: 600;
   text-decoration: none;
   display: inline-flex;
@@ -3327,7 +3351,7 @@
   gap: 3px;
 }
 
-.inlineLink:hover {
+.composioInlineLink:hover {
   text-decoration: underline;
 }
 
@@ -3395,7 +3419,7 @@
 .composioTileAction {
   font-size: 11px;
   font-weight: 600;
-  color: var(--lite-accent, #2563eb);
+  color: var(--lite-bubble-bg);
 }
 
 .composioTileName {
@@ -3442,6 +3466,10 @@
   background: color-mix(in srgb, var(--lite-in-bg) 45%, transparent);
 }
 
+.composioSearchRow button {
+  flex-shrink: 0;
+}
+
 .composioSearchCopy {
   flex: 1;
   min-width: 0;
@@ -3461,14 +3489,15 @@
 .composioSearchCopy span {
   font-size: 11px;
   color: var(--lite-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-/* ── Live Voice Call & Composer Mic ─────────────────────────────────────────── */
 
 .micBtn {
   flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 999px;
   border: 0;
   background: transparent;
@@ -3510,8 +3539,8 @@
 }
 
 .voiceLiveDot[data-phase="thinking"] {
-  background: var(--lite-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lite-accent) 24%, transparent);
+  background: var(--lite-bubble-bg);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lite-bubble-bg) 24%, transparent);
 }
 
 .voiceLiveDot[data-phase="muted"] {
@@ -3532,7 +3561,7 @@
   border-radius: 999px;
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--lite-accent) 16%, var(--lite-in-bg));
+  background: color-mix(in srgb, var(--lite-bubble-bg) 16%, var(--lite-in-bg));
   border: 2px solid color-mix(in srgb, var(--lite-ink) 16%, transparent);
   overflow: hidden;
   transition: border-color 180ms ease, box-shadow 180ms ease;
@@ -3544,8 +3573,8 @@
 }
 
 .voiceAvatarRing[data-phase="speaking"] {
-  border-color: var(--lite-accent);
-  box-shadow: 0 0 0 10px color-mix(in srgb, var(--lite-accent) 18%, transparent);
+  border-color: var(--lite-bubble-bg);
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--lite-bubble-bg) 18%, transparent);
 }
 
 .voiceAvatarImg {
@@ -3591,6 +3620,7 @@
   border: 1px solid var(--lite-hair);
   background: color-mix(in srgb, var(--lite-in-bg) 52%, transparent);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -3600,6 +3630,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .voiceUserLine {
@@ -3652,6 +3683,11 @@
 .voiceControlBtn[data-active="true"] {
   background: color-mix(in srgb, #f59e0b 18%, var(--lite-in-bg));
   border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+  color: #92400e;
+}
+
+:global(:root.dark) .voiceControlBtn[data-active="true"],
+:global(.dark) .voiceControlBtn[data-active="true"] {
   color: #fbbf24;
 }
 

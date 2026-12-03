@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import { Check, Cpu, Send, X } from "lucide-react";
+import { Check, Cpu, FileText, Send, X } from "lucide-react";
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { formatBytes } from "./attachments";
 import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
 import {
   formatUsdFromMicro,
@@ -13,6 +14,7 @@ import {
   type EntitlementSummary,
   type Message,
   type MessageAction,
+  type MessageAttachment,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
@@ -151,10 +153,11 @@ export function MessageActionsBlock({
           );
         }
         if (action.type === "connect_app") {
+          const normalizedSlug = action.slug.toLowerCase();
           const isConnected =
-            connectedAppSlugs?.has(action.slug) ||
+            connectedAppSlugs?.has(normalizedSlug) ||
             (composioHasKey && action.status === "connected");
-          const isLaunching = launchingAppSlug === action.slug;
+          const isLaunching = launchingAppSlug?.toLowerCase() === normalizedSlug;
           const statusLabel = isConnected
             ? "Connected"
             : !composioHasKey
@@ -420,6 +423,48 @@ export function ActiveTasksBanner({
               </button>
             )}
           </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PendingAttachmentsStrip({
+  attachments,
+  onRemove,
+}: {
+  attachments: MessageAttachment[];
+  onRemove: (index: number) => void;
+}) {
+  if (attachments.length === 0) return null;
+  return (
+    <div className={styles.pendingStrip} aria-label="Attached files">
+      {attachments.map((att, idx) => (
+        <div key={`${att.name}-${idx}`} className={styles.pendingChip}>
+          {att.kind === "image" ? (
+            <Image
+              src={att.dataUrl}
+              alt={att.name}
+              width={26}
+              height={26}
+              unoptimized
+              className={styles.pendingThumb}
+            />
+          ) : (
+            <FileText size={14} aria-hidden="true" />
+          )}
+          <span className={styles.pendingName}>{att.name}</span>
+          {att.sizeBytes ? (
+            <span className={styles.pendingSize}>{formatBytes(att.sizeBytes)}</span>
+          ) : null}
+          <button
+            type="button"
+            className={styles.pendingRemoveBtn}
+            aria-label={`Remove ${att.name}`}
+            onClick={() => onRemove(idx)}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
         </div>
       ))}
     </div>

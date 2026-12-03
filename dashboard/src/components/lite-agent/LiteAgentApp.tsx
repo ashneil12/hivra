@@ -21,7 +21,6 @@ import {
   Plus,
   Send,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 
 import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
@@ -52,6 +51,7 @@ import {
   FirstWinCard,
   mergePolledMessages,
   MessageActionsBlock,
+  PendingAttachmentsStrip,
   TypingBubble,
 } from "./LiteAgentMessageActions";
 import { LiteAgentRail } from "./LiteAgentRail";
@@ -300,6 +300,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const headerMenuBtnRef = useRef<HTMLButtonElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const voiceEndCallRef = useRef<() => void>(() => {});
+  const voiceOpenRef = useRef(false);
 
   const agentId = agent?.id ?? null;
 
@@ -307,6 +309,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      dictationSessionRef.current?.abort();
+      dictationSessionRef.current = null;
+      voiceEndCallRef.current();
     };
   }, []);
 
@@ -364,6 +369,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         if (seq !== selectSeqRef.current) return;
         const switchedAgent = activeContextRef.current.agentId !== full.id;
         if (switchedAgent) {
+          dictationSessionRef.current?.abort();
+          dictationSessionRef.current = null;
+          setDictating(false);
+          voiceEndCallRef.current();
           localNewSessionsRef.current.clear();
           composerEpochRef.current += 1;
           setMessages([]);
@@ -472,7 +481,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (deleteModalOpen || computeModalOpen || limitModalOpen || lightboxImage) return;
+      if (deleteModalOpen || computeModalOpen || limitModalOpen || lightboxImage || voiceOpenRef.current) return;
       if (headerMenuOpen) {
         setHeaderMenuOpen(false);
         headerMenuBtnRef.current?.focus();
@@ -792,6 +801,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const newChat = async () => {
     if (!agentId || creatingSession || loadingMessages) return;
+    if (dictationSessionRef.current) stopDictation(true);
     setChatError(null);
     setPlusMenuOpen(false);
     collapseMobileRail();
@@ -1025,6 +1035,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const voiceCall = useVoiceCallController({
     canSend,
     onSendVoiceMessage: (spoken) => sendText(spoken, []),
+    onOpenChange: (isOpen) => {
+      voiceOpenRef.current = isOpen;
+    },
   });
 
   const runMeta = useMemo(() => computeMessageRunMeta(messages, sending), [messages, sending]);
@@ -1112,10 +1125,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const hasAnyComputer = allTargets.length > 0;
   const atAgentLimit = me.agents.length >= me.limits.maxAgents;
 
-  const openDrawer = (tab: DrawerTab) => {
+  const openDrawer = (tab: DrawerTab, options?: { keepHighlight?: boolean }) => {
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     collapseMobileRail();
+    if (!options?.keepHighlight) setHighlightAppSlug(null);
     setDrawerTab(tab);
   };
 
@@ -1123,6 +1137,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     collapseMobileRail();
+    setHighlightAppSlug(null);
     setDrawerTab((cur) => (cur === tab ? null : tab));
   };
 
@@ -1135,9 +1150,12 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   };
 
   const startCreating = () => {
+    if (dictationSessionRef.current) stopDictation(true);
+    voiceCall.endCall();
     setHeaderMenuOpen(false);
     setPlusMenuOpen(false);
     setDrawerTab(null);
+    setHighlightAppSlug(null);
     collapseMobileRail();
     if (atAgentLimit) {
       setLimitModalOpen(true);
@@ -1187,6 +1205,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         onNewChat={() => void newChat()}
         onSelectSession={(nextId) => {
           if (nextId !== sessionId) {
+            if (dictationSessionRef.current) stopDictation(true);
             if (sessionId) localNewSessionsRef.current.delete(sessionId);
             setMessages([]);
             setChatError(null);
@@ -1253,10 +1272,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 if (dictationSessionRef.current) stopDictation(true);
                 setHeaderMenuOpen(false);
                 setPlusMenuOpen(false);
+                voiceEndCallRef.current = voiceCall.endCall;
                 voiceCall.startCall();
               }}
             >
-              <Phone size={15} />
+              <Phone size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -1432,7 +1452,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     onConnectApp={(slug, label) => {
                       if (!composioKey.hasKey) {
                         setHighlightAppSlug(label || slug);
-                        openDrawer("apps");
+                        openDrawer("apps", { keepHighlight: true });
                         return;
                       }
                       void composioConnect.launch(slug).then((res) => {
@@ -1521,32 +1541,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           >
             {chatError && <p className={styles.composerError} role="alert">{chatError}</p>}
 
-            {pendingAttachments.length > 0 && (
-              <div className={styles.pendingStrip} aria-label="Attached files">
-                {pendingAttachments.map((att, idx) => (
-                  <div key={`${att.name}-${idx}`} className={styles.pendingChip}>
-                    {att.kind === "image" ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={att.dataUrl} alt={att.name} className={styles.pendingThumb} />
-                    ) : (
-                      <FileText size={14} aria-hidden="true" />
-                    )}
-                    <span className={styles.pendingName}>{att.name}</span>
-                    {att.sizeBytes ? (
-                      <span className={styles.pendingSize}>{formatBytes(att.sizeBytes)}</span>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={styles.pendingRemoveBtn}
-                      aria-label={`Remove ${att.name}`}
-                      onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            <PendingAttachmentsStrip
+              attachments={pendingAttachments}
+              onRemove={(idx) => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+            />
 
             {explicitInference && (
               <label className={styles.explicitModeRow}>
@@ -1694,7 +1692,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                   data-recording={dictating ? "true" : "false"}
                   onClick={toggleDictation}
                 >
-                  {dictating ? <MicOff size={16} /> : <Mic size={16} />}
+                  {dictating ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
                 </button>
                 <button
                   type="submit"
@@ -1775,7 +1773,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             setDeleteError(null);
             setDeleteModalOpen(true);
           }}
-          onClose={() => setDrawerTab(null)}
+          onClose={() => {
+            setHighlightAppSlug(null);
+            setDrawerTab(null);
+          }}
         />
       )}
 

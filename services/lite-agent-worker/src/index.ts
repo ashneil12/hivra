@@ -102,11 +102,12 @@ const MAX_BACKGROUND_TOOL_ROUNDS = 6;
 const MAX_DURABLE_TASK_ROUNDS = 24;
 const TASK_RESUME_DELAY_MS = 2_000;
 const TASK_JOB_POLL_RESUME_DELAY_MS = 12_000;
+const TASK_LEASE_MS = 180_000;
 const MAX_TASK_STATE_BYTES = 180_000;
 const MAX_SEARCHES_PER_TURN = 2;
 const MAX_BACKGROUND_SEARCHES = 8;
-const BRAIN_BRIEF_CACHE_TTL_MS = 15_000;
-const BRAIN_CACHE_TTL_MS = 90_000;
+const BRAIN_BRIEF_CACHE_TTL_MS = 5_000;
+const BRAIN_CACHE_TTL_MS = 15_000;
 const BRAIN_CACHE_MAX_ENTRIES = 32;
 const MAX_BRAIN_BRIEF_CHARS = 3200;
 const CHAT_TEMPERATURE = 0.78;
@@ -121,7 +122,7 @@ const encoder = new TextEncoder();
 
 function ensureColumn(
   sql: SqlStorage,
-  table: "agents" | "messages" | "tasks",
+  table: "agents" | "messages" | "tasks" | "sessions",
   column:
     | "avatar_url"
     | "bubbles_json"
@@ -130,7 +131,8 @@ function ensureColumn(
     | "kind"
     | "state_json"
     | "progress_text"
-    | "resume_at",
+    | "resume_at"
+    | "trusted",
   definition: "TEXT" | "INTEGER",
 ): void {
   const existing = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
@@ -1182,6 +1184,20 @@ function trimMemoryBudget(text: string, maxChars = MAX_BRAIN_BRIEF_CHARS): strin
   return `${cut.trimEnd()}\n…[memory brief trimmed for speed; call recall or memory_read for full details]`;
 }
 
+const PINNED_CHECKPOINT_PREFIX_COUNT = 2;
+const MIN_CHECKPOINT_TAIL_MESSAGES = 4;
+
+function stripOrphanLeadingTools(messages: ChatMessage[]): ChatMessage[] {
+  const cleaned = [...messages];
+  while (
+    cleaned.length > PINNED_CHECKPOINT_PREFIX_COUNT &&
+    cleaned[PINNED_CHECKPOINT_PREFIX_COUNT]?.role === "tool"
+  ) {
+    cleaned.splice(PINNED_CHECKPOINT_PREFIX_COUNT, 1);
+  }
+  return cleaned;
+}
+
 function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpoint | null {
   if (!raw) return null;
   try {
@@ -1198,7 +1214,7 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
     }
     return {
       version: 1,
-      messages: parsed.messages as ChatMessage[],
+      messages: stripOrphanLeadingTools(parsed.messages as ChatMessage[]),
       round: parsed.round,
       searchRemaining:
         typeof parsed.searchRemaining === "number" && Number.isFinite(parsed.searchRemaining)
@@ -1216,21 +1232,50 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
 function serializeTaskCheckpoint(checkpoint: DurableTaskCheckpoint): string {
   const working: DurableTaskCheckpoint = {
     ...checkpoint,
-    messages: checkpoint.messages.map((m) => ({ ...m })),
+    messages: stripOrphanLeadingTools(checkpoint.messages.map((m) => ({ ...m }))),
   };
   let encoded = JSON.stringify(working);
-  if (encoded.length <= MAX_TASK_STATE_BYTES) return encoded;
-  // Shrink oldest middle tool outputs first while preserving system prompt, user task, and recent context.
-  for (let i = 2; i < working.messages.length - 4 && encoded.length > MAX_TASK_STATE_BYTES; i++) {
+  let byteLen = encoder.encode(encoded).length;
+  if (byteLen <= MAX_TASK_STATE_BYTES) return encoded;
+  const maxToolIdx = working.messages.length - MIN_CHECKPOINT_TAIL_MESSAGES;
+  for (let i = PINNED_CHECKPOINT_PREFIX_COUNT; i < maxToolIdx && byteLen > MAX_TASK_STATE_BYTES; i++) {
     const msg = working.messages[i];
     if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > 600) {
       msg.content = `${msg.content.slice(0, 600)}\n…[earlier tool output compacted]`;
       encoded = JSON.stringify(working);
+      byteLen = encoder.encode(encoded).length;
     }
   }
-  while (working.messages.length > 6 && encoded.length > MAX_TASK_STATE_BYTES) {
-    working.messages.splice(2, 1);
+  while (
+    working.messages.length > PINNED_CHECKPOINT_PREFIX_COUNT + MIN_CHECKPOINT_TAIL_MESSAGES &&
+    byteLen > MAX_TASK_STATE_BYTES
+  ) {
+    const first = working.messages[PINNED_CHECKPOINT_PREFIX_COUNT];
+    let groupLen = 1;
+    if (first?.role === "assistant" && Array.isArray(first.tool_calls) && first.tool_calls.length > 0) {
+      while (
+        PINNED_CHECKPOINT_PREFIX_COUNT + groupLen < working.messages.length &&
+        working.messages[PINNED_CHECKPOINT_PREFIX_COUNT + groupLen]?.role === "tool"
+      ) {
+        groupLen += 1;
+      }
+    }
+    if (working.messages.length - groupLen < PINNED_CHECKPOINT_PREFIX_COUNT + 2) {
+      break;
+    }
+    working.messages.splice(PINNED_CHECKPOINT_PREFIX_COUNT, groupLen);
     encoded = JSON.stringify(working);
+    byteLen = encoder.encode(encoded).length;
+  }
+  if (byteLen > MAX_TASK_STATE_BYTES) {
+    for (let i = PINNED_CHECKPOINT_PREFIX_COUNT; i < working.messages.length && byteLen > MAX_TASK_STATE_BYTES; i++) {
+      const msg = working.messages[i];
+      if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > 300) {
+        msg.content = `${msg.content.slice(0, 300)}\n…[compacted]`;
+        encoded = JSON.stringify(working);
+        byteLen = encoder.encode(encoded).length;
+      }
+    }
   }
   return encoded;
 }
@@ -1305,6 +1350,7 @@ export class LiteAgent extends DurableObject<Env> {
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     );
+    ensureColumn(this.sql, "sessions", "trusted", "INTEGER");
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, bubbles_json TEXT, attachments_json TEXT, created_at TEXT NOT NULL)`,
     );
@@ -1357,12 +1403,18 @@ export class LiteAgent extends DurableObject<Env> {
       tool,
       args,
     });
+    const hasRpcError = Boolean(res.rpc?.error) || res.rpc?.result?.isError === true;
+    const optedIn = res.optedIn && res.revoked !== true;
+    if (!optedIn) {
+      this.invalidateBrainReadCache();
+      this.set("brain_backend", "");
+    }
     const entry = {
-      optedIn: res.optedIn,
-      backend: res.optedIn ? (res.backend ?? "hivra_pg") : null,
-      text: res.optedIn ? extractBrainToolText(res.rpc) : "",
+      optedIn,
+      backend: optedIn ? (res.backend ?? "hivra_pg") : null,
+      text: optedIn ? extractBrainToolText(res.rpc) : "",
     };
-    if (this.memoryStamp === stampBefore && res.optedIn) {
+    if (this.memoryStamp === stampBefore && optedIn && !hasRpcError) {
       if (this.brainReadCache.size >= BRAIN_CACHE_MAX_ENTRIES) {
         const oldestKey = this.brainReadCache.keys().next().value;
         if (oldestKey !== undefined) this.brainReadCache.delete(oldestKey);
@@ -1906,7 +1958,27 @@ export class LiteAgent extends DurableObject<Env> {
       resolveAppsConfig(this.env) !== null &&
       Boolean(owner) &&
       Boolean(this.get("agent_id"));
-    const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
+    const brainConfig = resolveBrainConfig(this.env);
+    const agentId = this.get("agent_id");
+    let brainBackend: BrainBackend | null = null;
+    if (brainConfig && agentId && owner) {
+      try {
+        const probe = await this.cachedBrainRead(
+          brainConfig,
+          owner,
+          agentId,
+          "memory_brief",
+          { limit: 12 },
+          BRAIN_BRIEF_CACHE_TTL_MS,
+        );
+        if (probe.optedIn) {
+          brainBackend = probe.backend ?? "hivra_pg";
+          this.set("brain_backend", brainBackend);
+        }
+      } catch {
+        brainBackend = null;
+      }
+    }
     const memoryMode: "brain" | "memory_worker" | "local" = brainBackend
       ? "brain"
       : resolveMemoryConfig(this.env)
@@ -1950,11 +2022,14 @@ export class LiteAgent extends DurableObject<Env> {
       limit: MAX_BACKGROUND_SEARCHES,
     };
     const startedAt = new Date().toISOString();
+    const initialLeaseAt = Date.now() + TASK_LEASE_MS;
     this.sql.exec(
-      `UPDATE tasks SET status = 'running', resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+      `UPDATE tasks SET status = 'running', resume_at = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+      initialLeaseAt,
       startedAt,
       taskId,
     );
+    await this.rearmNextAlarm();
     if (this.isTaskCancelled(taskId)) return;
     try {
       if (existing.kind === "home_exec" && existing.instructions.startsWith(HOME_EXEC_PREFIX)) {
@@ -2170,6 +2245,22 @@ export class LiteAgent extends DurableObject<Env> {
           pausedForContinuation = true;
           break;
         }
+        const roundCheckpoint = serializeTaskCheckpoint({
+          version: 1,
+          messages,
+          round: round + 1,
+          searchRemaining: searchBudget.remaining,
+          allowWebSearch: effectiveAllowSearch,
+          allowCompute: effectiveAllowCompute,
+          actions: workerActions,
+        });
+        this.sql.exec(
+          `UPDATE tasks SET state_json = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+          roundCheckpoint,
+          Date.now() + TASK_LEASE_MS,
+          new Date().toISOString(),
+          taskId,
+        );
       }
       if (pausedForContinuation) return;
       if (this.isTaskCancelled(taskId)) return;
@@ -2451,6 +2542,7 @@ export class LiteAgent extends DurableObject<Env> {
       allowCompute: boolean;
       allowApps?: boolean;
       allowPrivilegedTools: boolean;
+      isWebhook?: boolean;
       searchBudget: { remaining: number; limit: number };
       pendingActions?: MessageAction[];
       onBilling?: (billing: ManagedBillingReceipt) => void;
@@ -2478,6 +2570,7 @@ export class LiteAgent extends DurableObject<Env> {
     }
 
     if (call.function.name === "dispatch_task") {
+      if (ctx.isWebhook) return "error: background tasks cannot be dispatched from external webhook channels";
       const title = typeof args.title === "string" ? args.title.trim().slice(0, 80) : "";
       const instructions = typeof args.instructions === "string" ? args.instructions.trim().slice(0, 4000) : "";
       if (!title || !instructions) return "error: title and instructions are required";
@@ -2859,6 +2952,7 @@ export class LiteAgent extends DurableObject<Env> {
     }
 
     if (call.function.name === "set_proactive_mode") {
+      if (ctx.isWebhook) return "error: proactive settings cannot be changed from external webhook channels";
       if (!isValidProactiveMode(args.mode)) return "error: mode must be on, quiet, or off";
       this.set("proactive_mode", args.mode);
       if (args.mode === "on") this.set("proactive_ignored_count", "0");
@@ -2868,6 +2962,7 @@ export class LiteAgent extends DurableObject<Env> {
     }
 
     if (call.function.name === "manage_schedule") {
+      if (ctx.isWebhook) return "error: schedules cannot be modified from external webhook channels";
       const act = args.action;
       if (act === "list") {
         return JSON.stringify(this.listSchedules(owner));
@@ -3302,6 +3397,7 @@ export class LiteAgent extends DurableObject<Env> {
             allowWebSearch,
             allowCompute,
             allowPrivilegedTools,
+            isWebhook: settings.isWebhook === true,
             onSideEffect: () => {
               turnState.sideEffectsCommitted = true;
             },
@@ -3332,7 +3428,7 @@ export class LiteAgent extends DurableObject<Env> {
           (attachments?.[0]?.name ? `Attachment: ${attachments[0].name}`.slice(0, 60) : "New chat");
         const nextTitle = title === "New chat" ? fallbackTitle : title;
         this.sql.exec(`UPDATE sessions SET updated_at = ?, title = ? WHERE id = ?`, createdAt, nextTitle, sessionId);
-        if (!settings.isCheckin && settings.allowPrivilegedTools !== false) {
+        if (!settings.isCheckin && settings.allowPrivilegedTools !== false && settings.isWebhook !== true) {
           this.set("last_owner_message_at", String(Date.now()));
           this.set("proactive_ignored_count", "0");
           await this.rearmNextAlarm();
@@ -3386,6 +3482,7 @@ export class LiteAgent extends DurableObject<Env> {
       allowWebSearch: boolean;
       allowCompute: boolean;
       allowPrivilegedTools: boolean;
+      isWebhook?: boolean;
       onSideEffect?: () => void;
     },
   ): Promise<{ text: string; actions: MessageAction[]; model?: string; billing?: ManagedBillingReceipt }> {
@@ -3405,11 +3502,19 @@ export class LiteAgent extends DurableObject<Env> {
             ? SHARED_MEMORY_TOOLS
             : TOOLS;
     const allowApps = ctx.allowCompute && resolveAppsConfig(this.env) !== null;
+    const coordinatorTools = ctx.isWebhook
+      ? COORDINATOR_TOOLS.filter((t) => t.function.name !== "dispatch_task")
+      : COORDINATOR_TOOLS;
+    const proactiveTools = ctx.isWebhook
+      ? INTERACTION_PROACTIVE_TOOLS.filter(
+          (t) => t.function.name !== "manage_schedule" && t.function.name !== "set_proactive_mode",
+        )
+      : INTERACTION_PROACTIVE_TOOLS;
     const toolDefs = ctx.allowPrivilegedTools
       ? [
           ...baseTools,
-          ...COORDINATOR_TOOLS,
-          ...INTERACTION_PROACTIVE_TOOLS,
+          ...coordinatorTools,
+          ...proactiveTools,
           ...(ctx.allowWebSearch ? WEB_SEARCH_TOOLS : []),
           ...(ctx.allowCompute && resolveComputeConfig(this.env) ? COMPUTE_TOOLS : []),
           ...(allowApps ? APPS_TOOLS : []),
@@ -3448,6 +3553,7 @@ export class LiteAgent extends DurableObject<Env> {
           allowCompute: ctx.allowCompute,
           allowApps,
           allowPrivilegedTools: ctx.allowPrivilegedTools,
+          isWebhook: ctx.isWebhook,
           searchBudget,
           pendingActions,
           onBilling: (b) => {
@@ -3550,7 +3656,14 @@ export class LiteAgent extends DurableObject<Env> {
     if (!sessionId) {
       sessionId = crypto.randomUUID();
       const now = new Date().toISOString();
-      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Telegram ${chatId}`, now, now);
+      this.sql.exec(
+        `INSERT INTO sessions (id, title, created_at, updated_at, trusted) VALUES (?, ?, ?, ?, ?)`,
+        sessionId,
+        `Telegram ${chatId}`,
+        now,
+        now,
+        allowPrivilegedTools ? 1 : 0,
+      );
       this.set(sessionKey, sessionId);
     }
 
@@ -3623,7 +3736,14 @@ export class LiteAgent extends DurableObject<Env> {
     if (!sessionId) {
       sessionId = crypto.randomUUID();
       const now = new Date().toISOString();
-      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `WhatsApp ${from}`, now, now);
+      this.sql.exec(
+        `INSERT INTO sessions (id, title, created_at, updated_at, trusted) VALUES (?, ?, ?, ?, ?)`,
+        sessionId,
+        `WhatsApp ${from}`,
+        now,
+        now,
+        allowPrivilegedTools ? 1 : 0,
+      );
       this.set(sessionKey, sessionId);
     }
 
@@ -4035,7 +4155,9 @@ export class LiteAgent extends DurableObject<Env> {
     this.set("last_proactive_check_at", String(Date.now()));
 
     let sessionId = this.sql
-      .exec<{ id: string }>(`SELECT id FROM sessions ORDER BY updated_at DESC LIMIT 1`)
+      .exec<{ id: string }>(
+        `SELECT id FROM sessions WHERE COALESCE(trusted, 1) = 1 ORDER BY updated_at DESC LIMIT 1`,
+      )
       .toArray()[0]?.id;
     if (!sessionId) {
       sessionId = crypto.randomUUID();
@@ -4087,15 +4209,14 @@ export class LiteAgent extends DurableObject<Env> {
     if (!owner) return;
     const now = Date.now();
     const dueTasks = this.sql
-      .exec<{ id: string; state_json: string | null }>(
-        `SELECT id, state_json FROM tasks WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
+      .exec<{ id: string; session_id: string; title: string; state_json: string | null }>(
+        `SELECT id, session_id, title, state_json FROM tasks WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
         now,
       )
       .toArray();
     if (dueTasks.length > 0) {
       const provider = this.resolveProviders(owner, this.ownKey())[0];
       for (const task of dueTasks) {
-        this.sql.exec(`UPDATE tasks SET resume_at = NULL WHERE id = ?`, task.id);
         const ckpt = parseTaskCheckpoint(task.state_json);
         if (!provider || !ckpt) {
           this.sql.exec(
@@ -4104,8 +4225,13 @@ export class LiteAgent extends DurableObject<Env> {
             new Date().toISOString(),
             task.id,
           );
+          this.appendAssistantMessage(
+            task.session_id,
+            `My worker couldn't resume ${task.title}. Want me to start it fresh?`,
+          );
           continue;
         }
+        this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ?`, now + TASK_LEASE_MS, task.id);
         try {
           await this.executeBackgroundTask(task.id, provider, ckpt.allowWebSearch, ckpt.allowCompute);
         } catch (error) {
@@ -4164,10 +4290,20 @@ export class LiteAgent extends DurableObject<Env> {
     if (!sessionId) {
       sessionId = crypto.randomUUID();
       const nowIso = new Date().toISOString();
-      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Discord ${channelId}`, nowIso, nowIso);
+      this.sql.exec(
+        `INSERT INTO sessions (id, title, created_at, updated_at, trusted) VALUES (?, ?, ?, ?, 0)`,
+        sessionId,
+        `Discord ${channelId}`,
+        nowIso,
+        nowIso,
+      );
       this.set(sessionKey, sessionId);
     }
-    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), { dailyMessages, isWebhook: true });
+    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), {
+      dailyMessages,
+      isWebhook: true,
+      allowPrivilegedTools: false,
+    });
     if (cfg.botToken && payload.channel_id) {
       await fetch(`https://discord.com/api/v10/channels/${payload.channel_id}/messages`, {
         method: "POST",
@@ -4202,10 +4338,20 @@ export class LiteAgent extends DurableObject<Env> {
     if (!sessionId) {
       sessionId = crypto.randomUUID();
       const nowIso = new Date().toISOString();
-      this.sql.exec(`INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, sessionId, `Webhook ${sender}`, nowIso, nowIso);
+      this.sql.exec(
+        `INSERT INTO sessions (id, title, created_at, updated_at, trusted) VALUES (?, ?, ?, ?, 0)`,
+        sessionId,
+        `Webhook ${sender}`,
+        nowIso,
+        nowIso,
+      );
       this.set(sessionKey, sessionId);
     }
-    const sent = await this.send(owner, sessionId, text, { dailyMessages, isWebhook: true });
+    const sent = await this.send(owner, sessionId, text, {
+      dailyMessages,
+      isWebhook: true,
+      allowPrivilegedTools: false,
+    });
     return { ok: true, bubbles: sent.reply.bubbles, reply: sent.reply.content };
   }
 }

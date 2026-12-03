@@ -50,6 +50,10 @@ export interface SpeechSession {
   abort: () => void;
 }
 
+export interface SpeechPlaybackHandle {
+  cancel: () => void;
+}
+
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === "undefined") return null;
   const w = window as WindowWithSpeech;
@@ -69,12 +73,32 @@ export function isSpeechSynthesisSupported(): boolean {
   );
 }
 
+function stripFencedCodeBlocks(raw: string): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < raw.length) {
+    const open = raw.indexOf("```", cursor);
+    if (open === -1) {
+      parts.push(raw.slice(cursor));
+      break;
+    }
+    parts.push(raw.slice(cursor, open));
+    const close = raw.indexOf("```", open + 3);
+    if (close === -1) {
+      break;
+    }
+    parts.push(" ");
+    cursor = close + 3;
+  }
+  return parts.join("");
+}
+
 export function prepareTextForSpeech(raw: string): string {
-  const withoutCodeBlocks = raw.replace(/```[\s\S]*?```/g, " ");
-  const withoutLinks = withoutCodeBlocks.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1");
+  const withoutCodeBlocks = stripFencedCodeBlocks(raw);
+  const withoutLinks = withoutCodeBlocks.replace(/\[([^\]]{1,240})\]\((https?:\/\/[^\s)]{1,500})\)/g, "$1");
   const withoutUrls = withoutLinks.replace(/https?:\/\/\S+/g, "");
   const withoutMarkdown = withoutUrls
-    .replace(/`([^`]+)`/g, "$1")
+    .replace(/`([^`]{1,240})`/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/[*_~]+/g, "")
     .replace(/^\s*[-•]\s+/gm, "");
@@ -85,10 +109,17 @@ const SPEECH_ERROR_MESSAGES: Record<string, string> = {
   "not-allowed": "Microphone access was blocked. Allow mic permission in your browser settings.",
   "service-not-allowed": "Speech recognition is blocked by this browser.",
   "audio-capture": "No microphone was found on this device.",
-  network: "Speech recognition hit a network snag. Try again.",
+  network: "Speech recognition hit a network snag. Tap Unmute to try again.",
   "no-speech": "",
   aborted: "",
 };
+
+function isBenignSpeechStateError(error: unknown): boolean {
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    return error.name === "InvalidStateError" || error.name === "AbortError";
+  }
+  return false;
+}
 
 export function startSpeechRecognition(options: {
   continuous?: boolean;
@@ -112,10 +143,11 @@ export function startSpeechRecognition(options: {
   let settled = false;
 
   rec.onstart = () => {
-    options.onStart?.();
+    if (!settled) options.onStart?.();
   };
 
   rec.onresult = (event) => {
+    if (settled) return;
     let interim = "";
     let newlyFinal = "";
     for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -139,11 +171,12 @@ export function startSpeechRecognition(options: {
   };
 
   rec.onerror = (event) => {
+    if (settled) return;
     const code = event?.error || "unknown";
     const friendly =
       code in SPEECH_ERROR_MESSAGES
         ? SPEECH_ERROR_MESSAGES[code]
-        : "Voice input hit a snag. Try again.";
+        : "Voice input hit a snag. Tap Unmute to try again.";
     options.onError?.(code, friendly);
   };
 
@@ -155,7 +188,8 @@ export function startSpeechRecognition(options: {
 
   try {
     rec.start();
-  } catch {
+  } catch (error) {
+    if (!isBenignSpeechStateError(error)) return null;
     return null;
   }
 
@@ -163,16 +197,20 @@ export function startSpeechRecognition(options: {
     stop: () => {
       try {
         rec.stop();
-      } catch {
-        // Ignore already-stopped recognition errors.
+      } catch (error) {
+        if (!isBenignSpeechStateError(error)) throw error;
       }
     },
     abort: () => {
       settled = true;
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
       try {
         rec.abort();
-      } catch {
-        // Ignore already-aborted recognition errors.
+      } catch (error) {
+        if (!isBenignSpeechStateError(error)) throw error;
       }
     },
   };
@@ -182,18 +220,20 @@ export function stopSpeaking(): void {
   if (!isSpeechSynthesisSupported()) return;
   try {
     window.speechSynthesis.cancel();
-  } catch {
-    // Ignore browser TTS cancel errors.
+  } catch (error) {
+    if (!isBenignSpeechStateError(error)) return;
   }
 }
 
 export function speakReplyText(
   rawText: string,
   callbacks?: { onStart?: () => void; onEnd?: () => void; onError?: () => void },
-): boolean {
-  if (!isSpeechSynthesisSupported()) return false;
+): SpeechPlaybackHandle | null {
+  if (!isSpeechSynthesisSupported()) return null;
   const cleaned = prepareTextForSpeech(rawText);
-  if (!cleaned) return false;
+  if (!cleaned) return null;
+  let finished = false;
+  let cancelled = false;
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(cleaned);
@@ -205,24 +245,35 @@ export function speakReplyText(
       voices.find((v) => v.lang?.toLowerCase().startsWith("en") && v.localService) ??
       voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
     if (preferred) utterance.voice = preferred;
-    let finished = false;
-    const done = () => {
-      if (finished) return;
+
+    const finish = () => {
+      if (finished || cancelled) return;
       finished = true;
       callbacks?.onEnd?.();
     };
-    utterance.onstart = () => callbacks?.onStart?.();
-    utterance.onend = done;
+    utterance.onstart = () => {
+      if (!cancelled) callbacks?.onStart?.();
+    };
+    utterance.onend = finish;
     utterance.onerror = () => {
-      if (finished) return;
+      if (finished || cancelled) return;
       finished = true;
       callbacks?.onError?.();
       callbacks?.onEnd?.();
     };
     window.speechSynthesis.speak(utterance);
-    return true;
+    return {
+      cancel: () => {
+        cancelled = true;
+        finished = true;
+        utterance.onstart = null;
+        utterance.onend = null;
+        utterance.onerror = null;
+        stopSpeaking();
+      },
+    };
   } catch {
     callbacks?.onError?.();
-    return false;
+    return null;
   }
 }

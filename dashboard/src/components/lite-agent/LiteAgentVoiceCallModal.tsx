@@ -6,7 +6,9 @@ import { Mic, MicOff, PhoneOff, Volume2, X } from "lucide-react";
 
 import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
 import { useLatestRef } from "@/hooks/primitives/useLatestRef";
+import { useManagedTimeout } from "@/hooks/primitives/useManagedTimer";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { useModalBehavior } from "./LiteAgentModals";
 import type { Message } from "./types";
 import styles from "./LiteAgentApp.module.css";
 import {
@@ -15,6 +17,7 @@ import {
   speakReplyText,
   startSpeechRecognition,
   stopSpeaking,
+  type SpeechPlaybackHandle,
   type SpeechSession,
 } from "./voice";
 
@@ -23,6 +26,7 @@ export type VoiceCallPhase = "idle" | "listening" | "thinking" | "speaking" | "m
 export interface VoiceCallController {
   open: boolean;
   phase: VoiceCallPhase;
+  muted: boolean;
   transcript: string;
   lastReply: string;
   error: string | null;
@@ -33,22 +37,43 @@ export interface VoiceCallController {
   interruptAndListen: () => void;
 }
 
+const MAX_CONSECUTIVE_NO_SPEECH = 3;
+const MAX_CONSECUTIVE_VOICE_ERRORS = 2;
+
 export function useVoiceCallController(options: {
   canSend: boolean;
   onSendVoiceMessage: (text: string) => Promise<Message | null>;
+  onOpenChange?: (open: boolean) => void;
 }): VoiceCallController {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<VoiceCallPhase>("idle");
+  const [muted, setMuted] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [lastReply, setLastReply] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [retrySchedule, setRetrySchedule] = useState<{ delayMs: number; key: number } | null>(null);
 
   const openRef = useRef(false);
   const mutedRef = useRef(false);
   const busyRef = useRef(false);
+  const callEpochRef = useRef(0);
+  const retryKeyRef = useRef(0);
+  const noSpeechCountRef = useRef(0);
+  const errorCountRef = useRef(0);
+  const lastErrorCodeRef = useRef<string | null>(null);
   const sessionRef = useRef<SpeechSession | null>(null);
+  const speechHandleRef = useRef<SpeechPlaybackHandle | null>(null);
+
   const sendFnRef = useLatestRef(options.onSendVoiceMessage);
   const canSendRef = useLatestRef(options.canSend);
+  const onOpenChangeRef = useLatestRef(options.onOpenChange);
+
+  const cancelPlayback = useCallback(() => {
+    const active = speechHandleRef.current;
+    speechHandleRef.current = null;
+    if (active) active.cancel();
+    else stopSpeaking();
+  }, []);
 
   const stopRecognizer = useCallback((abort = false) => {
     const active = sessionRef.current;
@@ -59,33 +84,53 @@ export function useVoiceCallController(options: {
   }, []);
 
   const endCall = useCallback(() => {
+    callEpochRef.current += 1;
     openRef.current = false;
     mutedRef.current = false;
     busyRef.current = false;
+    noSpeechCountRef.current = 0;
+    errorCountRef.current = 0;
+    lastErrorCodeRef.current = null;
+    setRetrySchedule(null);
     stopRecognizer(true);
-    stopSpeaking();
+    cancelPlayback();
     setOpen(false);
+    onOpenChangeRef.current?.(false);
+    setMuted(false);
     setPhase("idle");
     setTranscript("");
     setError(null);
-  }, [stopRecognizer]);
+  }, [cancelPlayback, onOpenChangeRef, stopRecognizer]);
 
   const beginListeningRef = useRef<() => void>(() => {});
   const startNextListen = useCallback(() => {
     beginListeningRef.current();
   }, []);
 
+  const pauseToMuted = useCallback(
+    (msg?: string) => {
+      mutedRef.current = true;
+      setMuted(true);
+      setRetrySchedule(null);
+      stopRecognizer(true);
+      if (msg) setError(msg);
+      if (!busyRef.current) setPhase("muted");
+    },
+    [stopRecognizer],
+  );
+
   const handleUtterance = useCallback(
-    async (spokenText: string) => {
+    async (spokenText: string, epoch: number) => {
       const cleaned = spokenText.trim();
-      if (!cleaned || !openRef.current || busyRef.current) return;
+      if (!cleaned || !openRef.current || busyRef.current || callEpochRef.current !== epoch) return;
       if (!canSendRef.current) {
-        setError("Chat isn't ready to send right now.");
-        setPhase("muted");
-        mutedRef.current = true;
+        pauseToMuted("Chat isn't ready to send right now.");
         return;
       }
       busyRef.current = true;
+      noSpeechCountRef.current = 0;
+      errorCountRef.current = 0;
+      setRetrySchedule(null);
       stopRecognizer(true);
       setPhase("thinking");
       setTranscript(cleaned);
@@ -93,81 +138,125 @@ export function useVoiceCallController(options: {
 
       try {
         const reply = await sendFnRef.current(cleaned);
-        if (!openRef.current) return;
+        if (!openRef.current || callEpochRef.current !== epoch) return;
         const replyText = reply
           ? (reply.bubbles && reply.bubbles.length > 0 ? reply.bubbles.join(" ") : reply.content).trim()
           : "";
         if (!replyText) {
           busyRef.current = false;
-          if (!mutedRef.current && openRef.current) startNextListen();
+          if (!mutedRef.current && openRef.current && callEpochRef.current === epoch) {
+            startNextListen();
+          } else if (openRef.current && callEpochRef.current === epoch) {
+            setPhase("muted");
+          }
           return;
         }
         setLastReply(replyText);
         if (isSpeechSynthesisSupported()) {
           setPhase("speaking");
-          const started = speakReplyText(replyText, {
+          const handle = speakReplyText(replyText, {
             onEnd: () => {
+              if (speechHandleRef.current === handle) {
+                speechHandleRef.current = null;
+              }
+              if (callEpochRef.current !== epoch || !openRef.current) return;
               busyRef.current = false;
-              if (openRef.current && !mutedRef.current) {
+              if (!mutedRef.current) {
                 startNextListen();
-              } else if (openRef.current) {
+              } else {
                 setPhase("muted");
               }
             },
           });
-          if (!started) {
+          speechHandleRef.current = handle;
+          if (!handle) {
             busyRef.current = false;
-            if (openRef.current && !mutedRef.current) startNextListen();
+            if (openRef.current && !mutedRef.current && callEpochRef.current === epoch) {
+              startNextListen();
+            } else if (openRef.current && callEpochRef.current === epoch) {
+              setPhase("muted");
+            }
           }
         } else {
           busyRef.current = false;
-          if (openRef.current && !mutedRef.current) startNextListen();
+          if (openRef.current && !mutedRef.current && callEpochRef.current === epoch) {
+            startNextListen();
+          } else if (openRef.current && callEpochRef.current === epoch) {
+            setPhase("muted");
+          }
         }
       } catch (err) {
+        if (callEpochRef.current !== epoch) return;
         busyRef.current = false;
         if (!openRef.current) return;
-        setError(err instanceof Error ? err.message : "Voice turn failed. Tap mic to try again.");
-        setPhase("muted");
-        mutedRef.current = true;
+        pauseToMuted(err instanceof Error ? err.message : "Voice turn failed. Tap Unmute to try again.");
       }
     },
-    [canSendRef, sendFnRef, startNextListen, stopRecognizer],
+    [canSendRef, pauseToMuted, sendFnRef, startNextListen, stopRecognizer],
   );
 
   const beginListening = useCallback(() => {
+    const epoch = callEpochRef.current;
     if (!openRef.current || mutedRef.current || busyRef.current) return;
+    setRetrySchedule(null);
     stopRecognizer(true);
     setTranscript("");
+    lastErrorCodeRef.current = null;
+    let sawSpeechResult = false;
+    setPhase("idle");
+
     const session = startSpeechRecognition({
       continuous: false,
       onStart: () => {
-        if (openRef.current && !mutedRef.current && !busyRef.current) {
+        if (callEpochRef.current === epoch && openRef.current && !mutedRef.current && !busyRef.current) {
           setPhase("listening");
         }
       },
       onInterim: (text) => {
-        if (openRef.current) setTranscript(text);
+        if (callEpochRef.current !== epoch || !openRef.current) return;
+        sawSpeechResult = true;
+        noSpeechCountRef.current = 0;
+        errorCountRef.current = 0;
+        setTranscript(text);
       },
       onFinal: (finalText) => {
+        if (callEpochRef.current !== epoch || !openRef.current) return;
         if (finalText.trim()) {
-          void handleUtterance(finalText);
+          sawSpeechResult = true;
+          void handleUtterance(finalText, epoch);
         }
       },
       onError: (code, message) => {
-        if (!openRef.current) return;
+        if (callEpochRef.current !== epoch || !openRef.current) return;
+        lastErrorCodeRef.current = code;
         if (code === "not-allowed" || code === "service-not-allowed" || code === "audio-capture") {
-          mutedRef.current = true;
-          setError(message || "Microphone access is unavailable.");
-          setPhase("muted");
-        } else if (message) {
-          setError(message);
+          pauseToMuted(message || "Microphone access is unavailable.");
+          return;
+        }
+        if (code === "no-speech") {
+          noSpeechCountRef.current += 1;
+          return;
+        }
+        if (code === "aborted") return;
+        errorCountRef.current += 1;
+        if (message) setError(message);
+        if (code === "network" || errorCountRef.current >= MAX_CONSECUTIVE_VOICE_ERRORS) {
+          pauseToMuted(message || "Voice input paused after repeated errors. Tap Unmute to retry.");
         }
       },
       onEnd: () => {
-        sessionRef.current = null;
-        if (openRef.current && !mutedRef.current && !busyRef.current) {
-          startNextListen();
+        if (sessionRef.current === session) sessionRef.current = null;
+        if (callEpochRef.current !== epoch || !openRef.current || mutedRef.current || busyRef.current) return;
+        if (!sawSpeechResult && lastErrorCodeRef.current === null) {
+          noSpeechCountRef.current += 1;
         }
+        if (noSpeechCountRef.current >= MAX_CONSECUTIVE_NO_SPEECH) {
+          pauseToMuted("No speech heard for a bit — mic paused. Tap Unmute when ready.");
+          return;
+        }
+        retryKeyRef.current += 1;
+        const backoffMs = Math.min(2000, 450 * Math.max(1, noSpeechCountRef.current + errorCountRef.current));
+        setRetrySchedule({ delayMs: backoffMs, key: retryKeyRef.current });
       },
     });
     if (!session) {
@@ -176,64 +265,77 @@ export function useVoiceCallController(options: {
       return;
     }
     sessionRef.current = session;
-    setPhase("listening");
-  }, [handleUtterance, startNextListen, stopRecognizer]);
+  }, [handleUtterance, pauseToMuted, stopRecognizer]);
 
   const latestBeginListeningRef = useLatestRef(beginListening);
   const startListeningSafe = useCallback(() => {
     latestBeginListeningRef.current();
   }, [latestBeginListeningRef]);
 
+  useManagedTimeout(
+    () => {
+      setRetrySchedule(null);
+      startListeningSafe();
+    },
+    retrySchedule?.delayMs ?? null,
+    retrySchedule?.key,
+  );
+
   const startCall = useCallback(() => {
+    callEpochRef.current += 1;
+    cancelPlayback();
+    stopRecognizer(true);
+    setRetrySchedule(null);
     setError(null);
     setTranscript("");
     setLastReply("");
+    noSpeechCountRef.current = 0;
+    errorCountRef.current = 0;
+    lastErrorCodeRef.current = null;
     openRef.current = true;
     mutedRef.current = false;
     busyRef.current = false;
+    setMuted(false);
     setOpen(true);
+    onOpenChangeRef.current?.(true);
     if (!isSpeechRecognitionSupported()) {
       setPhase("unsupported");
       return;
     }
     beginListeningRef.current = () => startListeningSafe();
     startListeningSafe();
-  }, [startListeningSafe]);
+  }, [cancelPlayback, onOpenChangeRef, startListeningSafe, stopRecognizer]);
 
   const toggleMute = useCallback(() => {
     if (!openRef.current || phase === "unsupported") return;
     if (mutedRef.current) {
       mutedRef.current = false;
+      setMuted(false);
+      noSpeechCountRef.current = 0;
+      errorCountRef.current = 0;
       setError(null);
       if (!busyRef.current) {
-        beginListening();
+        beginListeningRef.current = () => startListeningSafe();
+        startListeningSafe();
       }
     } else {
-      mutedRef.current = true;
-      stopRecognizer(true);
-      if (!busyRef.current) setPhase("muted");
+      pauseToMuted();
     }
-  }, [beginListening, phase, stopRecognizer]);
+  }, [pauseToMuted, phase, startListeningSafe]);
 
   const interruptAndListen = useCallback(() => {
     if (!openRef.current || phase === "unsupported") return;
-    stopSpeaking();
+    cancelPlayback();
+    setRetrySchedule(null);
     busyRef.current = false;
     mutedRef.current = false;
+    noSpeechCountRef.current = 0;
+    errorCountRef.current = 0;
+    setMuted(false);
     setError(null);
-    beginListening();
-  }, [beginListening, phase]);
-
-  useWindowEvent(
-    "keydown",
-    (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        endCall();
-      }
-    },
-    open,
-  );
+    beginListeningRef.current = () => startListeningSafe();
+    startListeningSafe();
+  }, [cancelPlayback, phase, startListeningSafe]);
 
   useWindowEvent(
     "pagehide",
@@ -246,6 +348,7 @@ export function useVoiceCallController(options: {
   return {
     open,
     phase,
+    muted,
     transcript,
     lastReply,
     error,
@@ -266,6 +369,9 @@ export function LiteAgentVoiceCallModal({
   agentName: string;
   agentAvatarUrl?: string | null;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalBehavior(controller.open, controller.endCall, dialogRef);
+
   if (!controller.open) return null;
 
   const initial = (agentName.trim()[0] || "P").toUpperCase();
@@ -291,6 +397,8 @@ export function LiteAgentVoiceCallModal({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={`${styles.modalCard} ${styles.voiceCallCard}`}
         role="dialog"
         aria-modal="true"
@@ -328,7 +436,7 @@ export function LiteAgentVoiceCallModal({
               <span className={styles.voiceAvatarInitial}>{initial}</span>
             )}
           </div>
-          <div className={styles.voiceStatusRow}>
+          <div className={styles.voiceStatusRow} role="status" aria-live="polite">
             {(controller.phase === "listening" ||
               controller.phase === "thinking" ||
               controller.phase === "speaking") && (
@@ -345,7 +453,7 @@ export function LiteAgentVoiceCallModal({
               Live voice calls use your browser&apos;s built-in speech engine and need Chrome, Safari, or Edge.
             </p>
           ) : (
-            <div className={styles.voiceTranscriptBox}>
+            <div className={styles.voiceTranscriptBox} aria-live="polite">
               {controller.transcript ? (
                 <p className={styles.voiceUserLine}>
                   <strong>You:</strong> {controller.transcript}
@@ -376,12 +484,12 @@ export function LiteAgentVoiceCallModal({
               <button
                 type="button"
                 className={styles.voiceControlBtn}
-                data-active={controller.phase === "muted" ? "true" : "false"}
+                data-active={controller.muted ? "true" : "false"}
                 onClick={controller.toggleMute}
-                aria-label={controller.phase === "muted" ? "Unmute microphone" : "Mute microphone"}
+                aria-label={controller.muted ? "Unmute microphone" : "Mute microphone"}
               >
-                {controller.phase === "muted" ? <MicOff size={17} /> : <Mic size={17} />}
-                <span>{controller.phase === "muted" ? "Unmute" : "Mute"}</span>
+                {controller.muted ? <MicOff size={17} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+                <span>{controller.muted ? "Unmute" : "Mute"}</span>
               </button>
               {controller.phase === "speaking" && (
                 <button
@@ -390,7 +498,7 @@ export function LiteAgentVoiceCallModal({
                   onClick={controller.interruptAndListen}
                   aria-label="Interrupt and speak"
                 >
-                  <Volume2 size={17} />
+                  <Volume2 size={17} aria-hidden="true" />
                   <span>Talk now</span>
                 </button>
               )}
@@ -402,7 +510,7 @@ export function LiteAgentVoiceCallModal({
             onClick={controller.endCall}
             aria-label="End voice call"
           >
-            <PhoneOff size={17} />
+            <PhoneOff size={17} aria-hidden="true" />
             <span>End call</span>
           </button>
         </div>

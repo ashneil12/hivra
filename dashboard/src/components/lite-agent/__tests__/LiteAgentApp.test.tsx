@@ -1362,7 +1362,6 @@ describe("LiteAgentApp", () => {
     }) as typeof fetch;
 
     try {
-      // 1. Verify graceful fallback when browser lacks SpeechRecognition
       delete (window as unknown as Record<string, unknown>).SpeechRecognition;
       delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
 
@@ -1374,7 +1373,6 @@ describe("LiteAgentApp", () => {
       fireEvent.click(screen.getByRole("button", { name: /End voice call/i }));
       expect(screen.queryByRole("dialog", { name: /Live call with Pip/i })).not.toBeInTheDocument();
 
-      // 2. Verify live SpeechRecognition + SpeechSynthesis flow
       (window as unknown as Record<string, unknown>).SpeechRecognition = MockSpeechRecognition;
       class MockUtterance {
         text: string;
@@ -1423,7 +1421,6 @@ describe("LiteAgentApp", () => {
       fireEvent.click(screen.getByRole("button", { name: /End voice call/i }));
       expect(cancelMock).toHaveBeenCalled();
 
-      // 3. Verify composer Mic dictation writes into textarea
       fireEvent.click(screen.getByRole("button", { name: /Dictate message/i }));
       act(() => {
         createdRecognizers[createdRecognizers.length - 1]?.onresult?.({

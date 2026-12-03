@@ -274,7 +274,14 @@ describe("POST /api/internal/lite-compute", () => {
     );
     expect(missing.status).toBe(404);
 
-    mockLoadOwnedRow.mockResolvedValueOnce({ id: CLOUD_VM_ID, user_id: "user_alice", status: "stopped" });
+    mockLoadOwnedRow.mockResolvedValueOnce({
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
+      status: "stopped",
+      computer_profile: "ubuntu-server",
+      computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
+    });
     mockRunLinkedCommand.mockResolvedValueOnce({ status: "refused", reason: "computer_not_running" });
     const stopped = await POST(
       signedReq({ action: "exec_cloud_computer", computerId: CLOUD_VM_ID, argv: ["uname"] }),
@@ -341,13 +348,15 @@ describe("POST /api/internal/lite-compute", () => {
     expect(mockReserveManagedGvisor).not.toHaveBeenCalled();
   });
 
-  it("wakes a running/napping cloud computer and returns computer_stopped guidance for powered-off ones", async () => {
+  it("wakes a running/napping cloud computer, rejects non-computers, and returns computer_stopped guidance for powered-off ones", async () => {
     mockLoadOwnedRow.mockResolvedValueOnce({
       id: CLOUD_VM_ID,
       user_id: "user_alice",
       name: "Ubuntu Desktop",
       status: "running",
+      computer_profile: "ubuntu-server",
       computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
     });
     mockWakeAgentForUserAction.mockResolvedValueOnce({ ok: true, woke: true, cold: false });
     const woke = await POST(signedReq({ action: "start_cloud_computer", computerId: CLOUD_VM_ID }));
@@ -362,9 +371,24 @@ describe("POST /api/internal/lite-compute", () => {
     mockLoadOwnedRow.mockResolvedValueOnce({
       id: CLOUD_VM_ID,
       user_id: "user_alice",
+      name: "openbot",
+      type: "github-app",
+      status: "running",
+      computer_profile: null,
+      computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
+    });
+    const nonComputer = await POST(signedReq({ action: "start_cloud_computer", computerId: CLOUD_VM_ID }));
+    expect(nonComputer.status).toBe(400);
+
+    mockLoadOwnedRow.mockResolvedValueOnce({
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
       name: "Ubuntu Desktop",
       status: "stopped",
+      computer_profile: "ubuntu-server",
       computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
     });
     const stopped = await POST(signedReq({ action: "start_cloud_computer", computerId: CLOUD_VM_ID }));
     expect(stopped.status).toBe(409);
@@ -380,7 +404,9 @@ describe("POST /api/internal/lite-compute", () => {
       id: CLOUD_VM_ID,
       user_id: "user_alice",
       status: "running",
+      computer_profile: "ubuntu-server",
       computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
     });
     mockRunLinkedCommand.mockResolvedValueOnce({
       status: "ran",
@@ -425,7 +451,9 @@ describe("POST /api/internal/lite-compute", () => {
       id: CLOUD_VM_ID,
       user_id: "user_alice",
       status: "running",
+      computer_profile: "ubuntu-server",
       computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
     });
     mockRunLinkedCommand.mockResolvedValueOnce({
       status: "ran",

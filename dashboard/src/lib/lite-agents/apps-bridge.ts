@@ -87,6 +87,10 @@ async function callComposioToolRouter(
       return { ok: false, status: 502, error: "composio_upstream_failed" };
     }
     const rawText = (await res.text().catch(() => "")) || "";
+    const jsonRpcErr = extractJsonRpcError(rawText);
+    if (jsonRpcErr) {
+      return { ok: false, status: 502, error: jsonRpcErr };
+    }
     const parsed = parseComposioToolResult(rawText);
     if (parsed !== null) {
       return { ok: true, data: parsed };
@@ -98,11 +102,50 @@ async function callComposioToolRouter(
   }
 }
 
+function extractJsonRpcError(rawText: string): string | null {
+  const candidates: string[] = [rawText.trim()];
+  for (const line of rawText.split(/\r?\n/)) {
+    if (line.startsWith("data:")) {
+      const rest = line.slice(5).trim();
+      if (rest) candidates.push(rest);
+    }
+  }
+  for (const candidate of candidates) {
+    if (!candidate.startsWith("{")) continue;
+    try {
+      const frame = JSON.parse(candidate) as {
+        error?: { message?: unknown; code?: unknown };
+        result?: { isError?: unknown; content?: Array<{ text?: unknown }> };
+      };
+      if (frame?.error) {
+        const msg = typeof frame.error.message === "string" && frame.error.message.trim()
+          ? frame.error.message.trim().slice(0, 240)
+          : "composio_rpc_error";
+        return msg;
+      }
+      if (frame?.result?.isError === true) {
+        const errText = Array.isArray(frame.result.content)
+          ? frame.result.content
+              .map((c) => (typeof c?.text === "string" ? c.text : ""))
+              .filter(Boolean)
+              .join(" ")
+              .trim()
+          : "";
+        return errText ? errText.slice(0, 240) : "composio_tool_error";
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 export type LiteAppsStatusResult = {
   ok: true;
   enabled: boolean;
   hasKey: boolean;
   connectedApps: string[];
+  statusUnavailable?: boolean;
 };
 
 export async function getLiteUserAppsStatus(
@@ -123,11 +166,20 @@ export async function getLiteUserAppsStatus(
     .filter((s): s is string => s !== null);
   const querySlugs = Array.from(new Set([...COMPOSIO_SURFACED_SLUGS, ...validExtra])).slice(0, 50);
   const connected = await deps.listConnected(userId, querySlugs);
+  if (connected === null) {
+    return {
+      ok: true,
+      enabled: true,
+      hasKey: true,
+      connectedApps: [],
+      statusUnavailable: true,
+    };
+  }
   return {
     ok: true,
     enabled: true,
     hasKey: true,
-    connectedApps: connected ?? [],
+    connectedApps: connected,
   };
 }
 
