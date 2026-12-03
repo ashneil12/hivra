@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import { Check, ExternalLink, Layers, LogOut, Search, Sparkles } from "lucide-react";
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
@@ -40,10 +41,12 @@ function AppLogo({ slug, name }: { slug: string; name: string }) {
     );
   }
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
+    <Image
       src={`https://logos.composio.dev/api/${encodeURIComponent(slug)}`}
       alt=""
+      width={22}
+      height={22}
+      unoptimized
       className={styles.inlineActionLogoImg}
       onError={() => setFailed(true)}
     />

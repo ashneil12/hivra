@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
-  Bell,
   Brain,
   Camera,
   Check,
@@ -15,8 +14,6 @@ import {
   ExternalLink,
   MessageCircle,
   Palette,
-  Play,
-  Plus,
   Send,
   Sparkles,
   Trash2,
@@ -27,33 +24,23 @@ import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
 import { normalizeAgentVibe, type AgentVibe } from "@/lib/lite-agents/vibes";
+import { LiteAgentCheckinsPanel } from "./LiteAgentCheckinsPanel";
 import { LiteAgentComposioCard } from "./LiteAgentComposioCard";
 import { describeActiveAgentModel, LiteAgentModelCard } from "./LiteAgentModelCard";
 import { VibePicker } from "./VibePicker";
 import { prepareAvatarDataUrl } from "./attachments";
 import { avatarInitial, BUBBLE_ACCENTS, type LiteAgentVisualPrefs } from "./bubble-theme";
 import {
-  CHECKIN_PRESETS,
   formatUsdFromMicro,
   liteApi,
   type Agent,
   type DrawerTab,
   type EnsureSandboxResponse,
   type EntitlementSummary,
-  type ProactiveMode,
   type ScheduleChannel,
   type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
-
-const CHANNEL_LABELS: Record<ScheduleChannel, string> = {
-  web: "Web chat",
-  push: "App & browser alert",
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-  discord: "Discord",
-  webhook: "Webhook",
-};
 
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
@@ -172,12 +159,6 @@ export function LiteAgentSettingsDrawer({
   const [copiedCommand, setCopiedCommand] = useState(false);
 
   const [openGuide, setOpenGuide] = useState<"telegram" | "whatsapp" | "discord" | "imessage" | null>(null);
-
-  const [schedTitle, setSchedTitle] = useState("");
-  const [schedPrompt, setSchedPrompt] = useState("");
-  const [schedInterval, setSchedInterval] = useState(1440);
-  const [schedChannel, setSchedChannel] = useState<ScheduleChannel>("web");
-  const [confirmDeleteScheduleId, setConfirmDeleteScheduleId] = useState<string | null>(null);
   const [highlightedScheduleId, setHighlightedScheduleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -321,15 +302,10 @@ export function LiteAgentSettingsDrawer({
         channel,
       });
       await onSchedulesChanged();
-      setSchedTitle("");
-      setSchedPrompt("");
       if (created.schedule?.id) {
         setHighlightedScheduleId(created.schedule.id);
       }
     }, `Added "${title}".`);
-
-  const findExistingScheduleByTitle = (title: string) =>
-    schedules.find((s) => s.title.trim().toLowerCase() === title.trim().toLowerCase());
 
   const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
 
@@ -1071,268 +1047,24 @@ export function LiteAgentSettingsDrawer({
         )}
 
         {tab === "checkins" && (
-          <>
-            <section className={styles.detailSection}>
-              <div className={styles.detailSectionHead}>
-                <strong className={styles.detailSectionTitle}>
-                  <Sparkles size={14} aria-hidden="true" /> Proactive nudges
-                </strong>
-                <span className={(agent.proactiveMode ?? "on") === "on" ? styles.tagOk : styles.tagMuted}>
-                  {(agent.proactiveMode ?? "on") === "on"
-                    ? "On"
-                    : agent.proactiveMode === "quiet"
-                      ? "Quiet"
-                      : "Off"}
-                </span>
-              </div>
-              <div className={styles.modelSourceTabs} role="radiogroup" aria-label="Proactive nudges">
-                {(
-                  [
-                    ["on", "On"],
-                    ["quiet", "Quiet"],
-                    ["off", "Off"],
-                  ] as const
-                ).map(([mode, label]) => {
-                  const active = (agent.proactiveMode ?? "on") === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-selected={active ? "true" : "false"}
-                      className={styles.modelSourceTab}
-                      disabled={busy}
-                      onClick={() =>
-                        void patch(
-                          { proactiveMode: mode satisfies ProactiveMode },
-                          mode === "on"
-                            ? `${agent.name} will check in proactively when something is genuinely useful.`
-                            : mode === "quiet"
-                              ? "Quiet mode on — only your explicit check-ins will run."
-                              : "Proactive nudges turned off.",
-                        )
-                      }
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className={styles.detailHint}>
-                When on, {agent.name} can wake up occasionally to follow up on your goals or surface something timely — backs off if you&apos;re busy and stops immediately if you say &ldquo;leave me alone.&rdquo;
-              </p>
-            </section>
-
-            <section className={styles.detailSection}>
-              <div className={styles.pushBanner}>
-                <div className={styles.pushBannerCopy}>
-                  <strong>
-                    <Bell size={13} aria-hidden="true" /> Phone &amp; desktop alerts
-                  </strong>
-                  <span className={styles.detailHint}>
-                    {push.status === "subscribed"
-                      ? "Lock-screen alerts are active on this device for check-ins set to App & browser alert."
-                      : push.status === "needs-ios-install"
-                        ? "On iPhone/iPad: tap Share → Add to Home Screen, open Hivra from your Home Screen, then turn on alerts."
-                        : push.status === "denied"
-                          ? "Notifications are blocked in your browser settings. Re-enable them for Hivra and refresh."
-                          : "Get a push notification on your phone or browser whenever a reminder or check-in runs."}
-                  </span>
-                </div>
-                {(push.status === "ready" || push.status === "subscribed") && (
-                  <div className={styles.actionRow}>
-                    {push.status === "ready" ? (
-                      <button
-                        type="button"
-                        className={styles.primaryPillSmall}
-                        disabled={push.busy}
-                        onClick={() => void push.subscribe()}
-                      >
-                        <Bell size={12} aria-hidden="true" /> {push.busy ? "Enabling..." : "Enable alerts"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className={styles.taskNeutralBtn}
-                        disabled={push.busy}
-                        onClick={() => void push.sendTest()}
-                      >
-                        Send test alert
-                      </button>
-                    )}
-                  </div>
-                )}
-                {push.testFeedback && <span className={styles.detailHint}>{push.testFeedback}</span>}
-                {push.error && <span className={styles.composerError} style={{ paddingLeft: 0 }}>{push.error}</span>}
-              </div>
-
-              <p className={styles.detailHint}>
-                {agent.name} can reach out on a schedule so you don&apos;t have to remember to ask. ({scheduleUsage.usedToday} of {scheduleUsage.dailyLimit} used today)
-              </p>
-
-              <div className={styles.actionRow}>
-                {CHECKIN_PRESETS.map((preset) => {
-                  const existing = findExistingScheduleByTitle(preset.title);
-                  return (
-                    <button
-                      key={preset.title}
-                      type="button"
-                      className={existing ? styles.presetAddedPill : styles.secondaryPill}
-                      disabled={busy}
-                      onClick={() => {
-                        if (existing) {
-                          setHighlightedScheduleId(existing.id);
-                          setMessage({ text: `"${preset.title}" is already set up below.`, isError: false });
-                          return;
-                        }
-                        const defaultCh: ScheduleChannel = push.status === "subscribed" ? "push" : "web";
-                        void createSchedule(preset.title, preset.prompt, preset.intervalMinutes, defaultCh);
-                      }}
-                    >
-                      {existing ? <Check size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
-                      {preset.title}
-                      {existing ? " · Added" : ""}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {schedules.length > 0 && (
-                <ul className={styles.notesList}>
-                  {schedules.map((s) => {
-                    const confirming = confirmDeleteScheduleId === s.id;
-                    const highlighted = highlightedScheduleId === s.id;
-                    return (
-                      <li
-                        key={s.id}
-                        ref={(el) => {
-                          scheduleRefs.current[s.id] = el;
-                        }}
-                        className={`${styles.scheduleCard} ${highlighted ? styles.scheduleCardHighlight : ""}`}
-                      >
-                        <div className={styles.scheduleCardTop}>
-                          <strong>{s.title}</strong>
-                          <span className={styles.detailHint}>
-                            Every {s.intervalMinutes >= 60 ? `${Math.round(s.intervalMinutes / 60)}h` : `${s.intervalMinutes}m`} · {CHANNEL_LABELS[s.channel] ?? s.channel}
-                          </span>
-                        </div>
-                        {confirming ? (
-                          <div className={styles.confirmInlineRow}>
-                            <span className={styles.detailHint}>Remove &ldquo;{s.title}&rdquo;?</span>
-                            <div className={styles.scheduleCardActions}>
-                              <button
-                                type="button"
-                                className={styles.taskNeutralBtn}
-                                disabled={busy}
-                                onClick={() => setConfirmDeleteScheduleId(null)}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.dangerInlineBtn}
-                                disabled={busy}
-                                onClick={() =>
-                                  void run(async () => {
-                                    await liteApi("DELETE", `/agents/${agent.id}/schedules/${s.id}`);
-                                    setConfirmDeleteScheduleId(null);
-                                    await onSchedulesChanged();
-                                  }, "Removed.")
-                                }
-                              >
-                                Confirm delete
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className={styles.scheduleCardActions}>
-                            <button
-                              type="button"
-                              className={styles.taskNeutralBtn}
-                              disabled={busy}
-                              onClick={() =>
-                                void run(async () => {
-                                  await liteApi("POST", `/agents/${agent.id}/schedules/${s.id}/run`, {});
-                                  await onSchedulesChanged();
-                                  if (onRefreshAgent) await onRefreshAgent().catch(() => {});
-                                }, `Ran ${s.title}.`)
-                              }
-                            >
-                              <Play size={11} /> Run now
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.taskNeutralBtn}
-                              disabled={busy}
-                              onClick={() =>
-                                void run(async () => {
-                                  await liteApi("PATCH", `/agents/${agent.id}/schedules/${s.id}`, { enabled: !s.enabled });
-                                  await onSchedulesChanged();
-                                }, s.enabled ? "Paused." : "Resumed.")
-                              }
-                            >
-                              {s.enabled ? "Pause" : "Resume"}
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`Delete ${s.title}`}
-                              className={styles.iconGhostBtn}
-                              disabled={busy}
-                              onClick={() => setConfirmDeleteScheduleId(s.id)}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-
-            <section className={styles.detailSection}>
-              <strong className={styles.detailSectionTitle}>Add a custom check-in</strong>
-              <input className={styles.input} value={schedTitle} onChange={(e) => setSchedTitle(e.target.value)} placeholder="Title (e.g. Friday review)" maxLength={80} />
-              <textarea className={styles.textarea} style={{ minHeight: 72 }} value={schedPrompt} onChange={(e) => setSchedPrompt(e.target.value)} placeholder="What should your agent check or send?" maxLength={1000} />
-              <div className={styles.twoCol}>
-                <select
-                  aria-label="Check-in frequency"
-                  className={styles.select}
-                  value={schedInterval}
-                  onChange={(e) => setSchedInterval(Number(e.target.value))}
-                >
-                  <option value={60}>Every hour</option>
-                  <option value={360}>Every 6 hours</option>
-                  <option value={720}>Twice a day</option>
-                  <option value={1440}>Once a day</option>
-                  <option value={10080}>Once a week</option>
-                </select>
-                <select
-                  aria-label="Check-in delivery channel"
-                  className={styles.select}
-                  value={schedChannel}
-                  onChange={(e) => setSchedChannel(e.target.value as ScheduleChannel)}
-                >
-                  <option value="web">Web chat</option>
-                  <option value="push">App &amp; browser alert</option>
-                  <option value="telegram">Telegram</option>
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="discord">Discord</option>
-                  <option value="webhook">Webhook</option>
-                </select>
-              </div>
-              <button
-                type="button"
-                className={styles.secondaryPill}
-                disabled={busy || !schedTitle.trim() || !schedPrompt.trim()}
-                onClick={() => void createSchedule(schedTitle.trim(), schedPrompt.trim(), schedInterval, schedChannel)}
-              >
-                Add check-in
-              </button>
-            </section>
-          </>
+          <LiteAgentCheckinsPanel
+            agent={agent}
+            schedules={schedules}
+            scheduleUsage={scheduleUsage}
+            busy={busy}
+            push={push}
+            highlightedScheduleId={highlightedScheduleId}
+            onRegisterScheduleRef={(id, el) => {
+              scheduleRefs.current[id] = el;
+            }}
+            onHighlightSchedule={setHighlightedScheduleId}
+            onPatch={patch}
+            onRun={run}
+            onCreateSchedule={createSchedule}
+            onSchedulesChanged={onSchedulesChanged}
+            onRefreshAgent={onRefreshAgent}
+            onFeedback={setMessage}
+          />
         )}
 
         {tab === "credits" && (

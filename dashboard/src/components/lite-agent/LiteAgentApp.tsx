@@ -5,14 +5,12 @@ import {
   ArrowUp,
   Bell,
   Brain,
-  Check,
   Clock,
   Cpu,
   FileText,
   ImagePlus,
   KeyRound,
   Layers,
-  MessageSquare,
   Mic,
   MicOff,
   MoreHorizontal,
@@ -48,7 +46,15 @@ import {
   ImageLightboxModal,
 } from "./LiteAgentModals";
 import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
-import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
+import {
+  ActiveTasksBanner,
+  AllowanceLine,
+  FirstWinCard,
+  mergePolledMessages,
+  MessageActionsBlock,
+  TypingBubble,
+} from "./LiteAgentMessageActions";
+import { LiteAgentRail } from "./LiteAgentRail";
 import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
 import { LiteAgentVoiceCallModal, useVoiceCallController } from "./LiteAgentVoiceCallModal";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
@@ -70,104 +76,18 @@ import {
 } from "./bubble-theme";
 import {
   STARTER_PROMPTS,
-  formatUsdFromMicro,
   liteApi,
   type Agent,
   type Allowance,
   type BackgroundTask,
   type DrawerTab,
   type EnsureSandboxResponse,
-  type EntitlementSummary,
   type Me,
   type Message,
   type MessageAttachment,
   type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
-
-function numericMessageId(id: number | string): number | null {
-  if (typeof id === "number" && Number.isFinite(id)) return id;
-  if (typeof id === "string" && /^\d+$/.test(id)) return Number(id);
-  return null;
-}
-
-function mergePolledMessages(prev: Message[], serverList: Message[]): Message[] {
-  const prevServerIds = new Set<number>();
-  let maxPrevServerId = 0;
-  for (const m of prev) {
-    const nid = numericMessageId(m.id);
-    if (nid !== null) {
-      prevServerIds.add(nid);
-      if (nid > maxPrevServerId) maxPrevServerId = nid;
-    }
-  }
-
-  let maxIncomingServerId = 0;
-  for (const m of serverList) {
-    const nid = numericMessageId(m.id);
-    if (nid !== null && nid > maxIncomingServerId) maxIncomingServerId = nid;
-  }
-
-  if (maxPrevServerId > maxIncomingServerId) {
-    return prev;
-  }
-
-  const merged = serverList.map((m) => {
-    const nid = numericMessageId(m.id);
-    const isFreshAssistant =
-      m.role === "assistant" && nid !== null && nid > maxPrevServerId && !prevServerIds.has(nid);
-    return isFreshAssistant ? { ...m, animate: true } : m;
-  });
-
-  const newServerUsers = serverList.filter((m) => {
-    const nid = numericMessageId(m.id);
-    return m.role === "user" && nid !== null && nid > maxPrevServerId;
-  });
-
-  const pendingLocal = prev.filter((m) => {
-    if (!String(m.id).startsWith("pending-")) return false;
-    const alreadyPersisted = newServerUsers.some(
-      (srv) =>
-        srv.content.trim() === m.content.trim() &&
-        (srv.attachments?.length ?? 0) === (m.attachments?.length ?? 0),
-    );
-    return !alreadyPersisted;
-  });
-
-  return pendingLocal.length > 0 ? [...merged, ...pendingLocal] : merged;
-}
-
-function TypingBubble({ agentName }: { agentName: string }) {
-  return (
-    <div className={styles.typingWrap}>
-      <div className={styles.typing} role="status" aria-label={`${agentName} is typing`}>
-        <span />
-        <span />
-        <span />
-      </div>
-    </div>
-  );
-}
-
-function InlineAppLogo({ slug, label }: { slug: string; label: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return (
-      <span className={styles.inlineActionLogoFallback} aria-hidden="true">
-        {(label.trim()[0] || slug[0] || "A").toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={`https://logos.composio.dev/api/${encodeURIComponent(slug)}`}
-      alt=""
-      className={styles.inlineActionLogoImg}
-      onError={() => setFailed(true)}
-    />
-  );
-}
 
 function BubbleGroup({
   message,
@@ -297,160 +217,21 @@ function BubbleGroup({
       })}
       {stillTyping && <TypingBubble agentName={agentName} />}
       {!stillTyping && message.role === "assistant" && message.actions && message.actions.length > 0 && (
-        <div className={styles.inlineActionsWrap}>
-          {message.actions.map((action, actionIdx) => {
-            if (action.type === "quick_replies") {
-              return (
-                <div
-                  key={`qr-${actionIdx}`}
-                  className={styles.quickReplyStack}
-                  role="group"
-                  aria-label="Quick reply options"
-                >
-                  {action.options.map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      className={styles.quickReplyBtn}
-                      disabled={Boolean(sending) || !isLatestAssistant}
-                      onClick={() => onQuickReply?.(opt)}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                </div>
-              );
-            }
-            if (action.type === "connect_app") {
-              const isConnected =
-                connectedAppSlugs?.has(action.slug) ||
-                (composioHasKey && action.status === "connected");
-              const isLaunching = launchingAppSlug === action.slug;
-              const statusLabel = isConnected
-                ? "Connected"
-                : !composioHasKey
-                  ? "Link Composio to connect"
-                  : "Not connected";
-              return (
-                <div key={`app-${action.slug}-${actionIdx}`} className={styles.inlineActionCard}>
-                  <div className={styles.inlineActionHead}>
-                    <span className={styles.inlineActionLogo}>
-                      <InlineAppLogo slug={action.slug} label={action.label} />
-                    </span>
-                    <div className={styles.inlineActionMeta}>
-                      <strong>{action.label}</strong>
-                      <span className={isConnected ? styles.inlineActionConnected : styles.inlineActionSub}>
-                        {statusLabel}
-                      </span>
-                    </div>
-                  </div>
-                  {action.reason && <p className={styles.inlineActionReason}>{action.reason}</p>}
-                  <button
-                    type="button"
-                    className={isConnected ? styles.inlineActionBtnDone : styles.inlineActionBtn}
-                    disabled={isLaunching}
-                    onClick={() => onConnectApp?.(action.slug, action.label)}
-                  >
-                    {isConnected ? (
-                      <>
-                        <Check size={13} aria-hidden="true" /> Connected
-                      </>
-                    ) : isLaunching ? (
-                      "Opening…"
-                    ) : (
-                      "Connect"
-                    )}
-                  </button>
-                </div>
-              );
-            }
-            const chConnected =
-              (action.channel === "telegram" && connectedChannels?.telegram) ||
-              (action.channel === "whatsapp" && connectedChannels?.whatsapp) ||
-              (action.channel === "discord" && connectedChannels?.discord);
-            return (
-              <div key={`ch-${action.channel}-${actionIdx}`} className={styles.inlineActionCard}>
-                <div className={styles.inlineActionHead}>
-                  <span className={styles.inlineActionLogo} aria-hidden="true">
-                    <Send size={15} />
-                  </span>
-                  <div className={styles.inlineActionMeta}>
-                    <strong>{action.label}</strong>
-                    <span className={chConnected ? styles.inlineActionConnected : styles.inlineActionSub}>
-                      {chConnected ? "Connected" : "Not connected"}
-                    </span>
-                  </div>
-                </div>
-                {action.reason && <p className={styles.inlineActionReason}>{action.reason}</p>}
-                <button
-                  type="button"
-                  className={chConnected ? styles.inlineActionBtnDone : styles.inlineActionBtn}
-                  onClick={() => onConnectChannel?.(action.channel)}
-                >
-                  {chConnected ? "Manage channel" : `Set up ${action.label}`}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        <MessageActionsBlock
+          actions={message.actions}
+          isLatestAssistant={isLatestAssistant}
+          sending={sending}
+          composioHasKey={composioHasKey}
+          connectedAppSlugs={connectedAppSlugs}
+          launchingAppSlug={launchingAppSlug}
+          connectedChannels={connectedChannels}
+          onQuickReply={onQuickReply}
+          onConnectApp={onConnectApp}
+          onConnectChannel={onConnectChannel}
+        />
       )}
     </div>
   );
-}
-
-function AllowanceLine({
-  allowance,
-  ownKey,
-  modelProvider,
-  preferredModel,
-  entitlement,
-}: {
-  allowance: Allowance | null;
-  ownKey: boolean;
-  modelProvider?: "managed" | "codex";
-  preferredModel?: string | null;
-  entitlement?: EntitlementSummary;
-}) {
-  if (ownKey) return <span>Using your own model key</span>;
-  if (modelProvider === "codex") {
-    return <span>ChatGPT · {formatFriendlyModelLabel(preferredModel || "gpt-6.2-sol")}</span>;
-  }
-  const explicitFrontier =
-    Boolean(preferredModel) &&
-    preferredModel !== "auto" &&
-    preferredModel !== "deepseek-v4-1-flash";
-  if (entitlement) {
-    if (explicitFrontier) {
-      const modelLabel = formatFriendlyModelLabel(preferredModel);
-      if (entitlement.managedVeniceAvailableMicroUsd > 0) {
-        return (
-          <span>
-            {modelLabel} · Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})
-          </span>
-        );
-      }
-      return <span>{modelLabel} needs Hivra credits. Add credits in Billing or switch to Auto.</span>;
-    }
-    const starter = entitlement.starterAllowance;
-    const starterDailyReady =
-      starter.remainingDailyMicroUsd === undefined || starter.remainingDailyMicroUsd > 0;
-    if (starter.remainingMicroUsd > 0 && starterDailyReady) {
-      if (starter.claimed && starter.remainingMicroUsd < 1_000_000) {
-        return <span>Starter credits included ({formatUsdFromMicro(starter.remainingMicroUsd)} left)</span>;
-      }
-      return <span>Starter credits included</span>;
-    }
-    if (entitlement.managedVeniceAvailableMicroUsd > 0) {
-      return <span>Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})</span>;
-    }
-    if (starter.claimed && starter.remainingMicroUsd > 0 && starter.remainingDailyMicroUsd === 0) {
-      return <span>Starter pace limit reached for today. Resets tomorrow, or add credits in Billing.</span>;
-    }
-    return <span>No Hivra credits left. Add credits in Billing or use your own key.</span>;
-  }
-  if (!allowance) return null;
-  const left = Math.max(allowance.limit - allowance.used, 0);
-  return <span>{left} starter replies left today</span>;
 }
 
 export function LiteAgentApp({ explicitInference = false }: { explicitInference?: boolean }) {
@@ -1386,161 +1167,38 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         />
       )}
 
-      <aside
-        id="lite-agent-rail"
-        className={styles.rail}
-        data-collapsed={railCollapsed ? "true" : "false"}
-        aria-hidden={railCollapsed || undefined}
-        aria-label="Personal agent navigation"
-      >
-        <button
-          type="button"
-          className={styles.agentEntry}
-          aria-current="page"
-          onClick={() => openDrawer("agent")}
-        >
-          <span className={styles.agentEntryAvatar} aria-hidden="true">
-            {agent.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
-            ) : (
-              agentInitial
-            )}
-          </span>
-          <span className={styles.agentEntryMeta}>
-            <strong>{agent.name}</strong>
-            <small>Personal agent</small>
-          </span>
-        </button>
-
-        <div className={styles.agentSwitcherRow}>
-          {me.agents.length > 1 && (
-            <select
-              aria-label="Switch personal agent"
-              className={styles.agentSelect}
-              value={agent.id}
-              disabled={sending}
-              onChange={(e) => void selectAgent(e.target.value)}
-            >
-              {me.agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            className={styles.railRowBtn}
-            style={{ width: me.agents.length > 1 ? "auto" : "100%" }}
-            onClick={startCreating}
-          >
-            <span className={styles.railRowLeft}>
-              <Plus size={14} aria-hidden="true" />
-              <span>New agent</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">
-              {me.agents.length}/{me.limits.maxAgents}
-            </span>
-          </button>
-        </div>
-
-        <div className={styles.sessionList}>
-          <span className={styles.railSectionLabel}>Chats</span>
-          <button type="button" className={styles.railRowBtn} disabled={sending} onClick={() => void newChat()}>
-            <span className={styles.railRowLeft}>
-              <Plus size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>New chat</span>
-            </span>
-          </button>
-          {visibleSessions.map((session) => (
-            <div key={session.id} className={styles.sessionItemRow}>
-              <button
-                type="button"
-                className={styles.railRowBtn}
-                disabled={sending}
-                data-active={session.id === sessionId ? "true" : "false"}
-                onClick={() => {
-                  if (session.id !== sessionId) {
-                    if (sessionId) localNewSessionsRef.current.delete(sessionId);
-                    setMessages([]);
-                    setChatError(null);
-                    setSessionId(session.id);
-                  }
-                  collapseMobileRail();
-                }}
-              >
-                <span className={styles.railRowLeft}>
-                  <MessageSquare size={13} aria-hidden="true" />
-                  <span className={styles.railRowTitle}>{session.title}</span>
-                </span>
-              </button>
-              {visibleSessions.length > 1 && (
-                <button
-                  type="button"
-                  className={styles.sessionDeleteBtn}
-                  aria-label={`Delete chat ${session.title}`}
-                  title="Delete chat"
-                  disabled={sending || deletingSessionId === session.id}
-                  onClick={() => void deleteChatSession(session.id)}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div className={styles.railFooter}>
-          <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("checkins")}>
-            <span className={styles.railRowLeft}>
-              <Clock size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Check-ins</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">{enabledSchedulesCount}</span>
-          </button>
-          <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("apps")}>
-            <span className={styles.railRowLeft}>
-              <Layers size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Apps</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">
-              {composioKey.hasKey
-                ? composioConnectedApps.apps.size > 0
-                  ? `${composioConnectedApps.apps.size}`
-                  : "On"
-                : ""}
-            </span>
-          </button>
-          <button type="button" className={styles.railRowBtn} onClick={() => toggleDrawer("channels")}>
-            <span className={styles.railRowLeft}>
-              <Send size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Connect</span>
-            </span>
-            <span className={styles.railRowMeta} aria-hidden="true">
-              {connectedChannels.length > 0
-                ? connectedChannels[0]
-                : onlineTargets.length > 0
-                  ? `${onlineTargets.length} ready`
-                  : ""}
-            </span>
-          </button>
-          <button type="button" className={styles.railRowBtn} onClick={() => openDrawer("agent")}>
-            <span className={styles.railRowLeft}>
-              <Palette size={14} aria-hidden="true" />
-              <span className={styles.railRowTitle}>Name and bubbles</span>
-            </span>
-          </button>
-          {!hasAnyComputer && (
-            <button type="button" className={styles.railRowBtn} onClick={openComputeModal}>
-              <span className={styles.railRowLeft}>
-                <Cpu size={14} aria-hidden="true" />
-                <span className={styles.railRowTitle}>Give it a computer</span>
-              </span>
-            </button>
-          )}
-        </div>
-      </aside>
+      <LiteAgentRail
+        me={me}
+        agent={agent}
+        agentInitial={agentInitial}
+        railCollapsed={railCollapsed}
+        sending={sending}
+        sessionId={sessionId}
+        visibleSessions={visibleSessions}
+        deletingSessionId={deletingSessionId}
+        enabledSchedulesCount={enabledSchedulesCount}
+        composioHasKey={composioKey.hasKey}
+        composioAppsCount={composioConnectedApps.apps.size}
+        connectedChannels={connectedChannels}
+        onlineTargetsCount={onlineTargets.length}
+        hasAnyComputer={hasAnyComputer}
+        onSelectAgent={(id) => void selectAgent(id)}
+        onStartCreating={startCreating}
+        onNewChat={() => void newChat()}
+        onSelectSession={(nextId) => {
+          if (nextId !== sessionId) {
+            if (sessionId) localNewSessionsRef.current.delete(sessionId);
+            setMessages([]);
+            setChatError(null);
+            setSessionId(nextId);
+          }
+          collapseMobileRail();
+        }}
+        onDeleteSession={(id) => void deleteChatSession(id)}
+        onOpenDrawer={openDrawer}
+        onToggleDrawer={toggleDrawer}
+        onOpenComputeModal={openComputeModal}
+      />
 
       <section className={styles.conversation}>
         <header className={styles.header}>
@@ -1726,62 +1384,18 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 {!explicitInference &&
                   !firstWinDismissed &&
                   (connectedChannels.length === 0 || !composioKey.hasKey) && (
-                    <div className={styles.firstWinCard}>
-                      <div className={styles.firstWinHead}>
-                        <span>Unlock {agent.name} in 2 quick steps</span>
-                        <button
-                          type="button"
-                          className={styles.firstWinDismiss}
-                          aria-label="Dismiss setup steps"
-                          onClick={() => setFirstWinDismissed(true)}
-                        >
-                          <X size={12} aria-hidden="true" />
-                        </button>
-                      </div>
-                      <div className={styles.firstWinGrid}>
-                        <button
-                          type="button"
-                          className={styles.firstWinStep}
-                          data-done={connectedChannels.length > 0 ? "true" : "false"}
-                          onClick={() => openDrawer("channels")}
-                        >
-                          <span className={styles.firstWinStepNum}>
-                            {connectedChannels.length > 0 ? <Check size={11} aria-hidden="true" /> : "1"}
-                          </span>
-                          <span className={styles.firstWinStepCopy}>
-                            <strong>{connectedChannels.length > 0 ? "Messaging connected" : "Link Telegram"}</strong>
-                            <span>
-                              {connectedChannels.length > 0
-                                ? connectedChannels.join(", ")
-                                : "Text & get nudges on your phone"}
-                            </span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.firstWinStep}
-                          data-done={composioKey.hasKey ? "true" : "false"}
-                          onClick={() => {
-                            setHighlightAppSlug(null);
-                            openDrawer("apps");
-                          }}
-                        >
-                          <span className={styles.firstWinStepNum}>
-                            {composioKey.hasKey ? <Check size={11} aria-hidden="true" /> : "2"}
-                          </span>
-                          <span className={styles.firstWinStepCopy}>
-                            <strong>{composioKey.hasKey ? "Apps connected" : "Connect your apps"}</strong>
-                            <span>
-                              {composioKey.hasKey
-                                ? composioConnectedApps.apps.size > 0
-                                  ? `${composioConnectedApps.apps.size} active via Composio`
-                                  : "Add Gmail, Calendar, PostHog…"
-                                : "Bring your own Composio (1,400+ apps)"}
-                            </span>
-                          </span>
-                        </button>
-                      </div>
-                    </div>
+                    <FirstWinCard
+                      agentName={agent.name}
+                      connectedChannels={connectedChannels}
+                      composioHasKey={composioKey.hasKey}
+                      connectedAppsCount={composioConnectedApps.apps.size}
+                      onDismiss={() => setFirstWinDismissed(true)}
+                      onOpenChannels={() => openDrawer("channels")}
+                      onOpenApps={() => {
+                        setHighlightAppSlug(null);
+                        openDrawer("apps");
+                      }}
+                    />
                   )}
               </div>
             )}
@@ -1869,51 +1483,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             </div>
           )}
 
-          {activeTasks.length > 0 && (
-            <div className={styles.decisionStack}>
-              {activeTasks.map((t) => (
-                <div key={t.id} className={styles.taskCard}>
-                  <div className={styles.taskCardMain}>
-                    <span className={styles.taskCardIcon} aria-hidden="true">
-                      {t.status === "awaiting_approval" ? (
-                        <Cpu size={16} />
-                      ) : (
-                        <ThinkingOrb state="working" size={18} />
-                      )}
-                    </span>
-                    <div className={styles.taskCardCopy}>
-                      <strong>{t.title}</strong>
-                      <small>
-                        {t.status === "awaiting_approval"
-                          ? t.approvalSummary || "Waiting for your approval"
-                          : t.status === "running"
-                            ? t.progressText
-                              ? `${t.progressText} · keep chatting`
-                              : "Worker running in the background · keep chatting"
-                            : "Worker starting · keep chatting"}
-                      </small>
-                    </div>
-                  </div>
-                  <div className={styles.taskCardActions}>
-                    {t.status === "awaiting_approval" ? (
-                      <>
-                        <button type="button" className={styles.taskApproveBtn} disabled={busyTaskId === t.id} onClick={() => void actOnTask(t.id, "approve")}>
-                          <Check size={13} /> Approve
-                        </button>
-                        <button type="button" className={styles.taskNeutralBtn} disabled={busyTaskId === t.id} onClick={() => void actOnTask(t.id, "deny")}>
-                          Deny
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" className={styles.taskNeutralBtn} disabled={busyTaskId === t.id} onClick={() => void actOnTask(t.id, "cancel")}>
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <ActiveTasksBanner
+            tasks={activeTasks}
+            busyTaskId={busyTaskId}
+            onActOnTask={(taskId, action) => void actOnTask(taskId, action)}
+          />
 
           <input
             ref={imageInputRef}

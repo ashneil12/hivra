@@ -1,0 +1,427 @@
+"use client";
+
+import { useState } from "react";
+import Image from "next/image";
+import { Check, Cpu, Send, X } from "lucide-react";
+
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
+import {
+  formatUsdFromMicro,
+  type Allowance,
+  type BackgroundTask,
+  type EntitlementSummary,
+  type Message,
+  type MessageAction,
+} from "./types";
+import styles from "./LiteAgentApp.module.css";
+
+export function numericMessageId(id: number | string): number | null {
+  if (typeof id === "number" && Number.isFinite(id)) return id;
+  if (typeof id === "string" && /^\d+$/.test(id)) return Number(id);
+  return null;
+}
+
+export function mergePolledMessages(prev: Message[], serverList: Message[]): Message[] {
+  const prevServerIds = new Set<number>();
+  let maxPrevServerId = 0;
+  for (const m of prev) {
+    const nid = numericMessageId(m.id);
+    if (nid !== null) {
+      prevServerIds.add(nid);
+      if (nid > maxPrevServerId) maxPrevServerId = nid;
+    }
+  }
+
+  let maxIncomingServerId = 0;
+  for (const m of serverList) {
+    const nid = numericMessageId(m.id);
+    if (nid !== null && nid > maxIncomingServerId) maxIncomingServerId = nid;
+  }
+
+  if (maxPrevServerId > maxIncomingServerId) {
+    return prev;
+  }
+
+  const merged = serverList.map((m) => {
+    const nid = numericMessageId(m.id);
+    const isFreshAssistant =
+      m.role === "assistant" && nid !== null && nid > maxPrevServerId && !prevServerIds.has(nid);
+    return isFreshAssistant ? { ...m, animate: true } : m;
+  });
+
+  const newServerUsers = serverList.filter((m) => {
+    const nid = numericMessageId(m.id);
+    return m.role === "user" && nid !== null && nid > maxPrevServerId;
+  });
+
+  const pendingLocal = prev.filter((m) => {
+    if (!String(m.id).startsWith("pending-")) return false;
+    const alreadyPersisted = newServerUsers.some(
+      (srv) =>
+        srv.content.trim() === m.content.trim() &&
+        (srv.attachments?.length ?? 0) === (m.attachments?.length ?? 0),
+    );
+    return !alreadyPersisted;
+  });
+
+  return pendingLocal.length > 0 ? [...merged, ...pendingLocal] : merged;
+}
+
+export function TypingBubble({ agentName }: { agentName: string }) {
+  return (
+    <div className={styles.typingWrap}>
+      <div className={styles.typing} role="status" aria-label={`${agentName} is typing`}>
+        <span />
+        <span />
+        <span />
+      </div>
+    </div>
+  );
+}
+
+function InlineAppLogo({ slug, label }: { slug: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className={styles.inlineActionLogoFallback} aria-hidden="true">
+        {(label.trim()[0] || slug[0] || "A").toUpperCase()}
+      </span>
+    );
+  }
+  return (
+    <Image
+      src={`https://logos.composio.dev/api/${encodeURIComponent(slug)}`}
+      alt=""
+      width={22}
+      height={22}
+      unoptimized
+      className={styles.inlineActionLogoImg}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+export function MessageActionsBlock({
+  actions,
+  isLatestAssistant,
+  sending,
+  composioHasKey,
+  connectedAppSlugs,
+  launchingAppSlug,
+  connectedChannels,
+  onQuickReply,
+  onConnectApp,
+  onConnectChannel,
+}: {
+  actions: MessageAction[];
+  isLatestAssistant?: boolean;
+  sending?: boolean;
+  composioHasKey?: boolean;
+  connectedAppSlugs?: ReadonlySet<string>;
+  launchingAppSlug?: string | null;
+  connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  onQuickReply?: (text: string) => void;
+  onConnectApp?: (slug: string, label: string) => void;
+  onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
+}) {
+  return (
+    <div className={styles.inlineActionsWrap}>
+      {actions.map((action, actionIdx) => {
+        if (action.type === "quick_replies") {
+          return (
+            <div
+              key={`qr-${actionIdx}`}
+              className={styles.quickReplyStack}
+              role="group"
+              aria-label="Quick reply options"
+            >
+              {action.options.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  className={styles.quickReplyBtn}
+                  disabled={Boolean(sending) || !isLatestAssistant}
+                  onClick={() => onQuickReply?.(opt)}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          );
+        }
+        if (action.type === "connect_app") {
+          const isConnected =
+            connectedAppSlugs?.has(action.slug) ||
+            (composioHasKey && action.status === "connected");
+          const isLaunching = launchingAppSlug === action.slug;
+          const statusLabel = isConnected
+            ? "Connected"
+            : !composioHasKey
+              ? "Link Composio to connect"
+              : "Not connected";
+          return (
+            <div key={`app-${action.slug}-${actionIdx}`} className={styles.inlineActionCard}>
+              <div className={styles.inlineActionHead}>
+                <span className={styles.inlineActionLogo}>
+                  <InlineAppLogo slug={action.slug} label={action.label} />
+                </span>
+                <div className={styles.inlineActionMeta}>
+                  <strong>{action.label}</strong>
+                  <span className={isConnected ? styles.inlineActionConnected : styles.inlineActionSub}>
+                    {statusLabel}
+                  </span>
+                </div>
+              </div>
+              {action.reason && <p className={styles.inlineActionReason}>{action.reason}</p>}
+              <button
+                type="button"
+                className={isConnected ? styles.inlineActionBtnDone : styles.inlineActionBtn}
+                disabled={isLaunching}
+                onClick={() => onConnectApp?.(action.slug, action.label)}
+              >
+                {isConnected ? (
+                  <>
+                    <Check size={13} aria-hidden="true" /> Connected
+                  </>
+                ) : isLaunching ? (
+                  "Opening…"
+                ) : (
+                  "Connect"
+                )}
+              </button>
+            </div>
+          );
+        }
+        const chConnected =
+          (action.channel === "telegram" && connectedChannels?.telegram) ||
+          (action.channel === "whatsapp" && connectedChannels?.whatsapp) ||
+          (action.channel === "discord" && connectedChannels?.discord);
+        return (
+          <div key={`ch-${action.channel}-${actionIdx}`} className={styles.inlineActionCard}>
+            <div className={styles.inlineActionHead}>
+              <span className={styles.inlineActionLogo} aria-hidden="true">
+                <Send size={15} />
+              </span>
+              <div className={styles.inlineActionMeta}>
+                <strong>{action.label}</strong>
+                <span className={chConnected ? styles.inlineActionConnected : styles.inlineActionSub}>
+                  {chConnected ? "Connected" : "Not connected"}
+                </span>
+              </div>
+            </div>
+            {action.reason && <p className={styles.inlineActionReason}>{action.reason}</p>}
+            <button
+              type="button"
+              className={chConnected ? styles.inlineActionBtnDone : styles.inlineActionBtn}
+              onClick={() => onConnectChannel?.(action.channel)}
+            >
+              {chConnected ? "Manage channel" : `Set up ${action.label}`}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function FirstWinCard({
+  agentName,
+  connectedChannels,
+  composioHasKey,
+  connectedAppsCount,
+  onDismiss,
+  onOpenChannels,
+  onOpenApps,
+}: {
+  agentName: string;
+  connectedChannels: string[];
+  composioHasKey: boolean;
+  connectedAppsCount: number;
+  onDismiss: () => void;
+  onOpenChannels: () => void;
+  onOpenApps: () => void;
+}) {
+  return (
+    <div className={styles.firstWinCard}>
+      <div className={styles.firstWinHead}>
+        <span>Unlock {agentName} in 2 quick steps</span>
+        <button
+          type="button"
+          className={styles.firstWinDismiss}
+          aria-label="Dismiss setup steps"
+          onClick={onDismiss}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      </div>
+      <div className={styles.firstWinGrid}>
+        <button
+          type="button"
+          className={styles.firstWinStep}
+          data-done={connectedChannels.length > 0 ? "true" : "false"}
+          onClick={onOpenChannels}
+        >
+          <span className={styles.firstWinStepNum}>
+            {connectedChannels.length > 0 ? <Check size={11} aria-hidden="true" /> : "1"}
+          </span>
+          <span className={styles.firstWinStepCopy}>
+            <strong>{connectedChannels.length > 0 ? "Messaging connected" : "Link Telegram"}</strong>
+            <span>
+              {connectedChannels.length > 0
+                ? connectedChannels.join(", ")
+                : "Text & get nudges on your phone"}
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.firstWinStep}
+          data-done={composioHasKey ? "true" : "false"}
+          onClick={onOpenApps}
+        >
+          <span className={styles.firstWinStepNum}>
+            {composioHasKey ? <Check size={11} aria-hidden="true" /> : "2"}
+          </span>
+          <span className={styles.firstWinStepCopy}>
+            <strong>{composioHasKey ? "Apps connected" : "Connect your apps"}</strong>
+            <span>
+              {composioHasKey
+                ? connectedAppsCount > 0
+                  ? `${connectedAppsCount} active via Composio`
+                  : "Add Gmail, Calendar, PostHog…"
+                : "Bring your own Composio (1,400+ apps)"}
+            </span>
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AllowanceLine({
+  allowance,
+  ownKey,
+  modelProvider,
+  preferredModel,
+  entitlement,
+}: {
+  allowance: Allowance | null;
+  ownKey: boolean;
+  modelProvider?: "managed" | "codex";
+  preferredModel?: string | null;
+  entitlement?: EntitlementSummary;
+}) {
+  if (ownKey) return <span>Using your own model key</span>;
+  if (modelProvider === "codex") {
+    return <span>ChatGPT · {formatFriendlyModelLabel(preferredModel || "gpt-6.2-sol")}</span>;
+  }
+  const explicitFrontier =
+    Boolean(preferredModel) &&
+    preferredModel !== "auto" &&
+    preferredModel !== "deepseek-v4-1-flash";
+  if (entitlement) {
+    if (explicitFrontier) {
+      const modelLabel = formatFriendlyModelLabel(preferredModel);
+      if (entitlement.managedVeniceAvailableMicroUsd > 0) {
+        return (
+          <span>
+            {modelLabel} · Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})
+          </span>
+        );
+      }
+      return <span>{modelLabel} needs Hivra credits. Add credits in Billing or switch to Auto.</span>;
+    }
+    const starter = entitlement.starterAllowance;
+    const starterDailyReady =
+      starter.remainingDailyMicroUsd === undefined || starter.remainingDailyMicroUsd > 0;
+    if (starter.remainingMicroUsd > 0 && starterDailyReady) {
+      if (starter.claimed && starter.remainingMicroUsd < 1_000_000) {
+        return <span>Starter credits included ({formatUsdFromMicro(starter.remainingMicroUsd)} left)</span>;
+      }
+      return <span>Starter credits included</span>;
+    }
+    if (entitlement.managedVeniceAvailableMicroUsd > 0) {
+      return <span>Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})</span>;
+    }
+    if (starter.claimed && starter.remainingMicroUsd > 0 && starter.remainingDailyMicroUsd === 0) {
+      return <span>Starter pace limit reached for today. Resets tomorrow, or add credits in Billing.</span>;
+    }
+    return <span>No Hivra credits left. Add credits in Billing or use your own key.</span>;
+  }
+  if (!allowance) return null;
+  const left = Math.max(allowance.limit - allowance.used, 0);
+  return <span>{left} starter replies left today</span>;
+}
+
+export function ActiveTasksBanner({
+  tasks,
+  busyTaskId,
+  onActOnTask,
+}: {
+  tasks: BackgroundTask[];
+  busyTaskId: string | null;
+  onActOnTask: (taskId: string, action: "approve" | "deny" | "cancel") => void;
+}) {
+  if (tasks.length === 0) return null;
+  return (
+    <div className={styles.decisionStack}>
+      {tasks.map((t) => (
+        <div key={t.id} className={styles.taskCard}>
+          <div className={styles.taskCardMain}>
+            <span className={styles.taskCardIcon} aria-hidden="true">
+              {t.status === "awaiting_approval" ? (
+                <Cpu size={16} />
+              ) : (
+                <ThinkingOrb state="working" size={18} />
+              )}
+            </span>
+            <div className={styles.taskCardCopy}>
+              <strong>{t.title}</strong>
+              <small>
+                {t.status === "awaiting_approval"
+                  ? t.approvalSummary || "Waiting for your approval"
+                  : t.status === "running"
+                    ? t.progressText
+                      ? `${t.progressText} · keep chatting`
+                      : "Worker running in the background · keep chatting"
+                    : "Worker starting · keep chatting"}
+              </small>
+            </div>
+          </div>
+          <div className={styles.taskCardActions}>
+            {t.status === "awaiting_approval" ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.taskApproveBtn}
+                  disabled={busyTaskId === t.id}
+                  onClick={() => onActOnTask(t.id, "approve")}
+                >
+                  <Check size={13} /> Approve
+                </button>
+                <button
+                  type="button"
+                  className={styles.taskNeutralBtn}
+                  disabled={busyTaskId === t.id}
+                  onClick={() => onActOnTask(t.id, "deny")}
+                >
+                  Deny
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={styles.taskNeutralBtn}
+                disabled={busyTaskId === t.id}
+                onClick={() => onActOnTask(t.id, "cancel")}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

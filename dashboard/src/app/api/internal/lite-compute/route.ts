@@ -9,10 +9,12 @@ import {
   execLiteGvisorSandbox,
   execLiteHomeComputer,
   listLiteComputeTargets,
+} from "@/lib/lite-agents/compute-bridge";
+import {
   pollLiteDetachedJob,
   startLiteCloudComputer,
   startLiteDetachedJob,
-} from "@/lib/lite-agents/compute-bridge";
+} from "@/lib/lite-agents/compute-jobs";
 import { noStoreJson, verifyLiteInternalRequest } from "@/lib/lite-agents/internal-auth";
 import {
   LITE_COMPUTE_CALLBACK_PATH,

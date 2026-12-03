@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import Image from "next/image";
 import { Mic, MicOff, PhoneOff, Volume2, X } from "lucide-react";
 
 import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
@@ -315,8 +316,14 @@ export function LiteAgentVoiceCallModal({
         <div className={styles.voiceStage}>
           <div className={styles.voiceAvatarRing} data-phase={controller.phase}>
             {agentAvatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={agentAvatarUrl} alt="" className={styles.voiceAvatarImg} />
+              <Image
+                src={agentAvatarUrl}
+                alt=""
+                width={88}
+                height={88}
+                unoptimized
+                className={styles.voiceAvatarImg}
+              />
             ) : (
               <span className={styles.voiceAvatarInitial}>{initial}</span>
             )}
