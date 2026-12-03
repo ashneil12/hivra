@@ -1569,7 +1569,8 @@
   gap: 18px;
 }
 
-.detailSection {
+.detailSection,
+.modelTabPanel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
@@ -2647,6 +2648,7 @@
 }
 
 .tagOk,
+.tagWarn,
 .tagMuted {
   display: inline-flex;
   align-items: center;
@@ -2666,6 +2668,16 @@
 :global(:root.dark) .tagOk,
 :global(.dark) .tagOk {
   color: #4ade80;
+}
+
+.tagWarn {
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #92400e;
+}
+
+:global(:root.dark) .tagWarn,
+:global(.dark) .tagWarn {
+  color: #fbbf24;
 }
 
 .tagMuted {

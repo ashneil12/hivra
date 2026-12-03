@@ -2,6 +2,7 @@ import {
   CURATED_LITE_CODEX_MODELS,
   LITE_CODEX_DEFAULT_MODEL,
   convertChatMessagesToResponsesInput,
+  ensureFreshCodexVaultBundle,
   extractChatGptAccountId,
   fetchLiveCodexModels,
   isJwtExpiringSoon,
@@ -292,6 +293,7 @@ describe("lite-agents codex OAuth & GPT-6.2 inference bridge", () => {
       "user_alice",
       expect.objectContaining({ accessToken: refreshedJwt, refreshToken: "rt_new" }),
       "key-1",
+      { updateOnly: true },
     );
   });
 
@@ -333,5 +335,226 @@ describe("lite-agents codex OAuth & GPT-6.2 inference bridge", () => {
       ok: false,
       error: "codex_upstream_error",
     });
+  });
+
+  it("ensures fresh Codex bundles persist rotated refresh tokens and reports expired sessions accurately", async () => {
+    const now = new Date("2026-12-03T12:00:00Z");
+    const freshJwt = makeFakeJwt({
+      exp: Math.floor(now.getTime() / 1000) + 3600,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_fresh_1" },
+    });
+    const expiredJwt = makeFakeJwt({
+      exp: Math.floor(now.getTime() / 1000) - 600,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_expired_1" },
+    });
+    const rotatedJwt = makeFakeJwt({
+      exp: Math.floor(now.getTime() / 1000) + 7200,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_expired_1" },
+    });
+
+    expect(
+      await ensureFreshCodexVaultBundle("user_alice", { bundle: null, vaultKeyId: null }),
+    ).toEqual({ status: "missing" });
+
+    const noopFetch = jest.fn();
+    const noopSave = jest.fn();
+    const ready = await ensureFreshCodexVaultBundle(
+      "user_alice",
+      {
+        bundle: { accessToken: freshJwt, refreshToken: "rt_1", lastRefresh: now.toISOString() },
+        vaultKeyId: "vk_1",
+      },
+      { fetchFn: noopFetch as unknown as typeof fetch, saveBundle: noopSave, now: () => now },
+    );
+    expect(ready).toEqual({
+      status: "ready",
+      bundle: { accessToken: freshJwt, refreshToken: "rt_1", lastRefresh: now.toISOString() },
+    });
+    expect(noopFetch).not.toHaveBeenCalled();
+    expect(noopSave).not.toHaveBeenCalled();
+
+    const saveRotated = jest.fn().mockResolvedValue(undefined);
+    const refreshOkFetch = jest.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ access_token: rotatedJwt, refresh_token: "rt_rotated" }), {
+        status: 200,
+      }),
+    );
+    const rotated = await ensureFreshCodexVaultBundle(
+      "user_alice",
+      {
+        bundle: { accessToken: expiredJwt, refreshToken: "rt_old", lastRefresh: now.toISOString() },
+        vaultKeyId: "vk_2",
+      },
+      {
+        fetchFn: refreshOkFetch as unknown as typeof fetch,
+        loadBundle: async () => ({
+          bundle: { accessToken: expiredJwt, refreshToken: "rt_old", lastRefresh: now.toISOString() },
+          encryptedKey: "enc",
+          vaultKeyId: "vk_2",
+        }),
+        saveBundle: saveRotated,
+        now: () => now,
+      },
+    );
+    expect(rotated.status).toBe("ready");
+    if (rotated.status === "ready") {
+      expect(rotated.bundle.accessToken).toBe(rotatedJwt);
+      expect(rotated.bundle.refreshToken).toBe("rt_rotated");
+    }
+    expect(saveRotated).toHaveBeenCalledWith(
+      "user_alice",
+      expect.objectContaining({ accessToken: rotatedJwt, refreshToken: "rt_rotated" }),
+      "vk_2",
+      { updateOnly: true },
+    );
+
+    const saveNever = jest.fn();
+    const refreshDeadFetch = jest.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }),
+    );
+    const expired = await ensureFreshCodexVaultBundle(
+      "user_bob",
+      {
+        bundle: { accessToken: expiredJwt, refreshToken: "rt_dead", lastRefresh: now.toISOString() },
+        vaultKeyId: "vk_3",
+      },
+      {
+        fetchFn: refreshDeadFetch as unknown as typeof fetch,
+        loadBundle: async () => ({
+          bundle: { accessToken: expiredJwt, refreshToken: "rt_dead", lastRefresh: now.toISOString() },
+          encryptedKey: "enc",
+          vaultKeyId: "vk_3",
+        }),
+        saveBundle: saveNever,
+        now: () => now,
+      },
+    );
+    expect(expired).toEqual({ status: "expired" });
+    expect(saveNever).not.toHaveBeenCalled();
+  });
+
+  it("sends codex_cli_rs user-agent aligned with originator on Codex Responses requests", async () => {
+    const now = new Date("2026-12-03T12:00:00Z");
+    const validJwt = makeFakeJwt({
+      exp: Math.floor(now.getTime() / 1000) + 3600,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_ua_1" },
+    });
+    const capturedHeaders: Array<Record<string, string>> = [];
+    const fetchFn = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedHeaders.push((init?.headers ?? {}) as Record<string, string>);
+      return new Response(
+        'data: {"type":"response.completed","response":{"model":"gpt-6.2-sol","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}}\n\n',
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    });
+
+    const res = await runLiteCodexInference(
+      { userId: "user_ua", model: "gpt-6.2-sol", messages: [{ role: "user", content: "Hi" }] },
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        now: () => now,
+        loadBundle: async () => ({
+          bundle: { accessToken: validJwt, refreshToken: "rt", lastRefresh: now.toISOString() },
+          encryptedKey: "enc",
+          vaultKeyId: "vk_ua",
+        }),
+      },
+    );
+    expect(res.ok).toBe(true);
+    expect(capturedHeaders[0].originator).toBe("codex_cli_rs");
+    expect(capturedHeaders[0]["user-agent"]).toMatch(/^codex_cli_rs\//);
+  });
+
+  it("coalesces concurrent refreshes via singleflight, recovers cross-instance race, and keeps transient 503 distinct from expiry", async () => {
+    const now = new Date("2026-12-03T12:00:00Z");
+    const expiredJwt = makeFakeJwt({
+      exp: Math.floor(now.getTime() / 1000) - 300,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_sf_1" },
+    });
+    const rotatedJwt = makeFakeJwt({
+      exp: Math.floor(now.getTime() / 1000) + 7200,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct_sf_1" },
+    });
+
+    let resolveFetch!: (res: Response) => void;
+    const singleFetch = jest.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const singleSave = jest.fn().mockResolvedValue(undefined);
+    const sharedDeps = {
+      fetchFn: singleFetch as unknown as typeof fetch,
+      loadBundle: async () => ({
+        bundle: { accessToken: expiredJwt, refreshToken: "rt_once", lastRefresh: now.toISOString() },
+        encryptedKey: "enc",
+        vaultKeyId: "vk_sf",
+      }),
+      saveBundle: singleSave,
+      now: () => now,
+    };
+    const loaded = {
+      bundle: { accessToken: expiredJwt, refreshToken: "rt_once", lastRefresh: now.toISOString() },
+      vaultKeyId: "vk_sf",
+    };
+    const p1 = ensureFreshCodexVaultBundle("user_sf", loaded, sharedDeps);
+    const p2 = ensureFreshCodexVaultBundle("user_sf", loaded, sharedDeps);
+    await new Promise((r) => setTimeout(r, 10));
+    resolveFetch(
+      new Response(JSON.stringify({ access_token: rotatedJwt, refresh_token: "rt_next" }), { status: 200 }),
+    );
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe("ready");
+    expect(r2.status).toBe("ready");
+    expect(singleFetch).toHaveBeenCalledTimes(1);
+    expect(singleSave).toHaveBeenCalledTimes(1);
+
+    let loadCalls = 0;
+    const raced = await ensureFreshCodexVaultBundle(
+      "user_raced",
+      loaded,
+      {
+        fetchFn: jest.fn().mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "refresh_token_reused" }), { status: 400 }),
+        ) as unknown as typeof fetch,
+        loadBundle: async () => {
+          loadCalls += 1;
+          return {
+            bundle:
+              loadCalls === 1
+                ? { accessToken: expiredJwt, refreshToken: "rt_once", lastRefresh: now.toISOString() }
+                : { accessToken: rotatedJwt, refreshToken: "rt_winner", lastRefresh: now.toISOString() },
+            encryptedKey: "enc",
+            vaultKeyId: "vk_sf",
+          };
+        },
+        saveBundle: jest.fn(),
+        now: () => now,
+      },
+    );
+    expect(raced.status).toBe("ready");
+    if (raced.status === "ready") {
+      expect(raced.bundle.accessToken).toBe(rotatedJwt);
+    }
+
+    const transient = await runLiteCodexInference(
+      { userId: "user_503", model: "gpt-6.2-sol", messages: [{ role: "user", content: "Hi" }] },
+      {
+        fetchFn: jest.fn().mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: { message: "x".repeat(1500), code: "server_overloaded" } }), {
+            status: 503,
+          }),
+        ) as unknown as typeof fetch,
+        loadBundle: async () => ({
+          bundle: { accessToken: expiredJwt, refreshToken: "rt_503", lastRefresh: now.toISOString() },
+          encryptedKey: "enc",
+          vaultKeyId: "vk_503",
+        }),
+        saveBundle: jest.fn(),
+        now: () => now,
+      },
+    );
+    expect(transient).toEqual({ ok: false, status: 502, body: { error: "codex_reply_failed" } });
   });
 });

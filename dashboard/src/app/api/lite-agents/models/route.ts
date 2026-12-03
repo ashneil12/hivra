@@ -7,10 +7,9 @@ import {
 } from "@/lib/lite-agents/browser-access";
 import {
   CURATED_LITE_CODEX_MODELS,
+  ensureFreshCodexVaultBundle,
   fetchLiveCodexModels,
-  isJwtExpiringSoon,
-  LITE_CODEX_DEFAULT_MODEL,
-  refreshCodexVaultBundle,
+  pickDefaultCodexModel,
 } from "@/lib/lite-agents/codex-inference";
 import {
   buildLiteManagedModelCatalog,
@@ -36,22 +35,20 @@ export async function GET(request: Request) {
   ]);
 
   const managedModels = buildLiteManagedModelCatalog(pricingResult.map);
-  let activeBundle = codexVault.bundle;
-  if (activeBundle && isJwtExpiringSoon(activeBundle.accessToken)) {
-    const refreshed = await refreshCodexVaultBundle(activeBundle).catch(() => null);
-    if (refreshed) activeBundle = refreshed;
-  }
-  const codexCatalog = activeBundle
-    ? await fetchLiveCodexModels(activeBundle)
-    : { models: [...CURATED_LITE_CODEX_MODELS], source: "curated" as const };
+  const resolvedCodex = await ensureFreshCodexVaultBundle(access.userId, codexVault);
+  const codexCatalog =
+    resolvedCodex.status === "ready"
+      ? await fetchLiveCodexModels(resolvedCodex.bundle)
+      : { models: [...CURATED_LITE_CODEX_MODELS], source: "curated" as const };
 
   return liteNoStoreJson({
     managedDefaultModel: LITE_VENICE_STARTER_MODEL,
     managedModels,
     managedPricingSource: pricingResult.source,
     codex: {
-      connected: codexVault.bundle !== null,
-      defaultModel: codexCatalog.models[0]?.id ?? LITE_CODEX_DEFAULT_MODEL,
+      connected: resolvedCodex.status === "ready" || resolvedCodex.status === "transient_error",
+      needsReconnect: resolvedCodex.status === "expired",
+      defaultModel: pickDefaultCodexModel(codexCatalog.models),
       models: codexCatalog.models,
       source: codexCatalog.source,
     },
