@@ -112,23 +112,31 @@ export async function POST(req: NextRequest) {
     }
     if (supabaseAdmin) {
       const nowIso = new Date().toISOString();
-      try {
-        await supabaseAdmin
-          .from("managed_venice_proxy_keys")
-          .update({ status: "revoked", updated_at: nowIso })
-          .eq("user_id", userId)
-          .neq("status", "revoked");
-      } catch {
-        // best effort
+      const { error: proxyKeyError } = await supabaseAdmin
+        .from("managed_venice_proxy_keys")
+        .update({ status: "revoked", updated_at: nowIso })
+        .eq("user_id", userId)
+        .neq("status", "revoked");
+      if (proxyKeyError) {
+        log.error("Deleted account Venice proxy key revocation failed", new Error(proxyKeyError.message), {
+          source: "clerk-webhook",
+          failureType: "deleted_user_proxy_key_revocation_failed",
+          userId,
+        });
+        return apiError("Account credential revocation is incomplete; retry delivery", 503);
       }
-      try {
-        await supabaseAdmin
-          .from("hivra_remote_desktop_sessions")
-          .update({ revoked_at: nowIso })
-          .eq("user_id", userId)
-          .is("revoked_at", null);
-      } catch {
-        // best effort
+      const { error: rdpSessionError } = await supabaseAdmin
+        .from("hivra_remote_desktop_sessions")
+        .update({ revoked_at: nowIso })
+        .eq("user_id", userId)
+        .is("revoked_at", null);
+      if (rdpSessionError) {
+        log.error("Deleted account remote desktop session revocation failed", new Error(rdpSessionError.message), {
+          source: "clerk-webhook",
+          failureType: "deleted_user_rdp_revocation_failed",
+          userId,
+        });
+        return apiError("Account credential revocation is incomplete; retry delivery", 503);
       }
       for (const table of ["device_tokens", "user_memory", "apple_iap_account_tokens"] as const) {
         try {

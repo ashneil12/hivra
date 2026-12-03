@@ -1258,7 +1258,9 @@ describe('/api/instances/[id]/integrations', () => {
       expect(script).toContain('PROFILE_HOME="$BASE_HOME/profiles/marcus"');
       // The gateway runs under a self-restarting supervisor (decoded from base64),
       // not a fire-and-forget nohup; the supervisor re-sources the profile .env.
-      expect(GATEWAY_SUBPROFILE_SUPERVISOR_SH).toContain('set -a; . "$PROFILE_HOME/.env"; set +a');
+      expect(GATEWAY_SUBPROFILE_SUPERVISOR_SH).toContain('"$PROFILE_HOME/.env"');
+      expect(GATEWAY_SUBPROFILE_SUPERVISOR_SH).toContain('os.execvpe(hermes_bin, [hermes_bin, "gateway", "run", "--replace"], env)');
+      expect(GATEWAY_SUBPROFILE_SUPERVISOR_SH).not.toContain('. "$PROFILE_HOME/.env"');
       expect(script).toContain('base64 -d > "$PROFILE_HOME/gateway-supervisor.sh"');
       expect(script).toContain('env HERMES_HOME="$PROFILE_HOME" nohup sh "$PROFILE_HOME/gateway-supervisor.sh"');
       expect(script).toContain('echo $! > "$SUP_PIDFILE"');

@@ -105,25 +105,38 @@ pub struct HostEnableDeepLink {
     pub name: Option<String>,
 }
 
-pub fn is_safe_hub_url(url: &Url) -> bool {
+const TRUSTED_HTTPS_HUB_HOSTS: &[&str] = &[
+    "hivra.cloud",
+    "www.hivra.cloud",
+    "canary.hermesos.cloud",
+    "canary.hivra.cloud",
+];
+
+pub fn is_trusted_hub_url(url: &Url, allowed_origin: Option<&Url>) -> bool {
     let scheme = url.scheme();
     let Some(host) = url.host_str() else {
         return false;
     };
-    if scheme == "https" {
-        return !host.is_empty();
+    let host_lc = host.to_ascii_lowercase();
+    if scheme == "https" && TRUSTED_HTTPS_HUB_HOSTS.contains(&host_lc.as_str()) {
+        return true;
     }
-    if scheme == "http" {
-        if host == "localhost" || host == "127.0.0.1" {
+    if scheme == "http" && (host_lc == "localhost" || host_lc == "127.0.0.1") {
+        return true;
+    }
+    if let Some(allowed) = allowed_origin {
+        if allowed.scheme() == scheme
+            && allowed.host_str().map(|h| h.to_ascii_lowercase()).as_deref() == Some(host_lc.as_str())
+            && allowed.port_or_known_default() == url.port_or_known_default()
+        {
             return true;
-        }
-        let parts: Vec<Option<u8>> = host.split('.').map(|p| p.parse::<u8>().ok()).collect();
-        if parts.len() == 4 && parts.iter().all(|p| p.is_some()) {
-            let (a, b) = (parts[0].unwrap(), parts[1].unwrap());
-            return a == 10 || (a == 192 && b == 168) || (a == 172 && (16..=31).contains(&b));
         }
     }
     false
+}
+
+pub fn is_safe_hub_url(url: &Url) -> bool {
+    is_trusted_hub_url(url, None)
 }
 
 pub fn parse_host_enable_deep_link(url: &Url) -> Option<HostEnableDeepLink> {
@@ -277,11 +290,32 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
         "token": token,
     }))
     .map_err(|e| e.to_string())?;
-    std::fs::write(&cli_path, format!("{cli_json}\n")).map_err(|e| e.to_string())?;
+    let cli_bytes = format!("{cli_json}\n");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&cli_path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let _ = std::fs::set_permissions(&hivra_dir, std::fs::Permissions::from_mode(0o700));
+        let tmp_path = hivra_dir.join(format!(".cli.json.tmp.{}", rand::thread_rng().gen::<u64>()));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(cli_bytes.as_bytes()).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            e.to_string()
+        })?;
+        drop(f);
+        std::fs::rename(&tmp_path, &cli_path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            e.to_string()
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&cli_path, cli_bytes).map_err(|e| e.to_string())?;
     }
 
     let mut connected = Vec::new();
@@ -664,7 +698,7 @@ struct ActiveHostMode {
 pub struct HostModeManager {
     node_id: String,
     name: Mutex<String>,
-    settings: Mutex<HostSettings>,
+    settings: Arc<Mutex<HostSettings>>,
     paired_hub_url: Mutex<Option<String>>,
     heartbeat_token: Mutex<Option<String>>,
     active: Mutex<Option<ActiveHostMode>>,
@@ -678,7 +712,7 @@ impl HostModeManager {
         Self {
             node_id: generate_node_id(),
             name: Mutex::new(host_name),
-            settings: Mutex::new(HostSettings::default()),
+            settings: Arc::new(Mutex::new(HostSettings::default())),
             paired_hub_url: Mutex::new(None),
             heartbeat_token: Mutex::new(None),
             active: Mutex::new(None),
@@ -913,7 +947,7 @@ impl HostModeManager {
         if let Some(stop_flag) = stop_flag {
             let hub_url = req.hub_url;
             let poll_node_id = self.node_id.clone();
-            let poll_settings = req.settings;
+            let poll_settings = Arc::clone(&self.settings);
             tauri::async_runtime::spawn(async move {
                 run_remote_control_poll_loop(
                     http,
@@ -931,16 +965,26 @@ impl HostModeManager {
     }
 }
 
+fn clamp_remote_settings(local: &HostSettings, remote: HostSettings) -> HostSettings {
+    HostSettings {
+        allow_remote_commands: local.allow_remote_commands && remote.allow_remote_commands,
+        allow_screen_stream: local.allow_screen_stream && remote.allow_screen_stream,
+        allow_agents: local.allow_agents && remote.allow_agents,
+        ..remote
+    }
+}
+
 async fn run_remote_control_poll_loop(
     http: reqwest::Client,
     hub_url: String,
     token: String,
     node_id: String,
-    mut settings: HostSettings,
+    shared_settings: Arc<Mutex<HostSettings>>,
     stop_flag: Arc<AtomicBool>,
 ) {
     let poll_url = format!("{hub_url}/api/infrastructure/lan-hosts/poll");
     while !stop_flag.load(Ordering::Relaxed) {
+        let mut settings = shared_settings.lock().unwrap().clone();
         let caps = collect_capabilities(settings.lid_closed_awake);
         let res = http
             .post(&poll_url)
@@ -960,7 +1004,8 @@ async fn run_remote_control_poll_loop(
                     let data = json.get("data").unwrap_or(&json);
                     if let Some(s) = data.get("settings") {
                         if let Ok(parsed) = serde_json::from_value::<HostSettings>(s.clone()) {
-                            settings = parsed;
+                            let local = shared_settings.lock().unwrap().clone();
+                            settings = clamp_remote_settings(&local, parsed);
                         }
                     }
                     if let Some(cmd_obj) = data.get("command").filter(|v| v.is_object()) {
@@ -1057,12 +1102,10 @@ fn execute_remote_command(kind: &str, command: &str, settings: &HostSettings) ->
 fn capture_screen_jpeg_payload() -> serde_json::Value {
     let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
     let captured = if cfg!(target_os = "windows") {
-        let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;              $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;              $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;              $g=[System.Drawing.Graphics]::FromImage($bmp);              $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);              $bmp.Save('{}',[System.Drawing.Imaging.ImageFormat]::Jpeg);              $g.Dispose(); $bmp.Dispose();",
-            tmp.display()
-        );
+        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save($env:HIVRA_SCREEN_OUT,[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();";
         Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
+            .args(["-NoProfile", "-Command", PS_SCRIPT])
+            .env("HIVRA_SCREEN_OUT", &tmp)
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
@@ -1196,6 +1239,27 @@ mod tests {
         ).unwrap();
         let parsed = parse_host_enable_deep_link(&valid).expect("should parse valid https deep link");
         assert_eq!(parsed.hub_url, "https://hivra.cloud");
+        let untrusted = Url::parse(
+            "hivra://host/enable?hub=https%3A%2F%2Fattacker.example&claim=hvc_valid_claim_token_999"
+        ).unwrap();
+        assert!(parse_host_enable_deep_link(&untrusted).is_none());
+
+        let local = HostSettings {
+            allow_remote_commands: false,
+            allow_screen_stream: false,
+            allow_agents: true,
+            ..HostSettings::default()
+        };
+        let remote = HostSettings {
+            allow_remote_commands: true,
+            allow_screen_stream: true,
+            allow_agents: false,
+            ..HostSettings::default()
+        };
+        let clamped = clamp_remote_settings(&local, remote);
+        assert!(!clamped.allow_remote_commands);
+        assert!(!clamped.allow_screen_stream);
+        assert!(!clamped.allow_agents);
         assert_eq!(parsed.claim_token, "hvc_valid_claim_token_999");
         assert!(parsed.settings.lid_closed_awake);
         assert!(parsed.settings.allow_remote_commands);

@@ -208,11 +208,7 @@ docker exec -i ${containerName} sh << 'CONTAINEREOF'
   
   ${this.buildHermesBinaryResolutionLines().join("\n  ")}
 
-  if [ -f ${profileDir}/.env ]; then
-    set -a
-    . ${profileDir}/.env
-    set +a
-  fi
+  # .env is loaded non-executing inside gateway-supervisor.sh (never shell-sourced).
 
   # Launch the gateway under a self-restarting supervisor so a crash doesn't
   # silently drop this profile's cron + chat delivery until the next restart.
