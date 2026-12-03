@@ -26,16 +26,6 @@ import StatusOg, {
   size as statusSize,
   contentType as statusContentType,
 } from "../status/opengraph-image";
-import TokenOg, {
-  size as tokenSize,
-  contentType as tokenContentType,
-  alt as tokenAlt,
-} from "../token/opengraph-image";
-import TokenomicsOg, {
-  size as tokenomicsSize,
-  contentType as tokenomicsContentType,
-  alt as tokenomicsAlt,
-} from "../tokenomics/opengraph-image";
 
 describe("public OG image cards", () => {
   it("returns a 200 image/png response from the shared renderer", async () => {
@@ -56,8 +46,6 @@ describe("public OG image cards", () => {
       [rootSize, rootContentType],
       [changelogSize, changelogContentType],
       [statusSize, statusContentType],
-      [tokenSize, tokenContentType],
-      [tokenomicsSize, tokenomicsContentType],
     ] as const) {
       expect(size).toEqual({ width: 1200, height: 630 });
       expect(contentType).toBe("image/png");
@@ -67,12 +55,10 @@ describe("public OG image cards", () => {
     // runtime (prerendered at build); the apex card advertises descriptive alt text.
     expect(rootSegment).not.toHaveProperty("runtime");
     expect(rootAlt).toBe(OG_IMAGE.home.alt);
-    expect(tokenAlt).toBe(OG_IMAGE.token.alt);
-    expect(tokenomicsAlt).toBe(OG_IMAGE.tokenomics.alt);
   });
 
   it("each segment default export returns an image/png response", async () => {
-    for (const handler of [RootOg, ChangelogOg, StatusOg, TokenOg, TokenomicsOg]) {
+    for (const handler of [RootOg, ChangelogOg, StatusOg]) {
       const res = await handler();
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("image/png");

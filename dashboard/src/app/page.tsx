@@ -13,7 +13,7 @@ import { detectDesktopPlatformFromHeaders, resolveHeroDesktopDownload } from "@/
 import { getDesktopDownloads, getPublishedDesktopPlatforms, officialProfileLinks } from "@/lib/public-project-links";
 import { SITE_URL } from "@/lib/seo-urls";
 import { ENTRY_PLAN_PRICE, LARGER_PLAN_PRICE } from "@/lib/blog/plan-facts";
-import { HOSTED_SIZES } from "@/app/pricing/pricing-content";
+import { HOSTED_SIZES } from "@/lib/pricing-facts";
 
 import DownloadsSection from "@/components/landing/DownloadsSection";
 import { HomeMotion } from "@/components/landing/home/motion";

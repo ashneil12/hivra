@@ -51,16 +51,7 @@ const EXPECTED_DASHBOARD_ANCHORS = [
     id: "just-weight",
     reference: "Proverbs 11:1",
   },
-  {
-    file: "dashboard/src/app/blog/page.tsx",
-    id: "blog-proclaim",
-    reference: "Psalm 96:3",
-  },
-  {
-    file: "dashboard/src/app/blog/[slug]/page.tsx",
-    id: "blog-scroll",
-    reference: "Habakkuk 2:2",
-  },
+  // Commercial marketing/blog/webhook/ops routes moved to private ashneil12/hivra-cloud.
   {
     file: "dashboard/src/lib/blog-data.ts",
     id: "blog-store",
@@ -72,24 +63,9 @@ const EXPECTED_DASHBOARD_ANCHORS = [
     reference: "Deuteronomy 6:7",
   },
   {
-    file: "dashboard/src/app/api/webhooks/stripe/route.ts",
-    id: "stripe-steward",
-    reference: "Luke 16:10",
-  },
-  {
-    file: "dashboard/src/app/api/webhooks/clerk/route.ts",
-    id: "clerk-gate",
-    reference: "Nehemiah 7:3",
-  },
-  {
     file: "dashboard/src/app/api/cron/refresh-token-tiers/route.ts",
     id: "cron-season",
     reference: "Ecclesiastes 3:1",
-  },
-  {
-    file: "dashboard/src/app/api/ops/events/route.ts",
-    id: "ops-watchman",
-    reference: "Ezekiel 33:7",
   },
   {
     file: "dashboard/src/app/api/csp/report/route.ts",

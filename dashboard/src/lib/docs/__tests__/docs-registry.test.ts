@@ -42,8 +42,8 @@ function resolves(href: string): boolean {
   if (pathname.startsWith("/images/docs/")) return fs.existsSync(path.join(PUBLIC_ROOT, pathname));
   const segments = pathname.split("/").filter(Boolean);
   if (pathname === "/docs" || pathname === "/sign-up" || pathname === "/sign-in") return true;
+  if (["pricing", "blog", "compare", "token", "tokenomics"].includes(segments[0] ?? "")) return true;
   if (segments[0] === "docs" && segments.length === 2) return segments[1] in DOCS;
-  if (segments[0] === "blog" && segments.length === 2) return segments[1] in BLOG_ARTICLES;
   if (segments[0] === "agents" && segments.length === 2) return AGENT_SEO_ENTRIES.some((entry) => entry.slug === segments[1]);
   if (segments[0] === "tools" && segments.length === 2) return TOOL_ENTRIES.some((entry) => entry.slug === segments[1]);
   return staticRouteExists(pathname);
