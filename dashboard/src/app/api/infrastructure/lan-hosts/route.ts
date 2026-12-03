@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -12,7 +12,6 @@ import {
   registerLanHostNode,
 } from "@/lib/infrastructure/lan-hosts";
 import { isLocalAuthMode } from "@/lib/self-host/config";
-import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
@@ -25,13 +24,7 @@ function noStore(response: Response): Response {
   return response;
 }
 
-function isAuthorizedMutationOrigin(request: NextRequest): boolean {
-  // CLI callers using an explicit Bearer token do not carry browser cookies.
-  if (readBearerToken(request.headers.get("authorization"))) {
-    return true;
-  }
-  return isSameOriginMutationRequest(request);
-}
+
 
 export async function GET(request?: NextRequest) {
   try {
@@ -63,7 +56,7 @@ export async function POST(request: NextRequest) {
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
-    if (!isAuthorizedMutationOrigin(request)) {
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
     if (!hasStrictJsonContentType(request)) {
@@ -80,14 +73,13 @@ export async function POST(request: NextRequest) {
       return noStore(apiError("Invalid host registration fields.", 400));
     }
 
-    const result = await registerLanHostNode(userId, validated.data);
+    const result = await registerLanHostNode(userId, validated.data, {
+      allowOverwriteExisting: resolved?.authMethod !== "cli_token",
+    });
     return noStore(apiSuccess(result, 201));
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Failed to register home host.",
-        500,
-      ),
-    );
+    const message = error instanceof Error ? error.message : "Failed to register home host.";
+    const status = message.includes("already registered") || message.includes("revoked") ? 409 : 500;
+    return noStore(apiError(message, status));
   }
 }

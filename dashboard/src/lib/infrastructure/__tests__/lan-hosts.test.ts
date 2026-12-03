@@ -259,9 +259,13 @@ describe("lan-hosts library", () => {
         },
         error: null,
       });
-      const select = jest.fn(() => ({ single }));
-      const upsert = jest.fn(() => ({ select }));
-      mockFrom.mockReturnValue({ upsert });
+      const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+      const eq2 = jest.fn(() => ({ maybeSingle }));
+      const eq1 = jest.fn(() => ({ eq: eq2 }));
+      const selectExisting = jest.fn(() => ({ eq: eq1 }));
+      const selectAfterUpsert = jest.fn(() => ({ single }));
+      const upsert = jest.fn(() => ({ select: selectAfterUpsert }));
+      mockFrom.mockReturnValue({ select: selectExisting, upsert });
 
       const result = await registerLanHostNode("user_1", {
         nodeId: "node-new",

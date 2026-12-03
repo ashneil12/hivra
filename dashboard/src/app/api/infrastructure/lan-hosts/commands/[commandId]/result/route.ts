@@ -41,6 +41,9 @@ export async function POST(
     }
 
     const { commandId } = await context.params;
+    if (!/^[0-9a-f-]{36}$/i.test(commandId)) {
+      return noStore(apiError("Invalid command identifier.", 400));
+    }
     const parsed = await readBoundedJson(request, MAX_COMMAND_RESULT_BODY_BYTES);
     if (!parsed.ok) return noStore(apiError("Invalid command result payload.", 400));
 

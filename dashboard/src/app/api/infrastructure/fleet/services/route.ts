@@ -8,6 +8,7 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 import {
   createFleetService,
   FleetServiceCreateSchema,
+  FleetHttpError,
   listFleetServices,
 } from "@/lib/infrastructure/fleet-os";
 import {
@@ -52,6 +53,7 @@ export async function POST(request: NextRequest) {
     const service = await createFleetService(resolved.userId, validated.data);
     return noStore(apiSuccess({ service }, 201));
   } catch (error) {
+    if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
     return noStore(apiError(error instanceof Error ? error.message : "Failed to pin network service.", 500));
   }
 }

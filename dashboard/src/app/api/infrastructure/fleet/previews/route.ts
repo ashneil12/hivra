@@ -8,6 +8,7 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 import {
   createFleetPreviewLink,
   FleetPreviewCreateSchema,
+  FleetHttpError,
   listFleetPreviewLinks,
 } from "@/lib/infrastructure/fleet-os";
 import {
@@ -52,6 +53,7 @@ export async function POST(request: NextRequest) {
     const preview = await createFleetPreviewLink(resolved.userId, validated.data);
     return noStore(apiSuccess({ preview }, 201));
   } catch (error) {
+    if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
     return noStore(apiError(error instanceof Error ? error.message : "Failed to create preview link.", 500));
   }
 }

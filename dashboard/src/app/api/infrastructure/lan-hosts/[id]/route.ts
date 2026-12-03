@@ -75,6 +75,9 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      return noStore(apiError("Invalid host identifier.", 400));
+    }
     const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
     if (!parsed.ok) return noStore(apiError("Invalid settings payload.", 400));
 

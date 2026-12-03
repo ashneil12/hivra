@@ -36,7 +36,7 @@ import {
 function makeChain(result: { data: unknown; error: unknown }) {
   const chain: Record<string, jest.Mock> = {};
   const self = () => chain;
-  for (const m of ["select", "insert", "update", "upsert", "delete", "eq", "in", "order", "limit"]) {
+  for (const m of ["select", "insert", "update", "upsert", "delete", "eq", "neq", "in", "not", "is", "order", "limit"]) {
     chain[m] = jest.fn(self);
   }
   chain.then = jest.fn((resolve: (v: unknown) => void) => Promise.resolve(result).then(resolve));
