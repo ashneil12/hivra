@@ -110,25 +110,21 @@ export async function GET() {
     // entitlement. instance-service uses the same resolver so the budget
     // bars displayed here match exactly what the provisioning gate
     // enforces.
-    const sub = await resolveEffectiveSubscription(userId);
-
-    const credits = isBillingV2ServerEnabled()
-      ? await getCreditSummary(userId, sub?.plan ?? null)
-      : {
-          balance: 0,
-          unit: CREDIT_UNIT_LABEL,
-        };
+    // Start readManagedCompute alongside resolveEffectiveSubscription since
+    // both the subscribed and unsubscribed branches need it.
+    const [sub, managedPromiseResult] = await Promise.all([
+      resolveEffectiveSubscription(userId),
+      readManagedCompute(userId),
+    ]);
 
     if (!sub) {
-      // No plan. Launch still needs two facts to be honest with this account:
-      // a paid plan that holds it (Free can't be turned on over it; Billing
-      // settles it), and what it already runs on Hivra Cloud, which counts
-      // against Free once Free is on. `usage` stays null: its shape is a
-      // plan's meters, and every caller reads null as "no plan".
-      const [planOnHold, managed] = await Promise.all([
+      const [credits, planOnHold] = await Promise.all([
+        isBillingV2ServerEnabled()
+          ? getCreditSummary(userId, null)
+          : Promise.resolve({ balance: 0, unit: CREDIT_UNIT_LABEL }),
         readPlanOnHold(userId),
-        readManagedCompute(userId),
       ]);
+      const managed = managedPromiseResult;
       if (!managed.ok) {
         // Unknown, not zero: the field is left out and Launch says it
         // couldn't check.
@@ -182,13 +178,17 @@ export async function GET() {
       }
     })();
 
-    // The boost read, the managed-compute read and the agent count do not depend
-    // on each other, so they run together.
-    const [veniceBoostActive, managed, { data: slotCount, error: slotError }] = await Promise.all([
+    // Run credits, boost, slot count, ladder entitlement, and trial end in one parallel stage.
+    const [credits, veniceBoostActive, { data: slotCount, error: slotError }, ladder, trialEndsAt] = await Promise.all([
+      isBillingV2ServerEnabled()
+        ? getCreditSummary(userId, sub.plan)
+        : Promise.resolve({ balance: 0, unit: CREDIT_UNIT_LABEL }),
       veniceBoostRead,
-      readManagedCompute(userId),
       supabaseAdmin.rpc("hivra_owner_agent_slot_count", { p_owner: userId }),
+      loadLadderEntitlement(userId).catch(() => null),
+      sub.source === "stripe" ? readCardTrialEndsAt(userId) : Promise.resolve(null),
     ]);
+    const managed = managedPromiseResult;
 
     if (!managed.ok) {
       log.warn(
@@ -229,10 +229,8 @@ export async function GET() {
     const totalRam = sub.total_ram_budget;
     // A plan bought on the plan ladder shows the ladder's name, price and
     // per-agent size. Null everywhere the ladder is not configured.
-    const ladder = await loadLadderEntitlement(userId).catch(() => null);
     const ladderKey = ladder ? asLadderPlanKey(ladder.planKey) : null;
     const ladderPrice = ladderKey ? activePlanLadder()?.plans[ladderKey]?.monthlyCents ?? null : null;
-    const trialEndsAt = sub.source === "stripe" ? await readCardTrialEndsAt(userId) : null;
 
     return usageSuccess({
       subscribed: true,

@@ -49,15 +49,20 @@ export async function GET(req: NextRequest) {
     const limited = enforceAuthenticatedRouteRateLimit(req, { routeKey: "hivra:attached-agents:read", userId, limit: 60, windowMs: 60_000 });
     if (limited) return noStore(limited);
     const store = createAttachmentLifecycleStore();
-    const [agents, supported] = await Promise.all([store.readOwnerAttached(userId), supportedComputers(userId)]);
-    let choices: Map<string, AttachChoice> | null;
-    try { choices = await readAttachChoices(userId, supported, attachDependencies({ store })); } catch { choices = null; }
+    const summaryOnly = req.nextUrl.searchParams.get("summary") === "1";
+    const [agents, supported] = summaryOnly
+      ? [await store.readOwnerAttached(userId), []]
+      : await Promise.all([store.readOwnerAttached(userId), supportedComputers(userId)]);
     const eligible: string[] = [];
     const computerReasons: Record<string, string> = {};
-    for (const computer of supported) {
-      const choice = choices?.get(computer.id);
-      if (choice && choice.reason === null) eligible.push(computer.id);
-      else computerReasons[computer.id] = choice?.message ?? UNCHECKED;
+    if (!summaryOnly && supported.length > 0) {
+      let choices: Map<string, AttachChoice> | null;
+      try { choices = await readAttachChoices(userId, supported, attachDependencies({ store })); } catch { choices = null; }
+      for (const computer of supported) {
+        const choice = choices?.get(computer.id);
+        if (choice && choice.reason === null) eligible.push(computer.id);
+        else computerReasons[computer.id] = choice?.message ?? UNCHECKED;
+      }
     }
     return noStore(apiSuccess({ enabled: true, eligibleComputerIds: eligible, computerReasons, agents: agents.map((agent) => ({ id: agent.id, phase: agent.phase, agentName: agent.agentName ?? "Codex",
       runtimeId: agent.runtimeId, computerId: agent.sourceId, computerName: agent.computerName, computerStatus: agent.computerStatus,

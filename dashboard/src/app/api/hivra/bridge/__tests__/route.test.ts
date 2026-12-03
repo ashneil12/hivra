@@ -62,12 +62,12 @@ describe("/api/hivra/bridge", () => {
     expect(decideRequest).not.toHaveBeenCalled();
   });
 
-  it("reads clear old output, then lists computers, agents and requests", async () => {
+  it("lists computers, agents and requests without running a blocking purge write on clean reads", async () => {
     const response = await GET(get());
     expect(response.status).toBe(200);
     const data = (await response.json()).data;
     expect(data.agents).toEqual([{ id: "a1", name: "Claude" }]);
-    expect(purgeOldResults).toHaveBeenCalledWith("user_owner");
+    expect(purgeOldResults).not.toHaveBeenCalled();
   });
 
   it("serves one request's output on demand, only to its owner", async () => {

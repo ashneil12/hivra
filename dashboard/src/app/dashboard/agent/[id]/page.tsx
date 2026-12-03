@@ -41,9 +41,9 @@ import { providerReadinessMessage } from "@/lib/hivra/provider-readiness-contrac
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
 import { ResourceSurfaceNavigation } from "@/components/hivra/ResourceSurfaceNavigation";
 import { useNativeWorkspace } from "@/components/layout/NativeWorkspaceBridge";
-import { HivraChat } from "@/components/hivra/HivraChat";
-import { HivraLogin } from "@/components/hivra/HivraLogin";
-import { HivraGitHubConnect } from "@/components/hivra/HivraGitHubConnect";
+const HivraChat = dynamic(() => import("@/components/hivra/HivraChat").then((m) => ({ default: m.HivraChat })), { ssr: false });
+const HivraLogin = dynamic(() => import("@/components/hivra/HivraLogin").then((m) => ({ default: m.HivraLogin })), { ssr: false });
+const HivraGitHubConnect = dynamic(() => import("@/components/hivra/HivraGitHubConnect").then((m) => ({ default: m.HivraGitHubConnect })), { ssr: false });
 import { AgentDesktopEntry } from "@/components/hivra/AgentDesktopEntry";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
 import { HivraProviderWorkspace } from "@/components/hivra/HivraProviderWorkspace";

@@ -163,7 +163,7 @@ export function OnboardingChecklist({
   // failures (empty list / FREE_PLAN), so a blip degrades to "pending"/"locked"
   // instead of breaking the dashboard.
   useEffect(() => {
-    if (!includeHivra) return;
+    if (!includeHivra || dismissed || localFirstMessage) return;
     let alive = true;
     void listAgentsResult().then((res) => {
       if (!alive) return;
@@ -176,7 +176,7 @@ export function OnboardingChecklist({
     return () => {
       alive = false;
     };
-  }, [includeHivra]);
+  }, [includeHivra, dismissed, localFirstMessage]);
 
   useEffect(() => {
     if (!undoable) return;
@@ -198,6 +198,7 @@ export function OnboardingChecklist({
   }, [dismissed]);
 
   useEffect(() => {
+    if (dismissed || localFirstMessage) return;
     let alive = true;
     void fetchPlan().then((p) => {
       if (alive) setPlan(p);
@@ -205,13 +206,13 @@ export function OnboardingChecklist({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [dismissed, localFirstMessage]);
 
   // ③ — ask up to three running boxes whether their Telegram bot is connected
   // (the same status endpoint the HivraTelegram tab reads). Hermes-only users
   // have no box to probe, so the item simply stays pending for them.
   useEffect(() => {
-    if (!agentsLoaded) return;
+    if (!agentsLoaded || dismissed || localFirstMessage) return;
     const candidates = agents.filter((agent) => agent.status === "running" && agent.chat_url).slice(0, 3);
     if (candidates.length === 0) return;
     let alive = true;
@@ -223,7 +224,7 @@ export function OnboardingChecklist({
     return () => {
       alive = false;
     };
-  }, [agentsLoaded, agents]);
+  }, [agentsLoaded, agents, dismissed, localFirstMessage]);
 
   const totalDeployments = instances.length + agents.length;
 

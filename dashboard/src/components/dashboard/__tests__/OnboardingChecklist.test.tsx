@@ -113,8 +113,9 @@ describe("OnboardingChecklist", () => {
 
     render(<OnboardingChecklist instances={[freshInstance()]} />);
 
-    await waitFor(() => expect(listAgentsResult).toHaveBeenCalled());
-    await waitFor(() => expect(fetchPlan).toHaveBeenCalled());
+    expect(listAgentsResult).not.toHaveBeenCalled();
+    expect(fetchPlan).not.toHaveBeenCalled();
+    expect(telegramStatus).not.toHaveBeenCalled();
     expect(screen.queryByTestId("onboarding-checklist")).not.toBeInTheDocument();
   });
 
@@ -247,7 +248,7 @@ describe("OnboardingChecklist", () => {
 
     unmount();
     render(<OnboardingChecklist instances={[freshInstance()]} />);
-    await waitFor(() => expect(listAgentsResult).toHaveBeenCalledTimes(2));
+    expect(listAgentsResult).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("onboarding-checklist")).not.toBeInTheDocument();
   });
 
