@@ -142,7 +142,7 @@ const nextConfig: NextConfig = {
   },
   allowedDevOrigins: [localLiveAuthHost, `*.${localLiveAuthHost}`],
   productionBrowserSourceMaps: true, // Upload to PostHog after builds so minified client errors resolve to source.
-  serverExternalPackages: ["ssh2", "ws"],
+  serverExternalPackages: ["ssh2", "ws", "@noble/post-quantum"],
   webpack(config) {
     if (!selfHostAuthEnabled) {
       return config;
