@@ -1,0 +1,136 @@
+{
+  "slug": "adt-studio",
+  "checkedAt": "2026-12-02T23:44:46.461Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "unicef/adt-studio is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "unicef/adt-studio",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/unicef/adt-studio:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/unicef/adt-studio:latest",
+        "digest": "sha256:69c438de47bb2ca50f354fa7f7f19b1429b7c51492d84d4f76df3433d76c5b38",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-adt-studio-z92haq",
+        "hostPort": 4005,
+        "image": "ghcr.io/unicef/adt-studio:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-adt-studio-z92haq",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4005:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-adt-studio-z92haq-books:/app/books",
+          "ghcr.io/unicef/adt-studio:latest"
+        ],
+        "pullStdout": "l complete\nc364b53955f8: Pull complete\n495b4dc01120: Pull complete\n01dd9797cb31: Pull complete\ne1fe21c0e731: Pull complete\n51d79bea2e0b: Pull complete\nbd27aefeedf3: Pull complete\nd0983060146b: Pull complete\n8c660ba2589b: Pull complete\n870045f8d1c7: Pull complete\nfac88c339e2c: Pull complete\nfc035173b207: Pull complete\nDigest: sha256:69c438de47bb2ca50f354fa7f7f19b1429b7c51492d84d4f76df3433d76c5b38\nStatus: Downloaded newer image for ghcr.io/unicef/adt-studio:latest\nghcr.io/unicef/adt-studio:latest\n",
+        "runStdout": "e5e116b3ef6b01a280951782bc13843f097fbd84e329a9f7597c9a9ee4178d73",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "198.2MiB / 7.747GiB",
+        "memBytes": 207827763
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-adt-studio-z92haq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54395,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <title>ADT Studio</title>\n    <script>\n      // Paint the stored theme before the first frame, so the app never flashes\n      // the wrong palette on launch. src/lib/theme.ts owns it f",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Byjs2BpX.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 198.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 207827763,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

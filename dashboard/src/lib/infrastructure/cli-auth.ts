@@ -15,9 +15,36 @@ export const CLI_DEVICE_POLL_INTERVAL_SECONDS = 2;
 export const DEFAULT_CLI_SCOPES = [
   "hosts:read",
   "hosts:write",
+  "hosts:files",
+  "hosts:jobs",
   "computers:read",
   "computers:exec",
+  "computers:launch",
+  "computers:manage",
 ] as const;
+
+export type CliHubScope = (typeof DEFAULT_CLI_SCOPES)[number];
+
+export function hasCliScope(resolved: ResolvedHubUser | null, requiredScope: CliHubScope): boolean {
+  if (!resolved) return false;
+  if (resolved.authMethod === "session") return true;
+  const scopes = resolved.scopes ?? [];
+  if (scopes.includes("*") || scopes.includes(requiredScope)) return true;
+  // Backward compatibility for tokens minted before granular sub-scopes existed.
+  if ((requiredScope === "hosts:files" || requiredScope === "hosts:jobs") && scopes.includes("hosts:write")) {
+    return true;
+  }
+  return false;
+}
+
+export function isDirectCliTokenRequest(request: NextRequest, resolved: ResolvedHubUser | null): boolean {
+  return (
+    resolved?.authMethod === "cli_token" &&
+    !request.headers.get("cookie") &&
+    !request.headers.get("origin") &&
+    !request.headers.get("sec-fetch-site")
+  );
+}
 
 const USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -64,6 +91,7 @@ export interface ResolvedHubUser {
   userId: string;
   authMethod: "session" | "cli_token";
   scopes?: string[];
+  tokenId?: string;
 }
 
 export function hashCliSecret(raw: string): string {
@@ -234,6 +262,7 @@ export async function resolveHubUserId(
       userId: authed.userId,
       authMethod: "cli_token",
       scopes: authed.scopes,
+      tokenId: authed.tokenId,
     };
   }
 

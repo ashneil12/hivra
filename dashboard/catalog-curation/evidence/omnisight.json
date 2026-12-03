@@ -1,0 +1,142 @@
+{
+  "slug": "omnisight",
+  "checkedAt": "2026-12-02T23:25:17.037Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "caglaryalcin/OmniSight is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "caglaryalcin/OmniSight",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/caglaryalcin/omnisight:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/caglaryalcin/omnisight:latest",
+        "digest": "sha256:1231320cb66645fd1bc2eca55bcbdb2e42feb196db01bf571978587be9ba90b3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-omnisight-7ic4g4",
+        "hostPort": 3903,
+        "image": "ghcr.io/caglaryalcin/omnisight:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-omnisight-7ic4g4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3903:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-omnisight-7ic4g4-data:/app/data",
+          "ghcr.io/caglaryalcin/omnisight:latest"
+        ],
+        "pullStdout": "\n19d581b4851f: Pull complete\n4b9ee3764074: Pull complete\n9310a8d8eb20: Pull complete\n3c72d7bc2f93: Pull complete\n41d9b88612c1: Pull complete\nefce156bae0e: Pull complete\n689b774aea69: Pull complete\na2290bd6e751: Pull complete\nded816c9efd9: Pull complete\n8584fdc3915f: Pull complete\n7b41c95fbe2c: Pull complete\nDigest: sha256:1231320cb66645fd1bc2eca55bcbdb2e42feb196db01bf571978587be9ba90b3\nStatus: Downloaded newer image for ghcr.io/caglaryalcin/omnisight:latest\nghcr.io/caglaryalcin/omnisight:latest\n",
+        "runStdout": "755274fa34d2027942a9d747e838efbb374ef6bc6ba5c92ae345155905dd6f6e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "146.3MiB / 7.747GiB",
+        "memBytes": 153406669
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-omnisight-7ic4g4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /onboarding",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54902,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/onboarding"
+          },
+          {
+            "hop": 2,
+            "path": "/onboarding",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/onboarding",
+        "bodyHead": "<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">\n<title>OmniSight - Onboarding</title>\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/omnisight-logo.svg?v=2.7.10-6b77dc6f6091\">\n<style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#141617;color:#e2e8f2;font-family:Inter,-apple-system,BlinkMacSystemFont,'Se",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/i18n.js?v=2.7.10-a59056665146",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "{\"error\":\"Forbidden\",\"role\":\"read-only\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 146.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 153406669,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

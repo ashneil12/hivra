@@ -8,7 +8,7 @@ import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { executeGvisorComputerCommand, GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
@@ -40,6 +40,9 @@ export async function POST(
   try {
     const resolved = await resolveHubUserId(request);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "computers:exec")) {
+      return noStore(apiError("Token lacks computers:exec scope.", 403));
+    }
 
     const rateLimit = enforceAuthenticatedRouteRateLimit(request, {
       routeKey: "cli_computer_exec",
@@ -49,12 +52,7 @@ export async function POST(
     });
     if (rateLimit) return noStore(rateLimit);
 
-    const isDirectCliTokenCall =
-      resolved.authMethod === "cli_token" &&
-      !request.headers.get("cookie") &&
-      !request.headers.get("origin") &&
-      !request.headers.get("sec-fetch-site");
-    if (request.nextUrl.search || (!isDirectCliTokenCall && !isSameOriginMutationRequest(request))) {
+    if (request.nextUrl.search || (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request))) {
       return noStore(apiError("Authenticate with a CLI bearer token or open from Hivra.", 403));
     }
     if (!hasStrictJsonContentType(request)) {

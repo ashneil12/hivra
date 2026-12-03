@@ -1,0 +1,132 @@
+{
+  "slug": "newsworker",
+  "checkedAt": "2026-12-02T23:40:57.776Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ivbeg/newsworker is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ivbeg/newsworker",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ivbeg/newsworker:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ivbeg/newsworker:latest",
+        "digest": "sha256:bfd3550565c0e5931b2dfe2a8156e108b98d76e05524c37d2818f6c959661674",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-newsworker-92jaxl",
+        "hostPort": 3994,
+        "image": "ghcr.io/ivbeg/newsworker:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-newsworker-92jaxl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3994:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-newsworker-92jaxl-newsworker-home:/home/newsworker/.newsworker",
+          "ghcr.io/ivbeg/newsworker:latest"
+        ],
+        "pullStdout": "ete\nf2a92a85dc27: Verifying Checksum\nf2a92a85dc27: Download complete\n2b70e040f7d1: Pull complete\nb09e3727000c: Pull complete\n3ebe763086bb: Pull complete\n3a038b6d1fa1: Pull complete\n48d756c4e26a: Pull complete\nb077db52d3d5: Pull complete\n80a47d8a6505: Pull complete\nf2a92a85dc27: Pull complete\n51d68fb71ac8: Pull complete\nDigest: sha256:bfd3550565c0e5931b2dfe2a8156e108b98d76e05524c37d2818f6c959661674\nStatus: Downloaded newer image for ghcr.io/ivbeg/newsworker:latest\nghcr.io/ivbeg/newsworker:latest\n",
+        "runStdout": "23414132a903d891dc53ec8fbfc5337604f2a5c8bbd8a5158132f634ea9912f6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "34.48MiB / 7.747GiB",
+        "memBytes": 36154900
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-newsworker-92jaxl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50880,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>newsworker</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}input[type=url]{width:100%;padding:.4rem;box-sizing:border-box}code{word-break:break-all}li{margin:.4rem 0}small{color:#666}.error{color:#a00}</style></h",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 501,
+          "bodyHead": "<!DOCTYPE HTML>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: 501</p>\n        <p>Message: Unsupported method ('POST').</p>\n        <p>Error code explanation: 501 - Server "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 34.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 36154900,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

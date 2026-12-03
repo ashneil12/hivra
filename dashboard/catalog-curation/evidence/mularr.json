@@ -1,0 +1,136 @@
+{
+  "slug": "mularr",
+  "checkedAt": "2026-12-02T23:00:59.963Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "joecarl/mularr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "joecarl/mularr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/joecarl/mularr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/joecarl/mularr:latest",
+        "digest": "sha256:7f51d5b8ceae545fe98da36ca94baf6bb00baaa6ccd19754bdca54d0f0c998be",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.4s",
+      "evidence": {
+        "container": "hivra-verify-mularr-pfaxmj",
+        "hostPort": 3842,
+        "image": "ghcr.io/joecarl/mularr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mularr-pfaxmj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3842:8940",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mularr-pfaxmj-data:/data",
+          "ghcr.io/joecarl/mularr:latest"
+        ],
+        "pullStdout": "f: Pull complete\n90374214d012: Pull complete\nf6c4db1c0742: Pull complete\n10c15910e059: Pull complete\n3614ebad6455: Pull complete\n8af0fec107b3: Pull complete\n90e7c7071ccf: Pull complete\n83155147466a: Pull complete\n8665721733b8: Pull complete\n8c8b87c073fc: Pull complete\n4f4fb700ef54: Pull complete\n6dad51d146bd: Pull complete\nDigest: sha256:7f51d5b8ceae545fe98da36ca94baf6bb00baaa6ccd19754bdca54d0f0c998be\nStatus: Downloaded newer image for ghcr.io/joecarl/mularr:latest\nghcr.io/joecarl/mularr:latest\n",
+        "runStdout": "df1d7d2ff701045ea3702b0ea8be64f532bb89de7388f46a5e21f65f2cb8f259",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.4,
+          "attempts": 4
+        },
+        "memUsage": "70.5MiB / 7.747GiB",
+        "memBytes": 73924608
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mularr-pfaxmj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56821,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\n<head>\n\t<meta charset=\"UTF-8\" />\n\t<link rel=\"icon\" href=\"/favicon.ico\" />\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\t<title>Mularr UI</title>\n  <script type=\"module\" crossorigin src=\"/assets/index-CI_U4q3-.js\"></script>\n  <link rel=\"stylesheet\" crossorigin href=\"/assets/index-D4GYIVWN.css\">\n</head>\n\n<body>\n</body>\n\n</html>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CI_U4q3-.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 70.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 73924608,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

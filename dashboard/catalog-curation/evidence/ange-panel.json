@@ -1,0 +1,136 @@
+{
+  "slug": "ange-panel",
+  "checkedAt": "2026-12-02T23:45:02.817Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "liandu2024/AnGe-Panel is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "liandu2024/AnGe-Panel",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/liandu2024/ange-panel:v2.04 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/liandu2024/ange-panel:v2.04",
+        "digest": "sha256:4a19c75241c41ec710ac0ce10fb32cac6b6dad141496320b16cc202a326d56f8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ange-panel-dekroy",
+        "hostPort": 4009,
+        "image": "ghcr.io/liandu2024/ange-panel:v2.04",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ange-panel-dekroy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4009:3005",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ange-panel-dekroy-data:/data",
+          "ghcr.io/liandu2024/ange-panel:v2.04"
+        ],
+        "pullStdout": "mplete\n3164b3476727: Verifying Checksum\n3164b3476727: Download complete\nb6e9d5b9dc61: Download complete\n428b29b5dffd: Verifying Checksum\n428b29b5dffd: Download complete\n868fb315f6a0: Download complete\n868fb315f6a0: Pull complete\n3164b3476727: Pull complete\nb6e9d5b9dc61: Pull complete\n428b29b5dffd: Pull complete\nDigest: sha256:4a19c75241c41ec710ac0ce10fb32cac6b6dad141496320b16cc202a326d56f8\nStatus: Downloaded newer image for ghcr.io/liandu2024/ange-panel:v2.04\nghcr.io/liandu2024/ange-panel:v2.04\n",
+        "runStdout": "ceaa3ccd9305bf74e04ba7b2f085957fc980fecfa63cdb70d95a47d80e2de4da",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "17.15MiB / 7.747GiB",
+        "memBytes": 17983078
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ange-panel-dekroy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54668,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n\t<meta charset=\"UTF-8\">\n\t<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n\t<meta content=\"yes\" name=\"apple-mobile-web-app-capable\"/>\n\t<link rel=\"apple-touch-icon\" href=\"/favicon.ico\">\n\t<link rel=\"stylesheet\"  href=\"/custom/index.css\">\n\t<meta name=\"viewport\"\n\t\tcontent=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, viewport-fit=c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-4d989675.js?v=release-v204",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17983078,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

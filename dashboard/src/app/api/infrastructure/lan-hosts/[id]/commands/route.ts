@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
@@ -11,11 +11,9 @@ import {
   listLanHostCommands,
   queueLanHostCommand,
 } from "@/lib/infrastructure/lan-hosts";
-import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
-  MAX_CAPACITY_REQUEST_BODY_BYTES,
   readBoundedJson,
 } from "../../../connections/request-security";
 
@@ -32,6 +30,7 @@ export async function GET(
     const resolved = await resolveHubUserId(request);
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "hosts:read")) return noStore(apiError("Token lacks hosts:read scope.", 403));
     const { id } = await context.params;
     const limitParam = Number(request.nextUrl.searchParams.get("limit") || "20");
     const commands = await listLanHostCommands(
@@ -54,10 +53,8 @@ export async function POST(
     const resolved = await resolveHubUserId(request);
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
-    if (
-      !readBearerToken(request.headers.get("authorization")) &&
-      !isSameOriginMutationRequest(request)
-    ) {
+    if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
     if (!hasStrictJsonContentType(request)) {
@@ -65,20 +62,31 @@ export async function POST(
     }
 
     const { id } = await context.params;
-    const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
+    const parsed = await readBoundedJson(request, 512 * 1024);
     if (!parsed.ok) return noStore(apiError("Invalid command payload.", 400));
 
     const validated = LanHostCommandCreateSchema.safeParse(parsed.body);
     if (!validated.success) {
-      return noStore(apiError("Invalid command fields.", 400));
+      return noStore(apiError(validated.error.issues[0]?.message || "Invalid command fields.", 400));
     }
 
-    const command = await queueLanHostCommand(userId, id, validated.data);
+    const kind = validated.data.kind;
+    if ((kind === "file_read" || kind === "file_write") && !hasCliScope(resolved, "hosts:files")) {
+      return noStore(apiError("Token lacks hosts:files scope.", 403));
+    }
+    if ((kind === "job_start" || kind === "job_status" || kind === "job_logs" || kind === "job_kill") && !hasCliScope(resolved, "hosts:jobs")) {
+      return noStore(apiError("Token lacks hosts:jobs scope.", 403));
+    }
+
+    const command = await queueLanHostCommand(userId, id, validated.data, {
+      isAgentCaller: resolved?.authMethod === "cli_token",
+    });
     return noStore(apiSuccess({ command }, 201));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to queue host command.";
     const status =
       message.includes("not found") ? 404 :
+      message.includes("paused") ? 403 :
       message.includes("disabled") || message.includes("empty") ? 400 :
       500;
     return noStore(apiError(message, status));

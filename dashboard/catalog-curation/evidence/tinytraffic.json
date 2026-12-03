@@ -1,0 +1,142 @@
+{
+  "slug": "tinytraffic",
+  "checkedAt": "2026-12-03T00:15:47.731Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "egoist/tinytraffic is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "egoist/tinytraffic",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/egoist/tinytraffic:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/egoist/tinytraffic:main",
+        "digest": "sha256:f3569da80b977be4d31b46056301711479f81700d53d1cf1b03f77f9a6f29765",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-tinytraffic-jumc1x",
+        "hostPort": 4087,
+        "image": "ghcr.io/egoist/tinytraffic:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tinytraffic-jumc1x",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4087:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tinytraffic-jumc1x-tinytraffic:/data",
+          "ghcr.io/egoist/tinytraffic:main"
+        ],
+        "pullStdout": "3884cdb: Pull complete\nad3ef71fadea: Pull complete\nbe6c45cd255a: Verifying Checksum\nbe6c45cd255a: Download complete\n9cc52d140132: Pull complete\nabcba6123dee: Verifying Checksum\nabcba6123dee: Download complete\n0a3041261846: Pull complete\n7f34ca91d386: Pull complete\nbe6c45cd255a: Pull complete\nabcba6123dee: Pull complete\nDigest: sha256:f3569da80b977be4d31b46056301711479f81700d53d1cf1b03f77f9a6f29765\nStatus: Downloaded newer image for ghcr.io/egoist/tinytraffic:main\nghcr.io/egoist/tinytraffic:main\n",
+        "runStdout": "0516ad0983f73db0c6aa63e570aed711ab52496c5a18798324933c4d83f356df",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "39.25MiB / 7.747GiB",
+        "memBytes": 41156608
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tinytraffic-jumc1x",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56127,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><!--!$e0000000010000--><html data-hk=\"0000000010000000\" lang=\"en\"><head><script>window._$HY||(e=>{let t=e=>e&&e.hasAttribute&&(e.hasAttribute(\"data-hk\")?e:t(e.host&&e.host.nodeType?e.host:e.parentNode));[\"click\", \"input\"].forEach((o=>document.addEventListener(o,(o=>{if(!e.events)return;let s=t(o.composedPath&&o.composedPath()[0]||o.target);s&&!e.completed.has(s)&&e.events.push([s,o]",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C_uHa6R1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "method not allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 39.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 41156608,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

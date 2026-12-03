@@ -1,0 +1,136 @@
+{
+  "slug": "openplate",
+  "checkedAt": "2026-12-02T23:53:28.398Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "LowCarbCheck/openplate is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "LowCarbCheck/openplate",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lowcarbcheck/openplate:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lowcarbcheck/openplate:latest",
+        "digest": "sha256:828d6266c27ca9cde95e4dd5aae637e4d7c123e65d57cdb34f1c257a5d312024",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 12.4s",
+      "evidence": {
+        "container": "hivra-verify-openplate-kytsnd",
+        "hostPort": 4042,
+        "image": "ghcr.io/lowcarbcheck/openplate:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-openplate-kytsnd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4042:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-openplate-kytsnd-data:/data",
+          "ghcr.io/lowcarbcheck/openplate:latest"
+        ],
+        "pullStdout": "0dbc8d622: Download complete\n5990dbc8d622: Pull complete\n3722e830560e: Pull complete\n99412228dfd5: Pull complete\n5f99efe70740: Pull complete\nf77b3fc99c7d: Pull complete\nceca778d46d4: Pull complete\nad01b81d7dae: Pull complete\n4f4fb700ef54: Pull complete\n0d34514a85cd: Pull complete\ne6b345cbc48f: Pull complete\nDigest: sha256:828d6266c27ca9cde95e4dd5aae637e4d7c123e65d57cdb34f1c257a5d312024\nStatus: Downloaded newer image for ghcr.io/lowcarbcheck/openplate:latest\nghcr.io/lowcarbcheck/openplate:latest\n",
+        "runStdout": "9f847192c32349a701d75a9b04c834be38f9243ce36b23146769ce3a863c2b54",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 12.4,
+          "attempts": 7
+        },
+        "memUsage": "673.4MiB / 7.747GiB",
+        "memBytes": 706111078
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-openplate-kytsnd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60631,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"image\" href=\"/icons/icon-192.png?v=2\"/><meta name=\"theme-color\" content=\"#0d968b\"/><meta name=\"mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-status-bar-style\" conte",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/root-DrB-1sa4.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"image\" href=\"/icons/icon-192.png?v=2\"/><meta name=\"theme-color\" content=\"#0d968b\"/><meta name=\"mobile-web-app-capable\" content=\"yes\"/><meta name=\"a"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 673.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 706111078,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

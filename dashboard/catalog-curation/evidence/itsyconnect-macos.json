@@ -1,0 +1,142 @@
+{
+  "slug": "itsyconnect-macos",
+  "checkedAt": "2026-12-02T23:24:56.036Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nickustinov/itsyconnect-macos is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "nickustinov/itsyconnect-macos",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nickustinov/itsyconnect:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nickustinov/itsyconnect:latest",
+        "digest": "sha256:17f64bc9736d260b756b492724f592387c6c2ec3fde30aa7e3700c8d93e8a76e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-itsyconnect-macos-lr6zl4",
+        "hostPort": 3897,
+        "image": "ghcr.io/nickustinov/itsyconnect:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-itsyconnect-macos-lr6zl4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3897:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-itsyconnect-macos-lr6zl4-data:/app/data",
+          "ghcr.io/nickustinov/itsyconnect:latest"
+        ],
+        "pullStdout": "1b6152d: Download complete\nbda5d7ef971f: Pull complete\n13e45b12880f: Pull complete\ncd322d0ddd02: Pull complete\nf8c381be6c6d: Pull complete\na10c85abd615: Pull complete\ndf01b1b6152d: Pull complete\n89de298616bb: Pull complete\n17dd83e9bba8: Pull complete\nae83e03b19ca: Pull complete\ndf5cb4a7ff7d: Pull complete\nDigest: sha256:17f64bc9736d260b756b492724f592387c6c2ec3fde30aa7e3700c8d93e8a76e\nStatus: Downloaded newer image for ghcr.io/nickustinov/itsyconnect:latest\nghcr.io/nickustinov/itsyconnect:latest\n",
+        "runStdout": "13146e515874979aa1bf312f86da45e80c421a0e56ac8b425a4bc345025c6584",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "116.5MiB / 7.747GiB",
+        "memBytes": 122159104
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-itsyconnect-macos-lr6zl4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /dashboard",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54631,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/dashboard"
+          },
+          {
+            "hop": 2,
+            "path": "/dashboard",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/dashboard",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/7af0e173cf372ed8.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/829a859c981529fb.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/2e65968fa89ba410.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/7af0e173cf372ed8.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/829a859c981529fb.css\" dat"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 116.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 122159104,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -20,6 +20,7 @@ import {
   createCliExchangeCode,
   extractCliHubToken,
   generateUserCode,
+  hasCliScope,
   hashCliSecret,
   normalizeUserCode,
   pollCliDeviceSession,
@@ -101,7 +102,7 @@ describe("cli-auth", () => {
       headers: { authorization: "Bearer hvu_valid_secret" },
     });
     const resolved = await resolveHubUserId(okReq);
-    expect(resolved).toEqual({ userId: "user_cli_1", authMethod: "cli_token", scopes: ["computers:exec"] });
+    expect(resolved).toEqual({ userId: "user_cli_1", authMethod: "cli_token", scopes: ["computers:exec"], tokenId: "00000000-0000-4000-8000-000000000010" });
     expect(mockAuth).not.toHaveBeenCalled();
 
     // Invalid hvu_ token must NOT fall through to browser session cookies.
@@ -229,5 +230,13 @@ describe("cli-auth", () => {
     mockFrom.mockReturnValueOnce(makeChain({ data: null, error: null }));
     const replay = await redeemCliExchangeCode(created.code);
     expect(replay).toEqual({ ok: false, status: 401, error: "Connect code is invalid, expired, or already used." });
+  });
+
+  it("enforces least-privilege CLI token scopes while allowing browser sessions", () => {
+    expect(hasCliScope({ userId: "u1", authMethod: "session" }, "computers:launch")).toBe(true);
+    expect(hasCliScope({ userId: "u1", authMethod: "cli_token", scopes: ["computers:read"] }, "computers:read")).toBe(true);
+    expect(hasCliScope({ userId: "u1", authMethod: "cli_token", scopes: ["computers:read"] }, "computers:launch")).toBe(false);
+    expect(hasCliScope({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:write"] }, "hosts:files")).toBe(true);
+    expect(hasCliScope(null, "hosts:read")).toBe(false);
   });
 });

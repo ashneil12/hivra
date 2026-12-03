@@ -4,6 +4,8 @@ import {
   createLanHostClaimToken,
   pollLanHostCommand,
   queueLanHostCommand,
+  LanHostSettingsPatchSchema,
+  redactHostCommandPayload,
   updateLanHostSettings,
   hashHostHeartbeatToken,
   isAllowedLanPairAddress,
@@ -307,6 +309,35 @@ describe("lan-hosts library", () => {
           "http://127.0.0.1:3000",
         ),
       ).rejects.toThrow(/private LAN/i);
+    });
+  });
+
+  describe("redactHostCommandPayload", () => {
+    it("strips plaintext env secret values from job_start payloads while keeping key names", () => {
+      const raw = JSON.stringify({
+        command: "npm run worker",
+        cwd: "app",
+        env: { API_SECRET: "super-secret-value", DB_PASS: "p4ss" },
+      });
+      const res = redactHostCommandPayload("job_start", raw);
+      expect(res.redacted).toBe(true);
+      expect(res.command).not.toContain("super-secret-value");
+      expect(res.command).not.toContain("p4ss");
+      const parsed = JSON.parse(res.command);
+      expect(parsed.env).toBeUndefined();
+      expect(parsed.envRedactedKeys).toEqual(["API_SECRET", "DB_PASS"]);
+
+      const shellRes = redactHostCommandPayload("shell", "echo ok");
+      expect(shellRes.redacted).toBe(false);
+      expect(shellRes.command).toBe("echo ok");
+    });
+  });
+
+  describe("LanHostSettingsPatchSchema", () => {
+    it("does not populate default values for omitted fields (Zod v4 partial safety)", () => {
+      const parsed = LanHostSettingsPatchSchema.parse({ allowAgents: false });
+      expect(parsed).toEqual({ allowAgents: false });
+      expect(Object.keys(parsed)).toEqual(["allowAgents"]);
     });
   });
 });

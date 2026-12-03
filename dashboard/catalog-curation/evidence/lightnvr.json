@@ -1,0 +1,142 @@
+{
+  "slug": "lightnvr",
+  "checkedAt": "2026-12-03T00:08:52.673Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "opensensor/lightNVR is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "opensensor/lightNVR",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/opensensor/lightnvr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/opensensor/lightnvr:latest",
+        "digest": "sha256:5902f540cf6815955681f8259e6870b38757766e1c49b0af775a3346bfcb4dbc",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.5s",
+      "evidence": {
+        "container": "hivra-verify-lightnvr-bv7wnx",
+        "hostPort": 4073,
+        "image": "ghcr.io/opensensor/lightnvr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lightnvr-bv7wnx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4073:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lightnvr-bv7wnx-lightnvr-database:/var/lib/lightnvr/data/database",
+          "-v",
+          "hivra-verify-lightnvr-bv7wnx-recordings:/var/lib/lightnvr/data/recordings",
+          "-v",
+          "hivra-verify-lightnvr-bv7wnx-lightnvr-models:/var/lib/lightnvr/data/models",
+          "ghcr.io/opensensor/lightnvr:latest"
+        ],
+        "pullStdout": "mplete\n3044e8555e17: Pull complete\n2fdbc822ac88: Pull complete\nf92f60f9d98b: Pull complete\na31723679b52: Pull complete\n427c078bfb43: Pull complete\n29eadce976f0: Pull complete\n14a767791483: Pull complete\ne77379d107f5: Pull complete\n7854189d407d: Pull complete\n4f4fb700ef54: Pull complete\nba9a7b458080: Pull complete\nDigest: sha256:5902f540cf6815955681f8259e6870b38757766e1c49b0af775a3346bfcb4dbc\nStatus: Downloaded newer image for ghcr.io/opensensor/lightnvr:latest\nghcr.io/opensensor/lightnvr:latest\n",
+        "runStdout": "68d8bc822d2c482919d6e474c734ada66950b7dee2d19be8f0dd83a0d15c41ce",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.5,
+          "attempts": 4
+        },
+        "memUsage": "29.79MiB / 7.747GiB",
+        "memBytes": 31237079
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lightnvr-bv7wnx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51599,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <script type=\"module\" crossorigin src=\"./assets/polyfills-BJnn-wQd.js\"></script>\n\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <title>Live View - LightNVR</title",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/polyfills-BJnn-wQd.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 31237079,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

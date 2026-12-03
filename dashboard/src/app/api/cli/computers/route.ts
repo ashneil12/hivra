@@ -1,13 +1,36 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 300;
 
+import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
+import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isActiveComputeStatus } from "@/lib/hivra/resource-gate";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { launchHivraAgentForUser } from "@/lib/hivra/launch-agent";
+import {
+  hasCliScope,
+  isDirectCliTokenRequest,
+  resolveHubUserId,
+} from "@/lib/infrastructure/cli-auth";
 import { listLanHostNodes } from "@/lib/infrastructure/lan-hosts";
+import {
+  hasStrictJsonContentType,
+  isSameOriginMutationRequest,
+  readBoundedJson,
+} from "@/app/api/infrastructure/connections/request-security";
+
+const LaunchComputerSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  type: z.enum(["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"]).default("linux-terminal"),
+  cpu: z.number().min(0.5).max(32).default(2),
+  ram: z.number().int().min(1).max(128).default(4),
+  targetId: z.string().uuid().optional(),
+  launchRequestId: z.string().uuid().optional(),
+}).strict();
 
 function noStore(response: Response): Response {
   response.headers.set("Cache-Control", "no-store");
@@ -18,6 +41,9 @@ export async function GET(request: NextRequest) {
   try {
     const resolved = await resolveHubUserId(request);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "computers:read")) {
+      return noStore(apiError("Token lacks computers:read scope.", 403));
+    }
     if (!supabaseAdmin) return noStore(apiError("Database unavailable.", 500));
 
     const [{ data: agentRows, error: agentError }, lanHosts] = await Promise.all([
@@ -28,7 +54,7 @@ export async function GET(request: NextRequest) {
         .neq("status", "deleted")
         .order("created_at", { ascending: false })
         .limit(100),
-      listLanHostNodes(resolved.userId),
+      hasCliScope(resolved, "hosts:read") ? listLanHostNodes(resolved.userId) : Promise.resolve([]),
     ]);
 
     if (agentError) {
@@ -61,5 +87,63 @@ export async function GET(request: NextRequest) {
     }));
   } catch (error) {
     return noStore(apiError(error instanceof Error ? error.message : "Failed to list computers.", 500));
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const resolved = await resolveHubUserId(request);
+    if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "computers:launch")) {
+      return noStore(apiError("Token lacks computers:launch scope.", 403));
+    }
+
+    const rateLimit = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "cli_computer_launch",
+      userId: resolved.userId,
+      limit: 10,
+      windowMs: 5 * 60_000,
+    });
+    if (rateLimit) return noStore(rateLimit);
+
+    if (
+      request.nextUrl.search ||
+      (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request))
+    ) {
+      return noStore(apiError("Authenticate with a CLI bearer token or open from Hivra.", 403));
+    }
+    if (!hasStrictJsonContentType(request)) {
+      return noStore(apiError("Content-Type must be application/json.", 415));
+    }
+
+    const body = await readBoundedJson(request, 16 * 1024, 5_000);
+    const parsed = body.ok ? LaunchComputerSchema.safeParse(body.body) : null;
+    if (!parsed?.success) {
+      return noStore(apiError(parsed?.error.issues[0]?.message || "Invalid computer launch parameters.", 400));
+    }
+
+    const launchRequestId = parsed.data.launchRequestId ?? crypto.randomUUID();
+    const deployment = parsed.data.targetId
+      ? { mode: "self-managed", targetId: parsed.data.targetId }
+      : { mode: "hivra-managed" };
+
+    const launchBody: Record<string, unknown> = {
+      type: parsed.data.type,
+      name: parsed.data.name,
+      cpu: parsed.data.cpu,
+      ram: parsed.data.ram,
+      launchRequestId,
+      deployment,
+    };
+    if (parsed.data.type === "linux-terminal") {
+      launchBody.computerProfile = "linux-terminal";
+      launchBody.maximumCpu = parsed.data.cpu;
+      launchBody.maximumRam = parsed.data.ram;
+    }
+
+    const response = await launchHivraAgentForUser(resolved.userId, launchBody);
+    return noStore(response);
+  } catch (error) {
+    return noStore(apiError(error instanceof Error ? error.message : "Failed to launch computer.", 500));
   }
 }

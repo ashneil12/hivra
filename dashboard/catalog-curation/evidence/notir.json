@@ -1,0 +1,135 @@
+{
+  "slug": "notir",
+  "checkedAt": "2026-12-02T23:45:32.391Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "timzaak/notir is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "timzaak/notir",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/timzaak/notir:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/timzaak/notir:latest",
+        "digest": "sha256:2f571ece6389be102c8f5ce9b88af569b9c4515f32da54c468cc6c22b8ec8dd8",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-notir-wm6fsf",
+        "hostPort": 4013,
+        "image": "ghcr.io/timzaak/notir:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-notir-wm6fsf",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4013:5800",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-notir-wm6fsf-data:/data",
+          "ghcr.io/timzaak/notir:latest"
+        ],
+        "pullStdout": "b2490f8: Pulling fs layer\n1128cb2490f8: Waiting\n53364b1eac28: Verifying Checksum\n53364b1eac28: Download complete\nf7ee36c9aa34: Verifying Checksum\nf7ee36c9aa34: Download complete\nf7ee36c9aa34: Pull complete\n53364b1eac28: Pull complete\n1128cb2490f8: Verifying Checksum\n1128cb2490f8: Download complete\n1128cb2490f8: Pull complete\nDigest: sha256:2f571ece6389be102c8f5ce9b88af569b9c4515f32da54c468cc6c22b8ec8dd8\nStatus: Downloaded newer image for ghcr.io/timzaak/notir:latest\nghcr.io/timzaak/notir:latest\n",
+        "runStdout": "f4f006460adaa3e011793ca01ee5486c9c06b1dcc5ff9badfce9e5434f0477df",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.148MiB / 7.747GiB",
+        "memBytes": 9592373
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-notir-wm6fsf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55048,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Notir | Notification via WebSocket</title>\n    <style>\n        * {\n            box-sizing: border-box;\n        }\n\n        body {\n            margin: 0;\n            padding: 0;\n            display: flex;\n            justify-content: center;\n       ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CH0erL5W.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width\">\n    <title>405: Method Not Allowed</title>\n    <style>\n    :root {\n        --bg-color: #fff;\n        --text-color: #222;\n    }\n    body {\n        background: var(--bg-color);\n        colo"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 9592373,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

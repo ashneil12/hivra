@@ -7,8 +7,14 @@ const mockApproveCliDeviceSession = jest.fn();
 const mockPollCliDeviceSession = jest.fn();
 const mockCreateCliExchangeCode = jest.fn();
 const mockRedeemCliExchangeCode = jest.fn();
+const mockListCliHubTokens = jest.fn();
+const mockRevokeCliHubToken = jest.fn();
 const mockListLanHostNodes = jest.fn();
+const mockUpdateLanHostSettings = jest.fn();
 const mockExecuteGvisor = jest.fn();
+const mockObserveGvisor = jest.fn();
+const mockMutateGvisor = jest.fn();
+const mockLaunchAgent = jest.fn();
 const mockFrom = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({
@@ -31,12 +37,19 @@ jest.mock("@/lib/infrastructure/cli-auth", () => {
     pollCliDeviceSession: (...args: unknown[]) => mockPollCliDeviceSession(...args),
     createCliExchangeCode: (...args: unknown[]) => mockCreateCliExchangeCode(...args),
     redeemCliExchangeCode: (...args: unknown[]) => mockRedeemCliExchangeCode(...args),
+    listCliHubTokens: (...args: unknown[]) => mockListCliHubTokens(...args),
+    revokeCliHubToken: (...args: unknown[]) => mockRevokeCliHubToken(...args),
   };
 });
 
-jest.mock("@/lib/infrastructure/lan-hosts", () => ({
-  listLanHostNodes: (...args: unknown[]) => mockListLanHostNodes(...args),
-}));
+jest.mock("@/lib/infrastructure/lan-hosts", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/lan-hosts");
+  return {
+    ...actual,
+    listLanHostNodes: (...args: unknown[]) => mockListLanHostNodes(...args),
+    updateLanHostSettings: (...args: unknown[]) => mockUpdateLanHostSettings(...args),
+  };
+});
 
 jest.mock("@/lib/hivra/gvisor-computer-service", () => {
   class MockGvisorComputerError extends Error {
@@ -49,6 +62,8 @@ jest.mock("@/lib/hivra/gvisor-computer-service", () => {
   return {
     GvisorComputerError: MockGvisorComputerError,
     executeGvisorComputerCommand: (...args: unknown[]) => mockExecuteGvisor(...args),
+    observeGvisorComputer: (...args: unknown[]) => mockObserveGvisor(...args),
+    mutateGvisorComputer: (...args: unknown[]) => mockMutateGvisor(...args),
   };
 });
 
@@ -57,8 +72,16 @@ import { POST as postApprove } from "../auth/approve/route";
 import { POST as postPoll } from "../auth/poll/route";
 import { POST as postExchangeCode } from "../auth/exchange-code/route";
 import { POST as postExchange } from "../auth/exchange/route";
-import { GET as getComputers } from "../computers/route";
+jest.mock("@/lib/hivra/launch-agent", () => ({
+  launchHivraAgentForUser: (...args: unknown[]) => mockLaunchAgent(...args),
+}));
+
+import { GET as getComputers, POST as postLaunchComputer } from "../computers/route";
+import { GET as getComputerById, PATCH as patchComputerById, DELETE as deleteComputerById } from "../computers/[id]/route";
 import { POST as postComputerExec } from "../computers/[id]/exec/route";
+import { GET as getSessions } from "../sessions/route";
+import { DELETE as deleteSession } from "../sessions/[id]/route";
+import { PATCH as patchLanHost } from "../../infrastructure/lan-hosts/[id]/route";
 import { GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
 
 describe("/api/cli/* routes", () => {
@@ -165,7 +188,7 @@ describe("/api/cli/* routes", () => {
   });
 
   it("lists both cloud computers and lanHosts on GET /api/cli/computers", async () => {
-    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token" });
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read", "hosts:read", "computers:exec", "computers:launch", "computers:manage"] });
     const chain: Record<string, jest.Mock> = {};
     for (const m of ["select", "eq", "neq", "order"]) chain[m] = jest.fn(() => chain);
     chain.limit = jest.fn().mockResolvedValue({
@@ -210,7 +233,7 @@ describe("/api/cli/* routes", () => {
     );
     expect(unauth.status).toBe(401);
 
-    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token" });
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read", "hosts:read", "computers:exec", "computers:launch", "computers:manage"] });
     mockExecuteGvisor.mockResolvedValueOnce({ exitCode: 0, stdout: "Linux\n", stderr: "" });
     const cmdReq = new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000061/exec", {
       method: "POST",
@@ -230,7 +253,7 @@ describe("/api/cli/* routes", () => {
       ["/bin/sh", "-lc", "uname -s"],
     );
 
-    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token" });
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read", "hosts:read", "computers:exec", "computers:launch", "computers:manage"] });
     mockExecuteGvisor.mockRejectedValueOnce(new GvisorComputerError("not_found", "Computer not found."));
     const notFoundReq = new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000099/exec", {
       method: "POST",
@@ -244,5 +267,231 @@ describe("/api/cli/* routes", () => {
       params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000099" }),
     });
     expect(nfRes.status).toBe(404);
+  });
+
+  it("enforces token scopes and supports POST launch + GET/PATCH/DELETE /api/cli/computers/[id]", async () => {
+    // Missing computers:launch scope -> 403
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read"] });
+    const denied = await postLaunchComputer(
+      new NextRequest("https://hivra.cloud/api/cli/computers", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_readonly" },
+        body: JSON.stringify({ name: "box-1", cpu: 2, ram: 4 }),
+      }),
+    );
+    expect(denied.status).toBe(403);
+
+    // Valid launch delegates to launchHivraAgentForUser with linux-terminal profile
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:launch"] });
+    mockLaunchAgent.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { id: "00000000-0000-4000-8000-000000000077", name: "box-1" } }), { status: 201 }),
+    );
+    const launched = await postLaunchComputer(
+      new NextRequest("https://hivra.cloud/api/cli/computers", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_launch" },
+        body: JSON.stringify({ name: "box-1", cpu: 2, ram: 4 }),
+      }),
+    );
+    expect(launched.status).toBe(201);
+    expect(mockLaunchAgent).toHaveBeenCalledWith(
+      "user_1",
+      expect.objectContaining({ type: "linux-terminal", name: "box-1", cpu: 2, ram: 4, computerProfile: "linux-terminal" }),
+    );
+
+    // Inspect computer by id
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read"] });
+    const inspectChain: Record<string, jest.Mock> = {};
+    for (const m of ["select", "eq", "neq"]) inspectChain[m] = jest.fn(() => inspectChain);
+    inspectChain.maybeSingle = jest.fn().mockResolvedValue({
+      data: {
+        id: "00000000-0000-4000-8000-000000000077",
+        name: "box-1",
+        status: "running",
+        type: "linux-terminal",
+        computer_substrate: "gvisor",
+        deployment_mode: "hivra-managed",
+        gvisor_sandbox_id: "sbx-77",
+        cpu: 2,
+        ram: 4,
+        created_at: "2026-12-02T00:00:00.000Z",
+      },
+      error: null,
+    });
+    mockFrom.mockReturnValueOnce(inspectChain);
+    mockObserveGvisor.mockResolvedValueOnce({ running: true });
+    const inspected = await getComputerById(
+      new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077"),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000077" }) },
+    );
+    expect(inspected.status).toBe(200);
+    expect((await inspected.json()).data.observation).toEqual({ running: true });
+
+    // Stop via PATCH and delete via DELETE
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:manage"] });
+    mockMutateGvisor.mockResolvedValueOnce({ status: "stopped" });
+    const stopped = await patchComputerById(
+      new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_manage" },
+        body: JSON.stringify({ action: "stop" }),
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000077" }) },
+    );
+    expect(stopped.status).toBe(200);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:manage"] });
+    mockMutateGvisor.mockResolvedValueOnce({ status: "deleted" });
+    const deleted = await deleteComputerById(
+      new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077", {
+        method: "DELETE",
+        headers: { authorization: "Bearer hvu_manage" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000077" }) },
+    );
+    expect(deleted.status).toBe(200);
+
+    // Invalid UUID rejected with 400
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:read"] });
+    const badId = await getComputerById(
+      new NextRequest("https://hivra.cloud/api/cli/computers/not-a-uuid"),
+      { params: Promise.resolve({ id: "not-a-uuid" }) },
+    );
+    expect(badId.status).toBe(400);
+  });
+
+  it("lists and revokes connected coding-agent keys on /api/cli/sessions", async () => {
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockListCliHubTokens.mockResolvedValueOnce([
+      {
+        id: "00000000-0000-4000-8000-000000000088",
+        label: "T3 Code",
+        scopes: ["computers:read", "computers:exec"],
+        lastUsedAt: null,
+        createdAt: "2026-12-02T00:00:00.000Z",
+      },
+    ]);
+    const listRes = await getSessions(new NextRequest("https://hivra.cloud/api/cli/sessions"));
+    expect(listRes.status).toBe(200);
+    expect((await listRes.json()).data.sessions).toHaveLength(1);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockRevokeCliHubToken.mockResolvedValueOnce(true);
+    const delRes = await deleteSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions/00000000-0000-4000-8000-000000000088", {
+        method: "DELETE",
+        headers: { origin: "https://hivra.cloud", "sec-fetch-site": "same-origin" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
+    );
+    expect(delRes.status).toBe(200);
+    expect((await delRes.json()).data.revoked).toBe(true);
+
+    // Token without hosts:read or computers:read gets 403 on GET /api/cli/sessions
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      tokenId: "00000000-0000-4000-8000-000000000088",
+      scopes: ["computers:exec"],
+    });
+    const noScopeSessions = await getSessions(new NextRequest("https://hivra.cloud/api/cli/sessions"));
+    expect(noScopeSessions.status).toBe(403);
+
+    // cli_token cannot revoke a DIFFERENT key (403), only itself (200)
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      tokenId: "00000000-0000-4000-8000-000000000011",
+      scopes: ["hosts:write"],
+    });
+    const otherRevoke = await deleteSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions/00000000-0000-4000-8000-000000000088", {
+        method: "DELETE",
+        headers: { authorization: "Bearer hvu_other" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
+    );
+    expect(otherRevoke.status).toBe(403);
+
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      tokenId: "00000000-0000-4000-8000-000000000088",
+      scopes: ["hosts:write"],
+    });
+    mockRevokeCliHubToken.mockResolvedValueOnce(true);
+    const selfRevoke = await deleteSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions/00000000-0000-4000-8000-000000000088", {
+        method: "DELETE",
+        headers: { authorization: "Bearer hvu_self" },
+      }),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
+    );
+    expect(selfRevoke.status).toBe(200);
+  });
+
+  it("blocks cli_token from self-unpausing agents or weakening isolation on PATCH /api/infrastructure/lan-hosts/[id]", async () => {
+    const hostId = "00000000-0000-4000-8000-000000000091";
+    const weakeningPayloads = [
+      { allowAgents: true },
+      { allowRemoteCommands: true },
+      { allowScreenStream: true },
+      { lanDiscoverable: true },
+      { agentIsolationMode: "host" },
+      { agentEgressPolicy: "lan-allowed" },
+      { workspaceRoot: "/etc" },
+      { maxAgentCpu: 8 },
+      { maxAgentMemoryGb: 16 },
+    ];
+    for (const payload of weakeningPayloads) {
+      mockResolveHubUserId.mockResolvedValueOnce({
+        userId: "user_1",
+        authMethod: "cli_token",
+        scopes: ["hosts:write"],
+      });
+      const res = await patchLanHost(
+        new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+          body: JSON.stringify(payload),
+        }),
+        { params: Promise.resolve({ id: hostId }) },
+      );
+      expect(res.status).toBe(403);
+    }
+
+    // Tightening policy (pausing agents) is still allowed for cli_token
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:write"],
+    });
+    mockUpdateLanHostSettings.mockResolvedValueOnce({ id: hostId, settings: { allowAgents: false } });
+    const pauseRes = await patchLanHost(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+        body: JSON.stringify({ allowAgents: false }),
+      }),
+      { params: Promise.resolve({ id: hostId }) },
+    );
+    expect(pauseRes.status).toBe(200);
+
+    // Dashboard session CAN resume agents
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockUpdateLanHostSettings.mockResolvedValueOnce({ id: hostId, settings: { allowAgents: true } });
+    const resumeRes = await patchLanHost(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://hivra.cloud",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ allowAgents: true }),
+      }),
+      { params: Promise.resolve({ id: hostId }) },
+    );
+    expect(resumeRes.status).toBe(200);
   });
 });
