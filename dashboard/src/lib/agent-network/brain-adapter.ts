@@ -15,6 +15,8 @@ import {
   slugifyMemoryTitle,
 } from "./brain-markdown";
 import { isLocalAuthMode } from "@/lib/self-host/config";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
 import {
   appendBrainEpisode,
@@ -473,7 +475,7 @@ export interface GbrainHttpAdapterConfig {
   overlayDb?: SupabaseClient;
 }
 
-function validateGbrainEndpoint(endpoint: string): string {
+export function validateGbrainEndpoint(endpoint: string): string {
   if (typeof endpoint !== "string" || !endpoint.trim()) {
     throw new Error("gbrain endpoint is not configured");
   }
@@ -485,6 +487,14 @@ function validateGbrainEndpoint(endpoint: string): string {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`gbrain endpoint protocol "${parsed.protocol}" is not allowed`);
+  }
+  const allowPrivateNetwork = isLocalAuthMode();
+  if (!allowPrivateNetwork && parsed.protocol !== "https:") {
+    throw new Error("gbrain endpoint must use https:// in managed hosting");
+  }
+  const safety = checkOutboundUrlSafety(parsed.toString(), { allowPrivateNetwork });
+  if (!safety.ok) {
+    throw new Error(`gbrain endpoint is not allowed (${safety.reason})`);
   }
   return parsed.toString();
 }
@@ -649,7 +659,7 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
   if (!bearerToken) {
     throw new Error("gbrain bearerToken is required");
   }
-  const fetchFn = config.fetchImpl ?? fetch;
+  const fetchFn = config.fetchImpl ?? (isLocalAuthMode() ? fetch : (ssrfSafeFetch as unknown as typeof fetch));
   let requestCounter = 0;
 
   async function callGbrainTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
@@ -659,6 +669,8 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
     const id = ++requestCounter;
     const response = await fetchFn(endpoint, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${bearerToken}`,

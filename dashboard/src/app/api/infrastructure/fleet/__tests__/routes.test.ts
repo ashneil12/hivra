@@ -47,6 +47,7 @@ import { GET as getPreviewProxy, HEAD as headPreviewProxy, POST as postPreviewPr
 import { POST as postCompletions } from "../models/completions/route";
 import { POST as postV1ChatCompletions } from "../models/v1/chat/completions/route";
 import { GET as getV1Models } from "../models/v1/models/route";
+import { POST as postChatCompletions } from "../models/chat/completions/route";
 import { GET as getSecrets, POST as postSecret } from "../secrets/route";
 import { GET as getServices } from "../services/route";
 import { POST as postDispatch } from "../dispatch/route";
@@ -112,6 +113,42 @@ describe("/api/infrastructure/fleet/* routes", () => {
       }),
     );
     expect(compRes.status).toBe(200);
+
+    // OpenAI SDK /chat/completions alias route works identically
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["models:use"] });
+    mockRouteCompletion.mockResolvedValueOnce({
+      completion: { id: "c2", choices: [{ message: { content: "hi chat" } }] },
+      routedVia: { accountId: "a1", label: "Pool 1", provider: "openai" },
+      failoverAttempts: 1,
+    });
+    const chatCompRes = await postChatCompletions(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/models/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ model: "gpt-5", messages: [{ role: "user", content: "hi" }] }),
+      }),
+    );
+    expect(chatCompRes.status).toBe(200);
+
+    // Preview proxy handles 204 No Content without throwing Response null-body error
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "session" });
+    mockProxyPreview.mockResolvedValueOnce({ statusCode: 204, contentType: "text/plain", body: Buffer.alloc(0) });
+    const proxy204 = await getPreviewProxy(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/previews/00000000-0000-4000-8000-000000000501/proxy?path=/empty"),
+      { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000501" }) },
+    );
+    expect(proxy204.status).toBe(204);
+
+    // Dispatch with secretsEnv requires secrets:write scope
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:write"] });
+    const deniedSecretDispatch = await postDispatch(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/dispatch", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ command: "env", secretsEnv: "prod" }),
+      }),
+    );
+    expect(deniedSecretDispatch.status).toBe(403);
 
     // Services, Previews, Secrets GET + Dispatch POST
     mockResolveHubUserId.mockResolvedValue({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:read", "hosts:write"] });

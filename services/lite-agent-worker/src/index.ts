@@ -348,12 +348,16 @@ const SHARED_MEMORY_TOOLS = [
     function: {
       name: "remember",
       description:
-        "Save a lasting fact into shared long-term memory (UniiChat + OptMem). Pass `replaces` with an older memory id when updating a prior fact.",
+        "Save a lasting fact into shared long-term memory (UniiChat + OptMem). Pass `replaces` with older memory ids or sequence numbers when updating prior facts.",
       parameters: {
         type: "object",
         properties: {
           note: { type: "string", description: "The fact, in one concise sentence." },
-          replaces: { type: "integer", description: "Optional id of an older memory this updates." },
+          replaces: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional list of older memory ids or sequence numbers this updates.",
+          },
         },
         required: ["note"],
       },
@@ -375,11 +379,11 @@ const SHARED_MEMORY_TOOLS = [
     type: "function",
     function: {
       name: "zoom",
-      description: "Expand a compressed memory summary node into its underlying detailed entries.",
+      description: "Expand a compressed memory summary range (e.g. '0-7') into its underlying detailed entries.",
       parameters: {
         type: "object",
-        properties: { id: { type: "integer", description: "Summary node id from wake." } },
-        required: ["id"],
+        properties: { range: { type: "string", description: "Summary range from wake (e.g. '0-7')." } },
+        required: ["range"],
       },
     },
   },
@@ -391,10 +395,10 @@ const SHARED_MEMORY_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          id: { type: "integer", description: "Merge target id." },
-          summary: { type: "string", description: "Concise merged summary." },
+          range: { type: "string", description: "Merge target range (e.g. '0-1')." },
+          text: { type: "string", description: "Concise merged summary." },
         },
-        required: ["id", "summary"],
+        required: ["range", "text"],
       },
     },
   },
@@ -402,10 +406,10 @@ const SHARED_MEMORY_TOOLS = [
     type: "function",
     function: {
       name: "forget",
-      description: "Delete a saved memory that is wrong or no longer true, by its number.",
+      description: "Delete a saved memory that is wrong or no longer true, by its memory id.",
       parameters: {
         type: "object",
-        properties: { id: { type: "integer", description: "The memory id to delete." } },
+        properties: { id: { type: "string", description: "The memory id to delete." } },
         required: ["id"],
       },
     },
@@ -1636,6 +1640,7 @@ export class LiteAgent extends DurableObject<Env> {
                 memoryMode,
                 allowWebSearch: hasSearch,
                 allowCompute: hasCompute,
+                allowPrivilegedTools: true,
                 searchBudget,
               })
             : `error: tool ${call.function.name} is not available to background workers`;
@@ -1742,10 +1747,26 @@ export class LiteAgent extends DurableObject<Env> {
     allowWebSearch: boolean,
     sessionId?: string,
     allowCompute = true,
-  ): Promise<{ prompt: string; memoryMode: "brain" | "memory_worker" | "local" }> {
+    allowPrivilegedTools = true,
+  ): Promise<{ prompt: string; memoryMode: "brain" | "memory_worker" | "local" | "none" }> {
     const name = this.get("name") || "your agent";
     const vibe = normalizeAgentVibe(this.get("vibe"));
     const persona = this.get("persona");
+    if (!allowPrivilegedTools) {
+      const vibeDirective = buildVibeDirective(vibe);
+      const lines = [
+        buildBaseHumanSoul(name, utcDay()),
+        ...(vibeDirective ? ["", vibeDirective] : []),
+        "",
+        buildVoiceCalibrationExamples(),
+        "",
+        "You are replying in a restricted external channel. You cannot access private owner memory, background tasks, or computers here.",
+      ];
+      if (persona) {
+        lines.push("", "Extra instructions from your owner (layer on top of your human voice and backbone):", persona);
+      }
+      return { prompt: lines.join("\n"), memoryMode: "none" };
+    }
     const agentId = this.get("agent_id");
     const brainConfig = agentId ? resolveBrainConfig(this.env) : null;
     const memConfig = resolveMemoryConfig(this.env);
@@ -1880,14 +1901,18 @@ export class LiteAgent extends DurableObject<Env> {
       sessionId: string;
       provider: ModelProvider;
       maxConcurrentTasks: number;
-      memoryMode: "brain" | "memory_worker" | "local";
+      memoryMode: "brain" | "memory_worker" | "local" | "none";
       allowWebSearch: boolean;
       allowCompute: boolean;
+      allowPrivilegedTools: boolean;
       searchBudget: { remaining: number; limit: number };
       onBilling?: (billing: ManagedBillingReceipt) => void;
       onSideEffect?: () => void;
     },
   ): Promise<string> {
+    if (!ctx.allowPrivilegedTools) {
+      return "error: privileged tools are disabled for this channel";
+    }
     const parsedArgs = parseToolArgs(call.function.arguments || "{}");
     if (!parsedArgs.ok) return parsedArgs.error;
     const args = parsedArgs.args;
@@ -2239,10 +2264,16 @@ export class LiteAgent extends DurableObject<Env> {
           if (call.function.name === "remember") {
             const note = typeof args.note === "string" ? args.note.trim().slice(0, MAX_NOTE_CHARS) : "";
             if (!note) return "error: note is empty";
-            const replaces = Number.isInteger(args.replaces) ? Number(args.replaces) : undefined;
+            const replaces = Array.isArray(args.replaces)
+              ? args.replaces.map((v) => String(v).trim()).filter(Boolean).slice(0, 10)
+              : typeof args.replaces === "string" && args.replaces.trim()
+                ? [args.replaces.trim()]
+                : Number.isInteger(args.replaces)
+                  ? [String(args.replaces)]
+                  : [];
             const res = await callMemoryApi(memConfig, memKey, "POST", "/v1/remember", {
               text: note,
-              ...(replaces !== undefined ? { replaces } : {}),
+              ...(replaces.length > 0 ? { replaces } : {}),
             });
             return JSON.stringify(res);
           }
@@ -2252,19 +2283,34 @@ export class LiteAgent extends DurableObject<Env> {
             return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/recall", { query }));
           }
           if (call.function.name === "zoom") {
-            const id = Number(args.id);
-            if (!Number.isInteger(id)) return "error: id must be a number";
-            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/zoom", { id }));
+            const range =
+              typeof args.range === "string" && args.range.trim()
+                ? args.range.trim()
+                : args.id !== undefined && String(args.id).trim()
+                  ? String(args.id).trim()
+                  : "";
+            if (!range) return "error: range is required";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/zoom", { range }));
           }
           if (call.function.name === "summarize") {
-            const id = Number(args.id);
-            const summary = typeof args.summary === "string" ? args.summary.trim() : "";
-            if (!Number.isInteger(id) || !summary) return "error: id and summary are required";
-            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/summarize", { id, summary }));
+            const range =
+              typeof args.range === "string" && args.range.trim()
+                ? args.range.trim()
+                : args.id !== undefined && String(args.id).trim()
+                  ? String(args.id).trim()
+                  : "";
+            const text =
+              typeof args.text === "string" && args.text.trim()
+                ? args.text.trim()
+                : typeof args.summary === "string"
+                  ? args.summary.trim()
+                  : "";
+            if (!range || !text) return "error: range and text are required";
+            return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/summarize", { range, text }));
           }
           if (call.function.name === "forget") {
-            const id = Number(args.id);
-            if (!Number.isInteger(id)) return "error: id must be a number";
+            const id = args.id !== undefined && args.id !== null ? String(args.id).trim() : "";
+            if (!id) return "error: id is required";
             return JSON.stringify(await callMemoryApi(memConfig, memKey, "POST", "/v1/forget", { id }));
           }
         } catch (error) {
@@ -2305,6 +2351,7 @@ export class LiteAgent extends DurableObject<Env> {
       requireOwnKey?: boolean;
       isWebhook?: boolean;
       disableManagedSearch?: boolean;
+      allowPrivilegedTools?: boolean;
       attachments?: MessageAttachment[];
     },
   ): Promise<{
@@ -2433,12 +2480,14 @@ export class LiteAgent extends DurableObject<Env> {
           reply = text.trim();
           receipt = choice.receipt;
         } else {
-          const allowCompute = settings.isWebhook !== true;
+          const allowPrivilegedTools = settings.allowPrivilegedTools !== false;
+          const allowCompute = allowPrivilegedTools && settings.isWebhook !== true;
           const turn = await this.converse(owner, provider!, history, {
             sessionId,
             maxConcurrentTasks: 5,
             allowWebSearch,
             allowCompute,
+            allowPrivilegedTools,
             onSideEffect: () => {
               turnState.sideEffectsCommitted = true;
             },
@@ -2506,6 +2555,7 @@ export class LiteAgent extends DurableObject<Env> {
       maxConcurrentTasks: number;
       allowWebSearch: boolean;
       allowCompute: boolean;
+      allowPrivilegedTools: boolean;
       onSideEffect?: () => void;
     },
   ): Promise<{ text: string; model?: string; billing?: ManagedBillingReceipt }> {
@@ -2514,25 +2564,30 @@ export class LiteAgent extends DurableObject<Env> {
       ctx.allowWebSearch,
       ctx.sessionId,
       ctx.allowCompute,
+      ctx.allowPrivilegedTools,
     );
     const baseTools =
-      memoryMode === "brain"
-        ? BRAIN_TOOLS
-        : memoryMode === "memory_worker"
-          ? SHARED_MEMORY_TOOLS
-          : TOOLS;
-    const toolDefs = [
-      ...baseTools,
-      ...COORDINATOR_TOOLS,
-      ...(ctx.allowWebSearch ? WEB_SEARCH_TOOLS : []),
-      ...(ctx.allowCompute && resolveComputeConfig(this.env) ? COMPUTE_TOOLS : []),
-    ];
+      memoryMode === "none"
+        ? []
+        : memoryMode === "brain"
+          ? BRAIN_TOOLS
+          : memoryMode === "memory_worker"
+            ? SHARED_MEMORY_TOOLS
+            : TOOLS;
+    const toolDefs = ctx.allowPrivilegedTools
+      ? [
+          ...baseTools,
+          ...COORDINATOR_TOOLS,
+          ...(ctx.allowWebSearch ? WEB_SEARCH_TOOLS : []),
+          ...(ctx.allowCompute && resolveComputeConfig(this.env) ? COMPUTE_TOOLS : []),
+        ]
+      : [];
     const searchBudget = { remaining: MAX_SEARCHES_PER_TURN, limit: MAX_SEARCHES_PER_TURN };
     let latestBilling: ManagedBillingReceipt | undefined;
     let resolvedModel: string | undefined;
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-      const withTools = round < MAX_TOOL_ROUNDS;
+      const withTools = round < MAX_TOOL_ROUNDS && toolDefs.length > 0;
       const choice = await callModel(provider, messages, withTools, false, toolDefs, CHAT_TEMPERATURE);
       if (choice.billing) latestBilling = mergeBillingReceipt(latestBilling, choice.billing);
       if (choice.model) resolvedModel = choice.model;
@@ -2552,6 +2607,7 @@ export class LiteAgent extends DurableObject<Env> {
           memoryMode,
           allowWebSearch: ctx.allowWebSearch,
           allowCompute: ctx.allowCompute,
+          allowPrivilegedTools: ctx.allowPrivilegedTools,
           searchBudget,
           onBilling: (b) => {
             latestBilling = mergeBillingReceipt(latestBilling, b);
@@ -2623,9 +2679,30 @@ export class LiteAgent extends DurableObject<Env> {
         day,
       );
       sessionKey = `tg-fleet:${memberKey}`;
-    } else if (cfg.allowedChatIds && cfg.allowedChatIds.length > 0 && !cfg.allowedChatIds.includes(chatId)) {
-      return { ok: true, ignored: true };
+    } else {
+      const hasAllowlist = Array.isArray(cfg.allowedChatIds) && cfg.allowedChatIds.length > 0;
+      if (isGroup) {
+        // Non-fleet groups require an explicit allowedChatIds match.
+        if (!hasAllowlist || !cfg.allowedChatIds!.includes(chatId)) {
+          return { ok: true, ignored: true };
+        }
+      } else if (hasAllowlist) {
+        if (!cfg.allowedChatIds!.includes(chatId)) {
+          return { ok: true, ignored: true };
+        }
+      } else {
+        // Without an explicit allowlist, lock to the first DM chat_id so strangers
+        // cannot hijack scheduled check-ins or talk to an already-claimed bot.
+        const boundChatId = this.get("telegram_last_chat_id");
+        if (boundChatId && boundChatId !== chatId) {
+          return { ok: true, ignored: true };
+        }
+      }
     }
+
+    const explicitlyAllowedOwner =
+      !isGroup && Array.isArray(cfg.allowedChatIds) && cfg.allowedChatIds.includes(chatId);
+    const allowPrivilegedTools = !(isGroup && fleet?.enabled) && explicitlyAllowedOwner;
 
     if (!isGroup && chatId) this.set("telegram_last_chat_id", chatId);
     let sessionId = this.get(sessionKey);
@@ -2639,6 +2716,7 @@ export class LiteAgent extends DurableObject<Env> {
     const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), {
       dailyMessages,
       isWebhook: true,
+      allowPrivilegedTools,
       ...(isGroup && fleet?.enabled ? { disableManagedSearch: true } : {}),
     });
     for (const bubble of sent.reply.bubbles) {
@@ -2683,6 +2761,21 @@ export class LiteAgent extends DurableObject<Env> {
     const owner = this.get("owner");
     if (!owner) throw new HttpError(404, "agent_not_found");
 
+    const normalizePhone = (value: string) => value.replace(/\D/g, "");
+    const configuredOwnerPhone = typeof cfg.ownerPhone === "string" ? normalizePhone(cfg.ownerPhone) : "";
+    const senderPhone = normalizePhone(from);
+    if (configuredOwnerPhone) {
+      if (!senderPhone || senderPhone !== configuredOwnerPhone) {
+        return { ok: true, ignored: true };
+      }
+    } else {
+      const boundFrom = this.get("whatsapp_last_from");
+      if (boundFrom && normalizePhone(boundFrom) !== senderPhone) {
+        return { ok: true, ignored: true };
+      }
+    }
+    const allowPrivilegedTools = Boolean(configuredOwnerPhone && senderPhone === configuredOwnerPhone);
+
     this.set("whatsapp_last_from", from);
     const sessionKey = `whatsapp:${from}`;
     let sessionId = this.get(sessionKey);
@@ -2693,7 +2786,11 @@ export class LiteAgent extends DurableObject<Env> {
       this.set(sessionKey, sessionId);
     }
 
-    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), { dailyMessages, isWebhook: true });
+    const sent = await this.send(owner, sessionId, text.slice(0, MAX_MESSAGE_CHARS), {
+      dailyMessages,
+      isWebhook: true,
+      allowPrivilegedTools,
+    });
     for (const bubble of sent.reply.bubbles) {
       await fetch(`https://graph.facebook.com/v21.0/${cfg.phoneNumberId}/messages`, {
         method: "POST",

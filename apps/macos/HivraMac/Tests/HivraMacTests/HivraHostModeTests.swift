@@ -76,6 +76,10 @@ import Testing
 
         let badClaim = URL(string: "hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud&claim=bad_token")!
         #expect(HivraHostDeepLinkParser.parse(badClaim) == nil)
+
+        let untrustedHttps = URL(string: "hivra://host/enable?hub=https%3A%2F%2Fattacker.example&claim=hvc_valid_claim_token_12345")!
+        #expect(HivraHostDeepLinkParser.parse(untrustedHttps) == nil)
+        #expect(HivraHostDeepLinkParser.parse(untrustedHttps, allowedOrigins: [URL(string: "https://attacker.example")!]) != nil)
     }
 
     @Test func agentsConnectDeepLinkParserValidatesHubAndExchangeCode() {

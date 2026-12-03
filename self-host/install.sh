@@ -240,14 +240,16 @@ local_jwt = keep_or_gen("HIVRA_LOCAL_JWT_SECRET", 32)
 if local_jwt == pgrst_secret:
     local_jwt = secrets.token_hex(32)
 
-app_url = f"https://{domain}" if domain else f"http://127.0.0.1:{port}"
+effective_domain = (domain or existing.get("HIVRA_DOMAIN", "")).strip()
+effective_port = port or existing.get("HIVRA_PORT", "3000")
+app_url = f"https://{effective_domain}" if effective_domain else f"http://127.0.0.1:{effective_port}"
 merged = dict(existing)
 merged.update({
     "HIVRA_IMAGE": existing.get("HIVRA_IMAGE") or image,
-    "HIVRA_PORT": str(port),
-    "HIVRA_BIND_HOST": existing.get("HIVRA_BIND_HOST") or ("0.0.0.0" if domain else "127.0.0.1"),
-    "HIVRA_DOMAIN": domain,
-    "HIVRA_CADDY_ADDRESS": domain or ":80",
+    "HIVRA_PORT": str(effective_port),
+    "HIVRA_BIND_HOST": existing.get("HIVRA_BIND_HOST") or "127.0.0.1",
+    "HIVRA_DOMAIN": effective_domain,
+    "HIVRA_CADDY_ADDRESS": effective_domain or ":80",
     "NEXT_PUBLIC_APP_URL": app_url,
     "NEXT_PUBLIC_SITE_URL": app_url,
     "POSTGRES_USER": existing.get("POSTGRES_USER") or "postgres",
@@ -287,11 +289,28 @@ else
   generate_env_python
 fi
 
+EFFECTIVE_DOMAIN="$HIVRA_DOMAIN"
+if [ -z "$EFFECTIVE_DOMAIN" ] && [ -f "$ENV_FILE" ]; then
+  EFFECTIVE_DOMAIN="$(grep -E '^HIVRA_DOMAIN=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+fi
+EFFECTIVE_PORT="$HIVRA_PORT"
+if [ -f "$ENV_FILE" ]; then
+  ENV_PORT="$(grep -E '^HIVRA_PORT=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+  if [ -n "$ENV_PORT" ]; then
+    EFFECTIVE_PORT="$ENV_PORT"
+  fi
+fi
+if [ -n "$EFFECTIVE_DOMAIN" ]; then
+  APP_URL="https://${EFFECTIVE_DOMAIN}"
+else
+  APP_URL="http://127.0.0.1:${EFFECTIVE_PORT}"
+fi
+
 COMPOSE_FILES=(-f "$WORK_DIR/docker-compose.yml")
 if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
   COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.build.yml")
 fi
-if [ -n "$HIVRA_DOMAIN" ]; then
+if [ -n "$EFFECTIVE_DOMAIN" ]; then
   COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.https.yml")
 fi
 
@@ -303,9 +322,9 @@ else
   docker compose "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" up -d
 fi
 
-HEALTH_URL="http://127.0.0.1:${HIVRA_PORT}/api/self-host/health"
-if [ -n "$HIVRA_DOMAIN" ]; then
-  HEALTH_URL="https://${HIVRA_DOMAIN}/api/self-host/health"
+HEALTH_URL="http://127.0.0.1:${EFFECTIVE_PORT}/api/self-host/health"
+if [ -n "$EFFECTIVE_DOMAIN" ]; then
+  HEALTH_URL="https://${EFFECTIVE_DOMAIN}/api/self-host/health"
 fi
 
 say "Waiting for Hivra health check (${HEALTH_URL})..."

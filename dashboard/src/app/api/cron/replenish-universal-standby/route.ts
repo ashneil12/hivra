@@ -1,6 +1,6 @@
-import crypto from "node:crypto";
 import { NextRequest } from "next/server";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { verifyBearerHeader } from "@/lib/bearer-auth";
 import {
   DEFAULT_STANDBY_POOL_MIN_VMS_PER_HOST,
   UNIVERSAL_STANDBY_POOL_CLASS,
@@ -14,13 +14,7 @@ import {
 export const maxDuration = 60;
 
 function authorizeCron(req: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET?.trim() ?? "";
-  if (!secret) return false;
-  const header = req.headers.get("authorization") ?? "";
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  const provided = match?.[1]?.trim() ?? "";
-  if (!provided || provided.length !== secret.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(secret));
+  return verifyBearerHeader(req.headers.get("authorization"), process.env.CRON_SECRET);
 }
 
 function configuredStandbyHosts(env: NodeJS.ProcessEnv = process.env): string[] {

@@ -2460,6 +2460,14 @@ describe("StripeWebhookService", () => {
         };
         builder.eq.mockImplementation(filter);
         builder.is.mockImplementation(filter);
+        if (table === "workspace_cloud_subscriptions") {
+          builder.then = (resolve: (value: unknown) => void) => {
+            const write: RecordedWrite | null = current;
+            if (!write || write.op !== "update") return resolve({ data: null, error: null });
+            const matchedSub = write.filters.some(([c, v]) => c === "stripe_subscription_id" && v === "sub_wc");
+            return resolve({ data: matchedSub ? [{ user_id: USER }] : [], error: null });
+          };
+        }
         if (table === "hermes_subscriptions") {
           builder.maybeSingle.mockImplementation(() => {
             if (readError) return Promise.resolve({ data: null, error: readError });
