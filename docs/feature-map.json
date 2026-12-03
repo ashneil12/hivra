@@ -32,32 +32,29 @@
       ]
     },
     {
-      "id": "pricing-and-compare",
-      "name": "Pricing and Comparison Pages",
+      "id": "agents-and-sandboxes",
+      "name": "Agents and Sandboxes Pages",
       "surface": "public",
       "risk": "normal",
       "routes": [
-        "/pricing",
-        "/compare",
         "/agents",
         "/sandboxes"
       ],
       "apiRoutes": [
-        "/api/billing/plan-ladder"
+        "/api/health"
       ],
       "owningFiles": [
-        "dashboard/src/app/pricing/pricing-content.ts"
+        "dashboard/src/app/agents/page.tsx"
       ],
       "unitTests": [
-        "dashboard/src/app/pricing/__tests__/page.test.tsx",
-        "dashboard/src/app/pricing/__tests__/pricing-table.test.tsx"
+        "dashboard/src/app/agents/__tests__/pages.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
       ],
       "readOnlyExplorerSafe": true,
       "verificationHints": [
-        "Verify tier prices match plan-ladder and comparison tables render SSR HTML."
+        "Verify agent catalog and sandbox pages render SSR HTML; commercial /pricing and /compare live in ashneil12/hivra-cloud."
       ]
     },
     {
@@ -100,8 +97,7 @@
         "/venice"
       ],
       "apiRoutes": [
-        "/api/billing/venice-promo",
-        "/api/billing/managed-venice/summary"
+        "/api/health"
       ],
       "owningFiles": [
         "dashboard/src/app/venice/page.tsx"
@@ -307,12 +303,7 @@
         "/dashboard/usage",
         "/dashboard/wallet"
       ],
-      "apiRoutes": [
-        "/api/billing/entitlements",
-        "/api/billing/usage",
-        "/api/billing/activity",
-        "/api/billing/subscribe"
-      ],
+      "apiRoutes": [],
       "owningFiles": [
         "dashboard/src/app/dashboard/billing/page.tsx",
         "dashboard/src/lib/services/stripe-webhook-service.ts"
@@ -386,32 +377,6 @@
       "readOnlyExplorerSafe": false,
       "verificationHints": [
         "Never mutate live Proxmox/Hetzner connections in automated runs."
-      ]
-    },
-    {
-      "id": "operator-ops",
-      "name": "Operator Ops Console",
-      "surface": "operator",
-      "risk": "high",
-      "routes": [
-        "/dashboard/ops",
-        "/dashboard/ops/catalog",
-        "/dashboard/ops/margins",
-        "/dashboard/ops/releases"
-      ],
-      "apiRoutes": [
-        "/api/ops/events",
-        "/api/ops/flags",
-        "/api/ops/catalog-health"
-      ],
-      "owningFiles": [
-        "dashboard/src/app/dashboard/ops/page.tsx"
-      ],
-      "unitTests": [],
-      "e2eSpecs": [],
-      "readOnlyExplorerSafe": false,
-      "verificationHints": [
-        "Operator-only surface; verify access gating rejects non-operator sessions."
       ]
     }
   ]

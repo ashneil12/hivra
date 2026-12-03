@@ -50,7 +50,6 @@ const SUSPECT_FILES: Record<OpsEventBucket, string[]> = {
   'client-runtime': [
     'dashboard/src/app/providers/OpsTelemetryProvider.tsx',
     'dashboard/src/app/dashboard/error.tsx',
-    'dashboard/src/app/dashboard/ops/page.tsx',
   ],
   browser: [
     'dashboard/src/app/api/instances/[id]/browser-stream/route.ts',
@@ -62,7 +61,6 @@ const SUSPECT_FILES: Record<OpsEventBucket, string[]> = {
   ],
   other: [
     'dashboard/src/lib/ops-events.ts',
-    'dashboard/src/app/dashboard/ops/page.tsx',
   ],
 };
 

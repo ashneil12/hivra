@@ -11,7 +11,6 @@ const suites = [
   "scripts/__tests__/verify-canary-release.test.mjs",
   "scripts/fetch-apple-root-certificates.test.mjs",
   "scripts/next-build-with-stale-lock-recovery.test.cjs",
-  "scripts/stage-litepaper.test.mjs",
 ];
 
 it.each(suites)("%s passes under node --test", (suite) => {

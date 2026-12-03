@@ -16,7 +16,7 @@
 import { getHivraTokenPhase, type HivraTokenPhase } from "@/lib/billing/token-registry";
 import { NON_AFFILIATION_LINE, SITE_DESCRIPTION } from "@/lib/brand-description";
 import { CONNECTED_SERVER_ELIGIBILITY, HOSTED_COMPUTE_NEEDS_PLAN_SHORT, HOSTED_COMPUTE_PAID_PLANS_DEFAULT, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
-import { HOSTED_AI, hostedSizes } from "@/app/pricing/pricing-content";
+import { HOSTED_AI, hostedSizes } from "@/lib/pricing-facts";
 import { HOSTED_COMPETITORS, hostedComparisonPath } from "@/lib/compare/hosted-competitors";
 import { ECOSYSTEM_STAGES } from "@/lib/ecosystem-map";
 import { SELF_HOST_QUICKSTART_URL } from "@/lib/public-project-links";

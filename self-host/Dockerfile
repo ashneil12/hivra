@@ -8,8 +8,6 @@ RUN npm ci
 FROM node:22-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/dashboard/node_modules ./dashboard/node_modules
-COPY THOUGHTS.md LITEPAPER.md WHITEPAPER.md TOKENOMICS.md ./
-COPY docs/litepaper ./docs/litepaper
 COPY dashboard ./dashboard
 WORKDIR /app/dashboard
 ENV HIVRA_AUTH_MODE=local \
