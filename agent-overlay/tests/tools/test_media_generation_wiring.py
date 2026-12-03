@@ -34,7 +34,10 @@ import hivra_overlay
 
 import model_tools  # noqa: F401 - import triggers discover_builtin_tools()
 from tools.registry import registry
-from toolsets import get_toolset, resolve_toolset
+try:
+    from tools.toolsets import get_toolset, resolve_toolset
+except ImportError:
+    from toolsets import get_toolset, resolve_toolset
 import tools.audio_generate_tool as audio_mod
 import tools.venice_extras_tool as extras_mod
 
@@ -331,7 +334,10 @@ class TestVeniceBackendsRegistered:
         assert transcription_registry.get_provider("venice") is not None
 
     def test_venice_is_not_a_builtin_name_that_would_shadow_the_plugin(self):
-        from tools.transcription_tools import BUILTIN_STT_PROVIDERS
+        try:
+            from speech.transcription.transcriber import BUILTIN_STT_PROVIDERS
+        except ImportError:
+            from tools.transcription_tools import BUILTIN_STT_PROVIDERS
         from tools.tts_tool import BUILTIN_TTS_PROVIDERS
 
         assert "venice" not in BUILTIN_TTS_PROVIDERS

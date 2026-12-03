@@ -45,7 +45,10 @@ def _capture_post(monkeypatch, resp):
 
 def test_not_a_builtin_so_the_plugin_registers():
     from agent import transcription_registry
-    from tools.transcription_tools import BUILTIN_STT_PROVIDERS
+    try:
+        from speech.transcription.transcriber import BUILTIN_STT_PROVIDERS
+    except ImportError:
+        from tools.transcription_tools import BUILTIN_STT_PROVIDERS
 
     assert "venice" not in BUILTIN_STT_PROVIDERS
     assert "venice" not in transcription_registry._BUILTIN_NAMES
@@ -88,7 +91,10 @@ class TestVeniceExplicitProvider:
     """The control plane writes stt.provider: venice (replaces the old venice-autopair fork seam)."""
 
     def _no_other_backend(self, monkeypatch):
-        import tools.transcription_tools as tt
+        try:
+            import speech.transcription.transcriber as tt
+        except ImportError:
+            import tools.transcription_tools as tt
 
         monkeypatch.setattr(tt, "_detect_local_backend", lambda: None)
         monkeypatch.setattr(tt, "_CLOUD_PROVIDER_SPECS", {})
