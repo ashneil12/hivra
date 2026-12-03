@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   getTelegramWakeSetting,
@@ -17,7 +17,8 @@ import { holdAutoWake, releaseAutoWake } from "../useAgentWake";
 import { ManageChannelWake } from "./ManageChannelWake";
 import { manageButtonGhost, manageCard, manageDisabled, manageLabel, manageMuted, manageSpin } from "./manage-styles";
 
-type Busy = "policy" | "always_on" | "telegram" | "nap" | "hibernate" | "wake" | null;
+type ActionBusy = "nap" | "hibernate" | "wake" | null;
+type SavingSwitches = { policy: boolean; always_on: boolean; telegram: boolean };
 
 /** Plain words for how a manual sleep ended. */
 function sleepNote(tier: "nap" | "hibernate", outcome: string): string {
@@ -63,10 +64,13 @@ function Switch({ checked, label, disabled, busy, onToggle }: {
 export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; onChanged: () => void }) {
   const view = agentSleepView(agent);
   const [saved, setSaved] = useState<{ agentId: string; policy: AgentSleepPolicy | null; alwaysOn: boolean } | null>(null);
-  const [busy, setBusy] = useState<Busy>(null);
+  const [optimisticSleep, setOptimisticSleep] = useState<{ agentId: string; policy?: AgentSleepPolicy | null; alwaysOn?: boolean } | null>(null);
+  const [optimisticTelegram, setOptimisticTelegram] = useState<{ agentId: string; enabled: boolean } | null>(null);
+  const [savingSwitches, setSavingSwitches] = useState<SavingSwitches>({ policy: false, always_on: false, telegram: false });
+  const [actionBusy, setActionBusy] = useState<ActionBusy>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  // Only asked for when its switches are on, and shown only for an agent with a Telegram bot.
+  const sleepReqRef = useRef(0);
   const [telegram, setTelegram] = useState<{ agentId: string; setting: TelegramWakeSetting } | null>(null);
   useEffect(() => {
     if (!telegramWakeUiEnabled()) return;
@@ -78,80 +82,107 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
   }, [agent.id]);
   const telegramSetting = telegram?.agentId === agent.id ? telegram.setting : null;
 
-  // What was just saved shows at once; until then the agent's own row says.
   const own = saved?.agentId === agent.id ? saved : null;
-  const policy = own ? own.policy : agent.sleep_policy ?? null;
+  const optSleep = optimisticSleep?.agentId === agent.id ? optimisticSleep : null;
+  const policy = optSleep?.policy !== undefined ? optSleep.policy : own ? own.policy : agent.sleep_policy ?? null;
   const holderSeat = agent.seat_funding === "holder";
-  const storedAlwaysOn = own ? own.alwaysOn : agent.always_on;
+  const storedAlwaysOn = optSleep?.alwaysOn !== undefined ? optSleep.alwaysOn : own ? own.alwaysOn : agent.always_on;
   const alwaysOn = !holderSeat && storedAlwaysOn === true;
   const sleepWhenIdle = holderSeat ? storedAlwaysOn === false && (policy === "full" || policy === "t1") : policy === "full";
+  const telegramChecked = optimisticTelegram?.agentId === agent.id ? optimisticTelegram.enabled : Boolean(telegramSetting?.enabled);
   const asleep = view !== "awake";
 
   const save = async (which: "policy" | "always_on", patch: { sleep_policy?: "off" | "full"; always_on?: boolean }) => {
-    if (busy) return;
-    setBusy(which);
+    if (savingSwitches[which] || actionBusy !== null) return;
+    const reqId = ++sleepReqRef.current;
+    setSavingSwitches((prev) => ({ ...prev, [which]: true }));
+    setOptimisticSleep((prev) => ({
+      agentId: agent.id,
+      ...(prev?.agentId === agent.id ? prev : {}),
+      ...(patch.sleep_policy !== undefined ? { policy: patch.sleep_policy } : {}),
+      ...(patch.always_on !== undefined ? { alwaysOn: patch.always_on } : {}),
+      ...(holderSeat && patch.sleep_policy === "full" ? { alwaysOn: false } : {}),
+    }));
     setError(null);
     setNote(null);
     try {
       const result = await saveAgentSleepSettings(agent.id, patch);
-      setSaved({ agentId: agent.id, policy: result.sleep_policy, alwaysOn: result.always_on });
+      if (sleepReqRef.current === reqId) {
+        setSaved({ agentId: agent.id, policy: result.sleep_policy, alwaysOn: result.always_on });
+        setOptimisticSleep(null);
+      }
       onChanged();
     } catch (cause) {
+      setOptimisticSleep((prev) => {
+        if (!prev || prev.agentId !== agent.id) return null;
+        const next = { ...prev };
+        if (which === "policy") {
+          delete next.policy;
+          if (holderSeat) delete next.alwaysOn;
+        } else {
+          delete next.alwaysOn;
+        }
+        return next.policy === undefined && next.alwaysOn === undefined ? null : next;
+      });
       setError(cause instanceof Error ? cause.message : "Could not save this setting.");
     } finally {
-      setBusy(null);
+      setSavingSwitches((prev) => ({ ...prev, [which]: false }));
     }
   };
 
   const saveTelegram = async (enabled: boolean) => {
-    if (busy) return;
-    setBusy("telegram");
+    if (savingSwitches.telegram || actionBusy !== null) return;
+    setSavingSwitches((prev) => ({ ...prev, telegram: true }));
+    setOptimisticTelegram({ agentId: agent.id, enabled });
     setError(null);
     setNote(null);
     try {
       const setting = await saveTelegramWakeSetting(agent.id, enabled);
       setTelegram({ agentId: agent.id, setting });
+      setOptimisticTelegram(null);
       onChanged();
     } catch (cause) {
+      setOptimisticTelegram(null);
       setError(cause instanceof Error ? cause.message : "Could not save this setting.");
     } finally {
-      setBusy(null);
+      setSavingSwitches((prev) => ({ ...prev, telegram: false }));
     }
   };
 
+  const anySaving = savingSwitches.policy || savingSwitches.always_on || savingSwitches.telegram;
+  const actionsIdle = actionBusy === null && !anySaving;
+
   const sleepNow = async (tier: "nap" | "hibernate") => {
-    if (busy) return;
-    setBusy(tier);
+    if (!actionsIdle) return;
+    setActionBusy(tier);
     setError(null);
     setNote(null);
     try {
       const result = await sleepAgentNow(agent.id, tier);
-      // The owner asked for this sleep: the page must not wake the agent again by itself.
       if (result.outcome === "slept") holdAutoWake(agent.id);
       setNote(sleepNote(tier, result.outcome));
       onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not put your agent to sleep.");
     } finally {
-      setBusy(null);
+      setActionBusy(null);
     }
   };
 
   const wakeNow = async () => {
-    if (busy) return;
-    setBusy("wake");
+    if (!actionsIdle) return;
+    setActionBusy("wake");
     setError(null);
     setNote(null);
     releaseAutoWake(agent.id);
     const result = await wakeAgent(agent.id);
     if (result.state === "failed") setError(result.message);
     else setNote(result.state === "awake" ? "Your agent is awake." : "Your agent is still waking up.");
-    setBusy(null);
+    setActionBusy(null);
     onChanged();
   };
 
-  const idle = busy === null;
-  const sleepDisabled = !idle || asleep;
+  const sleepDisabled = !actionsIdle || asleep;
   return (
     <div style={{ display: "grid", gap: 10 }} data-testid="manage-sleep">
       <div className="mono" style={manageLabel}>Sleep</div>
@@ -160,14 +191,14 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
           <Switch
             checked={sleepWhenIdle && !alwaysOn}
             label="Sleep when idle"
-            disabled={!idle || alwaysOn || (holderSeat && sleepWhenIdle)}
-            busy={busy === "policy"}
+            disabled={savingSwitches.policy || actionBusy !== null || alwaysOn || (holderSeat && sleepWhenIdle)}
+            busy={savingSwitches.policy}
             onToggle={() => void save("policy", { sleep_policy: sleepWhenIdle ? "off" : "full" })}
           />
           <div style={{ display: "grid", gap: 2 }}>
             <div style={{ fontSize: 12.5, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 6 }}>
               Sleep when idle
-              {busy === "policy" ? <Loader2 size={12} style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
+              {savingSwitches.policy ? <Loader2 size={12} style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
             </div>
             <div style={{ fontSize: 11.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
               {holderSeat
@@ -180,14 +211,14 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
           <Switch
             checked={alwaysOn}
             label="Keep awake"
-            disabled={!idle || holderSeat}
-            busy={busy === "always_on"}
+            disabled={savingSwitches.always_on || actionBusy !== null || holderSeat}
+            busy={savingSwitches.always_on}
             onToggle={() => void save("always_on", { always_on: !alwaysOn })}
           />
           <div style={{ display: "grid", gap: 2 }}>
             <div style={{ fontSize: 12.5, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 6 }}>
               Keep awake
-              {busy === "always_on" ? <Loader2 size={12} style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
+              {savingSwitches.always_on ? <Loader2 size={12} style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
             </div>
             <div style={{ fontSize: 11.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
               {holderSeat
@@ -199,16 +230,16 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
         {telegramSetting?.available ? (
           <div style={{ display: "flex", alignItems: "flex-start", gap: 10, borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}>
             <Switch
-              checked={telegramSetting.enabled}
+              checked={telegramChecked}
               label="Wake on Telegram messages"
-              disabled={!idle}
-              busy={busy === "telegram"}
-              onToggle={() => void saveTelegram(!telegramSetting.enabled)}
+              disabled={savingSwitches.telegram || actionBusy !== null}
+              busy={savingSwitches.telegram}
+              onToggle={() => void saveTelegram(!telegramChecked)}
             />
             <div style={{ display: "grid", gap: 2 }}>
               <div style={{ fontSize: 12.5, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 6 }}>
                 Wake on Telegram messages
-                {busy === "telegram" ? <Loader2 size={12} style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
+                {savingSwitches.telegram ? <Loader2 size={12} style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
               </div>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
                 Your agent can sleep while connected to Telegram, and a new message wakes it in a few seconds.
@@ -216,18 +247,18 @@ export function ManageSleepSettings({ agent, onChanged }: { agent: HivraAgent; o
             </div>
           </div>
         ) : null}
-        <ManageChannelWake agentId={agent.id} disabled={!idle} onChanged={onChanged} />
+        <ManageChannelWake agentId={agent.id} disabled={actionBusy !== null} onChanged={onChanged} />
         <div style={{ borderTop: "1px solid var(--etched-border)", paddingTop: 12, display: "grid", gap: 8 }}>
           <div style={manageMuted}>For testing: put this agent to sleep now, or wake it.</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" disabled={sleepDisabled} onClick={() => void sleepNow("nap")} style={manageDisabled(manageButtonGhost, sleepDisabled)}>
-              {busy === "nap" ? <Loader2 size={14} style={manageSpin} /> : null} Nap now
+              {actionBusy === "nap" ? <Loader2 size={14} style={manageSpin} /> : null} Nap now
             </button>
             <button type="button" disabled={sleepDisabled} onClick={() => void sleepNow("hibernate")} style={manageDisabled(manageButtonGhost, sleepDisabled)}>
-              {busy === "hibernate" ? <Loader2 size={14} style={manageSpin} /> : null} Hibernate now
+              {actionBusy === "hibernate" ? <Loader2 size={14} style={manageSpin} /> : null} Hibernate now
             </button>
-            <button type="button" disabled={!idle || !asleep} onClick={() => void wakeNow()} style={manageDisabled(manageButtonGhost, !idle || !asleep)}>
-              {busy === "wake" ? <Loader2 size={14} style={manageSpin} /> : null} Wake
+            <button type="button" disabled={!actionsIdle || !asleep} onClick={() => void wakeNow()} style={manageDisabled(manageButtonGhost, !actionsIdle || !asleep)}>
+              {actionBusy === "wake" ? <Loader2 size={14} style={manageSpin} /> : null} Wake
             </button>
           </div>
         </div>

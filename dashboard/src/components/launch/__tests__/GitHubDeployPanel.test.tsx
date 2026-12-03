@@ -187,4 +187,55 @@ describe("GitHubDeployPanel", () => {
     expect(chosenRuntime.services).toHaveLength(2);
     expect(chosenRuntime.services[1].env).toEqual({ SITE_URL: "${HIVRA_PUBLIC_ORIGIN}" });
   });
+
+  test("shows polite loading status during detection and discloses optional fields only when pre-populated", async () => {
+    let resolveInspect!: (res: Response) => void;
+    global.fetch = jest.fn().mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { resolveInspect = resolve; }),
+    ) as unknown as typeof fetch;
+
+    const { unmount } = render(<GitHubDeployPanel onSelectGitHubDeploy={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText("GitHub repository URL"), {
+      target: { value: "https://github.com/example/manual-app" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Checking repository files…");
+    expect(screen.getByRole("button", { name: "Detecting..." })).toHaveAttribute("aria-busy", "true");
+
+    const manualBlank: GitHubInspectResponse = {
+      ...MOCK_N8N_RESPONSE,
+      repo: { ...MOCK_N8N_RESPONSE.repo, fullName: "example/manual-app" },
+      detection: { source: "manual", confidence: "low", detectedFile: null, warnings: [] },
+      runtime: null,
+      manualHints: {
+        containerPort: 8080,
+        healthPath: "/",
+        volumes: [{ name: "data", mountPath: "/data" }],
+        env: {},
+        generatedSecrets: [],
+      },
+    };
+    resolveInspect({ ok: true, json: async () => ({ data: manualBlank }) } as Response);
+
+    await waitFor(() => expect(screen.getByText("example/manual-app")).toBeInTheDocument());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    const closedOptional = screen.getByText("Optional storage, health & environment").closest("details")!;
+    expect(closedOptional).not.toHaveAttribute("open");
+    unmount();
+
+    global.fetch = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: MOCK_N8N_RESPONSE }),
+    }) as unknown as typeof fetch;
+    render(<GitHubDeployPanel onSelectGitHubDeploy={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText("GitHub repository URL"), {
+      target: { value: "https://github.com/n8n-io/n8n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+
+    await waitFor(() => expect(screen.getByText("n8n-io/n8n")).toBeInTheDocument());
+    const openOptional = screen.getByText("Optional storage, health & environment").closest("details")!;
+    expect(openOptional).toHaveAttribute("open");
+  });
 });

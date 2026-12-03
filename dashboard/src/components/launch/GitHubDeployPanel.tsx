@@ -80,9 +80,9 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
   const [snippetInput, setSnippetInput] = useState("");
   const autoInspectedRef = useRef<string | null>(null);
 
-  // Editable container overrides (used for manual fallback or user tweaks)
   const [customizing, setCustomizing] = useState(false);
   const [hasEditedFields, setHasEditedFields] = useState(false);
+  const [optionalOpen, setOptionalOpen] = useState(false);
   const [imageInput, setImageInput] = useState("");
   const [portInput, setPortInput] = useState("8080");
   const [healthPathInput, setHealthPathInput] = useState("/");
@@ -100,22 +100,27 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
     setCustomizing(isManual);
     setHasEditedFields(isManual);
 
+    let nextHealthPath = "/";
+    let nextVolumeMount = "/data";
+    let nextEnvText = "";
+    let nextSecretsText = "";
+
     if (data.runtime?.kind === "docker-web") {
       setImageInput(`${data.runtime.imageRepo}:${data.runtime.imageTag}`);
       setPortInput(String(data.runtime.containerPort));
-      setHealthPathInput(data.runtime.healthPath);
-      setVolumeMountInput(data.runtime.volumes[0]?.mountPath ?? "/data");
-      setEnvText(formatEnvLines(data.runtime.env));
-      setSecretsText((data.runtime.generatedSecrets ?? []).join(", "));
+      nextHealthPath = data.runtime.healthPath;
+      nextVolumeMount = data.runtime.volumes[0]?.mountPath ?? "/data";
+      nextEnvText = formatEnvLines(data.runtime.env);
+      nextSecretsText = (data.runtime.generatedSecrets ?? []).join(", ");
     } else if (data.runtime?.kind === "docker-stack") {
       const stack = data.runtime;
       const webSvc = stack.services.find((s) => s.name === stack.web.service);
       setImageInput(webSvc ? `${webSvc.imageRepo}:${webSvc.imageTag}` : "");
       setPortInput(String(stack.web.containerPort));
-      setHealthPathInput(stack.web.healthPath);
-      setVolumeMountInput(webSvc?.volumes?.[0]?.mountPath ?? "/data");
-      setEnvText(formatEnvLines(webSvc?.env));
-      setSecretsText((webSvc?.generatedSecrets ?? []).join(", "));
+      nextHealthPath = stack.web.healthPath;
+      nextVolumeMount = webSvc?.volumes?.[0]?.mountPath ?? "/data";
+      nextEnvText = formatEnvLines(webSvc?.env);
+      nextSecretsText = (webSvc?.generatedSecrets ?? []).join(", ");
     } else {
       setImageInput(
         data.manualHints.imageRepo
@@ -123,11 +128,21 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
           : "",
       );
       setPortInput(String(data.manualHints.containerPort));
-      setHealthPathInput(data.manualHints.healthPath);
-      setVolumeMountInput(data.manualHints.volumes[0]?.mountPath ?? "/data");
-      setEnvText(formatEnvLines(data.manualHints.env));
-      setSecretsText(data.manualHints.generatedSecrets.join(", "));
+      nextHealthPath = data.manualHints.healthPath;
+      nextVolumeMount = data.manualHints.volumes[0]?.mountPath ?? "/data";
+      nextEnvText = formatEnvLines(data.manualHints.env);
+      nextSecretsText = data.manualHints.generatedSecrets.join(", ");
     }
+    setHealthPathInput(nextHealthPath);
+    setVolumeMountInput(nextVolumeMount);
+    setEnvText(nextEnvText);
+    setSecretsText(nextSecretsText);
+    setOptionalOpen(
+      (nextHealthPath.trim() !== "" && nextHealthPath.trim() !== "/") ||
+      (nextVolumeMount.trim() !== "" && nextVolumeMount.trim() !== "/data") ||
+      nextEnvText.trim().length > 0 ||
+      nextSecretsText.trim().length > 0,
+    );
   }, []);
 
   const runInspect = useCallback(
@@ -362,8 +377,8 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
             onChange={(e) => setUrl(e.target.value)}
           />
         </label>
-        <button type="submit" className={styles.detectButton} disabled={loading}>
-          {loading ? <Loader2 size={14} aria-hidden /> : null}
+        <button type="submit" className={styles.detectButton} disabled={loading} aria-busy={loading || undefined}>
+          {loading ? <Loader2 size={14} className={styles.spinner} aria-hidden /> : null}
           {loading ? "Detecting..." : "Detect"}
         </button>
       </form>
@@ -391,6 +406,13 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
           </div>
         </div>
       </details>
+
+      {loading ? (
+        <div className={styles.status} role="status" aria-live="polite">
+          <Loader2 size={14} className={styles.spinner} aria-hidden />
+          <span>Checking repository files…</span>
+        </div>
+      ) : null}
 
       {error ? (
         <div className={styles.error} role="alert">
@@ -505,60 +527,72 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
                   }}
                 />
               </label>
-              <label className={styles.field}>
-                <span>Health path</span>
-                <input
-                  type="text"
-                  value={healthPathInput}
-                  placeholder="/"
-                  onChange={(e) => {
-                    setCustomizing(true);
-                    setHasEditedFields(true);
-                    setHealthPathInput(e.target.value);
-                  }}
-                />
-              </label>
-              {inspected.runtime?.kind !== "docker-stack" ? (
-                <label className={styles.field}>
-                  <span>Persistent data path</span>
-                  <input
-                    type="text"
-                    value={volumeMountInput}
-                    placeholder="/data"
-                    onChange={(e) => {
-                      setCustomizing(true);
-                      setHasEditedFields(true);
-                      setVolumeMountInput(e.target.value);
-                    }}
-                  />
-                </label>
-              ) : null}
-              <label className={`${styles.field} ${styles.fieldFull}`}>
-                <span>Environment variables (KEY=VALUE, one per line)</span>
-                <textarea
-                  rows={3}
-                  value={envText}
-                  placeholder="APP_URL=${HIVRA_PUBLIC_ORIGIN}"
-                  onChange={(e) => {
-                    setCustomizing(true);
-                    setHasEditedFields(true);
-                    setEnvText(e.target.value);
-                  }}
-                />
-              </label>
-              <label className={`${styles.field} ${styles.fieldFull}`}>
-                <span>Auto-generated secrets (comma-separated env names)</span>
-                <input
-                  type="text"
-                  value={secretsText}
-                  placeholder="APP_SECRET, ADMIN_PASSWORD"
-                  onChange={(e) => {
-                    setCustomizing(true);
-                    setHasEditedFields(true);
-                    setSecretsText(e.target.value);
-                  }}
-                />
-              </label>
+              <details
+                className={styles.optionalDetails}
+                open={optionalOpen}
+                onToggle={(e) => {
+                  e.stopPropagation();
+                  setOptionalOpen((e.currentTarget as HTMLDetailsElement).open);
+                }}
+              >
+                <summary>Optional storage, health &amp; environment</summary>
+                <div className={styles.fields}>
+                  <label className={styles.field}>
+                    <span>Health path</span>
+                    <input
+                      type="text"
+                      value={healthPathInput}
+                      placeholder="/"
+                      onChange={(e) => {
+                        setCustomizing(true);
+                        setHasEditedFields(true);
+                        setHealthPathInput(e.target.value);
+                      }}
+                    />
+                  </label>
+                  {inspected.runtime?.kind !== "docker-stack" ? (
+                    <label className={styles.field}>
+                      <span>Persistent data path</span>
+                      <input
+                        type="text"
+                        value={volumeMountInput}
+                        placeholder="/data"
+                        onChange={(e) => {
+                          setCustomizing(true);
+                          setHasEditedFields(true);
+                          setVolumeMountInput(e.target.value);
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                  <label className={`${styles.field} ${styles.fieldFull}`}>
+                    <span>Environment variables (KEY=VALUE, one per line)</span>
+                    <textarea
+                      rows={3}
+                      value={envText}
+                      placeholder="APP_URL=${HIVRA_PUBLIC_ORIGIN}"
+                      onChange={(e) => {
+                        setCustomizing(true);
+                        setHasEditedFields(true);
+                        setEnvText(e.target.value);
+                      }}
+                    />
+                  </label>
+                  <label className={`${styles.field} ${styles.fieldFull}`}>
+                    <span>Auto-generated secrets (comma-separated env names)</span>
+                    <input
+                      type="text"
+                      value={secretsText}
+                      placeholder="APP_SECRET, ADMIN_PASSWORD"
+                      onChange={(e) => {
+                        setCustomizing(true);
+                        setHasEditedFields(true);
+                        setSecretsText(e.target.value);
+                      }}
+                    />
+                  </label>
+                </div>
+              </details>
             </div>
           </details>
 

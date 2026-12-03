@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { ArrowRight, Bot, Monitor } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/NavigationLink";
 import { canPrewakeAgent, prewakeAgent, scheduleHoverPrewake } from "@/lib/hivra/prewake-cache";
 
 import { fleetEntryHref } from "@/lib/hivra/fleet-sections";

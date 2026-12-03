@@ -26,6 +26,7 @@ const resources: DashboardResource[] = [
 ];
 const props = { userName: 'Test User', userEmail: 'test@example.com', resourceOwnerKey: 'owner-1' };
 const push = jest.fn();
+const prefetch = jest.fn();
 const refresh = jest.fn();
 let viewportWidth = 1280;
 let coarsePointer = false;
@@ -65,7 +66,7 @@ beforeEach(() => {
   });
   window.localStorage.clear();
   (usePathname as jest.Mock).mockReturnValue('/dashboard');
-  (useRouter as jest.Mock).mockReturnValue({ push });
+  (useRouter as jest.Mock).mockReturnValue({ push, prefetch });
   (useDashboardResources as jest.Mock).mockReturnValue({ resources, loading: false, errors: { hermes: null, hivra: null }, refresh });
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', ''); } });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open'); } });
@@ -619,6 +620,19 @@ describe('DashboardSidebar', () => {
       fireEvent.change(input, { target: { value: 'ubuntu' } });
       expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Recent']);
       expect(screen.getByRole('option')).toHaveTextContent('My desktop');
+      expect(screen.getByRole('option')).toHaveTextContent('Desktop');
+    });
+
+    it('dedupes router.prefetch when hovering or focusing switcher rows', () => {
+      opened(['x-desktop', 'desktop']);
+      render(<DashboardSidebar {...props} />);
+      openSwitcher();
+      const option = screen.getAllByRole('option')[0];
+      fireEvent.mouseEnter(option);
+      fireEvent.focus(option);
+      fireEvent.mouseEnter(option);
+      expect(prefetch).toHaveBeenCalledTimes(1);
+      expect(prefetch).toHaveBeenCalledWith('/dashboard/agent/desktop?tab=desktop');
     });
   });
 });

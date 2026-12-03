@@ -139,6 +139,25 @@ describe("ManageSleepSettings", () => {
     expect(mockSave).toHaveBeenCalledWith("agent-1", { sleep_policy: "full" });
   });
 
+  it("flips switches optimistically without disabling unrelated switches and rolls back cleanly on error", async () => {
+    let rejectPolicy!: (err: Error) => void;
+    mockSave.mockImplementationOnce(() => new Promise((_res, rej) => { rejectPolicy = rej; }));
+    render(<ManageSleepSettings agent={agent()} onChanged={jest.fn()} />);
+    const sleepToggle = screen.getByRole("switch", { name: "Sleep when idle" });
+    const keepAwakeToggle = screen.getByRole("switch", { name: "Keep awake" });
+
+    fireEvent.click(sleepToggle);
+
+    expect(sleepToggle).toHaveAttribute("aria-checked", "true");
+    expect(sleepToggle).toHaveAttribute("aria-busy", "true");
+    expect(keepAwakeToggle).toBeEnabled();
+
+    rejectPolicy(new Error("Network error"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Network error");
+    expect(sleepToggle).toHaveAttribute("aria-checked", "false");
+    expect(sleepToggle).not.toHaveAttribute("aria-busy");
+  });
+
   it("uses no dashes in its copy", () => {
     const { container } = render(<ManageSleepSettings agent={agent()} onChanged={jest.fn()} />);
     expect(container.textContent).not.toMatch(/[-–—]/);
@@ -193,5 +212,24 @@ describe("ManageSleepSettings: Wake on Telegram messages", () => {
     render(<ManageSleepSettings agent={agent()} onChanged={jest.fn()} />);
     fireEvent.click(await screen.findByRole("switch", { name: "Wake on Telegram messages" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Your agent needs to be awake");
+  });
+
+  it("flips Wake on Telegram messages optimistically and rolls back on failure without disabling Keep awake", async () => {
+    let rejectTelegram!: (err: Error) => void;
+    mockSaveTelegram.mockImplementationOnce(() => new Promise((_res, rej) => { rejectTelegram = rej; }));
+    render(<ManageSleepSettings agent={agent()} onChanged={jest.fn()} />);
+    const tgToggle = await screen.findByRole("switch", { name: "Wake on Telegram messages" });
+    const keepAwakeToggle = screen.getByRole("switch", { name: "Keep awake" });
+
+    fireEvent.click(tgToggle);
+
+    expect(tgToggle).toHaveAttribute("aria-checked", "true");
+    expect(tgToggle).toHaveAttribute("aria-busy", "true");
+    expect(keepAwakeToggle).toBeEnabled();
+
+    rejectTelegram(new Error("Could not save Telegram wake."));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save Telegram wake.");
+    expect(tgToggle).toHaveAttribute("aria-checked", "false");
+    expect(tgToggle).not.toHaveAttribute("aria-busy");
   });
 });

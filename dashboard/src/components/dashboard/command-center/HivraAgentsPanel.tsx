@@ -131,6 +131,16 @@ export function HivraAgentsPanel({
     return () => window.clearInterval(interval);
   }, [refresh]);
 
+  const prefetchedRef = useRef(new Set<string>());
+  const prefetch = useCallback(
+    (path: string) => {
+      const href = appendHivraQuery(path, hivraQuery);
+      if (prefetchedRef.current.has(href)) return;
+      prefetchedRef.current.add(href);
+      router.prefetch?.(href);
+    },
+    [router, hivraQuery],
+  );
   const go = useCallback(
     (path: string) => router.push(appendHivraQuery(path, hivraQuery)),
     [router, hivraQuery],
@@ -241,18 +251,22 @@ export function HivraAgentsPanel({
         </div>
       ) : null}
       <div className={styles.agentList}>
-        {visible.map((agent) => (
+        {visible.map((agent) => {
+          const targetPath =
+            agent.kind === "hermes"
+              ? `/dashboard/instances/${encodeURIComponent(agent.id)}`
+              : `/dashboard/agent/${encodeURIComponent(agent.id)}`;
+          return (
           <AgentRow
             key={agent.uid}
             agent={agent}
             actionsOpen={openActions === agent.uid}
             onActionsOpenChange={setRowActionsOpen}
+            onPrefetch={() => prefetch(targetPath)}
             onOpen={() =>
-              agent.kind === "hermes"
-                ? onOpenInstance
-                  ? onOpenInstance(agent.id)
-                  : go(`/dashboard/instances/${encodeURIComponent(agent.id)}`)
-                : go(`/dashboard/agent/${encodeURIComponent(agent.id)}`)
+              agent.kind === "hermes" && onOpenInstance
+                ? onOpenInstance(agent.id)
+                : go(targetPath)
             }
             onConsole={
               agent.kind === "hermes" && onOpenConsole
@@ -270,7 +284,8 @@ export function HivraAgentsPanel({
                 : undefined
             }
           />
-        ))}
+          );
+        })}
       </div>
       {!loading && !incomplete && inventory.length === 0 ? (
         <div className={styles.empty}>
@@ -318,6 +333,7 @@ function AgentRow({
   agent,
   actionsOpen,
   onActionsOpenChange,
+  onPrefetch,
   onOpen,
   onConsole,
   onTools,
@@ -325,6 +341,7 @@ function AgentRow({
   agent: UnifiedAgent;
   actionsOpen: boolean;
   onActionsOpenChange: (uid: string, open: boolean) => void;
+  onPrefetch?: () => void;
   onOpen: () => void;
   onConsole?: () => void;
   onTools?: () => void;
@@ -377,11 +394,21 @@ function AgentRow({
     action();
   };
 
+  const destinationLabel =
+    agent.resourceKind === "computer"
+      ? "Open computer"
+      : agent.surfaceKind === "dashboard"
+        ? "Open dashboard"
+        : "Open chat";
+
   return (
     <article className={styles.agentRow}>
       <button
         type="button"
         className={styles.agentPrimary}
+        title={destinationLabel}
+        onMouseEnter={onPrefetch}
+        onFocus={onPrefetch}
         onClick={onOpen}
         aria-label={`Open ${agent.name}, ${[agent.typeLabel, pair?.relation.toLowerCase(), pair?.placement, pair?.size, statusLabel, softwareLabel].filter(Boolean).join(", ")}`}
       >
@@ -393,8 +420,8 @@ function AgentRow({
           <small>
             {agent.typeLabel}
             {agent.model ? ` · ${agent.model}` : ""}
-            {/* The linked pair (ATT-11); its size sits in the resources column. */}
             {pair ? <span data-testid="agent-computer-pair"> · {[pair.relation, pair.placement].filter(Boolean).join(" · ")}</span> : null}
+            <span aria-hidden="true"> · {destinationLabel}</span>
           </small>
           {software && softwareLabel ? (
             <span className={styles.agentSoftware} data-badge={software.badge} data-testid="agent-software-tag" title={softwareTitle(software, agent.typeLabel)}>

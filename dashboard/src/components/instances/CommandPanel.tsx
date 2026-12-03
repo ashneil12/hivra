@@ -19,7 +19,7 @@
 // reads (one GET for the activity digest, one GET for integration statuses) and
 // delegates all connect flows back to surfaces that already exist.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   CalendarDays,
@@ -82,6 +82,21 @@ const COMMAND_PANEL_TOUCH_CSS = `${TOUCH_RULES('[data-cmdp][data-sheet]')}
 @media (pointer: coarse) {${TOUCH_RULES('[data-cmdp]')}}`;
 
 type StatusMap = Record<string, { configured?: boolean; partial?: boolean }>;
+
+function subscribeChannelsPref(notify: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('storage', notify);
+  return () => window.removeEventListener('storage', notify);
+}
+
+function readChannelsPref(): '1' | '0' | null {
+  try {
+    const v = window.localStorage.getItem('hivra_cmdpanel_channels_open');
+    return v === '1' || v === '0' ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 // A short, honest section header used across the rail.
 const KICKER: React.CSSProperties = {
@@ -439,15 +454,16 @@ export function CommandPanel({
     appsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
-  // ── Activity digest: one GET feeds both the Brief and Activity sections. ──
-  const [digest, setDigest] = useState<InstanceActivityDigest | null>(null);
-  const [digestLoading, setDigestLoading] = useState(true);
-  const [digestError, setDigestError] = useState<string | null>(null);
+  const [digestState, setDigestState] = useState<{
+    instanceId: string;
+    data: InstanceActivityDigest | null;
+    loaded: boolean;
+  }>({ instanceId, data: null, loaded: false });
+  const digest = digestState.instanceId === instanceId ? digestState.data : null;
+  const digestLoading = digestState.instanceId !== instanceId || !digestState.loaded;
 
   useEffect(() => {
     let alive = true;
-    setDigestLoading(true);
-    setDigestError(null);
     void (async () => {
       try {
         const res = await fetch(`/api/instances/${instanceId}/activity`, { cache: 'no-store' });
@@ -455,19 +471,23 @@ export function CommandPanel({
           | { success?: boolean; data?: InstanceActivityDigest }
           | null;
         if (!alive) return;
-        if (!res.ok || !json?.success || !json.data) {
-          setDigestError('Activity unavailable');
-          setDigest(null);
+        if (res.ok && json?.success && json.data) {
+          setDigestState({ instanceId, data: json.data, loaded: true });
         } else {
-          setDigest(json.data);
+          setDigestState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            loaded: true,
+          }));
         }
       } catch {
         if (alive) {
-          setDigestError('Activity unavailable');
-          setDigest(null);
+          setDigestState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            loaded: true,
+          }));
         }
-      } finally {
-        if (alive) setDigestLoading(false);
       }
     })();
     return () => {
@@ -475,8 +495,15 @@ export function CommandPanel({
     };
   }, [instanceId, instanceStatus]);
 
-  // ── Integration statuses for the compact quick-connect list. ──
-  const [statuses, setStatuses] = useState<StatusMap | null>(null);
+  const [statusesState, setStatusesState] = useState<{
+    instanceId: string;
+    data: StatusMap | null;
+    error: string | null;
+  }>({ instanceId, data: null, error: null });
+  const [statusesVersion, setStatusesVersion] = useState(0);
+  const retryStatuses = useCallback(() => setStatusesVersion((v) => v + 1), []);
+  const statuses = statusesState.instanceId === instanceId ? statusesState.data : null;
+  const statusesError = statusesState.instanceId === instanceId ? statusesState.error : null;
 
   useEffect(() => {
     let alive = true;
@@ -484,15 +511,30 @@ export function CommandPanel({
       try {
         const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: 'no-store' });
         const j = (await r.json().catch(() => null)) as { data?: { statuses?: StatusMap } } | null;
-        if (alive) setStatuses(j?.data?.statuses ?? {});
+        if (!alive) return;
+        if (r.ok && j?.data?.statuses) {
+          setStatusesState({ instanceId, data: j.data.statuses, error: null });
+        } else {
+          setStatusesState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            error: "Couldn't refresh channel status.",
+          }));
+        }
       } catch {
-        if (alive) setStatuses({});
+        if (alive) {
+          setStatusesState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            error: "Couldn't refresh channel status.",
+          }));
+        }
       }
     })();
     return () => {
       alive = false;
     };
-  }, [instanceId]);
+  }, [instanceId, instanceStatus, statusesVersion]);
 
   // ── Today's brief: prefer the agent-written brief (the latest run of the box's
   // seeded "Daily brief" job) over the static heuristic. Null until/unless the box
@@ -655,42 +697,23 @@ export function CommandPanel({
     [quickConnects, statuses],
   );
 
-  // Chat channels: EXPANDED by default until the user connects one — messaging
-  // the agent is the first onboarding move — then it auto-collapses to the "N
-  // connected" row. An explicit user toggle wins and stays sticky per browser.
-  const [channelsOpen, setChannelsOpen] = useState(false);
-  const channelsPrefSetRef = useRef(false);
-  useEffect(() => {
-    // Adopt an explicit stored preference on mount, if the user ever set one.
+  const storedChannelsPref = useSyncExternalStore(subscribeChannelsPref, readChannelsPref, () => null);
+  const [channelsOverride, setChannelsOverride] = useState<boolean | null>(null);
+  const channelsOpen =
+    channelsOverride !== null
+      ? channelsOverride
+      : storedChannelsPref !== null
+        ? storedChannelsPref === '1'
+        : statuses !== null && connectedChannelCount === 0;
+  const toggleChannels = useCallback(() => {
+    const next = !channelsOpen;
+    setChannelsOverride(next);
     try {
-      const stored = localStorage.getItem('hivra_cmdpanel_channels_open');
-      if (stored === '1' || stored === '0') {
-        channelsPrefSetRef.current = true;
-        setChannelsOpen(stored === '1');
-      }
+      localStorage.setItem('hivra_cmdpanel_channels_open', next ? '1' : '0');
     } catch {
       /* ignore */
     }
-  }, []);
-  useEffect(() => {
-    // No explicit preference → auto-expand while nothing is connected, collapse
-    // once ≥1 is. Waits for the integration-status read to resolve first.
-    if (channelsPrefSetRef.current) return;
-    if (statuses === null) return;
-    setChannelsOpen(connectedChannelCount === 0);
-  }, [statuses, connectedChannelCount]);
-  const toggleChannels = useCallback(() => {
-    setChannelsOpen((prev) => {
-      const next = !prev;
-      channelsPrefSetRef.current = true; // user chose — stop auto-managing.
-      try {
-        localStorage.setItem('hivra_cmdpanel_channels_open', next ? '1' : '0');
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  }, []);
+  }, [channelsOpen]);
 
   const brief = agentBrief ?? briefText(digest, digestLoading, agentName, workflowsVisible);
 
@@ -893,6 +916,44 @@ export function CommandPanel({
               {connectedChannelCount > 0 ? `${connectedChannelCount} connected` : 'Connect'}
             </span>
           </button>
+          {statusesError ? (
+            <div
+              role="status"
+              data-testid="command-panel-channels-error"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                fontSize: 11.5,
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--etched-border)',
+                background: 'var(--hg-fill-1)',
+                padding: '7px 10px',
+              }}
+            >
+              <span>{statusesError}</span>
+              <button
+                type="button"
+                onClick={retryStatuses}
+                className="mono cmdp-small"
+                style={{
+                  border: '1px solid var(--etched-border)',
+                  background: 'transparent',
+                  color: 'var(--ink-black)',
+                  fontSize: 10,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.1em',
+                  fontWeight: 700,
+                  padding: '4px 8px',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
           {channelsOpen ? (
             <div style={{ display: 'grid', gap: 8 }}>
               {quickConnects.map((meta) => {
@@ -904,7 +965,7 @@ export function CommandPanel({
                     Icon={meta.icon}
                     connected={Boolean(st?.configured)}
                     partial={Boolean(st?.partial)}
-                    loading={statuses === null}
+                    loading={statuses === null && !statusesError}
                     onClick={() => openChannels(meta.id)}
                   />
                 );
@@ -1038,7 +1099,7 @@ export function CommandPanel({
         {/* 6 ── Activity (live work + recent sessions). The onboarding checklist
             lives in its own top section now; Activity always shows live work. */}
         <Section title="Activity">
-          <AgentActivityDigest digest={digest} loading={digestLoading} error={digestError} />
+          <AgentActivityDigest digest={digest} loading={digestLoading} />
         </Section>
       </div>
 

@@ -50,6 +50,8 @@ const mockRemoveBoxMcp = jest.fn();
 const mockAddBoxMcp = jest.fn();
 const mockListBoxChatRuns = jest.fn();
 const mockGetAgentEvents = jest.fn();
+const mockSetBoxModel = jest.fn();
+const mockSetBoxRestrict = jest.fn();
 jest.mock("@/lib/hivra/agent-api", () => ({
   ...jest.requireActual("@/lib/hivra/agent-api"),
   browserToggle: (...args: unknown[]) => mockBrowserToggle(...args),
@@ -64,7 +66,9 @@ jest.mock("@/lib/hivra/agent-api", () => ({
   restoreAgentSnapshot: (...args: unknown[]) => mockRestoreAgentSnapshot(...args),
   getProviderResizeState: (...args: unknown[]) => mockGetProviderResizeState(...args),
   getBoxModel: async () => ({ model: null }),
+  setBoxModel: (...args: unknown[]) => mockSetBoxModel(...args),
   getBoxRestrict: async () => ({ restrict: "" }),
+  setBoxRestrict: (...args: unknown[]) => mockSetBoxRestrict(...args),
   listBoxMcp: (...args: unknown[]) => mockListBoxMcp(...args),
   removeBoxMcp: (...args: unknown[]) => mockRemoveBoxMcp(...args),
   addBoxMcp: (...args: unknown[]) => mockAddBoxMcp(...args),
@@ -106,6 +110,8 @@ describe("HivraManage lifecycle guidance", () => {
     mockFetchComputerContract.mockResolvedValue({ kind: "not_started", channel: "proxmox-seed" });
     mockListBoxChatRuns.mockResolvedValue(null);
     mockGetAgentEvents.mockResolvedValue([]);
+    mockSetBoxModel.mockResolvedValue({ ok: true });
+    mockSetBoxRestrict.mockResolvedValue({ ok: true });
   });
   const agent: HivraAgent = { id: "test-agent", name: "TEST", type: "codex", status: "running", cpu: 2, ram: 4, deployment_mode: "hivra-managed" };
   const plan: PlanInfo = { key: "command", name: "Command", subscribed: true, maxAgents: 8, maxCpuPerAgent: 8, maxRamPerAgent: 16, poolCpu: 24, poolRam: 128, usage: { agentCount: 3, usedCpu: 22, usedRam: 124 } };
@@ -979,6 +985,118 @@ describe("HivraManage lifecycle guidance", () => {
       renderAdvanced("https://box.example.com");
       expect(screen.getByRole("link", { name: "Open endpoint" }))
         .toHaveAttribute("href", "https://box.example.com");
+    });
+  });
+
+  describe("optimistic UI, graceful degradation, and progressive disclosure", () => {
+    const chatAgent: HivraAgent = {
+      ...agent,
+      computer_substrate: "proxmox-kvm",
+      chat_url: "https://box.example.com",
+      api_token: "test-token",
+    };
+
+    it("applies Permissions preset optimistically and rolls back on failure", async () => {
+      let resolveRestrict!: (res: { ok: boolean; error?: string }) => void;
+      mockSetBoxRestrict.mockImplementationOnce(() => new Promise((resolve) => { resolveRestrict = resolve; }));
+      render(<HivraManage agent={chatAgent} def={getAgent("codex")} plan={plan} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+      openSection("Model & tools");
+
+      const readOnly = await screen.findByRole("button", { name: "Read-only" });
+      fireEvent.click(readOnly);
+      expect(readOnly).toHaveAttribute("aria-pressed", "true");
+
+      await act(async () => { resolveRestrict({ ok: false, error: "Permissions refused" }); });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Permissions refused");
+      expect(screen.getByRole("button", { name: "Full access" })).toHaveAttribute("aria-pressed", "true");
+      expect(readOnly).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("applies Model selection optimistically and rolls back on failure", async () => {
+      let resolveModel!: (res: { ok: boolean; error?: string }) => void;
+      mockSetBoxModel.mockImplementationOnce(() => new Promise((resolve) => { resolveModel = resolve; }));
+      render(<HivraManage agent={chatAgent} def={getAgent("codex")} plan={plan} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+      openSection("Model & tools");
+
+      const defaultBtn = await screen.findByRole("button", { name: "Default" });
+      const otherBtn = screen.getAllByRole("button").find((b) => b !== defaultBtn && b.getAttribute("aria-pressed") === "false" && b.closest("div")?.contains(defaultBtn))!;
+      fireEvent.click(otherBtn);
+      expect(otherBtn).toHaveAttribute("aria-pressed", "true");
+
+      await act(async () => { resolveModel({ ok: false, error: "Model rejected" }); });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Model rejected");
+      expect(defaultBtn).toHaveAttribute("aria-pressed", "true");
+      expect(otherBtn).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("toggles Browser automation optimistically on paid plans and keeps Free-plan paywall synchronous", async () => {
+      const freePlan: PlanInfo = { ...plan, key: "free", name: "Free", subscribed: false };
+      const { unmount } = render(<HivraManage agent={chatAgent} def={getAgent("codex")} plan={freePlan} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+      openSection("Model & tools");
+      const freeToggle = screen.getByRole("switch", { name: "Enable browser automation" });
+      fireEvent.click(freeToggle);
+      expect(freeToggle).toHaveAttribute("aria-checked", "false");
+      expect(mockBrowserToggle).not.toHaveBeenCalled();
+      unmount();
+
+      let resolveToggle!: (res: { ok: boolean; error?: string }) => void;
+      mockBrowserToggle.mockImplementationOnce(() => new Promise((resolve) => { resolveToggle = resolve; }));
+      const onBrowserChange = jest.fn();
+      render(<HivraManage agent={chatAgent} def={getAgent("codex")} plan={plan} browserOn={false} onBrowserChange={onBrowserChange} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+      openSection("Model & tools");
+
+      const paidToggle = screen.getByRole("switch", { name: "Enable browser automation" });
+      fireEvent.click(paidToggle);
+      expect(paidToggle).toHaveAttribute("aria-checked", "true");
+      expect(paidToggle).toHaveAttribute("aria-busy", "true");
+      expect(onBrowserChange).not.toHaveBeenCalled();
+
+      await act(async () => { resolveToggle({ ok: false, error: "Browser failed to start" }); });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Browser failed to start");
+      expect(paidToggle).toHaveAttribute("aria-checked", "false");
+      expect(onBrowserChange).not.toHaveBeenCalled();
+    });
+
+    it("preserves already-loaded restore points above the error alert when a refresh fails", async () => {
+      mockListAgentSnapshots
+        .mockResolvedValueOnce({
+          supported: true,
+          maximum: 5,
+          snapshots: [{
+            id: "snap-1",
+            status: "ready",
+            retentionPolicy: "until_agent_delete",
+            createdAt: "2026-08-30T12:00:00.000Z",
+            readyAt: "2026-08-30T12:00:01.000Z",
+            lastRestoredAt: null,
+            restoreCount: 0,
+            error: null,
+          }],
+        })
+        .mockRejectedValueOnce(new Error("Host busy right now"));
+      render(<HivraManage agent={{ ...agent, computer_substrate: "proxmox-kvm" }} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+      openSection("Recovery");
+
+      expect(await screen.findByText("Restore point 1")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Create restore point" }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Host busy right now");
+      expect(screen.getByText("Restore point 1")).toBeVisible();
+      expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    });
+
+    it("tucks Maximum CPU and memory under Burst limits, closed by default unless burst ceilings exceed reserved", () => {
+      const { unmount } = render(<HivraManage agent={agent} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+      openSection("Resources");
+      const closedDetails = screen.getByText("Burst limits").closest("details")!;
+      expect(closedDetails).not.toHaveAttribute("open");
+      unmount();
+
+      render(<HivraManage agent={{ ...agent, cpu_max: 4, ram_max: 8 }} plan={plan} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+      openSection("Resources");
+      const openDetails = screen.getByText("Burst limits").closest("details")!;
+      expect(openDetails).toHaveAttribute("open");
     });
   });
 });

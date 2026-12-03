@@ -425,18 +425,24 @@ function HivraManageContent({
 
   const revokeAllowRule = useCallback(async (ruleId: string) => {
     if (acting) return;
+    const prev = allowRules;
     setActing("allow-rule"); setErr(null);
+    setAllowRules((rules) => rules.filter((rule) => rule.id !== ruleId));
     try {
       const res = await fetch(`/api/hivra/agents/${encodeURIComponent(agent.id)}/inbox-allow-rules?rule=${encodeURIComponent(ruleId)}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Couldn't remove that rule");
-      setAllowRules((rules) => rules.filter((rule) => rule.id !== ruleId));
-    } catch (e) { setErr({ slot: "permissions", message: (e as Error).message }); }
+    } catch (e) {
+      setAllowRules(prev);
+      setErr({ slot: "permissions", message: (e as Error).message });
+    }
     finally { setActing(null); }
-  }, [agent.id, acting]);
+  }, [agent.id, acting, allowRules]);
 
   const applyAskFirst = useCallback(async (next: boolean) => {
     if (acting) return;
+    const prev = askFirst;
     setActing("ask-first"); setErr(null);
+    setAskFirst((current) => (current ? { ...current, enabled: next } : { available: true, enabled: next }));
     try {
       const res = await fetch(`/api/hivra/agents/${encodeURIComponent(agent.id)}/ask-first`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: next }),
@@ -444,9 +450,12 @@ function HivraManageContent({
       const body = (await res.json().catch(() => null)) as { data?: { available?: boolean; enabled?: boolean }; error?: string; message?: string } | null;
       if (!res.ok) throw new Error(body?.error || body?.message || "Couldn't change Ask me first");
       setAskFirst({ available: true, enabled: Boolean(body?.data?.enabled) });
-    } catch (e) { setErr({ slot: "permissions", message: (e as Error).message }); }
+    } catch (e) {
+      setAskFirst(prev);
+      setErr({ slot: "permissions", message: (e as Error).message });
+    }
     finally { setActing(null); }
-  }, [agent.id, acting]);
+  }, [agent.id, acting, askFirst]);
 
   // MCP servers — list + add form state. Tools (curated bundles) install MCP
   // servers too, so the picker refreshes this same list on change.
@@ -491,6 +500,8 @@ function HivraManageContent({
   const [rram, setRram] = useState(Math.max(agent.ram, floor.ram));
   const [maximumCpu, setMaximumCpu] = useState(Math.max(agent.cpu_max ?? agent.cpu, agent.cpu, floor.cpu));
   const [maximumRam, setMaximumRam] = useState(Math.max(agent.ram_max ?? agent.ram, agent.ram, floor.ram));
+  const [burstOpen, setBurstOpen] = useState<boolean | null>(null);
+  const burstLimitsOpen = burstOpen ?? (maximumCpu > rcpu || maximumRam > rram);
   const cpuOptions = resourceOptions(CPU_OPTS, floor.cpu, agent.cpu, agent.cpu_max, rcpu, maximumCpu);
   const ramOptions = resourceOptions(RAM_OPTS, floor.ram, agent.ram, agent.ram_max, rram, maximumRam);
   useEffect(() => {
@@ -667,48 +678,58 @@ function HivraManageContent({
       setErr({ slot: "browser", message: "Check your Hivra Cloud plan before enabling browser automation." });
       return;
     }
-    // Browser automation is a paid feature — on Free, enabling it opens the
-    // upgrade paywall instead of a request that the resource gate would 403.
     if (next && isFreePlan) {
       setPaywallFeature("browser");
       return;
     }
+    const prev = bOn;
     setActing("browser"); setErr(null);
+    setBOn(next);
     try {
       const r = await browserToggle(agent.chat_url, next, agent.api_token);
       if (!r.ok) throw new Error(r.error || "Couldn't toggle browser automation");
-      setBOn(next);
       onBrowserChange?.(next);
     } catch (e) {
+      setBOn(prev);
       const message = (e as Error).message;
       setErr({ slot: "browser", message });
       if (PAID_PLAN_DENIAL_RE.test(message)) setPaywallFeature("browser");
     }
     finally { setActing(null); }
-  }, [agent.chat_url, agent.api_token, acting, isFreePlan, managedPlanUnknown, onBrowserChange]);
+  }, [agent.chat_url, agent.api_token, acting, bOn, isFreePlan, managedPlanUnknown, onBrowserChange]);
 
   const applyModel = useCallback(async (next: string) => {
     if (!agent.chat_url || acting) return;
+    const prevModel = model;
+    const prevCustom = customModel;
     setActing("model"); setErr(null);
+    setModel(next || null);
+    setCustomModel("");
     try {
       const r = await setBoxModel(agent.chat_url, next || null, agent.api_token);
       if (!r.ok) throw new Error(r.error || "Couldn't change the model");
-      setModel(next || null);
-      setCustomModel("");
-    } catch (e) { setErr({ slot: "model", message: (e as Error).message }); }
+    } catch (e) {
+      setModel(prevModel);
+      setCustomModel(prevCustom);
+      setErr({ slot: "model", message: (e as Error).message });
+    }
     finally { setActing(null); }
-  }, [agent.chat_url, agent.api_token, acting]);
+  }, [agent.chat_url, agent.api_token, acting, model, customModel]);
 
   const applyRestrict = useCallback(async (next: BoxRestrict) => {
     if (!agent.chat_url || acting) return;
+    const prev = restrict;
     setActing("restrict"); setErr(null);
+    setRestrict(next);
     try {
       const r = await setBoxRestrict(agent.chat_url, next, agent.api_token);
       if (!r.ok) throw new Error(r.error || "Couldn't change permissions");
-      setRestrict(next);
-    } catch (e) { setErr({ slot: "permissions", message: (e as Error).message }); }
+    } catch (e) {
+      setRestrict(prev);
+      setErr({ slot: "permissions", message: (e as Error).message });
+    }
     finally { setActing(null); }
-  }, [agent.chat_url, agent.api_token, acting]);
+  }, [agent.chat_url, agent.api_token, acting, restrict]);
 
   const addMcp = useCallback(async () => {
     if (!agent.chat_url || acting) return;
@@ -1196,6 +1217,7 @@ function HivraManageContent({
                       type="button"
                       role="switch"
                       aria-checked={bOn}
+                      aria-busy={acting === "browser" || undefined}
                       disabled={busy || lifecyclePending || (!bOn && managedPlanUnknown)}
                       onClick={() => void toggleBrowser(!bOn)}
                       title={bOn ? "Disable browser automation" : "Enable browser automation"}
@@ -1259,6 +1281,8 @@ function HivraManageContent({
                         <button
                           key={o.value || "default"}
                           type="button"
+                          aria-pressed={active}
+                          aria-busy={acting === "model" && active ? true : undefined}
                           disabled={busy}
                           onClick={() => { if (!active) void applyModel(o.value); }}
                           style={{
@@ -1350,6 +1374,7 @@ function HivraManageContent({
                             disabled={busy}
                             title={o.hint}
                             aria-pressed={active}
+                            aria-busy={acting === "restrict" && active ? true : undefined}
                             aria-describedby={hintId}
                             onClick={() => { if (!active) void applyRestrict(o.value); }}
                             style={{
@@ -1382,6 +1407,7 @@ function HivraManageContent({
                         type="button"
                         role="switch"
                         aria-checked={askFirst.enabled}
+                        aria-busy={acting === "ask-first" || undefined}
                         aria-label="Ask me first"
                         disabled={busy || agent.status !== "running"}
                         onClick={() => void applyAskFirst(!askFirst.enabled)}
@@ -1591,15 +1617,6 @@ function HivraManageContent({
                     })}
                     </div>
                   </fieldset>
-                  <fieldset aria-label="Maximum CPU" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
-                    <legend className="mono" style={{ ...label, marginBottom: 7 }}><Cpu size={12} /> Maximum CPU</legend>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      {cpuOptions.filter(n => n >= rcpu).map((n) => {
-                        const disabled = !resizeAllowed || n > maximumCapCpu;
-                        return <button key={`mc${n}`} type="button" disabled={disabled} aria-pressed={maximumCpu === n} onClick={() => setMaximumCpu(n)} style={{ border: "1px solid var(--etched-border)", background: maximumCpu === n ? "var(--gold-leaf)" : "transparent", color: maximumCpu === n ? "var(--hg-on-accent)" : disabled ? "var(--text-muted)" : "var(--text-secondary)", fontSize: 12, padding: "5px 11px", minHeight: 40, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "var(--font-mono), monospace", opacity: disabled ? 0.35 : 1 }}>{fmtNum(n)} CPU</button>;
-                      })}
-                    </div>
-                  </fieldset>
                   <fieldset aria-label="Reserved memory" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
                     <legend className="mono" style={{ ...label, marginBottom: 7 }}><MemoryStick size={12} /> Reserved memory</legend>
                     <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -1611,16 +1628,36 @@ function HivraManageContent({
                     })}
                     </div>
                   </fieldset>
-                  <fieldset aria-label="Maximum memory" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
-                    <legend className="mono" style={{ ...label, marginBottom: 7 }}><MemoryStick size={12} /> Maximum memory</legend>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      {ramOptions.filter(n => n >= rram).map((n) => {
-                        const disabled = !resizeAllowed || n > maximumCapRam;
-                        return <button key={`mr${n}`} type="button" disabled={disabled} aria-pressed={maximumRam === n} onClick={() => setMaximumRam(n)} style={{ border: "1px solid var(--etched-border)", background: maximumRam === n ? "var(--gold-leaf)" : "transparent", color: maximumRam === n ? "var(--hg-on-accent)" : disabled ? "var(--text-muted)" : "var(--text-secondary)", fontSize: 12, padding: "5px 11px", minHeight: 40, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "var(--font-mono), monospace", opacity: disabled ? 0.35 : 1 }}>{fmtNum(n)} GB</button>;
-                      })}
-                    </div>
-                  </fieldset>
                 </div>
+                <details
+                  open={burstLimitsOpen}
+                  onToggle={(e) => setBurstOpen((e.currentTarget as HTMLDetailsElement).open)}
+                  style={{ borderTop: "1px solid var(--etched-border)", paddingTop: 12 }}
+                >
+                  <summary className="mono" style={{ ...label, cursor: "pointer", userSelect: "none", padding: "8px 0" }}>
+                    Burst limits
+                  </summary>
+                  <div className="hm-resource-grid" style={{ marginTop: 12 }}>
+                    <fieldset aria-label="Maximum CPU" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
+                      <legend className="mono" style={{ ...label, marginBottom: 7 }}><Cpu size={12} /> Maximum CPU</legend>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        {cpuOptions.filter(n => n >= rcpu).map((n) => {
+                          const disabled = !resizeAllowed || n > maximumCapCpu;
+                          return <button key={`mc${n}`} type="button" disabled={disabled} aria-pressed={maximumCpu === n} onClick={() => setMaximumCpu(n)} style={{ border: "1px solid var(--etched-border)", background: maximumCpu === n ? "var(--gold-leaf)" : "transparent", color: maximumCpu === n ? "var(--hg-on-accent)" : disabled ? "var(--text-muted)" : "var(--text-secondary)", fontSize: 12, padding: "5px 11px", minHeight: 40, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "var(--font-mono), monospace", opacity: disabled ? 0.35 : 1 }}>{fmtNum(n)} CPU</button>;
+                        })}
+                      </div>
+                    </fieldset>
+                    <fieldset aria-label="Maximum memory" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
+                      <legend className="mono" style={{ ...label, marginBottom: 7 }}><MemoryStick size={12} /> Maximum memory</legend>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        {ramOptions.filter(n => n >= rram).map((n) => {
+                          const disabled = !resizeAllowed || n > maximumCapRam;
+                          return <button key={`mr${n}`} type="button" disabled={disabled} aria-pressed={maximumRam === n} onClick={() => setMaximumRam(n)} style={{ border: "1px solid var(--etched-border)", background: maximumRam === n ? "var(--gold-leaf)" : "transparent", color: maximumRam === n ? "var(--hg-on-accent)" : disabled ? "var(--text-muted)" : "var(--text-secondary)", fontSize: 12, padding: "5px 11px", minHeight: 40, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "var(--font-mono), monospace", opacity: disabled ? 0.35 : 1 }}>{fmtNum(n)} GB</button>;
+                        })}
+                      </div>
+                    </fieldset>
+                  </div>
+                </details>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                   <button type="button" disabled={busy || !canResize} onClick={() => { if (canResize) void requestRunEnding("resize"); }} style={{ ...btnDark, background: canResize ? "var(--ink-black)" : "transparent", color: canResize ? "var(--bg-surface)" : "var(--text-muted)", cursor: busy || !canResize ? "default" : "pointer", opacity: busy ? 0.6 : 1 }}>
                     {acting === "resize" || repliesCheck === "resize" ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : null}
@@ -1680,15 +1717,16 @@ function HivraManageContent({
                   <CapReasonLine cap={manage?.restorePoints} />
                   {errorFor("restore")}
 
-                  {snapshotsLoading && snapshots.length === 0 ? (
-                    <div role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading restore points…</div>
-                  ) : snapshotsError ? (
+                  {snapshotsError ? (
                     <div role="alert" style={{ fontSize: 12, color: "var(--hg-bad)", lineHeight: 1.5 }}>
                       {snapshotsError} <button type="button" onClick={() => void refreshSnapshots()} style={{ ...btnGhost, marginLeft: 8 }}>Retry</button>
                     </div>
-                  ) : snapshots.length === 0 ? (
+                  ) : null}
+                  {snapshotsLoading && snapshots.length === 0 ? (
+                    <div role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading restore points…</div>
+                  ) : snapshots.length === 0 && !snapshotsError ? (
                     <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No restore points yet.</div>
-                  ) : (
+                  ) : snapshots.length > 0 ? (
                     <div style={{ display: "grid", gap: 9 }}>
                       {snapshots.map((snapshot, index) => (
                         <div key={snapshot.id} style={{ border: "1px solid var(--etched-border)", padding: 12, display: "grid", gap: 9 }}>
@@ -1734,7 +1772,7 @@ function HivraManageContent({
                         </div>
                       ))}
                     </div>
-                  )}
+                  ) : null}
                   <div style={{ fontSize: 11.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
                     Up to {snapshotMaximum} restore points per computer. Destroying the computer removes its restore points too.
                   </div>

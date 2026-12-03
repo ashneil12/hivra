@@ -52,7 +52,7 @@ import { useRecordVisit } from "@/components/workspace/useRecordVisit";
 import { hermesRuntimeUid } from "@/lib/workspace/runtime-selection";
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
 
-import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { LoadingState } from "@/components/ui/LoadingState";
 interface Instance {
   id: string;
   name: string;
@@ -386,6 +386,7 @@ export default function InstanceDetailPage() {
   const [instance, setInstance] = useState<Instance | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryingStatus, setRetryingStatus] = useState(false);
   const [terminalVisible, setTerminalVisible] = useState(false);
   const [terminalMode] = useState<"shell" | "tui">("shell");
   const [explorerVisible, setExplorerVisible] = useState(false);
@@ -949,11 +950,11 @@ export default function InstanceDetailPage() {
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, height: "100%" }}>
-      <ThinkingOrb state="searching" size={32} />
+      <LoadingState label="Opening your agent…" compact />
     </div>
   );
 
-  if (error || !instance) return (
+  if (!instance) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, height: "100%", padding: 16, boxSizing: "border-box" }}>
       <div data-testid="instance-load-error" style={{ display: "grid", gap: 14, border: "1px solid var(--hg-bad)", background: "color-mix(in srgb, var(--hg-bad) 8%, transparent)", padding: 20, width: "min(480px, 100%)", boxSizing: "border-box" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -1115,6 +1116,57 @@ export default function InstanceDetailPage() {
             below) so it can never push the chat off a short phone screen, and
             the activation nudge moves below any system alert. */}
         <div className="instance-chat-banner-stack" style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+
+        {error ? (
+          <div
+            role="status"
+            data-testid="instance-stale-status-banner"
+            className="instance-chat-banner"
+            style={{
+              background: "color-mix(in srgb, var(--hg-bad) 8%, var(--bg-surface))",
+              borderBottom: "1px solid var(--hg-bad)",
+              padding: "8px 16px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+              zIndex: 55,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <AlertTriangle size={14} aria-hidden="true" style={{ color: "var(--hg-bad)", flexShrink: 0 }} />
+              <span style={{ fontSize: 12.5, color: "var(--hg-text)", overflowWrap: "anywhere" }}>
+                Status couldn&apos;t be refreshed: {error}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={retryingStatus}
+              onClick={() => {
+                setRetryingStatus(true);
+                void fetchInstance(false).finally(() => setRetryingStatus(false));
+              }}
+              className="mono"
+              style={{
+                minHeight: 32,
+                padding: "0 12px",
+                border: "1px solid var(--hg-bad)",
+                background: "transparent",
+                color: "var(--hg-bad)",
+                fontSize: 11,
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                cursor: retryingStatus ? "not-allowed" : "pointer",
+                opacity: retryingStatus ? 0.6 : 1,
+                flexShrink: 0,
+              }}
+            >
+              {retryingStatus ? "Retrying…" : "Retry"}
+            </button>
+          </div>
+        ) : null}
 
         {/* STORAGE USAGE BANNER — read-only disk warning (>=80% amber, >=95% red).
             Keyed on the real hermes_instances id, which IS sampled into

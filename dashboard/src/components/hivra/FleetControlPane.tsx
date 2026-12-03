@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Bot, Link2, Monitor, Plus, RotateCcw, Search, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/NavigationLink";
 import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode , useRef , useEffect } from "react";
 
