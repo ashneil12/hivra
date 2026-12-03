@@ -11,37 +11,15 @@
 # from the tab's ?arg=N. Nothing else is accepted from the URL.
 set -euo pipefail
 
-# Interactive terminals prefer hivra-sessiond (Rex-class durable sessions with
-# OSC 7501 status, OSC 7577 HMAC resume, and agent-drivable splits) when
-# installed and enabled, falling back transparently to private tmux sessions
-# on older boxes or when a legacy tmux session is already active for that slot.
+# Interactive terminals run inside a persistent tmux session: closing the tab
+# or losing the connection detaches instead of ending the work, and reopening
+# the tab re-attaches to the same session. Each terminal has a private socket
+# and inline options (-f /dev/null), so the owner's own tmux setup is untouched.
+# Mouse mode lets the wheel scroll the session history; Shift+drag still
+# selects. Only an interactive terminal (what ttyd starts) is wrapped;
+# otherwise persist returns and the caller runs its command directly.
 persist() {
   local socket="$1" session="$2" command="$3"
-  local has_legacy_tmux=0
-  if command -v tmux >/dev/null 2>&1 && tmux -L "$socket" has-session -t "$session" 2>/dev/null; then
-    has_legacy_tmux=1
-  fi
-  if [ -t 0 ] && [ "$has_legacy_tmux" -eq 0 ] && [ "${HIVRA_USE_SESSIOND:-1}" != "0" ] && command -v hivra >/dev/null 2>&1 && command -v hivra-sessiond >/dev/null 2>&1; then
-    local runtime_dir="${HIVRA_RUNTIME_DIR:-${XDG_RUNTIME_DIR:+${XDG_RUNTIME_DIR}/hivra}}"
-    if [ -z "$runtime_dir" ]; then
-      runtime_dir="${HOME:?HOME is required}/.local/state/hivra/run"
-    fi
-    local sock_path="${runtime_dir}/sessiond.sock"
-    local need_create=1
-    if hivra -S "$sock_path" term ls --json 2>/dev/null | grep -Fq "\"label\": \"${session}\""; then
-      need_create=0
-    fi
-    if [ "$need_create" -eq 1 ]; then
-      if [ -n "$command" ]; then
-        hivra -S "$sock_path" term new "$session" -- /bin/sh -lc "$command" >/dev/null 2>&1 || true
-      else
-        hivra -S "$sock_path" term new "$session" >/dev/null 2>&1 || true
-      fi
-    fi
-    if hivra -S "$sock_path" server status >/dev/null 2>&1; then
-      exec hivra -S "$sock_path" attach "$session"
-    fi
-  fi
   if [ -t 0 ] && command -v tmux >/dev/null 2>&1; then
     local term=tmux-256color
     infocmp "$term" >/dev/null 2>&1 || term=screen-256color
