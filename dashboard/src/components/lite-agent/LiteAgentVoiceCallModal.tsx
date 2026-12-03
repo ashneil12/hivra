@@ -441,7 +441,13 @@ export function LiteAgentVoiceCallModal({
               controller.phase === "thinking" ||
               controller.phase === "speaking") && (
               <ThinkingOrb
-                state={controller.phase === "thinking" ? "working" : "ready"}
+                state={
+                  controller.phase === "thinking"
+                    ? "working"
+                    : controller.phase === "speaking"
+                      ? "composing"
+                      : "breathing"
+                }
                 size={15}
               />
             )}

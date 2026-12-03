@@ -20,7 +20,7 @@ interface CatalogApp {
   toolCount: number;
 }
 
-const POPULAR_APPS: readonly Array<{ slug: string; name: string; hint: string }> = [
+const POPULAR_APPS: ReadonlyArray<{ slug: string; name: string; hint: string }> = [
   { slug: "gmail", name: "Gmail", hint: "Inbox & drafts" },
   { slug: "googlecalendar", name: "Calendar", hint: "Schedule & prep" },
   { slug: "posthog", name: "PostHog", hint: "Funnels & drop-offs" },
