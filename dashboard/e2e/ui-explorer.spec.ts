@@ -107,7 +107,6 @@ test.describe("non-destructive property-based UI explorer", () => {
         violations.push({ step, kind: "blank-page", detail: route });
       }
 
-      // Perform at most one safe read-only disclosure/tab click if available
       const safeButtons = page.locator("summary, [role='tab']");
       const count = await safeButtons.count();
       if (count > 0) {

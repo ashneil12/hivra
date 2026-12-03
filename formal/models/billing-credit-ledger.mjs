@@ -23,7 +23,6 @@ export function buildBillingCreditLedgerModel(faults = {}) {
     initStates() {
       return [
         {
-          // Wallet holds 2 paid units + 2 promo units initially (total 4)
           paidBalance: 2,
           promoBalance: 2,
           promoExpired: false,
@@ -47,10 +46,8 @@ export function buildBillingCreditLedgerModel(faults = {}) {
       const next = [];
       const walletTotal = s.paidBalance + s.promoBalance;
 
-      // Action 1: Promo grant expires (forfeits unspent promo balance)
       if (!s.promoExpired) {
         if (spendExpiredPromo) {
-          // Buggy mutant: marks expired flag without zeroing promoBalance
           next.push({
             action: "PROMO_EXPIRE",
             next: {
@@ -71,8 +68,6 @@ export function buildBillingCreditLedgerModel(faults = {}) {
         }
       }
 
-      // Action 2: Settle frontier request req1 (cost = 2)
-      // Must be idempotent on req1 and must NEVER touch starterAllowance
       const canSettleReq1 = allowDuplicateSettlement
         ? s.req1Settled < 2
         : s.req1Settled === 0;
@@ -97,7 +92,6 @@ export function buildBillingCreditLedgerModel(faults = {}) {
             },
           });
         } else if (allowFrontierOnStarter && s.starterAllowance >= 2) {
-          // Buggy mutant: falls back to starter allowance for frontier model
           next.push({
             action: "SETTLE_FRONTIER_REQ1_ON_STARTER",
             next: {
@@ -110,7 +104,6 @@ export function buildBillingCreditLedgerModel(faults = {}) {
         }
       }
 
-      // Action 3: Settle frontier request req2 (cost = 1)
       if (s.req2Settled === 0) {
         const spendablePromo = s.promoExpired
           ? (spendExpiredPromo ? s.promoBalance : 0)
@@ -133,7 +126,6 @@ export function buildBillingCreditLedgerModel(faults = {}) {
         }
       }
 
-      // Action 4: Customer top-up (+2 paid credits, bounded to 1 top-up)
       if (s.topUps === 0 && walletTotal <= 6) {
         next.push({
           action: "TOP_UP_WALLET",
@@ -145,7 +137,6 @@ export function buildBillingCreditLedgerModel(faults = {}) {
         });
       }
 
-      // Action 5: Refund req1 once (restores 2 paid credits if req1 settled)
       if (s.req1Settled >= 1 && !s.req1Refunded) {
         next.push({
           action: "REFUND_REQ1",
