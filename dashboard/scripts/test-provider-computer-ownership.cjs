@@ -1108,9 +1108,65 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const perfRuntimeDigest = createHash("sha256").update(JSON.stringify(perfRuntimeRows)).digest("hex");
     await db.exec(perfRuntime);
+    const launchSpeed = migration("20261201193500_provider_release_admission_2026_12_01_1.sql");
+    const launchSpeedRelease = require("../provisioner-releases/2026.12.01.1.json");
+    const launchSpeedRows = launchSpeedRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const launchSpeedDigest = createHash("sha256").update(JSON.stringify(launchSpeedRows)).digest("hex");
+    await db.exec(launchSpeed);
+    const harnessCveFix = migration("20261201202500_provider_release_admission_2026_12_01_2.sql");
+    const harnessCveFixRelease = require("../provisioner-releases/2026.12.01.2.json");
+    const harnessCveFixRows = harnessCveFixRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const harnessCveFixDigest = createHash("sha256").update(JSON.stringify(harnessCveFixRows)).digest("hex");
+    await db.exec(harnessCveFix);
+    const provisionerTurbo = migration("20261201230500_provider_release_admission_2026_12_02_1.sql");
+    const provisionerTurboRelease = require("../provisioner-releases/2026.12.02.1.json");
+    const provisionerTurboRows = provisionerTurboRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const provisionerTurboDigest = createHash("sha256").update(JSON.stringify(provisionerTurboRows)).digest("hex");
+    await db.exec(provisionerTurbo);
+    const callbackHeader = migration("20261202003000_provider_release_admission_2026_12_02_2.sql");
+    const callbackHeaderRelease = require("../provisioner-releases/2026.12.02.2.json");
+    const callbackHeaderRows = callbackHeaderRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const callbackHeaderDigest = createHash("sha256").update(JSON.stringify(callbackHeaderRows)).digest("hex");
+    await db.exec(callbackHeader);
+    const catalogPortRange = migration("20261202181500_provider_release_admission_2026_12_02_3.sql");
+    const catalogPortRangeRelease = require("../provisioner-releases/2026.12.02.3.json");
+    const catalogPortRangeRows = catalogPortRangeRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const catalogPortRangeDigest = createHash("sha256").update(JSON.stringify(catalogPortRangeRows)).digest("hex");
+    await db.exec(catalogPortRange);
+    const authHardening = migration("20261202224500_provider_release_admission_2026_12_02_4.sql");
+    const authHardeningRelease = require("../provisioner-releases/2026.12.02.4.json");
+    const authHardeningRows = authHardeningRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const authHardeningDigest = createHash("sha256").update(JSON.stringify(authHardeningRows)).digest("hex");
+    await db.exec(authHardening);
+    const auditHardening = migration("20261203030000_provider_release_admission_2026_12_03_1.sql");
+    const auditHardeningRelease = require("../provisioner-releases/2026.12.03.1.json");
+    const auditHardeningRows = auditHardeningRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const auditHardeningDigest = createHash("sha256").update(JSON.stringify(auditHardeningRows)).digest("hex");
+    await db.exec(auditHardening);
+    const containerSandbox = migration("20261203072000_provider_release_admission_2026_12_03_2.sql");
+    const containerSandboxRelease = require("../provisioner-releases/2026.12.03.2.json");
+    const containerSandboxRows = containerSandboxRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const containerSandboxDigest = createHash("sha256").update(JSON.stringify(containerSandboxRows)).digest("hex");
+    await db.exec(containerSandbox);
     const admittedPreparedRuntime = await admissionDefinitions();
     admittedPreparedRuntime.forEach((definition, index) => {
-      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest], [perfRuntimeRelease.version, perfRuntimeDigest]]) {
+      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest], [perfRuntimeRelease.version, perfRuntimeDigest], [launchSpeedRelease.version, launchSpeedDigest], [harnessCveFixRelease.version, harnessCveFixDigest], [provisionerTurboRelease.version, provisionerTurboDigest], [callbackHeaderRelease.version, callbackHeaderDigest], [catalogPortRangeRelease.version, catalogPortRangeDigest], [authHardeningRelease.version, authHardeningDigest], [auditHardeningRelease.version, auditHardeningDigest], [containerSandboxRelease.version, containerSandboxDigest]]) {
         assert.equal(occurrences(definition, `'${version}'`), 1);
         if (admissionFunctions[index].includes("identity_valid")) {
           assert.equal(occurrences(definition, `'bundleSha256'='${digest}' and p_identity->'bundle'->>'provisionerVersion'='${version}'`), 1);
@@ -1471,14 +1527,16 @@ async function main() {
     }, { bootId: other, boottimeMs: 0 }).identity;
     const historicalNativeIdentity = { ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
       provisionerVersion: "2026.08.31.3",
-      bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" } };
+      bundleSha256: "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec" },
+      nativeCleanup: { ...nativeIdentity.nativeCleanup,
+        closureSha256: "ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91" } };
     const nativeIdentityValid = identity => value(
       "select public.hivra_provider_native_identity_valid($1,$2,$3) as result", [identity, agent, op]);
     assert.equal(await nativeIdentityValid(nativeIdentity), true);
     assert.equal(await nativeIdentityValid(historicalNativeIdentity), true);
     for (const [provisionerVersion, bundleSha256] of [[memoryOvercommitRelease.version, memoryOvercommitDigest],
       [hermesReconnectRelease.version, hermesReconnectDigest]]) {
-      assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
+      assert.equal(await nativeIdentityValid({ ...historicalNativeIdentity, bundle: { ...nativeIdentity.bundle,
         provisionerVersion, bundleSha256 } }), true);
       assert.equal(await nativeIdentityValid({ ...nativeIdentity, bundle: { ...nativeIdentity.bundle,
         bundleSha256 } }), false);

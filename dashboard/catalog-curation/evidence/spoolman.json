@@ -1,0 +1,138 @@
+{
+  "slug": "spoolman",
+  "checkedAt": "2026-12-02T20:51:30.007Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Donkie/Spoolman is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Donkie/Spoolman",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/donkie/spoolman:0.27.1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/donkie/spoolman:0.27.1",
+        "digest": "sha256:1ebb4f6a62c2e72a07f18b07ebfdbd96322f5bc2eb72570af3088f68d7c393b1",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.2s",
+      "evidence": {
+        "container": "hivra-verify-spoolman-c3nj8f",
+        "hostPort": 3664,
+        "image": "ghcr.io/donkie/spoolman:0.27.1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-spoolman-c3nj8f",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3664:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-spoolman-c3nj8f-spoolman:/home/app/.local/share/spoolman",
+          "ghcr.io/donkie/spoolman:0.27.1"
+        ],
+        "pullStdout": " Pull complete\nf465d9e07781: Pull complete\n8ec3d13d6896: Pull complete\n50f3ae65b62a: Pull complete\n0ff2326cc2ae: Pull complete\n523fb391a09b: Pull complete\nc4740881d4aa: Pull complete\n8bc412ff6c60: Pull complete\n02bc601bb44d: Pull complete\n2bd429086818: Pull complete\n4f4fb700ef54: Pull complete\n25910f595d64: Pull complete\nDigest: sha256:1ebb4f6a62c2e72a07f18b07ebfdbd96322f5bc2eb72570af3088f68d7c393b1\nStatus: Downloaded newer image for ghcr.io/donkie/spoolman:0.27.1\nghcr.io/donkie/spoolman:0.27.1\n",
+        "runStdout": "9fd324b92827adb57c976b0f1207ac59341cbcdf954fa034174c9eb69d261d2d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.2,
+          "attempts": 4
+        },
+        "memUsage": "106.6MiB / 7.747GiB",
+        "memBytes": 111778202
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-spoolman-c3nj8f",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59820,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n\n<html lang=\"en\" data-theme=\"dark\" dir=\"ltr\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"./favicon.svg\" />\n\t\t<link rel=\"apple-touch-icon\" href=\"./apple-touch-icon-180x180.png\" />\n\n\t\t<!-- Installability. The manifest sits at the deploy root and states start_url,\n\t\t     scope and its icon sources relative to itself, so an operator running under\n\t\t     SPOOLMAN_BASE_P",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/live.D71ugeDl.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 106.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 111778202,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

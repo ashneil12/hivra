@@ -1,0 +1,138 @@
+{
+  "slug": "onesearch",
+  "checkedAt": "2026-12-01T07:05:17.743Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "demigodmode/OneSearch is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "demigodmode/OneSearch",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/demigodmode/onesearch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/demigodmode/onesearch:latest",
+        "digest": "sha256:0cad21ed29a326734fc5eec1f372fa77853c4ba7219a90ef941064a7e38842e4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-onesearch-2fqmgv",
+        "hostPort": 3641,
+        "image": "ghcr.io/demigodmode/onesearch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-onesearch-2fqmgv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3641:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-onesearch-2fqmgv-onesearch-data:/app/data",
+          "-v",
+          "hivra-verify-onesearch-2fqmgv-onesearch-index:/app/meili_data",
+          "ghcr.io/demigodmode/onesearch:latest"
+        ],
+        "pullStdout": "ete\n54d69f14d022: Pull complete\n402da5c66011: Verifying Checksum\n402da5c66011: Download complete\n402da5c66011: Pull complete\n46d3091734a8: Verifying Checksum\n46d3091734a8: Download complete\n46d3091734a8: Pull complete\na5abd501dbaf: Verifying Checksum\na5abd501dbaf: Download complete\na5abd501dbaf: Pull complete\nDigest: sha256:0cad21ed29a326734fc5eec1f372fa77853c4ba7219a90ef941064a7e38842e4\nStatus: Downloaded newer image for ghcr.io/demigodmode/onesearch:latest\nghcr.io/demigodmode/onesearch:latest\n",
+        "runStdout": "b04b128dc04c75fde5bb80cc5a93ea2157030062b2c953d1372fef13eff7db6e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "172.6MiB / 7.652GiB",
+        "memBytes": 180984218
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-onesearch-2fqmgv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61439,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/onesearch-logo.svg?v=0.13.2\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>OneSearch - Self-hosted Search</title>\n    <meta name=\"description\" content=\"Fast, privacy-focused search for your homelab\" />\n    <script type=\"mo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C0G_eUkX.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.26.3</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 172.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 180984218,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

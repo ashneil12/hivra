@@ -1,0 +1,144 @@
+{
+  "slug": "filex",
+  "checkedAt": "2026-12-01T04:10:30.460Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "BRF-Tech/filex is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "BRF-Tech/filex",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/brf-tech/filex:slim linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/brf-tech/filex:slim",
+        "digest": "sha256:22e99c4ad82b17e4a703c922654850f4d30d536ba8b16550db8fde6d665af536",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-filex-blgtsp",
+        "hostPort": 3325,
+        "image": "ghcr.io/brf-tech/filex:slim",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-filex-blgtsp",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3325:5212",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-filex-blgtsp-data:/data",
+          "-v",
+          "hivra-verify-filex-blgtsp-storage-local:/var/lib/filex/local-storage",
+          "ghcr.io/brf-tech/filex:slim"
+        ],
+        "pullStdout": "1d: Verifying Checksum\n30b5cbc0831d: Download complete\n26d74905d4fc: Verifying Checksum\n26d74905d4fc: Download complete\n26d74905d4fc: Pull complete\ncabfe71c000f: Download complete\n94f3116acb10: Verifying Checksum\n94f3116acb10: Download complete\n94f3116acb10: Pull complete\n30b5cbc0831d: Pull complete\ncabfe71c000f: Pull complete\nDigest: sha256:22e99c4ad82b17e4a703c922654850f4d30d536ba8b16550db8fde6d665af536\nStatus: Downloaded newer image for ghcr.io/brf-tech/filex:slim\nghcr.io/brf-tech/filex:slim\n",
+        "runStdout": "17fe49e3a8742d2ad0b8b0731ab1fe69ed9d6c44dcd1d849cb84399e6aa6b592",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "22.55MiB / 7.652GiB",
+        "memBytes": 23645389
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-filex-blgtsp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /admin/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64723,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/admin/"
+          },
+          {
+            "hop": 2,
+            "path": "/admin/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/admin/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/admin/favicon.svg\" />\n    <!-- The Home Screen icon on iPhone and iPad (task #190). iOS reads this\n         link before the manifest's icons and has no SVG for it, so without a\n         PNG here \"Add to Home Screen\" could get a screenshot of the page\n         instead of the mark.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/admin/assets/index-CJUv6JaT.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23645389,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

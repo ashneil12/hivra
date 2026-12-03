@@ -1,0 +1,136 @@
+{
+  "slug": "nutwatch",
+  "checkedAt": "2026-12-01T07:27:29.506Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "JuanCF/nutwatch is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "JuanCF/nutwatch",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/juancf/nutwatch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/juancf/nutwatch:latest",
+        "digest": "sha256:d918cce63e3e0386b7fd4bcf9266936df3e65c014a43ff7e30b734e79d3944da",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nutwatch-lxbfwz",
+        "hostPort": 3743,
+        "image": "ghcr.io/juancf/nutwatch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nutwatch-lxbfwz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3743:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nutwatch-lxbfwz-nutwatch-data:/var/lib/nutwatch",
+          "ghcr.io/juancf/nutwatch:latest"
+        ],
+        "pullStdout": "ecksum\n4e9537669ae7: Download complete\n2d1f97ab8b02: Download complete\n2d1f97ab8b02: Pull complete\nce5a93cefbb0: Pull complete\n4c6ecd60cde1: Pull complete\nde52527debc9: Pull complete\nf725663b31e1: Pull complete\n13eee7987caa: Pull complete\n6eb2d0425d9d: Pull complete\n7e068590246b: Pull complete\n4e9537669ae7: Pull complete\nDigest: sha256:d918cce63e3e0386b7fd4bcf9266936df3e65c014a43ff7e30b734e79d3944da\nStatus: Downloaded newer image for ghcr.io/juancf/nutwatch:latest\nghcr.io/juancf/nutwatch:latest\n",
+        "runStdout": "6af2b256535367de32699ef9aaadc6c7b3060e3af1e2be9d14eff612b3a3653b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "42.63MiB / 7.652GiB",
+        "memBytes": 44700795
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nutwatch-lxbfwz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60376,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"theme-color\" content=\"#0a0c10\">\n  <title>NutWatch</title>\n  <link rel=\"icon\" type=\"image/x-icon\" href=\"/static/favicon.ico\">\n  <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/static/favicon-16x16.png\">\n  <link rel=\"icon\" type=\"image/png\" sizes",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/assets/index-Chccmzqq.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 42.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 44700795,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "beacon",
+  "checkedAt": "2026-12-01T07:13:32.824Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mihaitom/beacon is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mihaitom/beacon",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mihaitom/beacon:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mihaitom/beacon:latest",
+        "digest": "sha256:b3d91138f9f20996ccf3b211a6c6a143df0d0145b540d0ee07f8b79981f26273",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-beacon-bdfpg2",
+        "hostPort": 3682,
+        "image": "ghcr.io/mihaitom/beacon:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-beacon-bdfpg2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3682:7070",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-beacon-bdfpg2-data:/data",
+          "ghcr.io/mihaitom/beacon:latest"
+        ],
+        "pullStdout": "g Checksum\nb9528a2e51be: Download complete\nb9528a2e51be: Pull complete\n37a6670b64a9: Pull complete\nb566243d3ce0: Pull complete\n25c07d18c7f5: Pull complete\n6cfa60be8788: Pull complete\n579d9fbc77cf: Pull complete\n1be0002ca075: Pull complete\n2e0421339d0b: Pull complete\nd81affba3593: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:b3d91138f9f20996ccf3b211a6c6a143df0d0145b540d0ee07f8b79981f26273\nStatus: Downloaded newer image for ghcr.io/mihaitom/beacon:latest\nghcr.io/mihaitom/beacon:latest\n",
+        "runStdout": "65a4c16b5a8f23720daf80d1be21d4e6b473d2c8424b15d14993671c5651deaf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "116.2MiB / 7.652GiB",
+        "memBytes": 121844531
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-beacon-bdfpg2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55702,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- Cascade-layer order, before any stylesheet: the first stylesheet to\n         name a layer fixes its place, and the build links shared chunks of\n         Vuetify CSS ahead of the app's own. See the top of base.css. -->\n    <style>@layer base,vuetify-core,vuetify-components,vuetify-overrides,vuetify-utilities,vuetify-final",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-6cg0EnzQ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 116.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 121844531,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

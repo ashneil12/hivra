@@ -21,6 +21,12 @@ jest.mock("@/lib/services/proxmox-instance-service", () => ({
   removeProxmoxDormantArchive: jest.fn(),
 }));
 
+jest.mock("@/lib/billing/instance-entitlement", () => ({
+  resolveEffectiveSubscription: jest.fn().mockResolvedValue(null),
+  resolveWorkspaceCloudEntitlement: jest.fn().mockResolvedValue(null),
+  hasTokenTierInGrace: jest.fn().mockResolvedValue(false),
+}));
+
 const NOW = new Date("2026-05-14T20:30:00.000Z");
 
 const infra = {
@@ -117,6 +123,7 @@ function mockCandidateQuery(
   const candidateQuery: Record<string, jest.Mock> = {};
   candidateQuery.select = jest.fn().mockReturnValue(candidateQuery);
   candidateQuery.eq = jest.fn().mockReturnValue(candidateQuery);
+  candidateQuery.is = jest.fn().mockReturnValue(candidateQuery);
   candidateQuery.in = jest.fn().mockReturnValue(candidateQuery);
   candidateQuery.lt = jest.fn().mockReturnValue(candidateQuery);
   candidateQuery.order = jest.fn().mockReturnValue(candidateQuery);
@@ -215,6 +222,7 @@ function installDatabase(options: {
   const instanceSelect = () => {
     const query: Record<string, unknown> = {};
     query.eq = jest.fn(() => query);
+    query.is = jest.fn(() => query);
     query.in = jest.fn(() => query);
     query.lt = jest.fn(() => query);
     query.order = jest.fn(() => query);
@@ -989,6 +997,10 @@ describe("runDormantReclaimSweep", () => {
         query.eq = jest.fn((column: string, value: unknown) => {
           eqs.push([column, value]);
           predicates.push((r) => r[column] === value);
+          return query;
+        });
+        query.is = jest.fn((column: string, value: unknown) => {
+          predicates.push((r) => (r[column] ?? null) === value);
           return query;
         });
         query.in = jest.fn((column: string, values: unknown[]) => {

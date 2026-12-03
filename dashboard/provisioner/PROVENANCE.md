@@ -100,3 +100,19 @@ Release `2026.11.29.2` seals the Hermes guest gateway reconnect fix. The host wa
 Release `2026.11.29.3` seals the stock Ubuntu Jammy guest-agent package bootstrap fix. The host wake proxy, admission helper, and guest runtime assets are unchanged.
 
 Release `2026.11.30.1` seals guest runtime performance improvements in `hivra-chat/server.js`, `hivra-chat/chat-runs.cjs`, `hivra-chat/guarded-files.cjs`, and `local-browser-keeper.py` (head-only cached session title scanning, cached run metadata and throttled stream reconciliation, sized file read buffers, and bounded Chromium disk cache). The host wake proxy and admission helper are unchanged.
+
+Release `2026.12.01.1` seals launch and provisioning speed improvements in `provision-claude-code-box.sh`, `hivra-catalog-app.py`, `hivra-install-agent.py`, `hivra-provision-on-host.sh`, and `hivra-chat/server.js` (standalone access base and parallel binary downloads for non-CLI runtimes, single-pass Docker/Compose apt installs with fresh-list reuse, concurrent multi-service Docker pulls, overlapped Cloudflare tunnel registration during catalog app install, compressed tar bundle handoff, and faster readiness polling). The host wake proxy and admission helper are unchanged.
+
+Release `2026.12.01.2` seals dependency CVE overrides in `deepseek-harness/package.json` and compacted `deepseek-harness/package-lock.json` (clearing all 53 reported OSV vulnerabilities while staying under the 2 MiB guest bundle cap). The host wake proxy, admission helper, and other guest runtime assets are unchanged.
+
+Release `2026.12.02.1` collapses sequential `qm set` calls, adds verified LVM-thin base-template linked clones, signed host-to-dashboard progress/ready push callbacks, automatic Docker `max-concurrent-downloads: 10` and host registry-mirror detection, and the `universal-base` baked-image fast path.
+
+Release `2026.12.02.2` switches signed host-to-dashboard progress/ready push callbacks to `X-Hivra-Callback-Token` so Clerk Bearer JWT middleware never intercepts callback tokens.
+
+Release `2026.12.02.3` widens the guest loopback catalog-app port range from `3200..3999` to `3200..4999` in `hivra-catalog-app.py` and `hivra-chat/server.js` so the universal catalog scales cleanly past 1,000 verified apps.
+
+Release `2026.12.02.4` hardens guest direct sign-in password hashing to salted `scrypt` (refusing legacy unsalted SHA-256 records), replaces `bearerAuthed` regex matching with linear parsing, and uses static terminal-session patterns and HTML5 script end-tag matching in `hivra-chat/server.js`.
+
+Release `2026.12.03.1` blocks all `*.env` secret files in `hivra-chat/guarded-files.cjs` and passes non-image Codex attachments via the prompt preamble instead of `-i` in `hivra-chat/server.js`.
+
+Release `2026.12.03.2` adds bounded `userns` seccomp profile and `shmSizeMb` support to `hivra-catalog-app.py` for containerized Electron/Chromium sandboxes, and narrows catalog-app `/api/login` gateway reservations in `hivra-chat/server.js` to exact `/api/login/status` and `/api/login/complete` so catalog apps own `/api/login/*` endpoints.

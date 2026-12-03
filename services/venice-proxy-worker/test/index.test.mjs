@@ -39,7 +39,7 @@ const chat = (mf, value = body) => mf.dispatchFetch('https://proxy.example.test/
 
 test('keeps the Worker toolchain on the reviewed sharp security floor', () => {
   const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(lock.packages['node_modules/sharp']?.version, '0.35.4');
+  assert.equal(lock.packages['node_modules/sharp']?.version, '0.35.5');
   assert.equal(lock.packages['node_modules/miniflare']?.version, '5.20260918.0-alpha');
   assert.equal(lock.packages['node_modules/wrangler']?.version, '4.135.0');
 });
@@ -424,3 +424,18 @@ for (const [label, respond] of [
     assert.equal(release.userId, undefined);
   });
 }
+
+test('routes /anthropic/v1/* requests to /api/managed-venice/anthropic/v1/*', async (t) => {
+  const seen = [];
+  const harness = await create(t, (req) => {
+    seen.push(req.url);
+    return json({ id: 'msg_1' }, 200);
+  });
+  const res = await harness.mf.dispatchFetch('https://proxy.example.test/anthropic/v1/messages?beta=true', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': 'mv_test' },
+    body: JSON.stringify({ model: 'claude-sonnet', messages: [] }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(seen[0], `${base}/api/managed-venice/anthropic/v1/messages?beta=true`);
+});

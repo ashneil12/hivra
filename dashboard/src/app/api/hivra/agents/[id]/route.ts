@@ -7,6 +7,7 @@ export const runtime = "nodejs";
 // observations. Leave room for its bounded provider calls and finalization.
 export const maxDuration = 120;
 
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
@@ -32,6 +33,17 @@ import { advanceProviderAgentUpkeep, providerAgentUpkeepApplies } from "@/lib/hi
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { computerContractPlanFor } from "@/lib/agent-computers/computer-contract-input";
 import { getAccountMemory } from "@/lib/account-memory";
+import {
+  brainLinkRuntimeForType,
+  isSharedMemoryCompatibleType,
+} from "@/lib/agent-network/brain-compatibility";
+import {
+  getOrgBrainConfig,
+  issueBrainNonce,
+  recordBrainEnrollment,
+} from "@/lib/agent-network/brain-store";
+import { beginJoin } from "@/lib/agent-network/store";
+import { seedBrainLinkOntoBox } from "@/lib/hivra/brain-link-seed";
 import { bankrSkillsDirForType, seedBankrSkillsOntoBox } from "@/lib/hivra/bankr-skills-seed";
 import { installCuratedSkillsOnBox } from "@/lib/hivra/skill-install";
 import { coerceSkillIds } from "@/lib/hivra/template-skills";
@@ -104,11 +116,67 @@ async function maybeSeedBootstrap(
   // (read-only). Best-effort — getAccountMemory never throws (returns "" on any
   // failure), so a memory lookup miss can't block the one-time identity seed.
   const sharedMemory = await getAccountMemory(userId);
+  let sharedMemoryLinkEnabled = false;
+  let sharedMemoryOrgId: string | null = null;
+  let sharedMemoryIdentityId: string | null = null;
+  const agentType = (agent.type as string | null) ?? null;
+  const brainRuntime = brainLinkRuntimeForType(agentType);
+  if (supabaseAdmin && isSharedMemoryCompatibleType(agentType)) {
+    try {
+      const { data: personalOrg } = await supabaseAdmin
+        .from("hivra_orgs")
+        .select("id")
+        .eq("kind", "personal")
+        .eq("personal_owner_user_id", userId)
+        .maybeSingle();
+      if (personalOrg?.id) {
+        const orgId = String(personalOrg.id);
+        const brainConfig = await getOrgBrainConfig(supabaseAdmin, orgId);
+        if (
+          brainConfig?.sharedMemoryOptedInAt &&
+          !brainConfig.sharedMemoryOptedOutAt &&
+          brainConfig.autoJoinPersonalDefault
+        ) {
+          const { data: mapping } = await supabaseAdmin
+            .from("hivra_canonical_source_mappings")
+            .select("agent_identity_id")
+            .eq("user_id", userId)
+            .eq("source_kind", "hivra")
+            .eq("source_id", String(agent.id))
+            .maybeSingle();
+          const identityId = mapping?.agent_identity_id ? String(mapping.agent_identity_id) : null;
+          let optedOutOrRevoked = false;
+          if (identityId) {
+            const { data: enrollment } = await supabaseAdmin
+              .from("hivra_brain_enrollments")
+              .select("opted_out, status")
+              .eq("agent_identity_id", identityId)
+              .eq("org_id", orgId)
+              .maybeSingle();
+            if (
+              enrollment?.opted_out === true ||
+              enrollment?.status === "opted_out" ||
+              enrollment?.status === "revoked"
+            ) {
+              optedOutOrRevoked = true;
+            }
+          }
+          if (!optedOutOrRevoked) {
+            sharedMemoryLinkEnabled = true;
+            sharedMemoryOrgId = orgId;
+            sharedMemoryIdentityId = identityId;
+          }
+        }
+      }
+    } catch {
+      // Best-effort: never block agent bootstrap when shared memory config is unavailable.
+    }
+  }
   const res = await seedAgentBox(
     {
       id: String(agent.id),
       name: (agent.name as string | null) ?? null,
-      type: (agent.type as string | null) ?? null,
+      type: agentType,
       ip: (agent.ip as string | null) ?? null,
       vmid: (agent.vmid as number | null) ?? null,
       goal: (agent.goal as string | null) ?? null,
@@ -121,10 +189,68 @@ async function maybeSeedBootstrap(
       soulPromptId: (agent.soul_prompt_id as string | null) ?? null,
       llm,
       sharedMemory,
+      ...(sharedMemoryLinkEnabled ? { sharedMemoryLinkEnabled: true } : {}),
     },
     authority,
   );
   if (!res.ok) return false; // retry next poll
+
+  // Best-effort zero-setup Shared Memory wiring (self-contained hivra-agent-link
+  // runtime, optimized SKILL.md, zero-secret MCP config, and Ed25519 PoP join).
+  if (sharedMemoryLinkEnabled && brainRuntime && sharedMemoryOrgId && sharedMemoryIdentityId) {
+    try {
+      const principalId = await beginJoin(supabaseAdmin, {
+        orgId: sharedMemoryOrgId,
+        agentIdentityId: sharedMemoryIdentityId,
+        ownerUserId: userId,
+        actorUserId: userId,
+      });
+      const { nonce } = await issueBrainNonce(supabaseAdmin, {
+        orgId: sharedMemoryOrgId,
+        principalId,
+        purpose: "join",
+        ttlSeconds: 900,
+      });
+      const gatewayUrl = trimTrailingSlashes(
+        process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://hivra.cloud"
+      );
+      const linkRes = await seedBrainLinkOntoBox(
+        {
+          ip: (agent.ip as string | null) ?? null,
+          vmid: (agent.vmid as number | null) ?? null,
+        },
+        {
+          runtime: brainRuntime,
+          gatewayUrl,
+          orgId: sharedMemoryOrgId,
+          principalId,
+          joinNonce: nonce,
+        },
+        authority,
+      );
+      if (linkRes.ok) {
+        await recordBrainEnrollment(supabaseAdmin, {
+          agentIdentityId: sharedMemoryIdentityId,
+          orgId: sharedMemoryOrgId,
+          userId,
+          principalId,
+          optedOut: false,
+          status: "enrolled",
+          linkSeeded: true,
+        });
+        log.info("hivra shared memory link seeded on box", {
+          source: "hivra/agents/[id]",
+          userId,
+          agentId: agent.id as string,
+          agentType: agentType ?? null,
+          runtime: brainRuntime,
+        });
+      }
+    } catch {
+      // Best-effort: never fail box bootstrap if Shared Memory seeding fails;
+      // the owner can also connect or backfill from Shared Memory settings.
+    }
+  }
   await supabaseAdmin
     .from("hivra_agents")
     .update({ bootstrapped_at: new Date().toISOString() })

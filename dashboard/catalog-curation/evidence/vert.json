@@ -1,0 +1,136 @@
+{
+  "slug": "vert",
+  "checkedAt": "2026-12-01T04:31:17.518Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "VERT-sh/VERT is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "VERT-sh/VERT",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vert-sh/vert:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vert-sh/vert:latest",
+        "digest": "sha256:67cc0ecfcc81ea6c0c7dd730582acc1093cd2e97a96f365fa5b69d7bc0edbd8b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-vert-yfcke8",
+        "hostPort": 3401,
+        "image": "ghcr.io/vert-sh/vert:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-vert-yfcke8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3401:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-vert-yfcke8-data:/data",
+          "ghcr.io/vert-sh/vert:latest"
+        ],
+        "pullStdout": "9d: Verifying Checksum\n1cdf0801949d: Download complete\n1cdf0801949d: Pull complete\n78548737c13b: Download complete\n5217699bf344: Verifying Checksum\n5217699bf344: Download complete\n5217699bf344: Pull complete\n78548737c13b: Pull complete\n55723d56937a: Verifying Checksum\n55723d56937a: Download complete\n55723d56937a: Pull complete\nDigest: sha256:67cc0ecfcc81ea6c0c7dd730582acc1093cd2e97a96f365fa5b69d7bc0edbd8b\nStatus: Downloaded newer image for ghcr.io/vert-sh/vert:latest\nghcr.io/vert-sh/vert:latest\n",
+        "runStdout": "d77ceb2edfd2515a3c2a565e3bfe7e1b2db043c77f37f4c9116eefb91573c835",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.31MiB / 7.652GiB",
+        "memBytes": 17102275
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-vert-yfcke8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60041,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<link rel=\"icon\" href=\"/favicon.png\" />\n\t\t<link rel=\"apple-touch-icon\" href=\"/favicon.png\" />\n\n\t\t<link\n\t\t\trel=\"apple-touch-startup-image\"\n\t\t\thref=\"/lettermark.jpg\"\n\t\t/>\n\t\t<meta name=\"mobile-web-app-capable\" content=\"yes\" />\n\t\t<meta name=\"apple-mobile-web-ap",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/animation.CYvzA_SW.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.30.7</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17102275,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

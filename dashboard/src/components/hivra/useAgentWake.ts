@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { wakeAgent, type WakeAgentResult } from "@/lib/hivra/agent-api";
-import { isFastWakeEnabled } from "@/lib/hivra/fast-wake-flags";
-import { agentSleepUiEnabled, type AgentSleepView } from "@/lib/hivra/agent-sleep-ui";
+import { consumePrewake } from "@/lib/hivra/prewake-cache";
+import { agentSleepUiEnabled, earlyWakeUiEnabled, type AgentSleepView } from "@/lib/hivra/agent-sleep-ui";
 
 /** How long "Woke up in 1.4 s" stays on screen. */
 export const WOKE_NOTE_MS = 4_000;
@@ -65,7 +65,7 @@ export function useAgentWake(
   agentId: string,
   view: AgentSleepView,
   sleepState: string | null | undefined,
-  onWoke: () => void,
+  onWoke: (sleepGeneration?: number) => void,
   /**
    * False while the page has not read this agent yet: it reads as awake then, but nobody
    * has seen it awake, so a sleep found on the first read is woken at once.
@@ -98,9 +98,9 @@ export function useAgentWake(
   // beside the first read instead of after it. An agent that is awake answers at once.
   useEffect(() => {
     // Without the sleep screens every agent reads as awake, so the answer would only be thrown away.
-    if (loaded || sendOwnsWake || waitForChatEligibility || !agentSleepUiEnabled() || !isFastWakeEnabled("early_wake", process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE)) return;
+    if (loaded || sendOwnsWake || waitForChatEligibility || !agentSleepUiEnabled() || !earlyWakeUiEnabled()) return;
     if (earlyRef.current?.agentId === agentId) return;
-    earlyRef.current = { agentId, answer: wakeAgent(agentId) };
+    earlyRef.current = { agentId, answer: consumePrewake(agentId) ?? wakeAgent(agentId) };
   }, [agentId, loaded, sendOwnsWake, waitForChatEligibility]);
 
   // A page opened afresh (or left) starts without a hold from an earlier visit.
@@ -165,7 +165,7 @@ export function useAgentWake(
     requestedRef.current = mine;
     const early = earlyRef.current;
     earlyRef.current = null;
-    const answer = early && early.agentId === agentId ? early.answer : wakeAgent(agentId);
+    const answer = early && early.agentId === agentId ? early.answer : (consumePrewake(agentId) ?? wakeAgent(agentId));
     void answer.then((result) => {
       // Another agent, or the agent woke by itself: this answer no longer matters.
       if (requestedRef.current !== mine) return;
@@ -176,7 +176,7 @@ export function useAgentWake(
       setAnsweredAttempt(attempt);
       if (result.state === "awake") {
         if (startedRef.current?.agentId === agentId) startedRef.current.serverMs = result.wakeMs;
-        onWokeRef.current();
+        onWokeRef.current(result.sleepGeneration);
       }
     });
   }, [agentId, view, attempt, resting, loaded, sendOwnsWake]);

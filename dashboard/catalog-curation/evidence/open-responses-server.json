@@ -1,0 +1,134 @@
+{
+  "slug": "open-responses-server",
+  "checkedAt": "2026-12-03T08:58:28.106Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "teabranch/open-responses-server is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "teabranch/open-responses-server",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/teabranch/open-responses-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/teabranch/open-responses-server:latest",
+        "digest": "sha256:ae878050c6890a6201e164ed1358b9131a2a9d84b5bfde1b4a36b2e4bef3756f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-open-responses-server-5pw7it",
+        "hostPort": 4302,
+        "image": "ghcr.io/teabranch/open-responses-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-open-responses-server-5pw7it",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4302:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-open-responses-server-5pw7it-data:/data",
+          "ghcr.io/teabranch/open-responses-server:latest"
+        ],
+        "pullStdout": "l complete\n768a1d5746dc: Pull complete\ne61d985ceda8: Pull complete\nad3f41dc732f: Pull complete\n4ca440012e64: Pull complete\n6236d5080593: Pull complete\ncd0e90b17078: Pull complete\n21ab895c2535: Pull complete\n11796e80b968: Pull complete\n08b819763572: Pull complete\nf20a52b60d27: Pull complete\nDigest: sha256:ae878050c6890a6201e164ed1358b9131a2a9d84b5bfde1b4a36b2e4bef3756f\nStatus: Downloaded newer image for ghcr.io/teabranch/open-responses-server:latest\nghcr.io/teabranch/open-responses-server:latest\n",
+        "runStdout": "ba153842a202e534fafadd1d811e71b2d5eaf75678039ca2687b4f7f63505276",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "66.18MiB / 7.747GiB",
+        "memBytes": 69394760
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-open-responses-server-5pw7it",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57994,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"message\":\"Open Responses Server is running.\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": "{\"detail\":\"Error proxying request: [Errno -2] Name or service not known\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 66.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 69394760,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

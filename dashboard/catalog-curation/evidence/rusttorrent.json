@@ -1,0 +1,146 @@
+{
+  "slug": "rusttorrent",
+  "checkedAt": "2026-12-01T07:23:01.498Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TheDancingDeveloper-org/rustTorrent is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TheDancingDeveloper-org/rustTorrent",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/thedancingdeveloper-org/rusttorrent:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/thedancingdeveloper-org/rusttorrent:latest",
+        "digest": "sha256:23366ecf101fe63859a6a1731dfe2d49aa29b22f311194293721da9973447631",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rusttorrent-jc1kdq",
+        "hostPort": 3710,
+        "image": "ghcr.io/thedancingdeveloper-org/rusttorrent:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rusttorrent-jc1kdq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3710:3030",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rusttorrent-jc1kdq-rtbit-db:/home/rtbit/db",
+          "-v",
+          "hivra-verify-rusttorrent-jc1kdq-rtbit-cache:/home/rtbit/cache",
+          "-v",
+          "hivra-verify-rusttorrent-jc1kdq-downloads:/home/rtbit/downloads",
+          "-v",
+          "hivra-verify-rusttorrent-jc1kdq-completed:/home/rtbit/completed",
+          "ghcr.io/thedancingdeveloper-org/rusttorrent:latest"
+        ],
+        "pullStdout": "complete\n16aa206d7993: Download complete\n87092f4b0c9e: Verifying Checksum\n87092f4b0c9e: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n87092f4b0c9e: Pull complete\n859d78027aa7: Pull complete\n16aa206d7993: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:23366ecf101fe63859a6a1731dfe2d49aa29b22f311194293721da9973447631\nStatus: Downloaded newer image for ghcr.io/thedancingdeveloper-org/rusttorrent:latest\nghcr.io/thedancingdeveloper-org/rusttorrent:latest\n",
+        "runStdout": "48558c4018d81ccfd308d3cfed6120e3581ae7ec06258d2d021fdb4d2c54ecf7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "7.383MiB / 7.652GiB",
+        "memBytes": 7741637
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rusttorrent-jc1kdq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /web/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53693,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "./web/"
+          },
+          {
+            "hop": 2,
+            "path": "/web/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/web/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>RustTorrent</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"assets/logo.svg\" />\n    <script type=\"module\" crossorigin src=\"assets/index.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"assets/index.css\">\n  </head>\n\n  <body>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/web/assets/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7741637,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

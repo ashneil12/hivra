@@ -1,0 +1,136 @@
+{
+  "slug": "openstock",
+  "checkedAt": "2026-12-02T21:11:42.188Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Open-Dev-Society/OpenStock is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Open-Dev-Society/OpenStock",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/open-dev-society/openstock:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/open-dev-society/openstock:latest",
+        "digest": "sha256:7e939aae5cc1a056324f30b628291672cf479f61d61b20547f5d06ca90f69971",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.7s",
+      "evidence": {
+        "container": "hivra-verify-openstock-9nwm7u",
+        "hostPort": 3861,
+        "image": "ghcr.io/open-dev-society/openstock:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-openstock-9nwm7u",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3861:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-openstock-9nwm7u-data:/data",
+          "ghcr.io/open-dev-society/openstock:latest"
+        ],
+        "pullStdout": "6bd91570d0a: Pull complete\n5023b9e7282b: Pull complete\n204cbbc12f40: Verifying Checksum\n204cbbc12f40: Download complete\n8093970f832d: Verifying Checksum\n8093970f832d: Download complete\n9d913e583cee: Download complete\n9d913e583cee: Pull complete\n204cbbc12f40: Pull complete\n8093970f832d: Pull complete\nDigest: sha256:7e939aae5cc1a056324f30b628291672cf479f61d61b20547f5d06ca90f69971\nStatus: Downloaded newer image for ghcr.io/open-dev-society/openstock:latest\nghcr.io/open-dev-society/openstock:latest\n",
+        "runStdout": "4ed8af74ddce36e0238302e9d5593f351c1aa804e86e5794ffb418f12fbc4f1f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.7,
+          "attempts": 2
+        },
+        "memUsage": "306.8MiB / 7.747GiB",
+        "memBytes": 321703117
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-openstock-9nwm7u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61980,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><!--90USL3jgvs3ZzRA1n1ybG--><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/23b7a97ae3b5c134-s.p.1b2ccc0a.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/_next/static/media/99e609270109b47d-s.p.35f00e06.woff2\" as=\"font\" crossorigi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/8b09edf88cff7f8f.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><!--90USL3jgvs3ZzRA1n1ybG--><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/9a8e6e8ad7ed338d.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_nex"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 306.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 321703117,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

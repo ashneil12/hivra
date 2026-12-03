@@ -41,7 +41,7 @@ describe("/pricing raw server HTML", () => {
     for (const row of PRICING_ROWS) expect(html).toContain(row.price);
     expect(html).toContain("Prices as of");
     // HTML attribute names are case-insensitive; React writes this one as dateTime.
-    expect(html).toMatch(/<time datetime="2026-10-20">20 October 2026<\/time>/i);
+    expect(html).toMatch(/<time datetime="2026-12-01">1 December 2026<\/time>/i);
     expect(html).toContain("7-day money-back guarantee on card payments");
   });
 

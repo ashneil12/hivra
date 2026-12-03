@@ -73,7 +73,7 @@ ${qgaCloudInit}
     ]);
   });
 
-  it.each([["ready", 0, 2], ["late", 1, 601], ["foreign", 1, 0], ["wrong-ip", 1, 0]])(
+  it.each([["ready", 0, 1], ["late", 1, 601], ["foreign", 1, 0], ["wrong-ip", 1, 0]])(
     "accepts only a correctly owned, timely attestation (%s)", (outcome, exitCode, elapsed) => {
       const fixture = mkdtempSync(join(tmpdir(), "hivra-qga-"));
       try {
@@ -219,7 +219,7 @@ printf 'INSTALL_NEXT\\n'
 describe("guest boot gate", () => {
   it("continues only after clean completion, including normal early boot states", () => {
     const result = boot(["transport", "not-run", "running", "done"]);
-    expect(result).toMatchObject({ status: 0, attempts: 4, elapsed: 6, stdout: "INSTALL_NEXT\n" });
+    expect(result).toMatchObject({ status: 0, attempts: 4, elapsed: 3, stdout: "INSTALL_NEXT\n" });
     expect(result.budgets).toHaveLength(4);
     expect(result.stderr).toContain("guest cloud-init completed");
     expect(result.stderr).toMatch(/^HIVRA_HERMES_STAGE cloud_init_ready \d+$/m);

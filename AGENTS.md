@@ -47,6 +47,34 @@ Everything in this repository is public: every branch, commit message, PR title 
 - Ship unreleased features behind a flag that is off by default, so merging is not launching. Launch copy and promo codes can live in the code while the flag is off.
 - If any of the above lands by mistake, edit the PR description or comment and tell the owner. Rewriting published history is a separate, owner-approved decision.
 
+## Repository map
+
+Use this map to locate active code quickly. Dated plans, packets, and historical snapshots live under `docs/release/` and `docs/README.md#dated-records` — never treat dated records as current instructions.
+
+| Path | Owns |
+| --- | --- |
+| `dashboard/` | Next.js control plane, API routes, Supabase migrations (`dashboard/supabase/migrations/`), provisioner scripts, and Jest/Playwright tests |
+| `self-host/` | 1-command Docker Compose self-host stack (`install.sh`, Caddy, Postgres, PostgREST, browser first-run setup) |
+| `services/hivra-cli/` | Zero-dependency `@hivra/cli` (browser PKCE login, spare-laptop Host Mode daemon, LAN discovery, coding-agent MCP auto-installer, 11-tool stdio MCP server) |
+| `apps/macos/HivraMac/` | Native macOS SwiftUI app (Swift 6, `swift test`), Host Mode & `hivra://` deep links |
+| `apps/desktop/HivraDesktop/` | Native Windows & Linux Tauri/Rust app (`cargo test`), Host Mode & `hivra://` deep links |
+| `skills/` | Public user/agent skills (`hivra-hub`, `hivra-self-host`) |
+| `.codex/skills/` | Repo-internal operator & verification skills (`live-environment-verification`, `hivra-add-launch-agent`, etc.) |
+| `docs/STATUS.md` | Single source of truth for what is available today vs Canary preview vs planned |
+
+**Branch & PR flow:** Open feature and fix PRs for managed hosting against `canary` (merges auto-deploy `canary.hermesos.cloud` via Vercel Git integration). `main` receives accepted releases promoted explicitly by the owner to `hivra.cloud`. Never push directly to protected branches and never pass `--admin` to `gh pr merge`.
+
+## Pre-push checks and common CI guards
+
+Run the checks relevant to your diff before pushing:
+
+- **Supabase migrations (`dashboard/supabase/migrations/`):** Append-only, unique 14-digit timestamp prefix, RLS enabled with `service_role`-only grants unless explicitly scoped. Always regenerate `dashboard/src/lib/generated/migrations-manifest.ts` with `node dashboard/scripts/generate-migrations-manifest.cjs` and run `node dashboard/scripts/check-supabase-migration-hygiene.cjs --base origin/canary --head HEAD`.
+- **Public tree hygiene:** Run `node scripts/release/public-tree-hygiene.mjs` after staging new files (blocks local home-directory paths, raw non-documentation public IPv4 literals, random UUIDs in fixtures, and disallowed private artifacts).
+- **Test wiring:** Run `node dashboard/scripts/check-test-wiring.cjs` (every test file in the repo must be executed by CI or explicitly exempted with a reason).
+- **Compliance route guard:** Avoid `token`, `wallet`, `deposit`, `bankr`, `crypto`, `hermesos`, or `convert` in new API route path segments unless classified in `dashboard/src/lib/compliance/__tests__/token-geo-surfaces.test.ts`.
+- **CodeQL guards:** Avoid polynomial trailing-slash regexes (`.replace(/\/+$/, "")` — use a linear loop), modulo-biased RNG (`bytes[i] % n` — use `crypto.randomInt`), and untrusted URLs passed directly to `fetch`.
+- **Component tests:** `node --test services/hivra-cli/test/cli.test.mjs` (CLI/MCP), `cd apps/macos/HivraMac && swift test` (macOS), `cd apps/desktop/HivraDesktop/src-tauri && cargo test` (Windows/Linux).
+
 ## Risk-Based Verification
 
 Tests and test harnesses never create accounts, whether run by hand or in CI.

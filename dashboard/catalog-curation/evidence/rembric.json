@@ -1,0 +1,151 @@
+{
+  "slug": "rembric",
+  "checkedAt": "2026-12-01T07:22:48.432Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "susomejias/rembric is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "susomejias/rembric",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/susomejias/rembric:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/susomejias/rembric:latest",
+        "digest": "sha256:ae8f6b30ea561da9287ecf2e8e99c35442dc05d0c1877f513adb7e576838f444",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-rembric-zppmwv",
+        "hostPort": 3704,
+        "image": "ghcr.io/susomejias/rembric:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rembric-zppmwv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3704:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rembric-zppmwv-data:/data",
+          "ghcr.io/susomejias/rembric:latest"
+        ],
+        "pullStdout": "ksum\n23cbc50436f8: Download complete\n23cbc50436f8: Pull complete\n2154d5ebbd0b: Pull complete\nc8cde3933aaa: Pull complete\n0fa7ea4bb101: Pull complete\n86d808b83082: Pull complete\n422630b7b4c6: Pull complete\n45fef2df0065: Pull complete\nf418f3377a4c: Pull complete\n755693811575: Pull complete\na16759f34d3d: Pull complete\nDigest: sha256:ae8f6b30ea561da9287ecf2e8e99c35442dc05d0c1877f513adb7e576838f444\nStatus: Downloaded newer image for ghcr.io/susomejias/rembric:latest\nghcr.io/susomejias/rembric:latest\n",
+        "runStdout": "8766ce16801c219e1314ba47a20d4b217842162907eb9a3a21e091c4ce3e2f34",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "1.244GiB / 7.652GiB",
+        "memBytes": 1335734829
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rembric-zppmwv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 302 /dashboard -> 200 /dashboard/login; form POST -> 302",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53405,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/dashboard"
+          },
+          {
+            "hop": 2,
+            "path": "/dashboard",
+            "status": 302,
+            "location": "https://box-verify.example.test/dashboard/login"
+          },
+          {
+            "hop": 3,
+            "path": "/dashboard/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/dashboard/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark geistsans_3227fa04-module__RKkKeq__variable geistmono_ab42e839-module__00G4xq__variable\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/dashboard/assets/logo-transparent.png\" as=\"image\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0kytgklaqzfbp.css\" data-precedence=\"next\"/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/1jdoj83enfgyy.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/dashboard/login",
+          "status": 302,
+          "location": "https://box-verify.example.test/dashboard/login?error=missing",
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1273.9MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1335734829,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,251 @@
+import type { AgentVibe } from "@/lib/lite-agents/vibes";
+
+export type { AgentVibe };
+
+export interface Allowance {
+  day: string;
+  used: number;
+  limit: number;
+}
+
+export interface EntitlementSummary {
+  tier: "paid" | "starter" | "builder" | null;
+  maxAgents: number;
+  dailyCronQuota: number;
+  veniceBoostActive: boolean;
+  managedVeniceAvailableMicroUsd: number;
+  starterAllowance: {
+    claimed: boolean;
+    remainingMicroUsd: number;
+    remainingDailyMicroUsd?: number;
+  };
+}
+
+export interface Me {
+  agents: Array<{ id: string; name: string; avatarUrl?: string | null; createdAt: string }>;
+  allowance: Allowance;
+  limits: { maxAgents: number; maxSessions: number };
+  modelsConfigured: boolean;
+  entitlement?: EntitlementSummary;
+}
+
+export interface ComputeTarget {
+  id: string;
+  kind: "home_computer" | "gvisor_sandbox" | "cloud_computer";
+  name: string;
+  label?: string;
+  online: boolean;
+  status?: string;
+}
+
+export type MessageAttachment =
+  | { kind: "image"; name: string; mimeType: string; dataUrl: string; sizeBytes?: number }
+  | { kind: "text"; name: string; mimeType: string; textContent: string; sizeBytes?: number };
+
+export interface Agent {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  vibe?: AgentVibe;
+  persona: string;
+  usesOwnKey: boolean;
+  ownKeyModel: string | null;
+  modelProvider?: "managed" | "codex";
+  preferredModel?: string | null;
+  sharedMemoryConnected?: boolean;
+  sharedMemoryBackend?: "gbrain" | "hivra_pg" | "memory_worker" | null;
+  compute?: {
+    canUseHomeComputer: boolean;
+    canUseCloudSandbox: boolean;
+    targets: ComputeTarget[];
+  };
+  channels?: {
+    telegramConnected: boolean;
+    telegramBotUsername?: string | null;
+    whatsappConnected: boolean;
+    discordConnected?: boolean;
+    webhookConnected?: boolean;
+  };
+  webhookUrls?: {
+    telegram: string;
+    whatsapp: string;
+    discord: string;
+    webhook: string;
+  };
+  notes: Array<{ id: number; text: string }>;
+  sessions: Array<{ id: string; title: string; updatedAt: string }>;
+}
+
+export interface BackgroundTask {
+  id: string;
+  sessionId: string;
+  title: string;
+  status: "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
+  approvalSummary: string | null;
+  result: string | null;
+}
+
+export type ScheduleChannel = "web" | "push" | "telegram" | "whatsapp" | "discord" | "webhook";
+
+export interface ScheduleItem {
+  id: string;
+  title: string;
+  prompt: string;
+  intervalMinutes: number;
+  channel: ScheduleChannel;
+  enabled: boolean;
+  nextRunAt: number;
+  lastRunAt: number | null;
+}
+
+export interface Message {
+  id: number | string;
+  role: "user" | "assistant";
+  content: string;
+  bubbles?: string[];
+  attachments?: MessageAttachment[];
+  createdAt?: string;
+  animate?: boolean;
+}
+
+export type DrawerTab = "agent" | "channels" | "checkins" | "credits";
+
+export interface LiteManagedModelOption {
+  id: string;
+  label: string;
+  group: "starter" | "frontier" | "more";
+  starterIncluded: boolean;
+  inputUsdPerMillion: number;
+  outputUsdPerMillion: number;
+  contextWindow: number;
+  privacy: "private" | "anonymized" | "e2ee_private";
+}
+
+export interface LiteCodexModelOption {
+  id: string;
+  label: string;
+  badge?: string;
+  summary?: string;
+}
+
+export interface LiteModelsCatalogResponse {
+  managedDefaultModel: string;
+  managedModels: LiteManagedModelOption[];
+  managedPricingSource?: string;
+  codex: {
+    connected: boolean;
+    needsReconnect?: boolean;
+    defaultModel: string;
+    models: LiteCodexModelOption[];
+    source: "live" | "curated";
+  };
+}
+
+export interface EnsureSandboxResponse {
+  ok: boolean;
+  status?: "ready" | "provisioning";
+  created?: boolean;
+  target?: ComputeTarget;
+  message?: string;
+  code?: string;
+  error?: string;
+}
+
+const API = "/api/lite-agents";
+
+export const ERRORS: Record<string, string> = {
+  daily_limit: "You hit today's starter pace limit. It resets tomorrow, or add Hivra credits or your own key in Settings.",
+  starter_daily_cap_reached: "You hit today's starter pace limit. It resets tomorrow, or add Hivra credits in Billing or your own key in Settings.",
+  cron_daily_limit: "You used all of today's check-ins. They reset tomorrow.",
+  model_unavailable: "The model didn't answer. Nothing was counted, so try again in a moment.",
+  own_key_failed: "Your own model key didn't answer. Check it in Settings.",
+  own_key_required: "Add your own model key in Settings before choosing it here.",
+  inference_selection_required: "Choose how to run this chat before sending.",
+  invalid_managed_request: "Keep this message under 1,000 characters.",
+  managed_credits_required: "Your Hivra credit balance is too low for this reply. Add credits in Billing or switch to your own key.",
+  managed_request_already_used: "That message already went through. Check the thread before sending again.",
+  managed_reply_failed: "No reply came back just now. Check the thread and try again.",
+  no_model_configured: "Cloud replies aren't switched on here yet. Add your own key in Settings to start chatting.",
+  not_configured: "Cloud replies aren't switched on here yet.",
+  agent_limit: "You've reached the agent limit for your current plan.",
+  session_limit: "This agent has reached its chat limit. Delete an old chat to start a fresh one.",
+  avatar_invalid: "Choose a PNG, JPEG, WebP, or GIF image for your agent's photo.",
+  vibe_invalid: "Choose a valid personality vibe.",
+  codex_auth_required: "Sign in with ChatGPT in Settings → Credits before chatting with ChatGPT models.",
+  codex_reauth_required: "Your ChatGPT session expired. Reconnect in Settings → Credits to keep using GPT-6.2.",
+  codex_rate_limited: "Your ChatGPT plan hit a temporary rate limit. Wait a moment or switch models in Settings.",
+  codex_reply_failed: "ChatGPT didn't answer just now. Try again in a moment.",
+  invalid_model: "That model isn't available right now. Pick another model in Settings.",
+  model_provider_invalid: "Choose a valid model source.",
+  preferred_model_invalid: "Choose a valid model.",
+  attachment_invalid: "One of your attachments couldn't be read. Try a smaller image or text file.",
+  too_many_attachments: "You can attach up to 4 files per message.",
+  body_too_large: "That upload is too large. Try smaller images or fewer files.",
+  telegram_bot_token_invalid: "That doesn't look like a BotFather token (expected 123456:ABC...).",
+  telegram_webhook_secret_invalid: "Telegram webhook secret must be at least 16 characters.",
+  telegram_webhook_failed: "Could not register that Telegram bot token. Double-check the token from @BotFather and try again.",
+  whatsapp_phone_id_invalid: "Enter your Meta Phone Number ID.",
+  whatsapp_access_token_invalid: "Enter your WhatsApp Cloud API access token.",
+  whatsapp_app_secret_invalid: "Meta App Secret must be at least 16 characters.",
+  whatsapp_verify_token_invalid: "Verify token must be at least 8 characters.",
+  discord_webhook_secret_invalid: "Discord webhook secret must be at least 16 characters.",
+  webhook_secret_invalid: "Webhook secret must be at least 16 characters.",
+  webhook_outbound_url_invalid: "Outbound webhook URL must start with https://.",
+  schedule_interval_invalid: "Choose a valid check-in schedule interval.",
+  schedule_limit: "You've reached the maximum number of check-ins for this agent.",
+  name_too_long: "Keep the agent name under 60 characters.",
+  persona_too_long: "Keep personality instructions under 4,000 characters.",
+  content_too_long: "Keep each message under 8,000 characters.",
+  worker_unreachable: "Couldn't reach your agent. Try again in a moment.",
+};
+
+export const CHECKIN_PRESETS = [
+  {
+    title: "Morning brief",
+    prompt: "Check what you remember about my current goals and send me a short, crisp 3-point plan for today.",
+    intervalMinutes: 1440,
+  },
+  {
+    title: "Midday check-in",
+    prompt: "Ask me one quick question about my main priority today and help me clear whatever is blocking it.",
+    intervalMinutes: 1440,
+  },
+  {
+    title: "Evening wrap",
+    prompt: "Help me close out today in 60 seconds: ask what got done and what should move to tomorrow.",
+    intervalMinutes: 1440,
+  },
+] as const;
+
+export const STARTER_PROMPTS = [
+  "Get to know me and knock out my first quick win",
+  "Plan my top 3 priorities for today",
+  "Set up a quick daily morning check-in",
+] as const;
+
+export async function liteApi<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${API}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const code = typeof data?.error === "string" ? data.error : "unknown";
+    const fallbackMessage =
+      typeof data?.error === "string" && data.error.includes(" ")
+        ? data.error
+        : "Something went wrong. Try again.";
+    const error = new Error(ERRORS[code] ?? fallbackMessage) as Error & { code?: string; data?: unknown };
+    error.code = code;
+    error.data = data;
+    throw error;
+  }
+  return data as T;
+}
+
+export function formatUsdFromMicro(microUsd: number): string {
+  const flooredCents = Math.floor(Math.max(0, microUsd) / 10_000);
+  return `$${(flooredCents / 100).toFixed(2)}`;
+}

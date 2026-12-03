@@ -1,0 +1,136 @@
+{
+  "slug": "ombi",
+  "checkedAt": "2026-12-02T21:55:52.976Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Ombi-app/Ombi is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Ombi-app/Ombi",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/ombi:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/ombi:latest",
+        "digest": "sha256:d72b80ed213650db5eb6dfeb7b35449007712948292bd981a4cd87965a73ccff",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.4s",
+      "evidence": {
+        "container": "hivra-verify-ombi-sh3b32",
+        "hostPort": 3694,
+        "image": "lscr.io/linuxserver/ombi:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ombi-sh3b32",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3694:3579",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ombi-sh3b32-config:/config",
+          "lscr.io/linuxserver/ombi:latest"
+        ],
+        "pullStdout": "Checksum\nc2ff83bdc36b: Download complete\nc1595ee2a44d: Pull complete\nf6a4c3e338ed: Pull complete\n4a3de1638b0c: Pull complete\n75a757b1941d: Pull complete\na74dc5775442: Pull complete\n6bc864fa6e29: Pull complete\n5f5fe0c9bfa6: Pull complete\n97672dd4ac58: Pull complete\ne5d9e413eadd: Pull complete\nc2ff83bdc36b: Pull complete\nDigest: sha256:d72b80ed213650db5eb6dfeb7b35449007712948292bd981a4cd87965a73ccff\nStatus: Downloaded newer image for lscr.io/linuxserver/ombi:latest\nlscr.io/linuxserver/ombi:latest\n",
+        "runStdout": "bf007840153c52cede294806903cafa6070f61c03b527b4ab417990f8325615a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.4,
+          "attempts": 6
+        },
+        "memUsage": "308.3MiB / 7.747GiB",
+        "memBytes": 323275981
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ombi-sh3b32",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55349,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-beasties-container>\n\n<head>  \n    <script type='text/javascript'>window[\"baseHref\"] = '';</script>\n    <base href=\"/\">\n    <link href=\"https://fonts.googleapis.com/icon?family=Material+Icons\" rel=\"stylesheet\">\n    <link href=\"https://fonts.googleapis.com/css?family=Roboto:300,400,500\" rel=\"stylesheet\">\n    <link id=\"favicon\" rel=\"icon\" type=\"image/png\" href=\"im",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/polyfills-6EAL64PA.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": "{\"error\":\"The SPA default page middleware could not return the default page '/index.html' because it was not found, and no other middleware handled the request.\\nYour application is running in Production mode, so make sure it has been published, or that you have built your SPA manually. Alternativel"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 308.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 323275981,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

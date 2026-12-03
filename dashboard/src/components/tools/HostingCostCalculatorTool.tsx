@@ -16,13 +16,25 @@
 // names collide with the public price ladder, so this version compares one
 // computer with one computer and names Hivra's plan by price and size.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 
 import styles from "@/app/tools/tools.module.css";
 import { HETZNER_LIMITED_NOTE, TOOLS_CTA } from "@/lib/tools/tool-catalog";
 import { monthYear } from "@/lib/tools/month-year";
+import { trackToolCopy, trackToolCta, trackToolShare } from "@/lib/tools/tool-analytics";
+import {
+  HOSTING_COST_PARAM_KEYS,
+  absoluteLinkFor,
+  currentSearch,
+  parseHostingCostParams,
+  replaceToolSearch,
+  serializeHostingCostParams,
+} from "@/lib/tools/tool-params";
+import CopyButton from "./CopyButton";
+
+const SLUG = "ai-agent-hosting-cost-calculator";
 
 // External facts, checked on 2026-09-24 against each provider's own source:
 // docs.hetzner.com (price adjustment of 15 June 2026, IP pricing, billing FAQ),
@@ -98,6 +110,43 @@ export default function HostingCostCalculatorTool() {
   const [backups, setBackups] = useState(false);
   const [otherExtras, setOtherExtras] = useState(0);
   const [timeIsFree, setTimeIsFree] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    const parsed = parseHostingCostParams(currentSearch());
+    // Reading an external system (the address bar) once after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setVpsKey(parsed.vpsKey);
+    setHourlyRate(parsed.hourlyRate);
+    setSetupHours(parsed.setupHours);
+    setMaintHours(parsed.maintHours);
+    setIncidentHours(parsed.incidentHours);
+    setBackups(parsed.backups);
+    setOtherExtras(parsed.otherExtras);
+    setTimeIsFree(parsed.timeIsFree);
+    setHydrated(true);
+  }, []);
+
+  const shareSearch = serializeHostingCostParams({
+    vpsKey,
+    hourlyRate,
+    setupHours,
+    maintHours,
+    incidentHours,
+    backups,
+    otherExtras,
+    timeIsFree,
+  });
+
+  useEffect(() => {
+    if (!hydrated) return;
+    replaceToolSearch(shareSearch, HOSTING_COST_PARAM_KEYS);
+  }, [hydrated, shareSearch]);
+
+  const shareUrl = () =>
+    typeof window === "undefined"
+      ? `https://hivra.cloud/tools/${SLUG}${shareSearch ? `?${shareSearch}` : ""}`
+      : absoluteLinkFor(shareSearch);
 
   const vps = RATES.vps[vpsKey];
   const hivra = RATES.hivra;
@@ -249,6 +298,26 @@ export default function HostingCostCalculatorTool() {
 
       <p className={styles.verdict} data-testid="hc-verdict">{verdict}</p>
 
+      <div className={styles.actionBar}>
+        <span className={styles.actionBarLabel}>Share this 12-month hosting comparison</span>
+        <div className={styles.citeActions}>
+          <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
+          <CopyButton
+            text={() =>
+              [
+                `12-month AI agent hosting comparison (${vps.label} vs ${hivra.label}):`,
+                `DIY total: ${formatUsd(diyTotal12)} | Hivra: ${formatUsd(hivraTotal12)}`,
+                verdict,
+                shareUrl(),
+              ].join("\n")
+            }
+            label="Copy summary"
+            copiedLabel="Summary copied"
+            onCopied={() => trackToolCopy(SLUG, "summary")}
+          />
+        </div>
+      </div>
+
       <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Monthly cost breakdown">
         {/* On a phone each row restacks (item and amount on one line, the note under it), so the roles are
             stated: a table whose rows are laid out as grids can otherwise lose its table meaning. */}
@@ -304,7 +373,11 @@ export default function HostingCostCalculatorTool() {
           and 8 GB. The plan does not include AI usage. Bring your own account or key where the agent supports it, or
           pay with Hivra credits.
         </p>
-        <Link href={TOOLS_CTA.entryPlanHref} className={styles.bridgeLink}>
+        <Link
+          href={TOOLS_CTA.entryPlanHref}
+          className={styles.bridgeLink}
+          onClick={() => trackToolCta(SLUG, "inline", TOOLS_CTA.entryPlanHref, diyWins ? "diy_wins" : "managed_wins")}
+        >
           Start on the $9.99 plan
           <ArrowUpRight size={18} aria-hidden="true" />
         </Link>

@@ -15,9 +15,9 @@
 // Keyed by INTERNAL plan keys (the marketing names Pro/Power map to operator/fleet).
 export const AGENT_SLOTS = {
   free: 1,
-  operator: 3, // "Pro"
-  fleet: 5, // "Power"
-  command: 8, // internal-only, not surfaced publicly for launch
+  operator: 8, // "Pro" (pooled across 2 vCPU / 4 GB / 40 GB SSD)
+  fleet: 16, // "Power" (pooled across 4 vCPU / 8 GB / 100 GB SSD)
+  command: 40, // "Command" (pooled across 16 vCPU / 32 GB / 320 GB SSD)
 } as const;
 
 // Scheduling priority (Phase 5): cgroup CPU weight tier. 0 = lowest .. 2 = highest.

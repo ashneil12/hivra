@@ -39,7 +39,7 @@ describe("UpgradePaywallModal", () => {
         feature === "agents" ? "1 agent, on your own computer" : "Not included"
       );
       expect(screen.getByText("Paid plan · from $9.99/mo").nextElementSibling).toHaveTextContent(
-        /included · 2 vCPU total · 3 agents/i
+        /included · 2 vCPU total · 8 agents/i
       );
       expect(screen.getByText("Paid feature")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: /see plans, from \$9\.99\/mo/i })).toHaveAttribute(

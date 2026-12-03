@@ -1,0 +1,142 @@
+{
+  "slug": "marlo-self-hosted-ai-cmo",
+  "checkedAt": "2026-12-01T07:22:27.399Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kumar2421/marlo-self-hosted-ai-cmo is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kumar2421/marlo-self-hosted-ai-cmo",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kumar2421/marlo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kumar2421/marlo:latest",
+        "digest": "sha256:3cfd1847d4cc045115291b74f6837bb8a00cc8c7f53e84799f45762864ba300a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-marlo-self-hosted-ai-cmo-y976y7",
+        "hostPort": 3707,
+        "image": "ghcr.io/kumar2421/marlo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-marlo-self-hosted-ai-cmo-y976y7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3707:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-marlo-self-hosted-ai-cmo-y976y7-data:/app/data",
+          "ghcr.io/kumar2421/marlo:latest"
+        ],
+        "pullStdout": "m\n2f57223c93f9: Download complete\nc55ed24f3d38: Pull complete\nd986258b0f32: Pull complete\n3b9db0f2083f: Pull complete\n5f729dd8f1f6: Pull complete\n522bb320b4fb: Verifying Checksum\n522bb320b4fb: Download complete\n522bb320b4fb: Pull complete\n26ff00b8f003: Pull complete\n938cb58fbe0c: Pull complete\n2f57223c93f9: Pull complete\nDigest: sha256:3cfd1847d4cc045115291b74f6837bb8a00cc8c7f53e84799f45762864ba300a\nStatus: Downloaded newer image for ghcr.io/kumar2421/marlo:latest\nghcr.io/kumar2421/marlo:latest\n",
+        "runStdout": "b42d2eaf48051f2580e0c32be54a6e1a1ae545d0d26e93f20bacc2275ed080ff",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "74.22MiB / 7.652GiB",
+        "memBytes": 77825311
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-marlo-self-hosted-ai-cmo-y976y7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53153,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"B_rulq_variable OsiXdW_variable h-full antialiased\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/5c285b27cdda1fe8-s.p.2_mbdogr7ni8i.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/_next/static/media/70bc3e132a0a741e-s.p.3t6q91iet4nsy",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3srfjz42u14tx.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 74.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 77825311,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "cura",
+  "checkedAt": "2026-12-02T21:50:48.205Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Ultimaker/Cura is LGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Ultimaker/Cura",
+        "spdx_id": "LGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/cura:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/cura:latest",
+        "digest": "sha256:3b160c8d1337d214d840d6be7a63904f84e34725bbb3f607bd2dd63262281e19",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 21.1s",
+      "evidence": {
+        "container": "hivra-verify-cura-j58ki5",
+        "hostPort": 3580,
+        "image": "lscr.io/linuxserver/cura:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cura-j58ki5",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3580:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cura-j58ki5-config:/config",
+          "lscr.io/linuxserver/cura:latest"
+        ],
+        "pullStdout": "ete\nf05a14ab82ae: Verifying Checksum\nf05a14ab82ae: Download complete\n59e036922d6c: Pull complete\ne23c107c0368: Pull complete\nfa93a62469d6: Pull complete\nc4f1986050ad: Pull complete\n9ef0434bcfc6: Pull complete\n091e1fdf825d: Pull complete\n856091ffb2ab: Pull complete\nf05a14ab82ae: Pull complete\nf059e1562a6d: Pull complete\nDigest: sha256:3b160c8d1337d214d840d6be7a63904f84e34725bbb3f607bd2dd63262281e19\nStatus: Downloaded newer image for lscr.io/linuxserver/cura:latest\nlscr.io/linuxserver/cura:latest\n",
+        "runStdout": "8e01d5bcbf08a72407352685c778a23489cf2296020ded79f5c34b464817f9bb",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 21.1,
+          "attempts": 11
+        },
+        "memUsage": "161.8MiB / 7.747GiB",
+        "memBytes": 169659597
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cura-j58ki5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51828,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.28.3 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 161.8MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 169659597,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

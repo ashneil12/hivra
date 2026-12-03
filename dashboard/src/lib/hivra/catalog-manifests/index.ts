@@ -15,6 +15,7 @@ import {
   CATALOG_APP_PORT_MIN,
   CATALOG_APP_SLUG_RE,
   CATALOG_OSI_LICENSES,
+  CATALOG_SHARED_MEMORY_MODES,
   CatalogAppManifestSchema,
   type CatalogAppCategory,
   type CatalogAppIconKey,
@@ -23,6 +24,7 @@ import {
   type CatalogAppManifest,
   type CatalogAppRuntime,
   type CatalogOsiLicense,
+  type CatalogSharedMemoryMode,
 } from "./schema";
 import {
   UNIVERSAL_CATALOG_IDS,
@@ -36,6 +38,7 @@ export {
   CATALOG_APP_PORT_MIN,
   CATALOG_APP_SLUG_RE,
   CATALOG_OSI_LICENSES,
+  CATALOG_SHARED_MEMORY_MODES,
   CatalogAppManifestSchema,
   UNIVERSAL_CATALOG_IDS,
   UNIVERSAL_CATALOG_MANIFESTS,
@@ -48,6 +51,7 @@ export type {
   CatalogAppManifest,
   CatalogAppRuntime,
   CatalogOsiLicense,
+  CatalogSharedMemoryMode,
   UniversalCatalogAppId,
 };
 

@@ -1,0 +1,138 @@
+{
+  "slug": "ha-ipaper",
+  "checkedAt": "2026-12-03T07:38:06.376Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "o0Zz/ha-ipaper is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "o0Zz/ha-ipaper",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/o0zz/ha-ipaper:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/o0zz/ha-ipaper:latest",
+        "digest": "sha256:10417cdbc71137e065f65b0fcc30cdddf90b3435bf5317655cea6fcaceb458bd",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 9.2s",
+      "evidence": {
+        "container": "hivra-verify-ha-ipaper-7uybgd",
+        "hostPort": 4235,
+        "image": "ghcr.io/o0zz/ha-ipaper:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ha-ipaper-7uybgd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4235:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ha-ipaper-7uybgd-ha-ipaper:/config",
+          "ghcr.io/o0zz/ha-ipaper:latest"
+        ],
+        "pullStdout": "omplete\n8326924cda40: Verifying Checksum\n8326924cda40: Download complete\n7555782f800d: Pull complete\n7a32d6e52bda: Pull complete\nf701c1bd41ef: Pull complete\n6b5b371dbdc3: Pull complete\n8326924cda40: Pull complete\nf195d285fddf: Pull complete\n18281d3c93e3: Pull complete\n59d04b8d9e25: Pull complete\nf96f7d190304: Pull complete\nDigest: sha256:10417cdbc71137e065f65b0fcc30cdddf90b3435bf5317655cea6fcaceb458bd\nStatus: Downloaded newer image for ghcr.io/o0zz/ha-ipaper:latest\nghcr.io/o0zz/ha-ipaper:latest\n",
+        "runStdout": "04f6904af055020c83ba4bcde7223639afc945e68620c8ec64b2f47cfa07674c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 9.2,
+          "attempts": 3
+        },
+        "memUsage": "92.24MiB / 7.747GiB",
+        "memBytes": 96720650
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ha-ipaper-7uybgd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /index.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60968,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/index.html"
+          },
+          {
+            "hop": 2,
+            "path": "/index.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/index.html",
+        "bodyHead": "<html>\n<head>\n\t<meta http-equiv=\"refresh\" content=\"60\">\n\t<title>Homeassistant Interactive ePaper</title>\n\t<style>\n        .refresh-button {\n            font-size: 1.5em;\n            text-decoration: none;\n            color: black;\n            padding: 4px;\n        }\n    </style>\n</head>\n<body>\n\t<h1>Error while rendering index.html</h1>\n\t<p>Parameters: {}</p>\n\t<p>Error: HTTPConnectionPool(host=&#39",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 92.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 96720650,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

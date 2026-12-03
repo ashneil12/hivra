@@ -1,0 +1,136 @@
+{
+  "slug": "kechimochi",
+  "checkedAt": "2026-12-02T23:33:59.718Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Morgawr/kechimochi is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Morgawr/kechimochi",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/morgawr/kechimochi:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/morgawr/kechimochi:latest",
+        "digest": "sha256:8b2d2f4c27632e856d484a9e174bd1302cd52cbc7b9a8515195caa05d6ebf9f0",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-kechimochi-x0uali",
+        "hostPort": 3965,
+        "image": "ghcr.io/morgawr/kechimochi:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kechimochi-x0uali",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3965:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kechimochi-x0uali-kechimochi-data:/data",
+          "ghcr.io/morgawr/kechimochi:latest"
+        ],
+        "pullStdout": " Verifying Checksum\n6bb8e5dc52ff: Download complete\nfc783a586441: Verifying Checksum\nfc783a586441: Download complete\n2f4f8aa12d0c: Download complete\n774043ccc8cc: Pull complete\n79939610f51d: Pull complete\nb1a72da1dc62: Pull complete\nfc783a586441: Pull complete\n6bb8e5dc52ff: Pull complete\n2f4f8aa12d0c: Pull complete\nDigest: sha256:8b2d2f4c27632e856d484a9e174bd1302cd52cbc7b9a8515195caa05d6ebf9f0\nStatus: Downloaded newer image for ghcr.io/morgawr/kechimochi:latest\nghcr.io/morgawr/kechimochi:latest\n",
+        "runStdout": "29c8cc3c7caa820a1815a0691fead7732126a57e72aa0fed554ec74c86229976",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.586MiB / 7.747GiB",
+        "memBytes": 10051650
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kechimochi-x0uali",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62903,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover interactive-widget=resizes-content\" />\n    <title>Kechimochi Activity Tracker</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CNzixAHn.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-BrKT0ZAa.cs",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CNzixAHn.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10051650,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -59,7 +59,7 @@ export default function ToolMethodSection({ entry }: { entry: ToolEntry }) {
         </>
       )}
 
-      <CiteBlock sentence={cite.sentence} html={cite.html} />
+      <CiteBlock sentence={cite.sentence} html={cite.html} slug={entry.slug} />
     </section>
   );
 }

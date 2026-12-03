@@ -217,7 +217,7 @@ describe("resolveEffectiveSubscription", () => {
       plan: "operator",
       status: "active",
       // Pro tier maps to operator plan limits.
-      instance_limit: 3,
+      instance_limit: 8,
       total_cpu_budget: 2,
       total_ram_budget: 4096,
       source: "token_holding",
@@ -280,7 +280,7 @@ describe("resolveEffectiveSubscription", () => {
     expect(result?.source).toBe("token_holding");
     expect(result?.tokenTier).toBe("power");
     expect(result?.plan).toBe("fleet");
-    expect(result?.instance_limit).toBe(5);
+    expect(result?.instance_limit).toBe(16);
   });
 
   // A zeroed past_due row with no token tier underneath should resolve to
@@ -505,7 +505,7 @@ describe("resolveEffectiveSubscription", () => {
       expect(result?.source).toBe("token_holding");
       expect(result?.plan).toBe("operator");
       expect(result?.tokenTier).toBe("pro");
-      expect(result?.instance_limit).toBe(3);
+      expect(result?.instance_limit).toBe(8);
     });
 
     it("Power token qualification beats an active Free Stripe row", async () => {
@@ -620,7 +620,7 @@ describe("resolveEffectiveSubscription", () => {
         plan: "operator",
         status: "active",
         // operator plan budgets (PLANS.operator).
-        instance_limit: 3,
+        instance_limit: 8,
         total_cpu_budget: 2,
         total_ram_budget: 4096,
         source: "apple_iap",
@@ -662,7 +662,7 @@ describe("resolveEffectiveSubscription", () => {
       const result = await resolveEffectiveSubscription("user_apple_grace");
       expect(result?.status).toBe("past_due");
       expect(result?.source).toBe("apple_iap");
-      expect(result?.instance_limit).toBe(3);
+      expect(result?.instance_limit).toBe(8);
     });
 
     it("only asks the DB for access-granting Apple statuses", async () => {

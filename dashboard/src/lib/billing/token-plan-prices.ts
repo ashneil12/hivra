@@ -24,6 +24,9 @@ export const YEARLY_TOKEN_USD = {
   power: 99,
 } as const;
 
+/** Command yearly $HIVRA payment target ($749/yr vs $950/yr card). */
+export const COMMAND_YEARLY_TOKEN_USD = 749 as const;
+
 export type YearlyTokenTier = keyof typeof YEARLY_TOKEN_USD;
 
 /** Billing plan key each yearly $HermesOS tier entitles. */

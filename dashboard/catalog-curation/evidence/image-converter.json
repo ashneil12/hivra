@@ -1,0 +1,136 @@
+{
+  "slug": "image-converter",
+  "checkedAt": "2026-12-03T07:03:28.005Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dinoosauro/image-converter is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "dinoosauro/image-converter",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dinoosauro/image-converter:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dinoosauro/image-converter:latest",
+        "digest": "sha256:59c511ba7e3d5a9bb2f392c1816c599202d3dcc945920a712de314fd55bb2eaf",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-image-converter-aoa9ri",
+        "hostPort": 4150,
+        "image": "ghcr.io/dinoosauro/image-converter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-image-converter-aoa9ri",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4150:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-image-converter-aoa9ri-data:/data",
+          "ghcr.io/dinoosauro/image-converter:latest"
+        ],
+        "pullStdout": "rifying Checksum\nc46830c28e3e: Download complete\n03d2f4babaac: Pull complete\na1c7bd30f9ab: Pull complete\nc3f44fc696cb: Pull complete\n2714f34fc0ee: Pull complete\ne63726e6fb55: Pull complete\ne30a0a3599dd: Pull complete\nc46830c28e3e: Pull complete\n947f16aaab65: Pull complete\n2048b1110281: Pull complete\nDigest: sha256:59c511ba7e3d5a9bb2f392c1816c599202d3dcc945920a712de314fd55bb2eaf\nStatus: Downloaded newer image for ghcr.io/dinoosauro/image-converter:latest\nghcr.io/dinoosauro/image-converter:latest\n",
+        "runStdout": "4532336efcfd5c7cbc704f40aff952c1830df52de865443dd170901d27fd111b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "41.31MiB / 7.747GiB",
+        "memBytes": 43316675
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-image-converter-aoa9ri",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62043,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"./icon.svg\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <link href=\"https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;700&display=swap\" rel=\"stylesheet\" />\n  <link rel=\"manifest\" href=\"./manifest.json\" />\n  <link rel=\"apple-touch-icon\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 41.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 43316675,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

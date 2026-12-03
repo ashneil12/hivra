@@ -83,10 +83,16 @@ describe("LandingHeader", () => {
 
   // ── Nav links ─────────────────────────────────────────────────────────────
 
-  it("includes the Pricing anchor in the public navigation", () => {
+  it("includes the canonical Pricing page in the public navigation", () => {
     render(<LandingHeader tokenSurfaces />);
     const links = screen.getAllByRole("link", { name: "Pricing" });
-    expect(links[0]).toHaveAttribute("href", "/#pricing");
+    expect(links[0]).toHaveAttribute("href", "/pricing");
+  });
+
+  it("includes the Free Tools hub in the public navigation", () => {
+    render(<LandingHeader tokenSurfaces />);
+    const links = screen.getAllByRole("link", { name: "Tools" });
+    expect(links[0]).toHaveAttribute("href", "/tools");
   });
 
   it("makes computers and open source first-class navigation choices", () => {
@@ -95,10 +101,10 @@ describe("LandingHeader", () => {
     expect(screen.queryByRole("link", { name: "Open source" })).not.toBeInTheDocument();
   });
 
-  it("includes an Agents link in the public navigation", () => {
+  it("includes the canonical Agents page in the public navigation", () => {
     render(<LandingHeader tokenSurfaces />);
     const links = screen.getAllByRole("link", { name: "Agents" });
-    expect(links[0]).toHaveAttribute("href", "/#agents");
+    expect(links[0]).toHaveAttribute("href", "/agents");
   });
 
   it("includes a Register link in the public navigation", () => {
@@ -350,9 +356,9 @@ describe("LandingHeader", () => {
       </LocaleProvider>
     );
 
-    expect((await screen.findAllByRole("link", { name: "价格" }))[0]).toHaveAttribute("href", "/#pricing");
+    expect((await screen.findAllByRole("link", { name: "价格" }))[0]).toHaveAttribute("href", "/pricing");
     expect(screen.getByRole("link", { name: "Computers" })).toHaveAttribute("href", "/#computers");
-    expect(screen.getAllByRole("link", { name: "Agents" })[0]).toHaveAttribute("href", "/#agents");
+    expect(screen.getAllByRole("link", { name: "Agents" })[0]).toHaveAttribute("href", "/agents");
     expect(screen.getAllByRole("link", { name: /登录/i })[0]).toHaveAttribute("href", "/sign-in");
     expect(screen.getAllByRole("button", { name: "语言" })[0]).toHaveTextContent("简体中文");
 
@@ -370,9 +376,9 @@ describe("LandingHeader", () => {
       </LocaleProvider>
     );
 
-    expect((await screen.findAllByRole("link", { name: "Precios" }))[0]).toHaveAttribute("href", "/#pricing");
+    expect((await screen.findAllByRole("link", { name: "Precios" }))[0]).toHaveAttribute("href", "/pricing");
     expect(screen.queryByRole("link", { name: "Open source" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Agents" })[0]).toHaveAttribute("href", "/#agents");
+    expect(screen.getAllByRole("link", { name: "Agents" })[0]).toHaveAttribute("href", "/agents");
     expect(screen.getAllByRole("link", { name: /Iniciar sesión/i })[0]).toHaveAttribute("href", "/sign-in");
     expect(screen.getAllByRole("button", { name: "Idioma" })[0]).toHaveTextContent("Español");
 

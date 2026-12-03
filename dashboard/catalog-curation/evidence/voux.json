@@ -1,0 +1,142 @@
+{
+  "slug": "voux",
+  "checkedAt": "2026-12-03T07:36:14.543Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "QuintixLabs/Voux is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "QuintixLabs/Voux",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/quintixlabs/voux/voux:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/quintixlabs/voux/voux:latest",
+        "digest": "sha256:4c482921e80d8fa1f0d53f37d6d21de1ff2ad9a70f903bea769a289b78cec04d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.4s",
+      "evidence": {
+        "container": "hivra-verify-voux-5ojpxq",
+        "hostPort": 4230,
+        "image": "ghcr.io/quintixlabs/voux/voux:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-voux-5ojpxq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4230:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-voux-5ojpxq-data:/app/data",
+          "ghcr.io/quintixlabs/voux/voux:latest"
+        ],
+        "pullStdout": "te\na132912ff332: Pull complete\nda2577995847: Pull complete\ndda8cb2abd93: Pull complete\n7553323fc864: Pull complete\nbcdbf616b346: Pull complete\n00799dcced2b: Pull complete\n744ccaed28c4: Pull complete\ne826aa3d7e76: Pull complete\nf2eaf64375bd: Pull complete\n6e8d89991f4e: Pull complete\n0c786c8fb3fa: Pull complete\nDigest: sha256:4c482921e80d8fa1f0d53f37d6d21de1ff2ad9a70f903bea769a289b78cec04d\nStatus: Downloaded newer image for ghcr.io/quintixlabs/voux/voux:latest\nghcr.io/quintixlabs/voux/voux:latest\n",
+        "runStdout": "ce27c7710be3047121889b0cda2fd1407445e523aeb7d5b9269774847165a441",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.4,
+          "attempts": 2
+        },
+        "memUsage": "62.95MiB / 7.747GiB",
+        "memBytes": 66007859
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-voux-5ojpxq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60008,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"default\">\n\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <meta name=\"robots\" content=\"noindex, nofollow\">\n  <title data-page-title=\"Setup\">Voux · Setup</title>\n\n  <!-- Icons -->\n  <link rel=\"icon\" href=\"/assets/logos/svg/logo-dark.svg\" type=\"image/svg+xml\" media=\"(prefers-color-scheme: light)",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/layout/nav.js?v=2.4.0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"default\">\n\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <meta name=\"robots\" content=\"noindex, nofollow\">\n  <title data-page-title=\"Page Not Found\">Voux · Page Not Found</title>\n\n  <!-- Icons -"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 62.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 66007859,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

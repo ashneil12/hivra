@@ -2,7 +2,9 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import release from "../../../provisioner-releases/2026.11.30.1.json";
+import release from "../../../provisioner-releases/2026.12.03.2.json";
+import launchSpeedRelease from "../../../provisioner-releases/2026.12.01.1.json";
+import perfRuntimeRelease from "../../../provisioner-releases/2026.11.30.1.json";
 import stockQgaRelease from "../../../provisioner-releases/2026.11.29.3.json";
 import hermesReconnectRelease from "../../../provisioner-releases/2026.11.29.2.json";
 import singleRequestIngressRelease from "../../../provisioner-releases/2026.11.29.1.json";
@@ -111,7 +113,7 @@ import { parseProviderDesktopLaunch, type ProviderDesktopLaunch, type ProviderDe
  * cleanup grant BEFORE fresh SSH and record proof against that captured grant.
  * Existing v1 recovery and historical release records deliberately stay intact.
  */
-const VERSION = "2026.11.30.1";
+const VERSION = "2026.12.03.2";
 const PROFILE = "desktop-owned-services-v1";
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const Uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -123,13 +125,20 @@ const rows = release.files.map(file => [file.path, file.sha256, file.bytes,
 const bundleSha256 = hash(JSON.stringify(rows));
 // Python worker.encode adds a newline; the bundle manifest digest does not.
 const closureSha256 = hash(JSON.stringify(rows.filter(row => closurePaths.includes(row[0]))) + "\n");
-function identity(version: "2026.09.05.6" | "2026.09.05.7" | "2026.09.05.8" | "2026.09.05.9" | "2026.09.05.10" | "2026.09.06.1" | "2026.09.06.2" | "2026.09.06.3" | "2026.09.06.4" | "2026.09.07.1" | "2026.09.08.1" | "2026.09.08.2" | "2026.09.08.3" | "2026.09.15.1" | "2026.09.15.2" | "2026.09.21.1" | "2026.09.22.1" | "2026.09.22.2" | "2026.09.24.1" | "2026.09.24.2" | "2026.09.24.3" | "2026.09.24.4" | "2026.10.07.1" | "2026.10.20.1" | "2026.10.20.2" | "2026.11.03.1" | "2026.11.10.1" | "2026.11.10.2" | "2026.11.10.3" | "2026.11.10.4" | "2026.11.10.5" | "2026.11.11.1" | "2026.11.11.2" | "2026.11.11.3" | "2026.11.11.4" | "2026.11.11.5" | "2026.11.11.6" | "2026.11.11.7" | "2026.11.12.1" | "2026.11.12.2" | "2026.11.12.3" | "2026.11.12.4" | "2026.11.12.5" | "2026.11.13.1" | "2026.11.13.2" | "2026.11.13.3" | "2026.11.13.4" | "2026.11.13.5" | "2026.11.13.6" | "2026.11.14.1" | "2026.11.15.1" | "2026.11.15.2" | "2026.11.15.3" | "2026.11.15.5" | "2026.11.15.6" | "2026.11.15.7" | "2026.11.15.8" | "2026.11.17.1" | "2026.11.17.2" | "2026.11.17.3" | "2026.11.17.4" | "2026.11.17.5" | "2026.11.17.6" | "2026.11.17.7" | "2026.11.17.8" | "2026.11.17.9" | "2026.11.18.1" | "2026.11.18.2" | "2026.11.18.3" | "2026.11.18.4" | "2026.11.18.5" | "2026.11.19.1" | "2026.11.20.1" | "2026.11.20.2" | "2026.11.20.3" | "2026.11.20.4" | "2026.11.20.5" | "2026.11.21.1" | "2026.11.22.1" | "2026.11.22.2" | "2026.11.22.3" | "2026.11.23.1" | "2026.11.25.1" | "2026.11.25.2" | "2026.11.26.1" | "2026.11.27.1" | "2026.11.27.2" | "2026.11.27.3" | "2026.11.27.4" | "2026.11.27.5" | "2026.11.27.6" | "2026.11.27.7" | "2026.11.28.1" | "2026.11.28.2" | "2026.11.28.3" | "2026.11.29.1" | "2026.11.29.2" | "2026.11.29.3" | typeof VERSION, bundle: string) { return z.object({ version: z.literal(3), agentId: Uuid, operationId: Uuid,
+function identity(version: "2026.09.05.6" | "2026.09.05.7" | "2026.09.05.8" | "2026.09.05.9" | "2026.09.05.10" | "2026.09.06.1" | "2026.09.06.2" | "2026.09.06.3" | "2026.09.06.4" | "2026.09.07.1" | "2026.09.08.1" | "2026.09.08.2" | "2026.09.08.3" | "2026.09.15.1" | "2026.09.15.2" | "2026.09.21.1" | "2026.09.22.1" | "2026.09.22.2" | "2026.09.24.1" | "2026.09.24.2" | "2026.09.24.3" | "2026.09.24.4" | "2026.10.07.1" | "2026.10.20.1" | "2026.10.20.2" | "2026.11.03.1" | "2026.11.10.1" | "2026.11.10.2" | "2026.11.10.3" | "2026.11.10.4" | "2026.11.10.5" | "2026.11.11.1" | "2026.11.11.2" | "2026.11.11.3" | "2026.11.11.4" | "2026.11.11.5" | "2026.11.11.6" | "2026.11.11.7" | "2026.11.12.1" | "2026.11.12.2" | "2026.11.12.3" | "2026.11.12.4" | "2026.11.12.5" | "2026.11.13.1" | "2026.11.13.2" | "2026.11.13.3" | "2026.11.13.4" | "2026.11.13.5" | "2026.11.13.6" | "2026.11.14.1" | "2026.11.15.1" | "2026.11.15.2" | "2026.11.15.3" | "2026.11.15.5" | "2026.11.15.6" | "2026.11.15.7" | "2026.11.15.8" | "2026.11.17.1" | "2026.11.17.2" | "2026.11.17.3" | "2026.11.17.4" | "2026.11.17.5" | "2026.11.17.6" | "2026.11.17.7" | "2026.11.17.8" | "2026.11.17.9" | "2026.11.18.1" | "2026.11.18.2" | "2026.11.18.3" | "2026.11.18.4" | "2026.11.18.5" | "2026.11.19.1" | "2026.11.20.1" | "2026.11.20.2" | "2026.11.20.3" | "2026.11.20.4" | "2026.11.20.5" | "2026.11.21.1" | "2026.11.22.1" | "2026.11.22.2" | "2026.11.22.3" | "2026.11.23.1" | "2026.11.25.1" | "2026.11.25.2" | "2026.11.26.1" | "2026.11.27.1" | "2026.11.27.2" | "2026.11.27.3" | "2026.11.27.4" | "2026.11.27.5" | "2026.11.27.6" | "2026.11.27.7" | "2026.11.28.1" | "2026.11.28.2" | "2026.11.28.3" | "2026.11.29.1" | "2026.11.29.2" | "2026.11.29.3" | "2026.11.30.1" | "2026.12.01.1" | "2026.12.01.2" | "2026.12.02.1" | "2026.12.02.2" | "2026.12.02.3" | "2026.12.02.4" | "2026.12.03.1" | typeof VERSION, bundle: string) { return z.object({ version: z.literal(3), agentId: Uuid, operationId: Uuid,
   bundle: z.object({ version: z.literal(1), state: z.literal("bundle_installed"), scopeSha256: Digest,
     bundleSha256: z.literal(bundle), provisionerVersion: z.literal(version) }).strict(),
   desktopCleanup: z.object({ profile: z.literal(PROFILE), closureSha256: z.literal(closureSha256) }).strict(),
 }).strict(); }
 const CurrentIdentity = identity(VERSION, bundleSha256);
 const Identity = z.union([CurrentIdentity,
+  identity("2026.12.01.1", "534f64565b3acc920aad32ff3f724a55bfbfddf47ba30127ce969a10699682e9"),
+  identity("2026.12.01.2", "ad50296fea750aedbaf24cc9341448b0667f244d4769cb1d741bc34639d46344"),
+  identity("2026.12.02.1", "b3240b7026ac266075099b3edffccc75a31b0faeeeaf52dab70134c3aee162ab"),
+  identity("2026.12.02.2", "146fe7dd040af446ac0ae2914f9a7227b45787ddff9ae7350278759448e6e008"),
+  identity("2026.12.02.3", "9724645de59b3d170349baf2b54c850de126e043991a20e0e54835cb2d930676"),
+  identity("2026.12.02.4", "be0c38d97ca2114dbaf9b43ad13c5f6a94511c06787aea59b261127934e9e2e6"),
+  identity("2026.12.03.1", "d3bba8f34ed55b21b2faf55b4952c6d59209adc5ff2b2bbd4f5a6a959e0a16fe"),
   identity("2026.09.24.4", "3bc4df89f60582b8f9505e3ab9ee6b5a4a751a2633b2d709a1f4b12549fd3b49"),
   identity("2026.10.07.1", "bbebf7e4d12adbb75069b86f6eb9681d173066437d2b29ce49cff1250159a3d3"),
   identity("2026.10.20.1", "a2fc56f1a4cf4a1d66f17654c441b70c27cc18960c3e48c570b7032976cdde2e"),
@@ -188,6 +197,7 @@ const Identity = z.union([CurrentIdentity,
   identity("2026.11.23.1", "f61c0c827e6c4b628c10b13fa904935a8e419fe1e5909aa1326bcb0fd7611821"),
   identity("2026.11.27.4", "56def4d17b574b992598d498b46a586e2c23dd5594281f23c7bb661ec3fa21a0"),
   identity("2026.11.27.5", "40de40a1e33ba311586714bb715937eb6a2f6c6c2388ccdf5e4e31d359d2263c"),
+  identity("2026.11.30.1", "050f78ad14e0cc968df7f1d2b57dc0e8a593e3e8659c014436e7622f55a63ac0"),
   identity("2026.11.29.3", "63cfa6ad17a8986571c256585bd78f0ea3419247178e4f14938b94bf0b227bc6"),
   identity("2026.11.29.2", "03e5dafec33febccf7578fab0026918f8ddd6e72d901cb31711a141df3da2f5b"),
   identity("2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879"),
@@ -265,7 +275,7 @@ export function buildProviderDesktopWorkerPlan(input: ProviderDesktopWorkerInput
       ? { version: 3, agentId: input.agentId, operationId: input.operationId,
         bundle: providerGuestBundleReceipt(input.scope, input.assets), desktopCleanup: { profile: PROFILE, closureSha256 } }
       : input.identity);
-    const maxRunMs = [VERSION, "2026.11.29.3", "2026.11.29.2", "2026.11.29.1", "2026.11.28.3", "2026.11.28.2", "2026.11.28.1", "2026.11.27.7", "2026.11.27.6", "2026.11.27.5", "2026.11.27.4", "2026.11.27.3", "2026.11.27.2", "2026.11.27.1", "2026.11.26.1", "2026.11.25.2", "2026.11.25.1", "2026.11.23.1", "2026.11.22.3", "2026.11.22.2", "2026.11.22.1", "2026.11.11.4", "2026.11.11.3", "2026.11.11.2", "2026.11.11.1", "2026.11.10.5", "2026.11.10.4", "2026.11.10.3", "2026.11.10.2", "2026.11.10.1", "2026.11.03.1", "2026.10.20.2", "2026.10.20.1", "2026.10.07.1", "2026.09.24.4", "2026.09.24.3", "2026.09.24.2", "2026.09.24.1", "2026.09.22.2", "2026.09.22.1", "2026.09.21.1", "2026.09.15.2", "2026.09.06.3", "2026.09.06.2", "2026.09.06.1", "2026.09.05.10", "2026.09.05.9", "2026.09.05.8"].includes(identity.bundle.provisionerVersion) ? 1_200_000 : 480_000;
+    const maxRunMs = [VERSION, "2026.12.01.1", "2026.11.30.1", "2026.11.29.3", "2026.11.29.2", "2026.11.29.1", "2026.11.28.3", "2026.11.28.2", "2026.11.28.1", "2026.11.27.7", "2026.11.27.6", "2026.11.27.5", "2026.11.27.4", "2026.11.27.3", "2026.11.27.2", "2026.11.27.1", "2026.11.26.1", "2026.11.25.2", "2026.11.25.1", "2026.11.23.1", "2026.11.22.3", "2026.11.22.2", "2026.11.22.1", "2026.11.11.4", "2026.11.11.3", "2026.11.11.2", "2026.11.11.1", "2026.11.10.5", "2026.11.10.4", "2026.11.10.3", "2026.11.10.2", "2026.11.10.1", "2026.11.03.1", "2026.10.20.2", "2026.10.20.1", "2026.10.07.1", "2026.09.24.4", "2026.09.24.3", "2026.09.24.2", "2026.09.24.1", "2026.09.22.2", "2026.09.22.1", "2026.09.21.1", "2026.09.15.2", "2026.09.06.3", "2026.09.06.2", "2026.09.06.1", "2026.09.05.10", "2026.09.05.9", "2026.09.05.8"].includes(identity.bundle.provisionerVersion) ? 1_200_000 : 480_000;
     if (checkedClock.boottimeMs > Number.MAX_SAFE_INTEGER - maxRunMs) throw new Error();
     if (identity.agentId !== input.agentId || identity.operationId !== input.operationId
       || identity.bundle.scopeSha256 !== providerGuestBundleScopeSha256(input.scope)) throw new Error();
@@ -276,6 +286,8 @@ export function buildProviderDesktopWorkerPlan(input: ProviderDesktopWorkerInput
     if (Buffer.byteLength(raw) > 128 * 1024) throw new Error();
     const recipe = providerGuestWorkerRecipe(identity.bundle.provisionerVersion);
     const boundRelease = identity.bundle.provisionerVersion === VERSION ? release
+      : identity.bundle.provisionerVersion === "2026.12.01.1" ? launchSpeedRelease
+      : identity.bundle.provisionerVersion === "2026.11.30.1" ? perfRuntimeRelease
       : identity.bundle.provisionerVersion === "2026.11.29.3" ? stockQgaRelease
       : identity.bundle.provisionerVersion === "2026.11.29.2" ? hermesReconnectRelease
       : identity.bundle.provisionerVersion === "2026.11.29.1" ? singleRequestIngressRelease

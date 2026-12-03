@@ -1,0 +1,138 @@
+{
+  "slug": "slskd",
+  "checkedAt": "2026-12-02T19:24:29.577Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "slskd/slskd is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "slskd/slskd",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/slskd/slskd:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/slskd/slskd:latest",
+        "digest": "sha256:d0963a3e5b16facd295bf4f2156dad0182f246b1b21a032cae12f5494c694843",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-slskd-9ue0mn",
+        "hostPort": 3670,
+        "image": "ghcr.io/slskd/slskd:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-slskd-9ue0mn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3670:5030",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-slskd-9ue0mn-data:/app",
+          "ghcr.io/slskd/slskd:latest"
+        ],
+        "pullStdout": "load complete\nc94034ece57e: Pull complete\nb2285e913f81: Pull complete\n59d7726149e9: Pull complete\n42ec4f84a5a9: Pull complete\na060f18e6e27: Pull complete\n773bea7a0651: Pull complete\nb27f565011a5: Verifying Checksum\nb27f565011a5: Download complete\nb27f565011a5: Pull complete\nb9696d5e13a3: Pull complete\n865265061dcf: Pull complete\nDigest: sha256:d0963a3e5b16facd295bf4f2156dad0182f246b1b21a032cae12f5494c694843\nStatus: Downloaded newer image for ghcr.io/slskd/slskd:latest\nghcr.io/slskd/slskd:latest\n",
+        "runStdout": "bf4609597eb9b8ca4867b7b2094ee358bb3f4506d383dfa2065e64f5cf77353e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "83.6MiB / 7.747GiB",
+        "memBytes": 87660954
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-slskd-9ue0mn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61642,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>slskd</title><link rel=\"shortcut icon\" href=\"/favicon.ico\"/><script defer=\"defer\" src=\"/static/js/main.de71c3cc.js\"></script><link href=\"/static/css/main.82b7c75b.css\" rel=\"stylesheet\"></head><body><noscript>You need to enable JavaScript to run this app.</noscript>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.de71c3cc.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 83.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 87660954,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,140 @@
+{
+  "slug": "adsb-ultrafeeder",
+  "checkedAt": "2026-12-03T09:03:35.571Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sdr-enthusiasts/docker-adsb-ultrafeeder is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sdr-enthusiasts/docker-adsb-ultrafeeder",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest",
+        "digest": "sha256:180a86e59300dc69071cb19a9ab3a07a9979966e68121021a3fe50310a755cee",
+        "platforms": [
+          "linux/arm/v7",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-adsb-ultrafeeder-jsdtct",
+        "hostPort": 4316,
+        "image": "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-adsb-ultrafeeder-jsdtct",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4316:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-adsb-ultrafeeder-jsdtct-globe-history:/var/globe_history",
+          "-v",
+          "hivra-verify-adsb-ultrafeeder-jsdtct-graphs1090:/var/lib/collectd",
+          "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest"
+        ],
+        "pullStdout": " complete\n68982bc2888e: Download complete\nc017fdb9228a: Pull complete\n7665bcd86ca3: Pull complete\nde646961551e: Verifying Checksum\nde646961551e: Download complete\nde646961551e: Pull complete\n1f2ef923f70a: Pull complete\n43a55421f682: Pull complete\n68982bc2888e: Pull complete\nDigest: sha256:180a86e59300dc69071cb19a9ab3a07a9979966e68121021a3fe50310a755cee\nStatus: Downloaded newer image for ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest\nghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest\n",
+        "runStdout": "c1ba5b587fb3ab38a5248b8fe4efbcbb7afdb82362752d094fa39d296a28e9bc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "24.24MiB / 7.747GiB",
+        "memBytes": 25417482
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-adsb-ultrafeeder-jsdtct",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61208,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "﻿<!DOCTYPE HTML>\n<html>\n  <head>\n    <meta name=\"description\" content=\"tar1090 - ADS-B plane tracking interface\">\n\n    <meta charset=\"utf-8\"/>\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n\n    <meta name=\"viewport\" content=\"user-scalable=no, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, minimal-ui\" />\n\n    <!-- HEAD_",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/libs/jquery-3.6.1.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 24.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 25417482,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

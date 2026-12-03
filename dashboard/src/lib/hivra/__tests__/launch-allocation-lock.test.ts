@@ -152,6 +152,16 @@ describe("host allocation lock lifecycle", () => {
     expect(script).toContain("qm list");
   });
 
+  it("uses batched admission and native atomic kickoff for catalog-app on sealed Canary bundles", () => {
+    const script = renderedPhase1(false, "2026.12.01.1", "catalog-app");
+    expect(script).toContain("HIVRA_CAPACITY_BATCH_QEMU=1 bash ");
+    expect(script).toContain("configs=(/etc/pve/qemu-server/*.conf)");
+    expect(script).not.toContain("qm list");
+    expect(script).toContain("HIVRA_ALLOCATION_LOCK_FD=8");
+    expect(script).not.toContain("HIVRA_QM_WRAPPER");
+    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
+  });
+
   it("reads managed Hermes IP claims in one pmxcfs scan under the allocation lock", () => {
     const script = renderedPhase1(false, undefined, "hermes");
     const start = script.indexOf('claimed_octets="$(');

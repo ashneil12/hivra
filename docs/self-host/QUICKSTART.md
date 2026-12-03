@@ -1,5 +1,37 @@
 # Self-host Hivra quickstart
 
+## Option 1: One-command Docker install (Recommended)
+
+Run the standalone self-host stack (`postgres:17-alpine` + `postgrest` + `caddy` + prebuilt Hivra image). It requires only Docker Compose v2, uses ~250–350 MB RAM, needs no Node.js or Supabase CLI on the host, and finishes operator setup in your browser.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
+```
+
+To expose Hivra on your own domain with automatic Let's Encrypt HTTPS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --domain hivra.example.com
+```
+
+Or build directly from a local git checkout:
+
+```bash
+bash self-host/install.sh --from-source
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) (or your configured `--domain`). On first boot, Hivra detects that no operator exists yet and displays **Create your Hivra operator** right in the browser. Verify readiness at any time with:
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/self-host/health
+```
+
+**Using Claude Code, Codex, or another coding agent?** Point your agent at [`skills/hivra-self-host/SKILL.md`](../../skills/hivra-self-host/SKILL.md) — `install.sh` supports `--dry-run`, `--yes`, and `--json` for automated setup. See [the self-host and open-core split specification](../superpowers/specs/2026-12-01-self-host-and-repo-split-design.md) for the full architecture.
+
+---
+
+## Option 2: Source-checkout & recovery rehearsal path
+
 **Status: Single-operator preview.** This path runs the dashboard and database
 under your control without a Hivra Cloud or Clerk account. Hosted payment
 endpoints are disabled. For current availability across all paths, see
@@ -332,6 +364,28 @@ they are not automatic installation steps.
   source-checkout acceptance run.
 - Hivra Cloud account linking from an independent local control plane is still a
   hosted integration boundary, not a local billing surface.
+
+## Spare-laptop Host Mode & Agent Hub (`hivra` CLI + MCP)
+
+Once your Hivra control plane is running, you can turn any spare Windows, macOS, or Linux laptop into a lid-closed low-power host and discover it automatically on your LAN:
+
+```bash
+# On the spare laptop: keep awake with lid closed on AC power + broadcast LAN beacon
+node services/hivra-cli/bin/hivra.mjs host enable --lid-closed
+
+# Sign in from your main machine via browser approval (or --email for local operator login)
+node services/hivra-cli/bin/hivra.mjs login --url http://127.0.0.1:3000
+
+# Auto-detect and wire T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity
+node services/hivra-cli/bin/hivra.mjs agents install
+
+# Scan LAN, pair a spare laptop, and run commands remotely
+node services/hivra-cli/bin/hivra.mjs discover
+node services/hivra-cli/bin/hivra.mjs hosts pair 192.168.1.42 --code ABCD-1234
+node services/hivra-cli/bin/hivra.mjs exec "Spare Laptop" "uname -a"
+```
+
+See [`services/hivra-cli/README.md`](../../services/hivra-cli/README.md) and [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full CLI, MCP tool list, and native macOS / Windows desktop Host Mode controls.
 
 Use [the active roadmap](../../ROADMAP.md) and
 [the canonical design](../superpowers/specs/2026-08-24-hivra-agent-computers-design.md)

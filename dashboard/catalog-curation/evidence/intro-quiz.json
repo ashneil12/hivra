@@ -1,0 +1,138 @@
+{
+  "slug": "intro-quiz",
+  "checkedAt": "2026-12-02T23:32:07.520Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "colfin22/intro-quiz is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "colfin22/intro-quiz",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/colfin22/intro-quiz:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/colfin22/intro-quiz:latest",
+        "digest": "sha256:d43726f9251db797d79655b8e0236408c078e9bf40806fa1eed23188fd741f71",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-intro-quiz-mfr3y7",
+        "hostPort": 3954,
+        "image": "ghcr.io/colfin22/intro-quiz:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-intro-quiz-mfr3y7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3954:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-intro-quiz-mfr3y7-data:/data",
+          "-v",
+          "hivra-verify-intro-quiz-mfr3y7-clips:/clips",
+          "ghcr.io/colfin22/intro-quiz:latest"
+        ],
+        "pullStdout": "ing Checksum\n1a8beb06bb57: Download complete\n297e893b8914: Verifying Checksum\n297e893b8914: Download complete\na066f9dd8eb0: Verifying Checksum\na066f9dd8eb0: Download complete\n1a8beb06bb57: Pull complete\n4f4fb700ef54: Pull complete\n3fce201d0d1c: Pull complete\na066f9dd8eb0: Pull complete\n297e893b8914: Pull complete\nDigest: sha256:d43726f9251db797d79655b8e0236408c078e9bf40806fa1eed23188fd741f71\nStatus: Downloaded newer image for ghcr.io/colfin22/intro-quiz:latest\nghcr.io/colfin22/intro-quiz:latest\n",
+        "runStdout": "98df7d5556408f0bca1ecb915f2a469bdb8e327942c7675ff3bf3c826cea4ede",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "47.39MiB / 7.747GiB",
+        "memBytes": 49692017
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-intro-quiz-mfr3y7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61166,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1\">\n<title>Intro Quiz</title>\n<link rel=\"icon\" href=\"/static/favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"stylesheet\" href=\"/static/quiz.css\">\n</head>\n<body>\n<main>\n  <h1>🎵 Intro Quiz</h1>\n  <div id=\"err\"></div>\n  <p class=\"center\" id=\"master-banner\" hi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/quiz.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 47.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 49692017,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

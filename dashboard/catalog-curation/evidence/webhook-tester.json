@@ -1,0 +1,136 @@
+{
+  "slug": "webhook-tester",
+  "checkedAt": "2026-12-01T04:45:08.644Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tarampampam/webhook-tester is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "tarampampam/webhook-tester",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tarampampam/webhook-tester:2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tarampampam/webhook-tester:2",
+        "digest": "sha256:85818267b450d3d386cad6510c561e09b974183ed2832c373bc83b125fc1b221",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-webhook-tester-pjt0sf",
+        "hostPort": 3430,
+        "image": "ghcr.io/tarampampam/webhook-tester:2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webhook-tester-pjt0sf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3430:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webhook-tester-pjt0sf-data:/data",
+          "ghcr.io/tarampampam/webhook-tester:2"
+        ],
+        "pullStdout": "2: Pulling from tarampampam/webhook-tester\n6aebfe9e360a: Pulling fs layer\n6aebfe9e360a: Verifying Checksum\n6aebfe9e360a: Download complete\n6aebfe9e360a: Pull complete\nDigest: sha256:85818267b450d3d386cad6510c561e09b974183ed2832c373bc83b125fc1b221\nStatus: Downloaded newer image for ghcr.io/tarampampam/webhook-tester:2\nghcr.io/tarampampam/webhook-tester:2\n",
+        "runStdout": "0a154a64c6df98fbad67d1e9a2dcaad133a7de2c3a8b99da0fbd2214b244b5a0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "5.242MiB / 7.652GiB",
+        "memBytes": 5496635
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webhook-tester-pjt0sf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61386,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <link rel=\"icon\" sizes=\"48x48\" type=\"image/png\" href=\"/favicon-48x48.png\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n  <link rel=\"icon\" href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAq1BMVEUAAABIjuJKkeJKkOJ\nJ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/app-X6T1Yswe.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <link rel=\"icon\" sizes=\"48x48\" type=\"image/png\" href=\"/favicon-48x48.png\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n  <link rel=\"icon\" h"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 5.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5496635,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -353,7 +353,7 @@ describe('ClientLayoutWrapper', () => {
     expect(screen.queryByTestId('environment-banner')).not.toBeInTheDocument();
   });
 
-  it.each(['/dashboard/workspace', '/dashboard/agent/agent_123'])('gives %s the remaining dashboard height instead of another viewport', (pathname) => {
+  it.each(['/dashboard/workspace', '/dashboard/agent/agent_123', '/dashboard/free-agent'])('gives %s the remaining dashboard height instead of another viewport', (pathname) => {
     (usePathname as jest.Mock).mockReturnValue(pathname);
 
     render(
@@ -417,7 +417,7 @@ describe('ClientLayoutWrapper', () => {
     expect(sidebarZ).toBeLessThan(1000);
   });
 
-  it.each(['/dashboard/agent/agent_123', '/dashboard/workspace'])('drops the global header and particle canvas on runtime page %s', (pathname) => {
+  it.each(['/dashboard/agent/agent_123', '/dashboard/workspace', '/dashboard/free-agent'])('drops the global header and particle canvas on runtime page %s', (pathname) => {
     (usePathname as jest.Mock).mockReturnValue(pathname);
     render(<ClientLayoutWrapper {...mockProps}>{mockChildren}</ClientLayoutWrapper>);
     expect(screen.queryByTestId('dashboard-mobile-header')).not.toBeInTheDocument();
@@ -537,6 +537,22 @@ describe('ClientLayoutWrapper', () => {
       expect(container.querySelector<HTMLElement>('[class*="spacer"]')?.style.width).toBe('72px');
       expect(screen.getAllByRole('link', { name: 'Hivra home' })[0]).toHaveAttribute('href');
       expect(screen.getByRole('navigation', { name: 'App navigation' })).toBeInTheDocument();
+    });
+
+    it('keeps the global rail collapsed and docks cookie consent on /dashboard/free-agent', () => {
+      (usePathname as jest.Mock).mockReturnValue('/dashboard/free-agent');
+      const { container } = render(
+        <CookieConsentDockProvider>
+          <ClientLayoutWrapper {...mockProps}>
+            <ConsentDockProbe />
+          </ClientLayoutWrapper>
+        </CookieConsentDockProvider>,
+      );
+      const rail = screen.getByRole('complementary', { name: 'Workspace navigation' });
+      expect(rail.className).toMatch(/collapsed/);
+      expect(rail.className).not.toMatch(/expanded/);
+      expect(container.querySelector<HTMLElement>('[class*="spacer"]')?.style.width).toBe('72px');
+      expect(screen.getByText('Docked consent')).toBeInTheDocument();
     });
 
     it('leaves other pages with their full rail', () => {

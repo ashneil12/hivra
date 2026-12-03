@@ -1,0 +1,148 @@
+{
+  "slug": "chmonitor",
+  "checkedAt": "2026-12-03T02:21:12.098Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "chmonitor/chmonitor is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "chmonitor/chmonitor",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/chmonitor/chmonitor:0.3.11 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/chmonitor/chmonitor:0.3.11",
+        "digest": "sha256:effaff2a209223bb90122387f65274d4eed3192cc4dd1879d929bcb244ca26cd",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 3.7s",
+      "evidence": {
+        "container": "hivra-verify-chmonitor-xkayvo",
+        "hostPort": 4102,
+        "image": "ghcr.io/chmonitor/chmonitor:0.3.11",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chmonitor-xkayvo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4102:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chmonitor-xkayvo-data:/data",
+          "ghcr.io/chmonitor/chmonitor:0.3.11"
+        ],
+        "pullStdout": "ownload complete\n84624d2321c7: Verifying Checksum\n84624d2321c7: Download complete\nc383c714f1c9: Verifying Checksum\nc383c714f1c9: Download complete\nc383c714f1c9: Pull complete\n8b117b2ff48b: Pull complete\n011b25af9911: Pull complete\n2f67d82756d7: Pull complete\nfaded4a0d495: Pull complete\n84624d2321c7: Pull complete\nDigest: sha256:effaff2a209223bb90122387f65274d4eed3192cc4dd1879d929bcb244ca26cd\nStatus: Downloaded newer image for ghcr.io/chmonitor/chmonitor:0.3.11\nghcr.io/chmonitor/chmonitor:0.3.11\n",
+        "runStdout": "4f7b38439935896d902cabf37430acc2ef1274ea1f3cd7bad044566de2ee33b5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 3.7,
+          "attempts": 2
+        },
+        "memUsage": "116.7MiB / 7.747GiB",
+        "memBytes": 122368819
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chmonitor-xkayvo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 307 /?host=0 -> 200 /overview?host=0",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60602,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/?host=0"
+          },
+          {
+            "hop": 2,
+            "path": "/?host=0",
+            "status": 307,
+            "location": "/overview?host=0"
+          },
+          {
+            "hop": 3,
+            "path": "/overview?host=0",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/overview?host=0",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/assets/styles-PrSJvnb4.css\" data-precedence=\"default\"/><title>Cluster Overview — chmonitor</title><meta name=\"robots\" content=\"noindex, follow\"/><meta name=\"chm-deploy-target\" content=\"docker\"/><meta name=\"description\" content=\"chmonitor — o",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CSOB9s9t.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 116.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 122368819,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -597,6 +597,20 @@ describe("Hivra guest surface authentication runtime", () => {
     expect(JSON.parse(status.body)).toEqual({ set: true });
   });
 
+  it("parses Bearer headers in linear time without ReDoS on long whitespace", async () => {
+    const startedAt = Date.now();
+    const bad = await request("/api/signin-password", {
+      headers: { Authorization: `Bearer${" ".repeat(8_000)}` },
+    });
+    expect(bad.status).toBe(401);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+
+    const spaced = await request("/api/signin-password", {
+      headers: { Authorization: `Bearer   ${FIXTURE_TOKEN}` },
+    });
+    expect(spaced.status).toBe(200);
+  });
+
   it("signs a browser in with the owner password, then refuses it after removal", async () => {
     const login = await request("/login", {
       method: "POST",

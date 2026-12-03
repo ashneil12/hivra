@@ -1,0 +1,142 @@
+{
+  "slug": "webcheck",
+  "checkedAt": "2026-12-02T21:02:42.119Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lissy93/web-check is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lissy93/web-check",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lissy93/web-check:2.4.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lissy93/web-check:2.4.0",
+        "digest": "sha256:3f46c4fdc6c41aac57b6e1965b6afaf4d19239ececdc7b4c12a89211890eaec8",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 3.1s",
+      "evidence": {
+        "container": "hivra-verify-webcheck-kchfvj",
+        "hostPort": 3827,
+        "image": "ghcr.io/lissy93/web-check:2.4.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webcheck-kchfvj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3827:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webcheck-kchfvj-data:/app/data",
+          "ghcr.io/lissy93/web-check:2.4.0"
+        ],
+        "pullStdout": "oad complete\na044f3bd5c10: Pull complete\n33ea1952272f: Pull complete\nb8da3bb2ce20: Pull complete\n3cfb1585e7cb: Pull complete\n99ee322677ca: Pull complete\n2939c5533fd7: Pull complete\nb5e0ed84eb67: Pull complete\n9da6bbfa114e: Pull complete\nf5961f061b57: Pull complete\nd67c4e0c51bd: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:3f46c4fdc6c41aac57b6e1965b6afaf4d19239ececdc7b4c12a89211890eaec8\nStatus: Downloaded newer image for ghcr.io/lissy93/web-check:2.4.0\nghcr.io/lissy93/web-check:2.4.0\n",
+        "runStdout": "cf09a87d509909fe8bbd4ec6cba7bad26f3b688e4bfe4f1b12b961e92826567b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 3.1,
+          "attempts": 2
+        },
+        "memUsage": "199.7MiB / 7.747GiB",
+        "memBytes": 209400627
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webcheck-kchfvj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /check",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53258,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/check"
+          },
+          {
+            "hop": 2,
+            "path": "/check",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/check",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-theme=\"dark\"><head><script>(() => {\n  const themes = ['dark', 'light', 'system'];\n  const osLight = matchMedia('(prefers-color-scheme: light)');\n\n  const read = () => {\n    try {\n      const saved = localStorage.getItem('theme');\n      return themes.includes(saved) ? saved : 'dark';\n    } catch {\n      return 'dark';\n    }\n  };\n\n  let pref = read();\n\n  const res",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_astro/ClientRouter.astro_astro_type_script_index_0_lang.BDCjmQ8c.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-theme=\"dark\"><head><script>(() => {\n  const themes = ['dark', 'light', 'system'];\n  const osLight = matchMedia('(prefers-color-scheme: light)');\n\n  const read = () => {\n    try {\n      const saved = localStorage.getItem('theme');\n      return themes.includes(saved"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 199.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 209400627,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

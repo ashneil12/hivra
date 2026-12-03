@@ -461,6 +461,120 @@
       "provisionerVersion": "2026.11.26.1",
       "canarySha": "12e2c86f54a86c89bb2816a0268caf02dbf8d981",
       "certifiedAt": "2026-11-27T08:43:49.475Z"
+    },
+    "alertmanager": {
+      "manifestSha256": "b140ed15d0135445efbc2ad30cedaeb85ebe8568796aeafe3c1814d16e7626ce",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "d687929bd8878387244f990cfb6ee1313450a07c",
+      "certifiedAt": "2026-12-03T18:32:36.611Z"
+    },
+    "victoriametrics": {
+      "manifestSha256": "bf827e83db3c27b162893e3327411ac0604ed8e6608767a77b1f94d89f1d88ce",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:35:17.996Z"
+    },
+    "mailpit": {
+      "manifestSha256": "f0360c2b28648e8c8f7294cd256d0447805dee5eb22a442ddd517d383af2ac76",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:08:05.843Z"
+    },
+    "karakeep": {
+      "manifestSha256": "267134b51bcd289c07546482f46c12099fa6a4a6daaec777205ddafc4c6002c3",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "d687929bd8878387244f990cfb6ee1313450a07c",
+      "certifiedAt": "2026-12-03T18:53:01.147Z"
+    },
+    "backrest": {
+      "manifestSha256": "e3983f6fad0c7a9c9e270c4ed9555494b0a276f852f3f13388a009b74a951730",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "d687929bd8878387244f990cfb6ee1313450a07c",
+      "certifiedAt": "2026-12-03T18:48:19.205Z"
+    },
+    "omni-tools": {
+      "manifestSha256": "c60cd44f3fe7584740917861ee53448ff36a684532043844c261b3a3e442129c",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:11:15.087Z"
+    },
+    "searxng": {
+      "manifestSha256": "9947455d2eee5a30d18f286a0ac6c01106849c9962f0de48c5510f87cbf3806c",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "852b0e2ad73e280e288491eb092bcaa5d6231a44",
+      "certifiedAt": "2026-12-03T19:15:05.058Z"
+    },
+    "webcheck": {
+      "manifestSha256": "dfe3e6c529d0d16525163a8a3bc284e68443cd51571b7fa4986dc523274536de",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "d687929bd8878387244f990cfb6ee1313450a07c",
+      "certifiedAt": "2026-12-03T19:01:35.954Z"
+    },
+    "pdfcraft": {
+      "manifestSha256": "af5c06110ebc869a9ba2e68989501f3ded280ebb37b220ffc9cd41181cafefde",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "d687929bd8878387244f990cfb6ee1313450a07c",
+      "certifiedAt": "2026-12-03T19:05:26.590Z"
+    },
+    "scrutiny": {
+      "manifestSha256": "1d4472c812034c87f306720fd4fb2d35afe0d5fa2e57056a09532c59c2733256",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "d687929bd8878387244f990cfb6ee1313450a07c",
+      "certifiedAt": "2026-12-03T18:57:46.117Z"
+    },
+    "upsnap": {
+      "manifestSha256": "c07696936ea3aea63edc46a7454bd9c1ba8250bf925fc4e8586ffffce4d8f577",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:23:18.010Z"
+    },
+    "nats-ui": {
+      "manifestSha256": "a2fe6e7f329c08f807b8993d5739fb2fb52ac628d9991886781d6880a4603ea1",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "6d3aa776d79384b78e71aee98d9b78118dc18283",
+      "certifiedAt": "2026-12-03T19:09:03.054Z"
+    },
+    "ultrafast-ai-gateway": {
+      "manifestSha256": "0e220a4d35534d66529a361d2fbcb7c868fbad7d2e56f00bfaa387d087e77627",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "dea2f80ee92d5532bfdfc1157aee0fb225a598ad",
+      "certifiedAt": "2026-12-03T19:49:05.917Z"
+    },
+    "markitup": {
+      "manifestSha256": "d2769d93615961da219099ad7dbffab81fab9acd2fd9776d1ecf2e8eaca1c65b",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "852b0e2ad73e280e288491eb092bcaa5d6231a44",
+      "certifiedAt": "2026-12-03T19:26:58.269Z"
+    },
+    "kiwix-js": {
+      "manifestSha256": "4c2149997883840cb9c804b308a57242c28f34631090cee53a04fcfd32016615",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "852b0e2ad73e280e288491eb092bcaa5d6231a44",
+      "certifiedAt": "2026-12-03T19:36:36.833Z"
+    },
+    "calrs": {
+      "manifestSha256": "61fbd53dfdc7677d164892c266f8b2a5fb8a8c2a66cbaad2ff1f70ff2cd84f90",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "852b0e2ad73e280e288491eb092bcaa5d6231a44",
+      "certifiedAt": "2026-12-03T19:33:23.357Z"
+    },
+    "otel-gui": {
+      "manifestSha256": "b65649ba9b9ab516e25429b835c462668f41ac631b0a4838b00f3a6bddb3efba",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "852b0e2ad73e280e288491eb092bcaa5d6231a44",
+      "certifiedAt": "2026-12-03T19:12:11.790Z"
+    },
+    "crumbs": {
+      "manifestSha256": "ed4a52ef43f4e8e32a201664ccb530188eaa5cd92e5f3c35b2c4795cf9364055",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "852b0e2ad73e280e288491eb092bcaa5d6231a44",
+      "certifiedAt": "2026-12-03T19:29:47.346Z"
+    },
+    "seaquel": {
+      "manifestSha256": "99761c1320eec33172a306df81ee78897952bc94a2ada6b9f384fdb3ebecb22d",
+      "provisionerVersion": "2026.12.03.2",
+      "canarySha": "00d233ebf2d6e1df6c5756b4a07447f261566031",
+      "certifiedAt": "2026-12-03T17:26:15.644Z"
     }
   }
 }

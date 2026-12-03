@@ -1,0 +1,142 @@
+{
+  "slug": "ring-off",
+  "checkedAt": "2026-12-03T09:32:20.035Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "m4rcelnoel/ring-off is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "m4rcelnoel/ring-off",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/m4rcelnoel/ring-off-webapp:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/m4rcelnoel/ring-off-webapp:latest",
+        "digest": "sha256:460d43eb936b15f17d8d8e963340007c2895980dd0aec018512ef288f1334948",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ring-off-e0vwd3",
+        "hostPort": 4409,
+        "image": "ghcr.io/m4rcelnoel/ring-off-webapp:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ring-off-e0vwd3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4409:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ring-off-e0vwd3-config:/config",
+          "-v",
+          "hivra-verify-ring-off-e0vwd3-ring-mqtt:/ring-mqtt-data",
+          "-v",
+          "hivra-verify-ring-off-e0vwd3-webapp:/app/data",
+          "-v",
+          "hivra-verify-ring-off-e0vwd3-videos:/videos",
+          "ghcr.io/m4rcelnoel/ring-off-webapp:latest"
+        ],
+        "pullStdout": "hecksum\ndc6a42ec3d60: Download complete\n232c6be654dc: Verifying Checksum\n232c6be654dc: Download complete\n232c6be654dc: Pull complete\ncf7542977c13: Pull complete\ne70fd46b0e20: Pull complete\ndc6a42ec3d60: Pull complete\nb3cbfc9f12bf: Pull complete\na63de7259ced: Pull complete\n8488cf90ffb4: Pull complete\nDigest: sha256:460d43eb936b15f17d8d8e963340007c2895980dd0aec018512ef288f1334948\nStatus: Downloaded newer image for ghcr.io/m4rcelnoel/ring-off-webapp:latest\nghcr.io/m4rcelnoel/ring-off-webapp:latest\n",
+        "runStdout": "59228912e161fe2627ab23072828d75d619db49c85deab75662d4f5a335d9acd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "60.58MiB / 7.747GiB",
+        "memBytes": 63522734
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ring-off-e0vwd3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62128,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Ring Off</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%236366f1'/><circle cx='50' cy='50' r='20' fi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CDMi8O3J.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 60.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 63522734,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

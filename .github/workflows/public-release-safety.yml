@@ -43,8 +43,14 @@ jobs:
       - name: Upstream repository list and weekly check script
         run: node --test scripts/upstreams/check-upstreams.test.mjs
 
+      - name: Verify formal concurrency and state-machine models
+        run: node --test formal/verify.test.mjs && node formal/verify.mjs
+
       - name: Guard managed hosting control validation
         run: node --test scripts/release/check-managed-hosting-controls.test.mjs
+
+      - name: Guard CVE scanner and emergency mitigation scripts
+        run: node --test scripts/security/scan-cves.test.mjs scripts/security/emergency-mitigate.test.mjs
 
       - name: Reject tracked secrets, generated output, and scan bypasses
         run: node --test scripts/release/asset-provenance-evidence.test.mjs scripts/release/check-dashboard-public-artifact.test.mjs scripts/release/credential-reconciliation-evidence.test.mjs scripts/release/gitleaks-format-probe.test.mjs scripts/release/notice-source-offer-evidence.test.mjs scripts/release/public-release-metadata.test.mjs scripts/release/public-source-approval.test.mjs scripts/release/public-source-candidate.test.mjs scripts/release/public-tree-hygiene.test.mjs scripts/release/runtime-distribution-boundary.test.mjs scripts/release/source-third-party-provenance.test.mjs dashboard/scripts/test-public-source-bootstrap-e2e.test.mjs dashboard/scripts/test-self-host-recovery-e2e.test.mjs && python3 -I -B dashboard/scripts/test-runtime-receipt.py && python3 -I -B scripts/release/test_gitleaks_config.py && node scripts/release/public-tree-hygiene.mjs
@@ -60,7 +66,7 @@ jobs:
         run: python3 -B docs/brand/test_export_brand_assets.py
 
       - name: Guard standalone database bindings and recovery helpers
-        run: node --test dashboard/scripts/hivra-self-host.test.mjs dashboard/scripts/hivra-self-host-docker.test.mjs dashboard/scripts/hivra-self-host-backup.test.mjs dashboard/scripts/hivra-self-host-storage.test.mjs
+        run: node --test dashboard/scripts/hivra-self-host.test.mjs dashboard/scripts/hivra-self-host-docker.test.mjs dashboard/scripts/hivra-self-host-backup.test.mjs dashboard/scripts/hivra-self-host-storage.test.mjs self-host/scripts/generate-secrets.test.mjs self-host/scripts/install.test.mjs services/hivra-cli/test/cli.test.mjs
 
       - name: Guard staged native adapter boundaries and disposable test ownership
         run: node --test --test-timeout=15000 dashboard/runtime-adapters/deepseek-harness/native-broker.test.cjs dashboard/runtime-adapters/deepseek-harness/gateway-policy.test.cjs dashboard/runtime-adapters/deepseek-harness/guarded-files.test.cjs dashboard/runtime-adapters/deepseek-harness/guest-file-access.test.cjs dashboard/runtime-adapters/deepseek-harness/recipe.test.cjs dashboard/scripts/test-deepseek-native-runtime.test.mjs

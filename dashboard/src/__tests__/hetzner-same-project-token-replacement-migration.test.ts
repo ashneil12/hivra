@@ -18,11 +18,30 @@ describe("Hetzner same-project token replacement migration", () => {
   it("is not reverted by a later migration", () => {
     const files = readdirSync(MIGRATIONS).filter((file) => file.endsWith(".sql")).sort();
     const later = files.filter((file) => file > FILE);
+    const extractBody = (sql: string, name: string) => {
+      const norm = sql.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").toLowerCase();
+      const start = norm.indexOf(`create or replace function public.${name}(`);
+      if (start < 0) return null;
+      const end = norm.indexOf("$$;", start);
+      expect(end).toBeGreaterThan(start);
+      return norm.slice(start, end);
+    };
     for (const file of later) {
-      const text = readFileSync(path.join(MIGRATIONS, file), "utf8").toLowerCase();
-      // A later migration must not silently revert either trigger function.
-      expect(text).not.toContain("function public.revoke_first_boot_on_secret_change");
-      expect(text).not.toContain("function public.guard_first_boot_operation_secret");
+      const sql = readFileSync(path.join(MIGRATIONS, file), "utf8");
+      // Any later migration redefining either trigger function must preserve the
+      // same-project token replacement bypass and active-lease protection.
+      const revokeBody = extractBody(sql, "revoke_first_boot_on_secret_change");
+      if (revokeBody) {
+        expect(revokeBody).toContain("current_setting('hivra.same_project_token_replacement', true)");
+        expect(revokeBody).toContain("old.connection_id::text");
+        expect(revokeBody).toContain("update public.infrastructure_first_boot_enrollments set phase = 'revoked',encrypted_token = null");
+      }
+      const guardBody = extractBody(sql, "guard_first_boot_operation_secret");
+      if (guardBody) {
+        expect(guardBody).toContain("current_setting('hivra.same_project_token_replacement', true)");
+        expect(guardBody).toContain("lease_expires_at>clock_timestamp()");
+        expect(guardBody).toContain("if public.first_boot_retains_connection(old.connection_id) then raise exception");
+      }
     }
   });
 

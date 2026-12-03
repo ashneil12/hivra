@@ -93,4 +93,67 @@ describe("POST /api/self-host/auth/login", () => {
     clock += 15 * 60 * 1000;
     expect((await attempt(OPERATOR_PASSWORD, freshAddress(72))).status).toBe(200);
   });
+
+  it("returns 409 with needsSetup when no env or database operator credentials exist", async () => {
+    const savedHash = process.env.HIVRA_OPERATOR_PASSWORD_HASH;
+    delete process.env.HIVRA_OPERATOR_PASSWORD_HASH;
+    try {
+      jest.resetModules();
+      jest.doMock("@/lib/self-host/operator-store", () => ({
+        loadLocalOperatorAuthRecord: jest.fn().mockResolvedValue({
+          source: "unconfigured",
+          email: null,
+          name: null,
+          passwordHash: null,
+        }),
+      }));
+      const { POST: freshPost } = await import("../route");
+      const response = await freshPost(
+        new Request("http://localhost:3000/api/self-host/auth/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD }),
+        }),
+      );
+      const body = await response.json();
+      expect(response.status).toBe(409);
+      expect(body.needsSetup).toBe(true);
+    } finally {
+      process.env.HIVRA_OPERATOR_PASSWORD_HASH = savedHash;
+      jest.dontMock("@/lib/self-host/operator-store");
+    }
+  });
+
+  it("signs in an operator stored in the database when env password hash is absent", async () => {
+    const savedHash = process.env.HIVRA_OPERATOR_PASSWORD_HASH;
+    delete process.env.HIVRA_OPERATOR_PASSWORD_HASH;
+    try {
+      const dbHash = await hashLocalOperatorPassword("database-operator-password");
+      jest.resetModules();
+      jest.doMock("@/lib/self-host/operator-store", () => ({
+        loadLocalOperatorAuthRecord: jest.fn().mockResolvedValue({
+          source: "database",
+          email: "db-operator@example.com",
+          name: "DB Operator",
+          passwordHash: dbHash,
+        }),
+      }));
+      const { POST: freshPost } = await import("../route");
+      const response = await freshPost(
+        new Request("http://localhost:3000/api/self-host/auth/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            email: "db-operator@example.com",
+            password: "database-operator-password",
+          }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("set-cookie")).toContain("hivra_operator_session=");
+    } finally {
+      process.env.HIVRA_OPERATOR_PASSWORD_HASH = savedHash;
+      jest.dontMock("@/lib/self-host/operator-store");
+    }
+  });
 });

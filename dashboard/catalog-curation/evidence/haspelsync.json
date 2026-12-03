@@ -1,0 +1,140 @@
+{
+  "slug": "haspelsync",
+  "checkedAt": "2026-12-03T08:17:31.743Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Rdiger-36/HaspelSync is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Rdiger-36/HaspelSync",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rdiger-36/haspelsync:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rdiger-36/haspelsync:latest",
+        "digest": "sha256:ac30d26d6ef67cc8e8cce0abb569432fbddbc4ab43da824556296931a30b0d6f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-haspelsync-b9q58o",
+        "hostPort": 4039,
+        "image": "ghcr.io/rdiger-36/haspelsync:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-haspelsync-b9q58o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4039:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-haspelsync-b9q58o-printers:/app/printers",
+          "-v",
+          "hivra-verify-haspelsync-b9q58o-logs:/app/logs",
+          "ghcr.io/rdiger-36/haspelsync:latest"
+        ],
+        "pullStdout": "d complete\nca7af98b209d: Verifying Checksum\nca7af98b209d: Download complete\nf1ed6207d371: Download complete\ne861d36c943b: Verifying Checksum\ne861d36c943b: Download complete\nca7af98b209d: Pull complete\n943b20a14747: Pull complete\nfbd8b6ecae89: Pull complete\nf1ed6207d371: Pull complete\ne861d36c943b: Pull complete\nDigest: sha256:ac30d26d6ef67cc8e8cce0abb569432fbddbc4ab43da824556296931a30b0d6f\nStatus: Downloaded newer image for ghcr.io/rdiger-36/haspelsync:latest\nghcr.io/rdiger-36/haspelsync:latest\n",
+        "runStdout": "b58ac069096e6d0a873389b03b0365b07886a8ac0e607739d6172c37f814f4f6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "54.07MiB / 7.747GiB",
+        "memBytes": 56696504
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-haspelsync-b9q58o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49434,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title data-i18n=\"dashboard.tabTitle\">Dashboard · HaspelSync</title>\n  <link rel=\"stylesheet\" href=\"styles.css\">\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"favicon.svg\">\n  <link rel=\"icon\" type=\"image/x-icon\" href=\"favicon.ico\">\n  <link rel=\"apple-touch-ico",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 54.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 56696504,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

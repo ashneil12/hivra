@@ -1,0 +1,138 @@
+{
+  "slug": "dim",
+  "checkedAt": "2026-12-02T22:09:26.867Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Dusk-Labs/dim is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Dusk-Labs/dim",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dusk-labs/dim:dev linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dusk-labs/dim:dev",
+        "digest": "sha256:416759f4f7c6b9ddc5f4c14cda18ce9f124b21e5312abe32790410fb9e7ba334",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.4s",
+      "evidence": {
+        "container": "hivra-verify-dim-pjcplt",
+        "hostPort": 3868,
+        "image": "ghcr.io/dusk-labs/dim:dev",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dim-pjcplt",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3868:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dim-pjcplt-dim:/opt/dim/config",
+          "-v",
+          "hivra-verify-dim-pjcplt-media:/media",
+          "ghcr.io/dusk-labs/dim:dev"
+        ],
+        "pullStdout": "um\nb46fe62e08d6: Download complete\n7a56d8587694: Verifying Checksum\n7a56d8587694: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n18f2c3b7ca52: Pull complete\nd2b765b5a690: Pull complete\n06b7df206641: Pull complete\n7a56d8587694: Pull complete\nb46fe62e08d6: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:416759f4f7c6b9ddc5f4c14cda18ce9f124b21e5312abe32790410fb9e7ba334\nStatus: Downloaded newer image for ghcr.io/dusk-labs/dim:dev\nghcr.io/dusk-labs/dim:dev\n",
+        "runStdout": "0c5fa0b49828b95be7219e6e32a2acc2749148f9903131f95df534c093d7e9a0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.4,
+          "attempts": 4
+        },
+        "memUsage": "22.14MiB / 7.747GiB",
+        "memBytes": 23215473
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dim-pjcplt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64028,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,minimum-scale=1,user-scalable=no\"/><meta name=\"theme-color\" content=\"#1a1a1a\"/><link rel=\"icon\" sizes=\"128x128\" id=\"favicon\" href=\"/static/logoWhite128.png\" type=\"image/png\"/><link rel=\"icon\" sizes=\"512x512\" id=\"textFavicon\" href=\"/static/logoWhite512.png\" type=\"image/png\"/><link rel=\"manifest\" h",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.94cc9416.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23215473,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

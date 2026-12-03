@@ -1,0 +1,138 @@
+{
+  "slug": "gately",
+  "checkedAt": "2026-12-02T20:06:33.233Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wangwanjie/gately is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "wangwanjie/gately",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wangwanjie/gately:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wangwanjie/gately:latest",
+        "digest": "sha256:043f5bd2d8847c93c21df79c876dc22232478b7f16adecea6e2689d7b2f693ae",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gately-e9spcv",
+        "hostPort": 3855,
+        "image": "ghcr.io/wangwanjie/gately:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gately-e9spcv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3855:16680",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gately-e9spcv-data:/data",
+          "ghcr.io/wangwanjie/gately:latest"
+        ],
+        "pullStdout": "fs layer\nd8a24962b9b4: Pulling fs layer\n0aeae9e5c968: Verifying Checksum\n0aeae9e5c968: Download complete\n0aeae9e5c968: Pull complete\nd8a24962b9b4: Verifying Checksum\nd8a24962b9b4: Download complete\n4e8787555fc5: Verifying Checksum\n4e8787555fc5: Download complete\n4e8787555fc5: Pull complete\nd8a24962b9b4: Pull complete\nDigest: sha256:043f5bd2d8847c93c21df79c876dc22232478b7f16adecea6e2689d7b2f693ae\nStatus: Downloaded newer image for ghcr.io/wangwanjie/gately:latest\nghcr.io/wangwanjie/gately:latest\n",
+        "runStdout": "3e0cb0eed11650690cf2236bd369833c5fbf57841a2515395694cb6596c68f84",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "21.09MiB / 7.747GiB",
+        "memBytes": 22114468
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gately-e9spcv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51084,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <script src=\"/assets/locale-hint-RgzpY7Y5.js\"></script>\n\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Gately</title>\n    <!-- 网站图标：现代浏览器用 SVG，旧浏览器回退 ico；图片由 scripts/gen-icons.mjs 生成 -->\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"icon\" href=\"/fav",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/locale-hint-RgzpY7Y5.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <script src=\"/assets/locale-hint-RgzpY7Y5.js\"></script>\n\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Gately</title>\n    <!-- 网站图标：现代浏览器用 SVG，旧浏览器回退 ico；图片由 scripts/gen-icons.mjs 生成 "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 21.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 22114468,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -721,7 +721,7 @@ describe("dual-token reservation accounting and ledger 23505 idempotency", () =>
       },
     });
 
-    const summary = await getManagedVeniceWalletSummary("u-dual", db.db as never);
+    const summary = await getManagedVeniceWalletSummary("u-dual", { from: db.db.from } as never);
     expect(summary.hermesos.reservedMicroUsd).toBe(7_000_000);
     expect(summary.hermesos.availableMicroUsd).toBe(3_000_000);
   });
@@ -749,14 +749,14 @@ describe("dual-token reservation accounting and ledger 23505 idempotency", () =>
     await expect(
       grantManagedVeniceCardTopUpCredit(
         { userId: "u-dup", amountMicroUsd: 5_000_000, sessionId: "cs_dup_1" },
-        db.db as never,
+        { from: db.db.from } as never,
       ),
     ).resolves.toBeDefined();
 
     await expect(
       refundManagedVeniceOvercharge(
         { userId: "u-dup", amountMicroUsd: 1_000_000, referenceId: "ref_dup_1" },
-        db.db as never,
+        { from: db.db.from } as never,
       ),
     ).resolves.toBeDefined();
   });

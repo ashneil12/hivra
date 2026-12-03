@@ -1,0 +1,136 @@
+{
+  "slug": "cryptex-oss",
+  "checkedAt": "2026-12-03T07:08:57.602Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "m4xx101/cryptex-oss is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "m4xx101/cryptex-oss",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/m4xx101/cryptex-oss:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/m4xx101/cryptex-oss:latest",
+        "digest": "sha256:c8aa59fedfd18efbc2fa57fedc879e4ffb4f080e0bc550c9a3fd9f36370a3c3e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-cryptex-oss-dyzwg4",
+        "hostPort": 4171,
+        "image": "ghcr.io/m4xx101/cryptex-oss:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cryptex-oss-dyzwg4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4171:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cryptex-oss-dyzwg4-data:/data",
+          "ghcr.io/m4xx101/cryptex-oss:latest"
+        ],
+        "pullStdout": "ownload complete\n17eff48d6706: Verifying Checksum\n17eff48d6706: Download complete\nf20e930a6c18: Verifying Checksum\nf20e930a6c18: Download complete\n9994ea1088e3: Pull complete\n2d0693f8e38c: Pull complete\nb18e3f05e06a: Pull complete\nc47ee941e405: Pull complete\n17eff48d6706: Pull complete\nf20e930a6c18: Pull complete\nDigest: sha256:c8aa59fedfd18efbc2fa57fedc879e4ffb4f080e0bc550c9a3fd9f36370a3c3e\nStatus: Downloaded newer image for ghcr.io/m4xx101/cryptex-oss:latest\nghcr.io/m4xx101/cryptex-oss:latest\n",
+        "runStdout": "413e9d35a4fb6626113a5f30094e7bfecd18140d8fe5021ae8da0bef43bad6dc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "4.113MiB / 7.747GiB",
+        "memBytes": 4312793
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cryptex-oss-dyzwg4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64841,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"h-full\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <!-- Brand-mark favicon (SVG primary for crisp scaling, PNG for clients\n         that strip SVG e.g. iOS home-screen, social-card unfurlers). All\n         three files ship in app/static/. -->\n    <link rel=\"icon\" href=\"./favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"./crypte",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.DLbK_Inr.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4312793,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

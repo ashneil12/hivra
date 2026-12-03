@@ -1,0 +1,151 @@
+{
+  "slug": "jupyterhub",
+  "checkedAt": "2026-12-02T21:24:48.713Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jupyterhub/jupyterhub is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "jupyterhub/jupyterhub",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "quay.io/jupyterhub/jupyterhub:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "quay.io/jupyterhub/jupyterhub:latest",
+        "digest": "sha256:9ffbc5ab6c754583c44b5e696009f4f4551a00ff23810fe55689171e6cfa957c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.5s",
+      "evidence": {
+        "container": "hivra-verify-jupyterhub-27gsc6",
+        "hostPort": 3918,
+        "image": "quay.io/jupyterhub/jupyterhub:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-jupyterhub-27gsc6",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3918:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-jupyterhub-27gsc6-data:/data",
+          "quay.io/jupyterhub/jupyterhub:latest"
+        ],
+        "pullStdout": "ull complete\n6d9ca0f6fe97: Verifying Checksum\n6d9ca0f6fe97: Download complete\n134bad5f8947: Verifying Checksum\n134bad5f8947: Download complete\n134bad5f8947: Pull complete\n22dd94bfdfff: Pull complete\n6c5de9c58c22: Pull complete\n92997a3c751d: Pull complete\n0867e329d95e: Pull complete\n6d9ca0f6fe97: Pull complete\nDigest: sha256:9ffbc5ab6c754583c44b5e696009f4f4551a00ff23810fe55689171e6cfa957c\nStatus: Downloaded newer image for quay.io/jupyterhub/jupyterhub:latest\nquay.io/jupyterhub/jupyterhub:latest\n",
+        "runStdout": "796a26a22db880cb29f6db117b714f5d067114b1e82c20d2f38ae61e2466bf27",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.5,
+          "attempts": 5
+        },
+        "memUsage": "197MiB / 7.747GiB",
+        "memBytes": 206569472
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-jupyterhub-27gsc6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /hub/ -> 200 /hub/login?next=%2Fhub%2F; form POST -> 403",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57024,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/hub/"
+          },
+          {
+            "hop": 2,
+            "path": "/hub/",
+            "status": 302,
+            "location": "/hub/login?next=%2Fhub%2F"
+          },
+          {
+            "hop": 3,
+            "path": "/hub/login?next=%2Fhub%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/hub/login?next=%2Fhub%2F",
+        "bodyHead": "\n<!DOCTYPE HTML>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <title>JupyterHub</title>\n    <meta http-equiv=\"X-UA-Compatible\" content=\"chrome=1\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    \n      <link rel=\"stylesheet\" href=\"/hub/static/css/style.min.css?v=c8e0756c7b78621464bcae57c652d42d6c40dc385e6d28ff9231c0cf34c506a221a6a30884cb927fda2d8618872776",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/hub/static/components/bootstrap/dist/js/bootstrap.bundle.min.js?v=1ef3a326b7703690db9062481b664da83955a8ca3beea6ece0c7b871a8741e80eb7e1adb03ef12065667d4aaef010c3b7082cb3c526f770220a61cd098c9be3f",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/hub/login?next=%2Fhub%2F",
+          "status": 403,
+          "location": null,
+          "bodyHead": "\n<!DOCTYPE HTML>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <title>JupyterHub</title>\n    <meta http-equiv=\"X-UA-Compatible\" content=\"chrome=1\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    \n      <link rel=\"stylesheet\" href=\"/hub/static/css/style.min.css?v=c8e0756c7b78621464bcae57c652d42d6c40dc385e6d28ff9231c0cf34c506a221a6a30884cb927fda2d8618872776"
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "\n<!DOCTYPE HTML>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <title>JupyterHub</title>\n    <meta http-equiv=\"X-UA-Compatible\" content=\"chrome=1\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    \n      <link rel=\"stylesheet\" href=\"/hub/static/css/style.min."
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 197.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 206569472,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "glance",
+  "checkedAt": "2026-12-02T23:43:52.444Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "chrisgreg/glance is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "chrisgreg/glance",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/chrisgreg/glance:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/chrisgreg/glance:latest",
+        "digest": "sha256:5f997d4ba0e997dfa787c361127b24830d42b3e1af03c96cc42651cbf6328ead",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-glance-x9etgk",
+        "hostPort": 4003,
+        "image": "ghcr.io/chrisgreg/glance:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-glance-x9etgk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4003:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-glance-x9etgk-data:/data",
+          "ghcr.io/chrisgreg/glance:latest"
+        ],
+        "pullStdout": "latest: Pulling from chrisgreg/glance\n2dd7199cff98: Pulling fs layer\n2d1addc0304b: Pulling fs layer\naadea3cf46e6: Pulling fs layer\naadea3cf46e6: Download complete\n2d1addc0304b: Download complete\n2dd7199cff98: Download complete\n2dd7199cff98: Pull complete\n2d1addc0304b: Pull complete\naadea3cf46e6: Pull complete\nDigest: sha256:5f997d4ba0e997dfa787c361127b24830d42b3e1af03c96cc42651cbf6328ead\nStatus: Downloaded newer image for ghcr.io/chrisgreg/glance:latest\nghcr.io/chrisgreg/glance:latest\n",
+        "runStdout": "c59292af6da086ea443418615daaf6a7a3a3984a74815450b5b3648cfef2566e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.46MiB / 7.747GiB",
+        "memBytes": 17259561
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-glance-x9etgk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53176,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <title>Glance</title>\n    <script>\n      try { var t = localStorage.getItem('up-theme'); if (t === 'light' || t === 'dark') document.docu",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DHufoDZG.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <title>Glance</title>\n    <script>\n  "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17259561,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

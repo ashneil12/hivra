@@ -1,0 +1,138 @@
+{
+  "slug": "unifi-toolkit",
+  "checkedAt": "2026-12-03T01:39:50.524Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Crosstalk-Solutions/unifi-toolkit is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Crosstalk-Solutions/unifi-toolkit",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/crosstalk-solutions/unifi-toolkit:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/crosstalk-solutions/unifi-toolkit:latest",
+        "digest": "sha256:1b955163482e1434e27af8ed09a4d2366b1005b7d044fc97c9925d2b3123f9b6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 17.4s",
+      "evidence": {
+        "container": "hivra-verify-unifi-toolkit-u3nhv7",
+        "hostPort": 3946,
+        "image": "ghcr.io/crosstalk-solutions/unifi-toolkit:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-unifi-toolkit-u3nhv7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3946:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-unifi-toolkit-u3nhv7-data:/app/data",
+          "-v",
+          "hivra-verify-unifi-toolkit-u3nhv7-env:/app/.env",
+          "ghcr.io/crosstalk-solutions/unifi-toolkit:latest"
+        ],
+        "pullStdout": "um\n6fbb69ccbe16: Download complete\nbbeda6b4abb7: Pull complete\n387b25ff7b94: Pull complete\n4dbdca1a513d: Pull complete\n6e2fcafe72a4: Pull complete\nb8c8ddbbc90e: Pull complete\nf58281533168: Pull complete\n6cd97bc54c6b: Pull complete\n6fbb69ccbe16: Pull complete\nbb387dee3e64: Pull complete\nDigest: sha256:1b955163482e1434e27af8ed09a4d2366b1005b7d044fc97c9925d2b3123f9b6\nStatus: Downloaded newer image for ghcr.io/crosstalk-solutions/unifi-toolkit:latest\nghcr.io/crosstalk-solutions/unifi-toolkit:latest\n",
+        "runStdout": "038adb064fe6d36dbc27e813b9e60a4db64d71b20cb33a274f3c58a477ad042e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 17.4,
+          "attempts": 9
+        },
+        "memUsage": "86.57MiB / 7.747GiB",
+        "memBytes": 90775224
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-unifi-toolkit-u3nhv7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51622,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>UI Toolkit - Dashboard</title>\n    <link rel=\"icon\" type=\"image/jpeg\" href=\"/static/images/favicon16x16.jpg\">\n    <link rel=\"stylesheet\" href=\"/static/css/dashboard.css\">\n    <script>\n        // Apply saved theme immediately to prevent flash\n     ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/css/dashboard.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 422,
+          "bodyHead": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"username\"],\"msg\":\"Field required\",\"input\":null},{\"type\":\"missing\",\"loc\":[\"body\",\"password\"],\"msg\":\"Field required\",\"input\":null}]}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 86.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 90775224,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

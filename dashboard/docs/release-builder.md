@@ -1,5 +1,8 @@
 # Hermes release builder ops
 
+> [!NOTE]
+> **Legacy Hermes image builder notes.** The retired private repositories listed below are read-only history. For current managed dashboard and official Hermes Agent releases from public `ashneil12/hivra`, follow [`docs/release/MANAGED-HOSTING-RELEASES.md`](../../docs/release/MANAGED-HOSTING-RELEASES.md) and [`docs/release/NO-FORK-MIGRATION.md`](../../docs/release/NO-FORK-MIGRATION.md).
+
 `builderbox-1` is dedicated release infrastructure for HermesOS image builds. It is not a public registry and not a tenant/prod VM.
 
 ## Normal safe flow

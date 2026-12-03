@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { holdAutoWake, releaseAutoWake, useAgentWake } from "../useAgentWake";
+import { prewakeAgent, resetPrewakeCache } from "@/lib/hivra/prewake-cache";
 import type { AgentSleepView } from "@/lib/hivra/agent-sleep-ui";
 
 const mockWakeAgent = jest.fn();
@@ -177,6 +178,25 @@ describe("useAgentWake: the early wake switch", () => {
     expect(mockWakeAgent).not.toHaveBeenCalled();
   });
 
+  it("defaults early_wake ON on Canary client builds when unset, and respects explicit off", () => {
+    const prevDeployEnv = process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV;
+    try {
+      delete process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE;
+      process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = "canary";
+      mockWakeAgent.mockResolvedValue({ state: "awake", wakeMs: null });
+      mount({ view: "awake", loaded: false });
+      expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+
+      mockWakeAgent.mockReset();
+      process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE = "off";
+      mount({ view: "awake", loaded: false });
+      expect(mockWakeAgent).not.toHaveBeenCalled();
+    } finally {
+      if (prevDeployEnv === undefined) delete process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV;
+      else process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV = prevDeployEnv;
+    }
+  });
+
   it("sends nothing early while the sleep screens are off, even with the switch on", () => {
     process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE = "early_wake";
     delete process.env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP;
@@ -211,5 +231,27 @@ describe("useAgentWake: the early wake switch", () => {
     act(() => { fireEvent.pointerDown(window); });
     // Coming back sends a fresh request rather than reusing the old answer.
     await waitFor(() => expect(mockWakeAgent).toHaveBeenCalledTimes(2));
+  });
+
+  it("joins a cached intent pre-wake promise instead of sending a duplicate wake request", async () => {
+    resetPrewakeCache();
+    let resolveWake!: (value: { state: "awake"; wakeMs: number }) => void;
+    mockWakeAgent.mockImplementationOnce(() => new Promise((resolve) => { resolveWake = resolve; }));
+    const onWoke = jest.fn();
+    try {
+      expect(prewakeAgent("agent-pre")).not.toBeNull();
+      expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+
+      renderHook(() => useAgentWake("agent-pre", "asleep", "napping", onWoke, true));
+      expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveWake({ state: "awake", wakeMs: 280 });
+      });
+      await waitFor(() => expect(onWoke).toHaveBeenCalledTimes(1));
+      expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+    } finally {
+      resetPrewakeCache();
+    }
   });
 });

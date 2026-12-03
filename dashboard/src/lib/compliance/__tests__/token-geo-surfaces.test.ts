@@ -30,7 +30,11 @@ const GATED = [
 ];
 
 /** New qualification is refused inside the evaluator; the route passes its decision. */
-const DECISION_PASSED_TO_EVALUATOR = ["billing/wallet/refresh", "billing/wallet/unlock"];
+const DECISION_PASSED_TO_EVALUATOR = [
+  "billing/wallet/refresh",
+  "billing/wallet/unlock",
+  "billing/cloud-holder/qualify",
+];
 
 /**
  * These call the tier evaluator with no request, so the evaluator decides a NEW
@@ -77,6 +81,8 @@ const NOT_A_NEW_TOKEN_ACTION: Record<string, string> = {
   "billing/withdrawals": "Read-only withdrawal history. Exits are never gated.",
   "billing/token-payments":
     "Read-only: says whether the page may offer token payments to this account ($HIVRA readiness). It starts no payment, and the routes that do are gated.",
+  "billing/cloud-holder/status":
+    "Read-only: reports existing Starter/Builder cloud-holder tier status, live thresholds, and starter allowance balance. Starts no qualification or payment.",
   "cron/reconcile-crypto-topups": "Settles crypto top-ups that were already started. Settlement never consults the policy.",
   "internal/billing/crypto/top-up/settle":
     "Settles one crypto top-up that was already started, called by the internal settlement job. Settlement never consults the policy.",
@@ -101,6 +107,8 @@ const NOT_A_NEW_TOKEN_ACTION: Record<string, string> = {
   "infrastructure/connections/[id]/digitalocean/token-expiry": "A cloud provider API token for the user's own infrastructure account, not a crypto token.",
   "infrastructure/connections/[id]/hetzner-cloud/token": "A cloud provider API token for the user's own infrastructure account, not a crypto token.",
   "mobile/push-tokens": "A push notification device token, not a crypto token.",
+  "agent-network/brain/token": "Exchanges an Ed25519 challenge signature for a short-lived shared-memory gateway bearer token, not a crypto token.",
+  "infrastructure/lan-hosts/claim-token": "Issues a short-lived single-use HTTPS pairing credential for a spare-laptop Host Node, not a crypto token.",
 };
 
 /** The gate's own endpoint: it answers whether the viewer is blocked. */

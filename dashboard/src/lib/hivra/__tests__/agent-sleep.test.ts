@@ -229,8 +229,17 @@ describe("readSleepFacts", () => {
 });
 
 describe("resolveSleepTimings", () => {
-  it("defaults to 300 and 900 seconds and ignores nonsense", () => {
+  it("defaults to 300 and 900 seconds (2700 on Git Canary) and ignores nonsense", () => {
     expect(resolveSleepTimings({})).toEqual({ napAfterSeconds: 300, hibernateAfterSeconds: 900, horizonSeconds: 1200 });
+    const canaryEnv = {
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+    };
+    expect(resolveSleepTimings(canaryEnv)).toEqual({ napAfterSeconds: 300, hibernateAfterSeconds: 2700, horizonSeconds: 1200 });
+    expect(resolveSeatSleepTimings(eligibleRow({ seat_funding: "holder" }), canaryEnv))
+      .toMatchObject({ napAfterSeconds: 240, hibernateAfterSeconds: 720 });
+    expect(resolveSleepTimings({ ...canaryEnv, HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS: "600" }))
+      .toEqual({ napAfterSeconds: 300, hibernateAfterSeconds: 600, horizonSeconds: 1200 });
     expect(resolveSleepTimings({ HIVRA_SLEEP_NAP_AFTER_SECONDS: "120", HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS: "600" }))
       .toEqual({ napAfterSeconds: 120, hibernateAfterSeconds: 600, horizonSeconds: 1200 });
     expect(resolveSleepTimings({ HIVRA_SLEEP_NAP_AFTER_SECONDS: "abc", HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS: "1" }).napAfterSeconds).toBe(300);
@@ -337,6 +346,28 @@ describe("sleepHivraAgent", () => {
     });
     await expect(run(options)).resolves.toMatchObject({ outcome: "slept", state: "hibernated" });
     expect(mockClaim).toHaveBeenCalledWith(expect.objectContaining({ tier: "hibernate", manual: false }));
+    const sleepScript = String(mockRunScript.mock.calls.at(-1)?.[0]);
+    expect(sleepScript).toContain("drop_caches");
+    expect(sleepScript).toContain("hivra_fast_qm");
+
+    // Explicit HIVRA_SLEEP_TRIM_MEMORY=0 disables the Canary default.
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "hibernate", to: "hibernated", reason: "hibernated" }),
+    });
+    await expect(run({ ...options, env: { ...env, HIVRA_SLEEP_TRIM_MEMORY: "0" } })).resolves.toMatchObject({
+      outcome: "slept", state: "hibernated",
+    });
+    expect(String(mockRunScript.mock.calls.at(-1)?.[0])).not.toContain("drop_caches");
+
+    // Canary nap does not default-enable trimMemory (avoiding 6s lock stall on RAM pause).
+    mockReadRow.mockResolvedValue({ data: eligibleRow({ seat_funding: "paid", sleep_policy: "full" }), error: null });
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "nap", to: "napping", reason: "napped" }),
+    });
+    await expect(run({ tier: "nap", trigger: "sweep", env })).resolves.toMatchObject({ outcome: "slept", state: "napping" });
+    expect(String(mockRunScript.mock.calls.at(-1)?.[0])).not.toContain("drop_caches");
   });
 
   it("skips when the probe is refused or unreadable", async () => {

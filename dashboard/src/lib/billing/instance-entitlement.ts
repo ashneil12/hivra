@@ -119,10 +119,12 @@ export interface ResolveEffectiveSubscriptionOptions {
   /**
    * Throw when a read fails instead of treating it as "no row". By default a
    * failed read looks like a missing plan, which is right for showing a page
-   * but wrong for stopping a computer: the lapse check passes true so a
+   * but wrong for stopping a computer: fail-closed callers pass true so a
    * database error can never make a paying owner look unpaid.
    */
   throwOnQueryError?: boolean;
+  /** Alias for throwOnQueryError used by fail-closed entitlement guards. */
+  strict?: boolean;
 }
 
 function failOnQueryError(
@@ -130,7 +132,7 @@ function failOnQueryError(
   table: string,
   error: { message?: string } | null | undefined
 ): void {
-  if (options.throwOnQueryError && error) {
+  if ((options.throwOnQueryError || options.strict) && error) {
     throw new Error(`${table} could not be read: ${error.message ?? "unknown error"}`);
   }
 }
@@ -147,7 +149,12 @@ export async function resolveEffectiveSubscription(
   userId: string,
   options: ResolveEffectiveSubscriptionOptions = {}
 ): Promise<EffectiveSubscription | null> {
-  if (!supabaseAdmin) return null;
+  if (!supabaseAdmin) {
+    if (options.strict || options.throwOnQueryError) {
+      throw new Error("Supabase admin client unavailable");
+    }
+    return null;
+  }
 
   const { data: subRow, error: subError } = options.excludeStripe
     ? { data: null, error: null }
@@ -465,17 +472,26 @@ interface WorkspaceCloudSubscriptionRow {
  * subscription (caller then blocks provisioning with a "subscribe" message).
  */
 export async function resolveWorkspaceCloudEntitlement(
-  userId: string
+  userId: string,
+  options: { strict?: boolean } = {}
 ): Promise<EffectiveSubscription | null> {
-  if (!supabaseAdmin) return null;
+  if (!supabaseAdmin) {
+    if (options.strict) {
+      throw new Error("Supabase admin client unavailable");
+    }
+    return null;
+  }
 
-  const { data: row } = await supabaseAdmin
+  const { data: row, error: wsError } = await supabaseAdmin
     .from("workspace_cloud_subscriptions")
     .select(
       "plan, status, instance_limit, total_cpu_budget, total_ram_budget, current_period_end"
     )
     .eq("user_id", userId)
     .maybeSingle<WorkspaceCloudSubscriptionRow>();
+  if (options.strict && wsError) {
+    throw new Error(wsError.message || "Failed to load workspace_cloud_subscriptions");
+  }
 
   if (row && STRIPE_ACCESS_STATUSES.has(row.status)) {
     return {

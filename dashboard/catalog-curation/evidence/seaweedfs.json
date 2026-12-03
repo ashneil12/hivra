@@ -1,0 +1,132 @@
+{
+  "slug": "seaweedfs",
+  "checkedAt": "2026-12-03T04:28:23.106Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "seaweedfs/seaweedfs is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "seaweedfs/seaweedfs",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/chrislusf/seaweedfs:dev linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/chrislusf/seaweedfs:dev",
+        "digest": "sha256:67efcc3bd8a40f605c182d9fed438ea4ee13a6a04bba920797efcde063980511",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.2s",
+      "evidence": {
+        "container": "hivra-verify-seaweedfs-pqu10z",
+        "hostPort": 3592,
+        "image": "ghcr.io/chrislusf/seaweedfs:dev",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-seaweedfs-pqu10z",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3592:8333",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-seaweedfs-pqu10z-data:/data",
+          "ghcr.io/chrislusf/seaweedfs:dev"
+        ],
+        "pullStdout": "Checksum\n0c62de4e7c58: Download complete\n8fdcc8e968a4: Pull complete\nda15100b7708: Pull complete\n0c62de4e7c58: Pull complete\n4fd605e16213: Pull complete\n1db86a1dd2f0: Pull complete\n2a024d9c5e07: Pull complete\n57fcdb43e902: Pull complete\n2af7c070ad9a: Pull complete\nb3a23bcd8527: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:67efcc3bd8a40f605c182d9fed438ea4ee13a6a04bba920797efcde063980511\nStatus: Downloaded newer image for ghcr.io/chrislusf/seaweedfs:dev\nghcr.io/chrislusf/seaweedfs:dev\n",
+        "runStdout": "476811ca843ea817aafe6f44999cb1502d7f5fa3327db6c660eb07a2f9ac4609",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.2,
+          "attempts": 4
+        },
+        "memUsage": "99.07MiB / 7.747GiB",
+        "memBytes": 103882424
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-seaweedfs-pqu10z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52759,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListAllMyBucketsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Owner><ID></ID></Owner><Buckets></Buckets></ListAllMyBucketsResult>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>MethodNotAllowed</Code><Message>The specified method is not allowed against this resource.</Message><Resource>/login</Resource><RequestId>18EDA3F575A97C86FF20370A</RequestId></Error>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 99.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 103882424,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

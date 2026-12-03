@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
 import { StripeWebhookService } from "@/lib/services/stripe-webhook-service";
 import { mapWithConcurrencyLimit } from "@/lib/concurrency";
+import { isWorkspaceCloudSubscription } from "@/lib/services/workspace-cloud-billing-service";
 
 export const SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE = "subscription-state-reconciler";
 
@@ -139,6 +140,7 @@ function stripeCustomerId(customer: Stripe.Subscription["customer"]): string | n
 }
 
 function subscriptionBelongsToRow(subscription: Stripe.Subscription, row: SubscriptionStateRow): boolean {
+  if (isWorkspaceCloudSubscription(subscription)) return false;
   const metadataUserId = subscription.metadata?.user_id;
   const customerId = stripeCustomerId(subscription.customer);
   const metadataMatches = !metadataUserId || metadataUserId === row.user_id;
@@ -413,10 +415,24 @@ export async function reconcileSubscriptionState(
   const rows = (data as SubscriptionStateRow[] | null) ?? [];
   result.scanned = rows.length;
   const nowMs = new Date(nowIso).getTime();
+  const loopStartMs = Date.now();
+  const RECONCILE_WALL_BUDGET_MS = 240_000;
 
-  await mapWithConcurrencyLimit(rows, RECONCILE_CONCURRENCY, (row) =>
-    reconcileSubscriptionRow(row, nowIso, nowMs, result)
-  );
+  let budgetWarned = false;
+  await mapWithConcurrencyLimit(rows, RECONCILE_CONCURRENCY, async (row) => {
+    if (Date.now() - loopStartMs >= RECONCILE_WALL_BUDGET_MS) {
+      if (!budgetWarned) {
+        budgetWarned = true;
+        log.warn("subscription-state reconciler hit wall-clock budget; remaining rows deferred to next tick", {
+          source: SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
+          scanned: result.scanned,
+          processed: result.entries.length,
+        });
+      }
+      return;
+    }
+    await reconcileSubscriptionRow(row, nowIso, nowMs, result);
+  });
 
   if (
     result.pendingReset > 0 ||

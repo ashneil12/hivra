@@ -1237,14 +1237,16 @@ describe("StripeWebhookService", () => {
         return builder;
       });
 
-      await StripeWebhookService.handleSubscriptionChange({
-        id: "sub_1",
-        customer: "cus_1",
-        status: "active",
-        start_date: 1000,
-        metadata: { user_id: "user_1", plan: "operator" },
-        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
-      } as unknown as Stripe.Subscription);
+      await expect(
+        StripeWebhookService.handleSubscriptionChange({
+          id: "sub_1",
+          customer: "cus_1",
+          status: "active",
+          start_date: 1000,
+          metadata: { user_id: "user_1", plan: "operator" },
+          items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+        } as unknown as Stripe.Subscription)
+      ).rejects.toThrow("subscription-upsert-secret-leak");
 
       expect(log.error).toHaveBeenCalledWith(
         "failed to upsert subscription",
@@ -1892,7 +1894,7 @@ describe("StripeWebhookService", () => {
   });
 
   describe("handlePaymentFailed", () => {
-    it("suspends instances instead of arming a deletion fuse on a failed invoice", async () => {
+    it("honors the 48h grace window instead of suspending or scheduling deletion at T=0", async () => {
       const stripe = getStripe();
       (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
         id: "sub_pf",
@@ -1904,12 +1906,7 @@ describe("StripeWebhookService", () => {
         subscription: "sub_pf",
       } as unknown as Stripe.Invoice);
 
-      const suspend = payloads.find((p) => p.entitlement_state === "suspended");
-      expect(suspend).toMatchObject({
-        status: "stopped",
-        lifecycle_state: "suspended",
-        entitlement_reason: "subscription_past_due",
-      });
+      expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
       for (const p of payloads) {
         expect(p.status).not.toBe("scheduled_for_deletion");
         expect(p).not.toHaveProperty("scheduled_deletion_at");
@@ -1997,9 +1994,8 @@ describe("StripeWebhookService", () => {
         } as unknown as Stripe.Invoice)
       ).resolves.toBeUndefined();
 
-      // The suspend path still ran before the email hiccup.
-      const suspend = payloads.find((p) => p.entitlement_state === "suspended");
-      expect(suspend).toBeTruthy();
+      // No T=0 suspend ran, and the email hiccup was caught & logged.
+      expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
       expect(stringifyLoggerCalls(log.warn as jest.Mock)).toContain(
         "payment-failed recovery email errored"
       );
@@ -2232,16 +2228,12 @@ describe("StripeWebhookService", () => {
         status: "past_due",
         metadata: { user_id: "user_pf_apple" },
       });
-      (resolveEffectiveSubscription as jest.Mock).mockResolvedValueOnce(APPLE_PRO);
       const payloads = mockInstanceUpdateCapture(undefined, boundSubscriptionRow("sub_pf_apple"));
 
       await StripeWebhookService.handlePaymentFailed({
         subscription: "sub_pf_apple",
       } as unknown as Stripe.Invoice);
 
-      expect(resolveEffectiveSubscription).toHaveBeenCalledWith("user_pf_apple", {
-        excludeStripe: true,
-      });
       expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
       // The card still failed, so the dunning nudge still goes out.
       expect(maybeSendPaymentFailedRecoveryEmail).toHaveBeenCalled();
@@ -2531,6 +2523,14 @@ describe("StripeWebhookService", () => {
         };
         builder.eq.mockImplementation(filter);
         builder.is.mockImplementation(filter);
+        if (table === "workspace_cloud_subscriptions") {
+          builder.then = (resolve: (value: unknown) => void) => {
+            const write: RecordedWrite | null = current;
+            if (!write || write.op !== "update") return resolve({ data: null, error: null });
+            const matchedSub = write.filters.some(([c, v]) => c === "stripe_subscription_id" && v === "sub_wc");
+            return resolve({ data: matchedSub ? [{ user_id: USER }] : [], error: null });
+          };
+        }
         if (table === "hermes_subscriptions") {
           builder.maybeSingle.mockImplementation(() => {
             if (readError) return Promise.resolve({ data: null, error: readError });
@@ -2628,7 +2628,13 @@ describe("StripeWebhookService", () => {
 
           expect(deletedSpy).not.toHaveBeenCalled();
           expect(db.to("hermes_subscriptions")).toEqual([]);
-          expect(db.to("hermes_instances")).toEqual([]);
+          expect(db.to("hermes_instances")).toEqual([
+            expect.objectContaining({
+              op: "update",
+              payload: expect.objectContaining({ status: "stopped", lifecycle_state: "suspended" }),
+              filters: expect.arrayContaining([["product_surface", "workspace_cloud"]]),
+            }),
+          ]);
           expect(db.to("workspace_cloud_subscriptions")).toEqual([
             expect.objectContaining({
               op: "update",
@@ -2842,7 +2848,7 @@ describe("StripeWebhookService", () => {
         ]);
         expect(
           db.to("hermes_instances").find((w) => w.payload.entitlement_state === "suspended")
-        ).toBeTruthy();
+        ).toBeUndefined();
         expect(maybeSendPaymentFailedRecoveryEmail).toHaveBeenCalledTimes(1);
         expect(db.to("workspace_cloud_subscriptions")).toEqual([]);
       });

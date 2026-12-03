@@ -9,6 +9,7 @@ import {
   GITHUB_APP_HOST_PORT,
   GitHubDeployRuntimeSchema,
   classifyGitHubLicense,
+  detectLicenseFromText,
   type GitHubDeployRuntime,
   type GitHubInspectResponse,
   type GitHubManualHints,
@@ -18,13 +19,24 @@ import type { DockerStackService } from "@/lib/hivra/catalog-manifests/schema";
 export const CANDIDATE_COMPOSE_PATHS = [
   "docker-compose.selfhost.yml",
   "docker-compose.selfhost.yaml",
+  "docker-compose.prod.yml",
+  "docker-compose.prod.yaml",
+  "docker-compose.deploy.yml",
+  "docker-compose.deploy.yaml",
   "compose.yaml",
   "compose.yml",
   "docker-compose.yaml",
   "docker-compose.yml",
   "docker/compose.yaml",
+  "docker/compose.yml",
+  "docker/docker-compose.yaml",
   "docker/docker-compose.yml",
   "deploy/docker-compose.yml",
+  "deploy/docker-compose.yaml",
+  "hosting/docker-compose.yaml",
+  "hosting/docker-compose.yml",
+  "docker-compose/deploy/docker-compose.yml",
+  "packages/twenty-docker/docker-compose.yml",
   "docker_example/docker-compose.yml",
 ] as const;
 
@@ -45,6 +57,10 @@ export interface GitHubRepoSnapshot {
     composeFiles: readonly { path: string; content: string }[];
     readme: string | null;
     dockerfile: string | null;
+    licenseText?: string | null;
+    envExamples?: readonly { path: string; content: string }[];
+    dockerDocs?: readonly { path: string; content: string }[];
+    userSnippet?: string | null;
   };
 }
 
@@ -89,24 +105,144 @@ const KNOWN_LIBRARY_IMAGES = new Set([
   "typesense",
 ]);
 
-const DB_OR_CACHE_NAMES = new Set([
+const INFRA_NAME_TOKENS = new Set([
   "db",
   "database",
   "postgres",
   "postgresql",
+  "postgis",
+  "pgvector",
+  "pgbouncer",
+  "spilo",
+  "spicedb",
   "mysql",
   "mariadb",
+  "maria",
+  "mssql",
+  "oracle",
+  "cockroach",
+  "cockroachdb",
+  "clickhouse",
   "mongo",
   "mongodb",
+  "couchdb",
   "redis",
   "valkey",
   "memcached",
+  "dragonfly",
   "cache",
   "rabbitmq",
   "nats",
+  "kafka",
+  "zookeeper",
+  "redpanda",
   "broker",
   "queue",
+  "mq",
+  "minio",
+  "silo",
+  "seaweedfs",
+  "azurite",
+  "supavisor",
+  "mailhog",
+  "mailpit",
+  "inbucket",
+  "smtp",
+  "caddy",
+  "nginx",
+  "traefik",
+  "envoy",
+  "haproxy",
+  "proxy",
+  "app_proxy",
+  "watchtower",
+  "certbot",
+  "prometheus",
+  "grafana",
+  "jaeger",
+  "otel",
+  "meilisearch",
+  "elasticsearch",
+  "opensearch",
+  "typesense",
+  "qdrant",
+  "weaviate",
+  "milvus",
+  "chroma",
+  "chromadb",
+  "searxng",
+  "browserless",
 ]);
+
+const INFRA_IMAGE_SUBSTRINGS = [
+  "postgres",
+  "postgis",
+  "pgvector",
+  "pgbouncer",
+  "mysql",
+  "mariadb",
+  "mssql",
+  "oracle-free",
+  "cockroach",
+  "clickhouse",
+  "mongo",
+  "couchdb",
+  "redis",
+  "valkey",
+  "memcached",
+  "dragonfly",
+  "rabbitmq",
+  "nats",
+  "kafka",
+  "zookeeper",
+  "redpanda",
+  "minio",
+  "pgsty/silo",
+  "seaweedfs",
+  "azurite",
+  "supavisor",
+  "wait-for-dep",
+  "mailhog",
+  "mailpit",
+  "inbucket",
+  "caddy",
+  "nginx",
+  "traefik",
+  "envoyproxy",
+  "haproxy",
+  "watchtower",
+  "certbot",
+  "spicedb",
+  "meilisearch",
+  "elasticsearch",
+  "opensearch",
+  "typesense",
+  "qdrant",
+  "weaviate",
+  "milvus",
+  "chromadb",
+  "searxng",
+];
+
+const REVERSE_PROXY_RE = /(?:^|[-_/])(?:caddy|caddy-l4|nginx|traefik|envoy|haproxy|app_proxy)(?:$|[-_/])/i;
+
+const NON_HTTP_INFRA_PORTS = new Set([
+  25, 465, 587, 1025, 1433, 1521, 3306, 5432, 5672, 5900, 6379, 8123, 9000, 9001, 11211, 15672, 26257, 27017,
+]);
+
+const DEFAULT_PINNED_INFRA_TAGS: Readonly<Record<string, string>> = {
+  postgres: "16-alpine",
+  "docker.io/library/postgres": "16-alpine",
+  "docker.io/postgres": "16-alpine",
+  redis: "7-alpine",
+  "docker.io/library/redis": "7-alpine",
+  "docker.io/redis": "7-alpine",
+  "valkey/valkey": "8-alpine",
+  mariadb: "11",
+  mysql: "8",
+  mongo: "7",
+  memcached: "1.6-alpine",
+};
 
 const SECRET_KEY_RE =
   /(?:^|_)(?:PASSWORD|PASSWD|PASS|SECRET|ENCRYPTION_KEY|AUTH_KEY|SIGNING_KEY|PRIVATE_KEY|JWT_SECRET|SESSION_SECRET|COOKIE_SECRET|MASTER_KEY|ADMIN_PASSWORD|SUPERUSER_PASSWORD|DB_PASS|POSTGRES_PASSWORD|MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD)$/;
@@ -162,14 +298,62 @@ function slugifyServiceName(raw: string, fallbackIndex: number): string {
   return /^[a-z][a-z0-9-]{0,23}$/.test(cleaned) ? cleaned : `svc-${fallbackIndex}`;
 }
 
-/** Expand Compose ${VAR:-default} / ${VAR-default} expressions using defaults. */
-function expandComposeDefaults(raw: string): string {
-  return raw.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]*)\}/g, "$1")
-    .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*-([^}]*)\}/g, "$1");
+/** Parse KEY=VALUE defaults from upstream .env.example / .env.template files. */
+function parseDotEnvDefaults(
+  envExamples: readonly { path: string; content: string }[] | undefined,
+): Map<string, string> {
+  const defaults = new Map<string, string>();
+  if (!envExamples || envExamples.length === 0) return defaults;
+  for (const file of envExamples) {
+    for (const rawLine of file.content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const cleaned = line.startsWith("export ") ? line.slice(7).trim() : line;
+      const eq = cleaned.indexOf("=");
+      if (eq <= 0) continue;
+      const key = cleaned.slice(0, eq).trim();
+      if (!ENV_KEY_RE.test(key) || defaults.has(key)) continue;
+      let val = cleaned.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      } else {
+        const hashIdx = val.indexOf(" #");
+        if (hashIdx !== -1) val = val.slice(0, hashIdx).trim();
+      }
+      if (val.length <= 256) {
+        defaults.set(key, val);
+      }
+    }
+  }
+  return defaults;
 }
 
-function parseImageRef(raw: string): { imageRepo: string; imageTag: string; isPullable: boolean } | null {
-  const expanded = expandComposeDefaults(raw).trim().replace(/^["']|["']$/g, "");
+/** Expand Compose ${VAR:-default} / ${VAR-default} / ${VAR} expressions using
+ * .env.example defaults first, then inline fallback defaults. */
+function expandComposeDefaults(raw: string, envDefaults?: ReadonlyMap<string, string>): string {
+  return raw
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*):?-([^}]*)\}/g, (_m, key: string, fallback: string) => {
+      const fromEnv = envDefaults?.get(key);
+      return fromEnv && fromEnv.length > 0 ? fromEnv : fallback;
+    })
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*):\?[^}]*\}/g, (_m, key: string) => {
+      return envDefaults?.get(key) ?? "";
+    })
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, key: string) => {
+      const fromEnv = envDefaults?.get(key);
+      return fromEnv && fromEnv.length > 0 ? fromEnv : match;
+    });
+}
+
+function parseImageRef(
+  raw: string,
+  envDefaults?: ReadonlyMap<string, string>,
+): { imageRepo: string; imageTag: string; isPullable: boolean } | null {
+  let expanded = expandComposeDefaults(raw, envDefaults).trim().replace(/^["']|["']$/g, "");
+  // Normalize Umbrel template placeholders (e.g. ghcr.io/owner/app:__VERSION__@__DIGEST__)
+  expanded = expanded
+    .replace(/:__[A-Z0-9_]+__(?:@__[A-Z0-9_]+__)?$/g, ":latest")
+    .replace(/@__[A-Z0-9_]+__$/g, "");
   if (!expanded || expanded.includes("${")) return null;
   // Strip optional @sha256:... digest for tag parsing
   const withoutDigest = expanded.split("@")[0];
@@ -187,13 +371,13 @@ function parseImageRef(raw: string): { imageRepo: string; imageTag: string; isPu
   return { imageRepo: repo, imageTag: tag, isPullable };
 }
 
-function parsePortNumber(raw: unknown): number | null {
+function parsePortNumber(raw: unknown, envDefaults?: ReadonlyMap<string, string>): number | null {
   if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 65535) return raw;
   if (typeof raw === "object" && raw !== null && "target" in raw) {
-    return parsePortNumber((raw as { target?: unknown }).target);
+    return parsePortNumber((raw as { target?: unknown }).target, envDefaults);
   }
   if (typeof raw !== "string") return null;
-  const expanded = expandComposeDefaults(raw).trim().replace(/\/(?:tcp|udp)$/i, "");
+  const expanded = expandComposeDefaults(raw, envDefaults).trim().replace(/\/(?:tcp|udp)$/i, "");
   const parts = expanded.split(":").filter(Boolean);
   if (parts.length === 0) return null;
   const candidate = parts[parts.length - 1];
@@ -201,15 +385,62 @@ function parsePortNumber(raw: unknown): number | null {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
 }
 
+function parseStopGracePeriodSeconds(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    return Math.min(120, Math.max(5, rounded));
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  const minMatch = trimmed.match(/^(\d+)m(?:(\d+)s)?$/);
+  if (minMatch) {
+    const secs = Number(minMatch[1]) * 60 + (minMatch[2] ? Number(minMatch[2]) : 0);
+    return Math.min(120, Math.max(5, secs));
+  }
+  const secMatch = trimmed.match(/^(\d+)s?$/);
+  if (secMatch) {
+    return Math.min(120, Math.max(5, Number(secMatch[1])));
+  }
+  return null;
+}
+
+function parseShmSizeMb(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.round(raw / (1024 * 1024));
+  }
+  if (typeof raw !== "string") return null;
+  const match = raw.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(gb?|mb?|m|g)$/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  const unit = match[2];
+  return unit.startsWith("g") ? Math.round(value * 1024) : Math.round(value);
+}
+
+function clampShmSizeMb(rawMb: number | null): number | null {
+  if (rawMb === null || !Number.isFinite(rawMb) || rawMb <= 64) return null;
+  return Math.min(2048, Math.max(64, Math.round(rawMb)));
+}
+
+function parseSeccompOption(opt: string): "userns" | "unconfined" | null {
+  const match = opt.trim().match(/^seccomp\s*[:=]\s*(.+)$/i);
+  if (!match) return null;
+  const target = match[1].trim().replace(/^["']|["']$/g, "").toLowerCase();
+  if (!target || target === "default") return null;
+  if (target === "unconfined") return "unconfined";
+  return "userns";
+}
+
 function parseVolumeSpec(
   raw: unknown,
   usedNames: Set<string>,
   warnings: string[],
+  envDefaults?: ReadonlyMap<string, string>,
+  onUnsafeMount?: (mountPath: string) => void,
 ): { name: string; mountPath: string } | null {
   let source = "";
   let target = "";
   if (typeof raw === "string") {
-    const expanded = expandComposeDefaults(raw).trim();
+    const expanded = expandComposeDefaults(raw, envDefaults).trim();
     const parts = expanded.split(":");
     if (parts.length < 2) return null;
     source = parts[0].trim();
@@ -217,13 +448,14 @@ function parseVolumeSpec(
   } else if (typeof raw === "object" && raw !== null) {
     const obj = raw as { source?: unknown; target?: unknown };
     if (typeof obj.target !== "string") return null;
-    source = typeof obj.source === "string" ? expandComposeDefaults(obj.source).trim() : "";
-    target = expandComposeDefaults(obj.target).trim();
+    source = typeof obj.source === "string" ? expandComposeDefaults(obj.source, envDefaults).trim() : "";
+    target = expandComposeDefaults(obj.target, envDefaults).trim();
   } else {
     return null;
   }
 
   if (!isSafeMountPath(target)) {
+    onUnsafeMount?.(target);
     warnings.push(`Skipped system or unsafe volume mount "${target}".`);
     return null;
   }
@@ -256,6 +488,7 @@ function processEnvEntries(
   entries: [string, string | null][],
   warnings: string[],
   knownSecrets: Set<string>,
+  envDefaults?: ReadonlyMap<string, string>,
 ): { env: Record<string, string>; generatedSecrets: string[] } {
   const env: Record<string, string> = {};
   const generatedSecrets: string[] = [];
@@ -264,7 +497,7 @@ function processEnvEntries(
     const key = rawKey.trim();
     if (!ENV_KEY_RE.test(key)) continue;
 
-    const expanded = rawVal === null ? "" : expandComposeDefaults(rawVal).trim();
+    const expanded = rawVal === null ? (envDefaults?.get(key) ?? "") : expandComposeDefaults(rawVal, envDefaults).trim();
     const lowered = expanded.toLowerCase();
 
     // Detect secret/password variables that are empty, unresolved, or placeholder.
@@ -293,7 +526,7 @@ function processEnvEntries(
       continue;
     }
 
-    if (rawVal === null || expanded === "") continue;
+    if (expanded === "") continue;
 
     // Strip unresolved ${...} references unless they match allowed placeholders.
     if (expanded.includes("${")) {
@@ -373,10 +606,54 @@ function topologicalSortServices<T extends { name: string; dependsOn?: string[] 
   return result;
 }
 
-function isDbLikeService(name: string, imageRepo: string): boolean {
-  const lowerName = name.toLowerCase();
-  const baseImage = imageRepo.split("/").pop()?.toLowerCase() ?? "";
-  return DB_OR_CACHE_NAMES.has(lowerName) || DB_OR_CACHE_NAMES.has(baseImage);
+function isReverseProxyService(rawName: string, imageRepo: string): boolean {
+  return REVERSE_PROXY_RE.test(rawName) || REVERSE_PROXY_RE.test(imageRepo);
+}
+
+function isInfraService(rawName: string, imageRepo: string): boolean {
+  const lowerName = rawName.toLowerCase();
+  const lowerImage = imageRepo.toLowerCase();
+  const baseImage = lowerImage.split("/").pop() ?? "";
+  if (INFRA_NAME_TOKENS.has(lowerName) || INFRA_NAME_TOKENS.has(baseImage)) return true;
+  const nameParts = lowerName.split(/[-_]+/).filter(Boolean);
+  if (nameParts.some((part) => INFRA_NAME_TOKENS.has(part))) return true;
+  return INFRA_IMAGE_SUBSTRINGS.some((sub) => lowerImage.includes(sub));
+}
+
+function isHttpLikePort(port: number): boolean {
+  return !NON_HTTP_INFRA_PORTS.has(port);
+}
+
+function scoreWebServiceCandidate(
+  svc: { rawName: string; name: string; imageRepo: string; ports: number[]; env: Record<string, string> },
+  repoName: string,
+): number {
+  let score = 0;
+  const lowerName = svc.rawName.toLowerCase();
+  const lowerImage = svc.imageRepo.toLowerCase();
+  const cleanRepo = repoName.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  if (cleanRepo.length >= 3) {
+    const cleanSvc = lowerName.replace(/[^a-z0-9]+/g, "");
+    const cleanImg = lowerImage.replace(/[^a-z0-9]+/g, "");
+    if (cleanSvc.includes(cleanRepo) || cleanImg.includes(cleanRepo)) score += 6;
+  }
+  if (/(?:^|[-_])(web|app|server|frontend|ui|studio|dashboard|portal|api)(?:$|[-_])/i.test(lowerName)) {
+    score += 4;
+  }
+  if (/(?:^|[-_])(worker|celery|beat|cron|migrate|migration|bootstrap|init|setup|seed|scheduler|computer|sandbox|executor|lsp|relay|cli|daemon|object-store)(?:$|[-_])/i.test(lowerName)) {
+    score -= 6;
+  }
+  if (svc.ports.some(isHttpLikePort)) score += 3;
+  if (svc.ports.length > 0) score += 2;
+  if (Object.keys(svc.env).some((k) => /SETUP_PAGE_PORT|WEB_PORT|APP_PORT/i.test(k))) score += 2;
+  return score;
+}
+
+function resolveDefaultPinnedInfraTag(imageRepo: string): string | null {
+  const lower = imageRepo.toLowerCase();
+  if (DEFAULT_PINNED_INFRA_TAGS[lower]) return DEFAULT_PINNED_INFRA_TAGS[lower];
+  const base = lower.split("/").pop() ?? "";
+  return DEFAULT_PINNED_INFRA_TAGS[base] ?? null;
 }
 
 interface ParsedComposeResult {
@@ -389,7 +666,10 @@ interface ParsedComposeResult {
 function tryDetectFromCompose(
   composeFiles: readonly { path: string; content: string }[],
   dockerfileHints: DockerfileHints,
+  options: { repoName?: string; envDefaults?: ReadonlyMap<string, string> } = {},
 ): ParsedComposeResult | null {
+  const { repoName = "", envDefaults } = options;
+
   for (const file of composeFiles) {
     let parsed: unknown;
     try {
@@ -403,6 +683,19 @@ function tryDetectFromCompose(
 
     const rawServices = Object.entries(servicesObj as Record<string, unknown>);
     if (rawServices.length === 0) continue;
+
+    // Extract Umbrel app_proxy port hint (e.g. APP_PORT: 8080) if present.
+    let appProxyPortHint: number | null = null;
+    for (const [rawName, cfg] of rawServices) {
+      if (rawName.toLowerCase() !== "app_proxy" || !cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
+      const entries = extractComposeEnvEntries((cfg as Record<string, unknown>).environment);
+      for (const [k, v] of entries) {
+        if (k === "APP_PORT" && v !== null) {
+          const p = parsePortNumber(v, envDefaults);
+          if (p !== null) appProxyPortHint = p;
+        }
+      }
+    }
 
     // Filter out optional sidecar profiles; keep unprofiled services or base/default profile.
     const eligibleEntries = rawServices.filter(([, cfg]) => {
@@ -428,6 +721,11 @@ function tryDetectFromCompose(
       env: Record<string, string>;
       generatedSecrets: string[];
       rawDependsOn: string[];
+      stopTimeoutSeconds: number | null;
+      seccompProfile: "userns" | null;
+      shmSizeMb: number | null;
+      strippedConfigMount: boolean;
+      specialCompatFlags: string[];
     }
 
     const candidates: CandidateService[] = [];
@@ -438,7 +736,7 @@ function tryDetectFromCompose(
       if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
       const svc = cfg as Record<string, unknown>;
       const imageRaw = typeof svc.image === "string" ? svc.image : null;
-      const imageParsed = imageRaw ? parseImageRef(imageRaw) : null;
+      const imageParsed = imageRaw ? parseImageRef(imageRaw, envDefaults) : null;
       if (!imageParsed || !imageParsed.isPullable) {
         if (svc.build) {
           skippedServices += 1;
@@ -459,26 +757,63 @@ function tryDetectFromCompose(
       const ports: number[] = [];
       if (Array.isArray(svc.ports)) {
         for (const p of svc.ports) {
-          const port = parsePortNumber(p);
+          const port = parsePortNumber(p, envDefaults);
           if (port !== null && !ports.includes(port)) ports.push(port);
         }
       }
 
       const usedVolNames = new Set<string>();
       const volumes: { name: string; mountPath: string }[] = [];
+      let strippedConfigMount = false;
       if (Array.isArray(svc.volumes)) {
         for (const v of svc.volumes) {
           if (volumes.length >= 8) break;
-          const parsedVol = parseVolumeSpec(v, usedVolNames, warnings);
+          const parsedVol = parseVolumeSpec(v, usedVolNames, warnings, envDefaults, (unsafeTarget) => {
+            if (unsafeTarget.startsWith("/etc/")) strippedConfigMount = true;
+          });
           if (parsedVol) volumes.push(parsedVol);
         }
       }
 
+      const rawEnvEntries = extractComposeEnvEntries(svc.environment);
       const { env, generatedSecrets } = processEnvEntries(
-        extractComposeEnvEntries(svc.environment),
+        rawEnvEntries,
         warnings,
         knownSecrets,
+        envDefaults,
       );
+
+      // Map supported container sandbox options (userns seccomp + bounded /dev/shm)
+      // and warn only for privileges Hivra's container runner still blocks.
+      const specialCompatFlags: string[] = [];
+      let seccompProfile: "userns" | null = null;
+      if (Array.isArray(svc.security_opt)) {
+        for (const opt of svc.security_opt) {
+          if (typeof opt !== "string") continue;
+          const seccompOpt = parseSeccompOption(opt);
+          if (seccompOpt === "userns") {
+            seccompProfile = "userns";
+            continue;
+          }
+          if (seccompOpt === "unconfined") {
+            seccompProfile = "userns";
+            warnings.push("Upstream requested seccomp=unconfined; Hivra narrows this to its user-namespace seccomp profile.");
+            continue;
+          }
+          if (/^apparmor\s*[:=]/i.test(opt.trim())) {
+            specialCompatFlags.push("custom apparmor profile");
+          }
+        }
+      }
+      const shmSizeMb = clampShmSizeMb(parseShmSizeMb(svc.shm_size));
+      if (svc.privileged === true) {
+        specialCompatFlags.push("privileged container access");
+      }
+      if (typeof svc.network_mode === "string" && svc.network_mode.trim().toLowerCase() === "host") {
+        specialCompatFlags.push("host networking");
+      }
+
+      const stopTimeoutSeconds = parseStopGracePeriodSeconds(svc.stop_grace_period);
 
       candidates.push({
         rawName,
@@ -490,27 +825,92 @@ function tryDetectFromCompose(
         env,
         generatedSecrets,
         rawDependsOn: extractComposeDependsOn(svc.depends_on),
+        stopTimeoutSeconds,
+        seccompProfile,
+        shmSizeMb,
+        strippedConfigMount,
+        specialCompatFlags,
       });
     }
 
-    // Must have at least one non-DB app service to be a valid compose detection.
-    const appCandidates = candidates.filter((c) => !isDbLikeService(c.name, c.imageRepo));
+    // Must have at least one non-infra app service to be a valid compose detection.
+    const appCandidates = candidates.filter((c) => !isInfraService(c.rawName, c.imageRepo));
     if (appCandidates.length === 0) continue;
 
-    // Pick primary web service: prefer an app service with an exposed port.
-    const webService =
-      appCandidates.find((c) => c.ports.length > 0) ??
-      appCandidates[0];
-    const containerPort = webService.ports[0] ?? dockerfileHints.port ?? 8080;
-
-    // Cap to 6 services max (keep web service + its transitive deps + remaining up to 6).
-    const selected = candidates.slice(0, 6);
-    if (!selected.includes(webService)) {
-      selected[selected.length - 1] = webService;
+    // Pick primary web service by scoring app candidates.
+    const sortedAppCandidates = [...appCandidates].sort(
+      (a, b) => scoreWebServiceCandidate(b, repoName) - scoreWebServiceCandidate(a, repoName),
+    );
+    const webService = sortedAppCandidates[0];
+    // Reject if the only surviving "app" candidate is a worker/sidecar (negative score) and build services were skipped.
+    if (scoreWebServiceCandidate(webService, repoName) < 0 && skippedServices > 0) {
+      continue;
     }
+
+    const setupPortFromEnv = (() => {
+      for (const [k, v] of Object.entries(webService.env)) {
+        if (/^(?:OPENBOT_SETUP_PAGE_PORT|PORT|APP_PORT|WEB_PORT)$/.test(k)) {
+          const p = parsePortNumber(v);
+          if (p !== null && isHttpLikePort(p)) return p;
+        }
+      }
+      return null;
+    })();
+    const httpPort = webService.ports.find(isHttpLikePort) ?? webService.ports[0] ?? null;
+    const containerPort = httpPort ?? appProxyPortHint ?? setupPortFromEnv ?? dockerfileHints.port ?? 8080;
+    if (
+      webService.imageRepo === "ghcr.io/nightly-labs/openbot" &&
+      webService.ports.length === 0 &&
+      !webService.env.OPENBOT_SETUP_PAGE_PORT &&
+      Object.keys(webService.env).length < 32
+    ) {
+      webService.env.OPENBOT_SETUP_PAGE_PORT = String(containerPort);
+    }
+
+    // Surface compatibility warnings for any special container options on the selected services.
+    const appendCompatWarnings = (chosen: CandidateService[]) => {
+      const seenFlags = new Set<string>();
+      for (const svc of chosen) {
+        for (const flag of svc.specialCompatFlags) {
+          seenFlags.add(flag);
+        }
+      }
+      if (seenFlags.size > 0) {
+        warnings.push(
+          "This app asks for extra Linux permissions or shared memory that Hivra's standard container setup blocks for safety. It may fail to start here. If it does, launch an Ubuntu Desktop computer and install it there instead.",
+        );
+      }
+    };
+
+    // Drop reverse-proxy sidecars whose /etc config mount was stripped (Hivra's gateway handles HTTPS).
+    const usableCandidates = candidates.filter(
+      (c) => c === webService || !(isReverseProxyService(c.rawName, c.imageRepo) && c.strippedConfigMount),
+    );
+
+    // Dependency-first BFS selection capped to 6 services max.
+    const byName = new Map(usableCandidates.map((c) => [c.name, c]));
+    const selectedSet = new Set<CandidateService>();
+    const queue: CandidateService[] = [webService];
+    while (queue.length > 0 && selectedSet.size < 6) {
+      const current = queue.shift()!;
+      if (selectedSet.has(current)) continue;
+      selectedSet.add(current);
+      for (const rawDep of current.rawDependsOn) {
+        const depName = nameMap.get(rawDep);
+        if (!depName) continue;
+        const depSvc = byName.get(depName);
+        if (depSvc && !selectedSet.has(depSvc)) queue.push(depSvc);
+      }
+    }
+    for (const c of usableCandidates) {
+      if (selectedSet.size >= 6) break;
+      if (!selectedSet.has(c)) selectedSet.add(c);
+    }
+    const selected = [...selectedSet];
 
     if (selected.length === 1) {
       const svc = selected[0];
+      appendCompatWarnings(selected);
       const volumes = svc.volumes.length > 0 ? svc.volumes : [{ name: "data", mountPath: "/data" }];
       const candidateRuntime = {
         kind: "docker-web" as const,
@@ -522,6 +922,9 @@ function tryDetectFromCompose(
         volumes,
         ...(Object.keys(svc.env).length > 0 ? { env: svc.env } : {}),
         ...(svc.generatedSecrets.length > 0 ? { generatedSecrets: svc.generatedSecrets } : {}),
+        ...(svc.seccompProfile ? { seccompProfile: svc.seccompProfile } : {}),
+        ...(svc.shmSizeMb !== null ? { shmSizeMb: svc.shmSizeMb } : {}),
+        ...(svc.stopTimeoutSeconds !== null ? { stopTimeoutSeconds: svc.stopTimeoutSeconds } : {}),
         proxyMode: "standard" as const,
       };
       const validated = GitHubDeployRuntimeSchema.safeParse(candidateRuntime);
@@ -532,18 +935,29 @@ function tryDetectFromCompose(
     }
 
     // Multi-service docker-stack: non-web services must not use "latest" tag.
+    // Auto-pin well-known standard DB/cache images instead of dropping them.
     const stackServices: DockerStackService[] = [];
     const includedNames = new Set(selected.map((s) => s.name));
+    const survivingCandidates: CandidateService[] = [];
     for (const svc of selected) {
-      const imageTag = svc.imageTag;
+      let imageTag = svc.imageTag;
       if (svc.name !== webService.name && imageTag === "latest") {
-        skippedServices += 1;
-        warnings.push(
-          `Skipped supporting service "${svc.name}" because it uses a mutable "latest" tag; only pinned supporting images are allowed in stacks.`,
-        );
-        includedNames.delete(svc.name);
-        continue;
+        const pinnedDefault = resolveDefaultPinnedInfraTag(svc.imageRepo);
+        if (pinnedDefault) {
+          imageTag = pinnedDefault;
+          warnings.push(
+            `Pinned supporting service "${svc.name}" (${svc.imageRepo}) to "${pinnedDefault}" because upstream used an unpinned tag.`,
+          );
+        } else {
+          skippedServices += 1;
+          warnings.push(
+            `Skipped supporting service "${svc.name}" because it uses a mutable "latest" tag; only pinned supporting images are allowed in stacks.`,
+          );
+          includedNames.delete(svc.name);
+          continue;
+        }
       }
+      survivingCandidates.push(svc);
       const deps = svc.rawDependsOn
         .map((d) => nameMap.get(d))
         .filter((d): d is string => Boolean(d && includedNames.has(d) && d !== svc.name))
@@ -555,6 +969,8 @@ function tryDetectFromCompose(
         ...(Object.keys(svc.env).length > 0 ? { env: svc.env } : {}),
         ...(svc.generatedSecrets.length > 0 ? { generatedSecrets: svc.generatedSecrets } : {}),
         ...(svc.volumes.length > 0 ? { volumes: svc.volumes } : {}),
+        ...(svc.seccompProfile ? { seccompProfile: svc.seccompProfile } : {}),
+        ...(svc.shmSizeMb !== null ? { shmSizeMb: svc.shmSizeMb } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
       });
     }
@@ -569,8 +985,11 @@ function tryDetectFromCompose(
       }
     }
 
+    appendCompatWarnings(survivingCandidates);
+
     if (stackServices.length === 1) {
       const only = stackServices[0];
+      const stopTimeout = survivingCandidates[0]?.stopTimeoutSeconds ?? null;
       const candidateRuntime = {
         kind: "docker-web" as const,
         imageRepo: only.imageRepo,
@@ -581,6 +1000,9 @@ function tryDetectFromCompose(
         volumes: only.volumes && only.volumes.length > 0 ? only.volumes : [{ name: "data", mountPath: "/data" }],
         ...(only.env ? { env: only.env } : {}),
         ...(only.generatedSecrets ? { generatedSecrets: only.generatedSecrets } : {}),
+        ...(only.seccompProfile ? { seccompProfile: only.seccompProfile } : {}),
+        ...(only.shmSizeMb !== undefined ? { shmSizeMb: only.shmSizeMb } : {}),
+        ...(stopTimeout !== null ? { stopTimeoutSeconds: stopTimeout } : {}),
         proxyMode: "standard" as const,
       };
       const validated = GitHubDeployRuntimeSchema.safeParse(candidateRuntime);
@@ -602,6 +1024,11 @@ function tryDetectFromCompose(
       seenEarlier.add(s.name);
     }
 
+    const maxStopTimeout = survivingCandidates.reduce<number | null>((acc, c) => {
+      if (c.stopTimeoutSeconds === null) return acc;
+      return acc === null ? c.stopTimeoutSeconds : Math.max(acc, c.stopTimeoutSeconds);
+    }, null);
+
     const candidateStack = {
       kind: "docker-stack" as const,
       services: sorted,
@@ -612,6 +1039,7 @@ function tryDetectFromCompose(
         healthPath: "/",
         proxyMode: "standard" as const,
       },
+      ...(maxStopTimeout !== null ? { stopTimeoutSeconds: maxStopTimeout } : {}),
     };
     const validated = GitHubDeployRuntimeSchema.safeParse(candidateStack);
     if (validated.success) {
@@ -671,6 +1099,7 @@ const DOCKER_RUN_VALUE_FLAGS = new Set([
   "-l",
   "--mount",
   "--shm-size",
+  "--stop-timeout",
   "--log-driver",
   "--log-opt",
   "--cap-add",
@@ -695,6 +1124,9 @@ function tryDetectFromReadmeDockerRun(
     const tokens = tokenizeShellCommand(argsText);
 
     let containerPort: number | null = null;
+    let seccompProfile: "userns" | null = null;
+    let shmSizeMb: number | null = null;
+    let stopTimeoutSeconds: number | null = null;
     const volumes: { name: string; mountPath: string }[] = [];
     const usedVolNames = new Set<string>();
     const rawEnvEntries: [string, string | null][] = [];
@@ -750,6 +1182,34 @@ function tryDetectFromReadmeDockerRun(
         else rawEnvEntries.push([val.slice(0, eq), val.slice(eq + 1)]);
         continue;
       }
+      if (tok === "--security-opt" || tok.startsWith("--security-opt=")) {
+        const val = tok === "--security-opt" ? tokens[i + 1] : tok.slice("--security-opt=".length);
+        if (tok === "--security-opt") i += 1;
+        if (val) {
+          const seccompOpt = parseSeccompOption(val);
+          if (seccompOpt === "userns") {
+            seccompProfile = "userns";
+          } else if (seccompOpt === "unconfined") {
+            seccompProfile = "userns";
+            warnings.push("Upstream requested seccomp=unconfined; Hivra narrows this to its user-namespace seccomp profile.");
+          }
+        }
+        continue;
+      }
+      if (tok === "--shm-size" || tok.startsWith("--shm-size=")) {
+        const val = tok === "--shm-size" ? tokens[i + 1] : tok.slice("--shm-size=".length);
+        if (tok === "--shm-size") i += 1;
+        const parsedShm = clampShmSizeMb(parseShmSizeMb(val));
+        if (parsedShm !== null) shmSizeMb = parsedShm;
+        continue;
+      }
+      if (tok === "--stop-timeout" || tok.startsWith("--stop-timeout=")) {
+        const val = tok === "--stop-timeout" ? tokens[i + 1] : tok.slice("--stop-timeout=".length);
+        if (tok === "--stop-timeout") i += 1;
+        const parsedTimeout = parseStopGracePeriodSeconds(val);
+        if (parsedTimeout !== null) stopTimeoutSeconds = parsedTimeout;
+        continue;
+      }
       if (DOCKER_RUN_VALUE_FLAGS.has(tok)) {
         i += 1;
         continue;
@@ -757,7 +1217,7 @@ function tryDetectFromReadmeDockerRun(
       if (tok.startsWith("-")) continue;
 
       const parsed = parseImageRef(tok);
-      if (parsed && parsed.isPullable) {
+      if (parsed && parsed.isPullable && !isInfraService("", parsed.imageRepo)) {
         imageParsed = parsed;
         break;
       }
@@ -768,6 +1228,14 @@ function tryDetectFromReadmeDockerRun(
     const knownSecrets = new Set<string>();
     const { env, generatedSecrets } = processEnvEntries(rawEnvEntries, warnings, knownSecrets);
     const finalPort = containerPort ?? dockerfileHints.port ?? 8080;
+    if (
+      imageParsed.imageRepo === "ghcr.io/nightly-labs/openbot" &&
+      containerPort === null &&
+      !env.OPENBOT_SETUP_PAGE_PORT &&
+      Object.keys(env).length < 32
+    ) {
+      env.OPENBOT_SETUP_PAGE_PORT = String(finalPort);
+    }
     const finalVolumes =
       volumes.length > 0
         ? volumes
@@ -785,6 +1253,9 @@ function tryDetectFromReadmeDockerRun(
       volumes: finalVolumes,
       ...(Object.keys(env).length > 0 ? { env } : {}),
       ...(generatedSecrets.length > 0 ? { generatedSecrets } : {}),
+      ...(seccompProfile ? { seccompProfile } : {}),
+      ...(shmSizeMb !== null ? { shmSizeMb } : {}),
+      ...(stopTimeoutSeconds !== null ? { stopTimeoutSeconds } : {}),
       proxyMode: "standard" as const,
     };
     const validated = GitHubDeployRuntimeSchema.safeParse(candidateRuntime);
@@ -883,29 +1354,157 @@ function formatSuggestedName(repoName: string): string {
 function suggestResources(runtime: GitHubDeployRuntime | null): { cpu: number; ram: number } {
   if (!runtime) return { cpu: 1, ram: 2 };
   if (runtime.kind === "docker-stack") {
-    return runtime.services.length >= 3 ? { cpu: 2, ram: 4 } : { cpu: 2, ram: 3 };
+    const needsSandboxHeadroom = runtime.services.some(
+      (svc) => svc.seccompProfile === "userns" || (svc.shmSizeMb ?? 0) >= 512,
+    );
+    return runtime.services.length >= 3 || needsSandboxHeadroom ? { cpu: 2, ram: 4 } : { cpu: 2, ram: 3 };
+  }
+  if (runtime.seccompProfile === "userns" || (runtime.shmSizeMb ?? 0) >= 512) {
+    return { cpu: 2, ram: 4 };
   }
   return { cpu: 1, ram: 2 };
+}
+
+function buildManualHintsFromRuntime(rt: GitHubDeployRuntime): GitHubManualHints {
+  if (rt.kind === "docker-web") {
+    return {
+      imageRepo: rt.imageRepo,
+      imageTag: rt.imageTag,
+      containerPort: rt.containerPort,
+      healthPath: rt.healthPath,
+      volumes: rt.volumes,
+      env: rt.env ?? {},
+      generatedSecrets: rt.generatedSecrets ?? [],
+    };
+  }
+  const webSvc = rt.services.find((s) => s.name === rt.web.service);
+  return {
+    imageRepo: webSvc?.imageRepo,
+    imageTag: webSvc?.imageTag,
+    containerPort: rt.web.containerPort,
+    healthPath: rt.web.healthPath,
+    volumes: webSvc?.volumes && webSvc.volumes.length > 0 ? webSvc.volumes : [{ name: "data", mountPath: "/data" }],
+    env: webSvc?.env ?? {},
+    generatedSecrets: webSvc?.generatedSecrets ?? [],
+  };
+}
+
+function buildRepoSummary(snapshot: GitHubRepoSnapshot) {
+  const { repo, files } = snapshot;
+  const licenseCategory = classifyGitHubLicense(repo.licenseSpdx);
+  const licenseUrl = `${repo.htmlUrl}/blob/${encodeURIComponent(repo.defaultBranch)}/LICENSE`;
+
+  let licenseName = repo.licenseName;
+  let nonCommercialOnly: boolean | undefined;
+  if ((!repo.licenseSpdx || repo.licenseSpdx === "NOASSERTION") && files.licenseText) {
+    const detected = detectLicenseFromText(files.licenseText);
+    if (detected) {
+      licenseName = detected.label;
+      if (detected.nonCommercialOnly) nonCommercialOnly = true;
+    }
+  }
+
+  return {
+    ...repo,
+    licenseName,
+    licenseUrl,
+    licenseCategory,
+    ...(nonCommercialOnly ? { nonCommercialOnly } : {}),
+  };
+}
+
+/** Parse a user-supplied docker-compose.yml or `docker run ...` snippet against
+ * a verified GitHub repo snapshot. */
+export function detectFromUserSnippet(
+  snapshot: GitHubRepoSnapshot,
+  snippet: string,
+): GitHubInspectResponse {
+  const repoSummary = buildRepoSummary(snapshot);
+  const dockerfileHints = parseDockerfileHints(snapshot.files.dockerfile);
+  const envDefaults = parseDotEnvDefaults(snapshot.files.envExamples);
+  const suggestedName = formatSuggestedName(snapshot.repo.name);
+  const trimmed = snippet.trim();
+
+  const composeHit = tryDetectFromCompose(
+    [{ path: "pasted-compose.yml", content: trimmed }],
+    dockerfileHints,
+    { repoName: snapshot.repo.name, envDefaults },
+  );
+  if (composeHit) {
+    return {
+      repo: repoSummary,
+      detection: {
+        source: "pasted-snippet",
+        confidence: "high",
+        detectedFile: "Pasted Compose",
+        warnings: composeHit.warnings,
+      },
+      suggestedName,
+      suggestedResources: suggestResources(composeHit.runtime),
+      runtime: composeHit.runtime,
+      manualHints: buildManualHintsFromRuntime(composeHit.runtime),
+    };
+  }
+
+  const dockerRunHit = tryDetectFromReadmeDockerRun(trimmed, dockerfileHints);
+  if (dockerRunHit) {
+    return {
+      repo: repoSummary,
+      detection: {
+        source: "pasted-snippet",
+        confidence: "high",
+        detectedFile: "Pasted docker run",
+        warnings: dockerRunHit.warnings,
+      },
+      suggestedName,
+      suggestedResources: suggestResources(dockerRunHit.runtime),
+      runtime: dockerRunHit.runtime,
+      manualHints: buildManualHintsFromRuntime(dockerRunHit.runtime),
+    };
+  }
+
+  return {
+    repo: repoSummary,
+    detection: {
+      source: "manual",
+      confidence: "low",
+      detectedFile: null,
+      warnings: [
+        "Could not detect a published container image from the pasted snippet. Paste a full docker-compose.yml or docker run command, or fill in the container settings below.",
+      ],
+    },
+    suggestedName,
+    suggestedResources: { cpu: 1, ram: 2 },
+    runtime: null,
+    manualHints: {
+      containerPort: dockerfileHints.port ?? 8080,
+      healthPath: "/",
+      volumes: dockerfileHints.volumes.length > 0 ? dockerfileHints.volumes : [{ name: "data", mountPath: "/data" }],
+      env: dockerfileHints.env,
+      generatedSecrets: [],
+    },
+  };
 }
 
 /** Main entry point: inspect a repository snapshot and return a validated
  * deployment proposal or manual hints. */
 export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInspectResponse {
   const { repo, files } = snapshot;
-  const licenseCategory = classifyGitHubLicense(repo.licenseSpdx);
-  const licenseUrl = `${repo.htmlUrl}/blob/${encodeURIComponent(repo.defaultBranch)}/LICENSE`;
-  const dockerfileHints = parseDockerfileHints(files.dockerfile);
-  const suggestedName = formatSuggestedName(repo.name);
+  if (files.userSnippet && files.userSnippet.trim().length > 0) {
+    return detectFromUserSnippet(snapshot, files.userSnippet);
+  }
 
-  const repoSummary = {
-    ...repo,
-    licenseUrl,
-    licenseCategory,
-  };
+  const repoSummary = buildRepoSummary(snapshot);
+  const dockerfileHints = parseDockerfileHints(files.dockerfile);
+  const envDefaults = parseDotEnvDefaults(files.envExamples);
+  const suggestedName = formatSuggestedName(repo.name);
 
   // Strategy 1: Docker Compose (prefer complete README docker run over a partial
   // compose file that had to drop build-only or mutable supporting services).
-  const composeHit = tryDetectFromCompose(files.composeFiles, dockerfileHints);
+  const composeHit = tryDetectFromCompose(files.composeFiles, dockerfileHints, {
+    repoName: repo.name,
+    envDefaults,
+  });
   const dockerRunHit =
     !composeHit || composeHit.skippedServices > 0
       ? tryDetectFromReadmeDockerRun(files.readme, dockerfileHints)
@@ -913,9 +1512,6 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
 
   if (composeHit && !(composeHit.skippedServices > 0 && dockerRunHit)) {
     const rt = composeHit.runtime;
-    const webSvc = rt.kind === "docker-stack"
-      ? rt.services.find((s) => s.name === rt.web.service)
-      : undefined;
     return {
       repo: repoSummary,
       detection: {
@@ -927,15 +1523,7 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
       suggestedName,
       suggestedResources: suggestResources(rt),
       runtime: rt,
-      manualHints: {
-        imageRepo: rt.kind === "docker-web" ? rt.imageRepo : webSvc?.imageRepo,
-        imageTag: rt.kind === "docker-web" ? rt.imageTag : webSvc?.imageTag,
-        containerPort: rt.kind === "docker-web" ? rt.containerPort : rt.web.containerPort,
-        healthPath: "/",
-        volumes: rt.kind === "docker-web" ? rt.volumes : [{ name: "data", mountPath: "/data" }],
-        env: rt.kind === "docker-web" ? rt.env ?? {} : {},
-        generatedSecrets: rt.kind === "docker-web" ? rt.generatedSecrets ?? [] : [],
-      },
+      manualHints: buildManualHintsFromRuntime(rt),
     };
   }
 
@@ -952,24 +1540,45 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
       suggestedName,
       suggestedResources: suggestResources(dockerRunHit.runtime),
       runtime: dockerRunHit.runtime,
-      manualHints: {
-        imageRepo: dockerRunHit.runtime.kind === "docker-web" ? dockerRunHit.runtime.imageRepo : undefined,
-        imageTag: dockerRunHit.runtime.kind === "docker-web" ? dockerRunHit.runtime.imageTag : undefined,
-        containerPort: dockerRunHit.runtime.kind === "docker-web" ? dockerRunHit.runtime.containerPort : 8080,
-        healthPath: "/",
-        volumes:
-          dockerRunHit.runtime.kind === "docker-web"
-            ? dockerRunHit.runtime.volumes
-            : [{ name: "data", mountPath: "/data" }],
-        env: dockerRunHit.runtime.kind === "docker-web" ? dockerRunHit.runtime.env ?? {} : {},
-        generatedSecrets: dockerRunHit.runtime.kind === "docker-web" ? dockerRunHit.runtime.generatedSecrets ?? [] : [],
-      },
+      manualHints: buildManualHintsFromRuntime(dockerRunHit.runtime),
     };
   }
 
-  // Strategy 3: Dockerfile + registry image in README
-  const readmeImage = findRegistryImageInReadme(files.readme);
-  if (readmeImage) {
+  // Strategy 2b: Docker docs (docs/docker.md, docs/self-hosting.md, docker/README.md)
+  if (files.dockerDocs && files.dockerDocs.length > 0) {
+    for (const doc of files.dockerDocs) {
+      const docRunHit = tryDetectFromReadmeDockerRun(doc.content, dockerfileHints);
+      if (docRunHit) {
+        return {
+          repo: repoSummary,
+          detection: {
+            source: "readme-docker-run",
+            confidence: "high",
+            detectedFile: doc.path,
+            warnings: docRunHit.warnings,
+          },
+          suggestedName,
+          suggestedResources: suggestResources(docRunHit.runtime),
+          runtime: docRunHit.runtime,
+          manualHints: buildManualHintsFromRuntime(docRunHit.runtime),
+        };
+      }
+    }
+  }
+
+  // Strategy 3: Dockerfile + registry image in README or Docker docs
+  const readmeImageSource: { image: { imageRepo: string; imageTag: string }; file: string } | null = (() => {
+    const fromReadme = findRegistryImageInReadme(files.readme);
+    if (fromReadme) return { image: fromReadme, file: files.dockerfile ? "Dockerfile" : "README.md" };
+    for (const doc of files.dockerDocs ?? []) {
+      const fromDoc = findRegistryImageInReadme(doc.content);
+      if (fromDoc) return { image: fromDoc, file: files.dockerfile ? "Dockerfile" : doc.path };
+    }
+    return null;
+  })();
+
+  if (readmeImageSource) {
+    const { image: readmeImage, file: detectedFile } = readmeImageSource;
     const volumes = dockerfileHints.volumes.length > 0 ? dockerfileHints.volumes : [{ name: "data", mountPath: "/data" }];
     const containerPort = dockerfileHints.port ?? 8080;
     const candidateRuntime = {
@@ -989,7 +1598,7 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
         detection: {
           source: "dockerfile-image",
           confidence: "medium",
-          detectedFile: files.dockerfile ? "Dockerfile" : "README.md",
+          detectedFile,
           warnings: dockerfileHints.port
             ? []
             : ["No container port was found; defaulted to 8080. Confirm or adjust before launching."],
@@ -997,15 +1606,7 @@ export function detectGitHubDeployment(snapshot: GitHubRepoSnapshot): GitHubInsp
         suggestedName,
         suggestedResources: suggestResources(validated.data),
         runtime: validated.data,
-        manualHints: {
-          imageRepo: readmeImage.imageRepo,
-          imageTag: readmeImage.imageTag,
-          containerPort,
-          healthPath: "/",
-          volumes,
-          env: {},
-          generatedSecrets: [],
-        },
+        manualHints: buildManualHintsFromRuntime(validated.data),
       };
     }
   }

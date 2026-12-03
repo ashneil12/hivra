@@ -1,0 +1,136 @@
+{
+  "slug": "marimo",
+  "checkedAt": "2026-12-02T20:53:42.629Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "marimo-team/marimo is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "marimo-team/marimo",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/marimo-team/marimo:0.25.2-sql linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/marimo-team/marimo:0.25.2-sql",
+        "digest": "sha256:f154a40fba17cda7581edd3a3ef6c371d46c69a0e45dcd825293554e5d62e4c6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-marimo-bun921",
+        "hostPort": 3706,
+        "image": "ghcr.io/marimo-team/marimo:0.25.2-sql",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-marimo-bun921",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3706:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-marimo-bun921-app:/app",
+          "ghcr.io/marimo-team/marimo:0.25.2-sql"
+        ],
+        "pullStdout": "mplete\ne9c6fec836a4: Verifying Checksum\ne9c6fec836a4: Download complete\n4f4fb700ef54: Download complete\ne9c6fec836a4: Pull complete\ne6f8afaadcbd: Pull complete\na0adbd3f4107: Pull complete\nfa9512a68336: Verifying Checksum\nfa9512a68336: Download complete\nfa9512a68336: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:f154a40fba17cda7581edd3a3ef6c371d46c69a0e45dcd825293554e5d62e4c6\nStatus: Downloaded newer image for ghcr.io/marimo-team/marimo:0.25.2-sql\nghcr.io/marimo-team/marimo:0.25.2-sql\n",
+        "runStdout": "8a264f1368f611c0a39915a507971f3f30ebf273a4ef3a4d1355df29df8f18bf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "83.02MiB / 7.747GiB",
+        "memBytes": 87052780
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-marimo-bun921",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61651,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" href=\"./favicon.ico\" />\n    <!-- Preload is necessary because we show these images when we disconnect from the server,\n    but at that point we cannot load these images from the server -->\n    <link rel=\"preload\" href=\"./assets/gradient-yHQUC_QB.png\" as=\"image\" />\n    <link rel=\"preload\" href=\"./assets/nois",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-s-M1OXjs.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"error\":\"Missing server token\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 83.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 87052780,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "valorgrid",
+  "checkedAt": "2026-12-02T21:01:45.663Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "aivm23/ValorGrid is MPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "aivm23/ValorGrid",
+        "spdx_id": "MPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/aivm23/valorgrid:v3.36.4 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/aivm23/valorgrid:v3.36.4",
+        "digest": "sha256:c0fa8af8f3704d8792646989c9467ad743538006be33e5570b3601151bb33add",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-valorgrid-ip0svt",
+        "hostPort": 3825,
+        "image": "ghcr.io/aivm23/valorgrid:v3.36.4",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-valorgrid-ip0svt",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3825:1325",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-valorgrid-ip0svt-data:/data",
+          "ghcr.io/aivm23/valorgrid:v3.36.4"
+        ],
+        "pullStdout": "l complete\nb3824bc4ff68: Pull complete\n531d26818bab: Pull complete\n05e0b125af88: Pull complete\n7b8968db1610: Pull complete\n8239399c13ba: Pull complete\n3306059ed826: Pull complete\nbcf9f169f18b: Pull complete\nb3a25867e572: Pull complete\nafd6c9024863: Pull complete\nf9939c8f0a70: Pull complete\n6aa967cd32c2: Pull complete\nDigest: sha256:c0fa8af8f3704d8792646989c9467ad743538006be33e5570b3601151bb33add\nStatus: Downloaded newer image for ghcr.io/aivm23/valorgrid:v3.36.4\nghcr.io/aivm23/valorgrid:v3.36.4\n",
+        "runStdout": "8fbdeb764a319735f86308c164fc3cba3ef3159b6ed846044441988146505e53",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "34.74MiB / 7.747GiB",
+        "memBytes": 36427530
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-valorgrid-ip0svt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52263,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"es\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>ValorGrid</title>\n    <link rel=\"icon\" type=\"image/png\" href=\"/assets/brand/valorgrid-logo.png\" />\n    <link rel=\"stylesheet\" href=\"./src/styles.css\" />\n  </head>\n  <body>\n    <dialog\n      id=\"app-loading-dialog\"\n      class=\"app-loading-dial",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/src/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 34.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 36427530,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -16,7 +16,7 @@
 import { getHivraTokenPhase, type HivraTokenPhase } from "@/lib/billing/token-registry";
 import { NON_AFFILIATION_LINE, SITE_DESCRIPTION } from "@/lib/brand-description";
 import { CONNECTED_SERVER_ELIGIBILITY, HOSTED_COMPUTE_NEEDS_PLAN_SHORT, HOSTED_COMPUTE_PAID_PLANS_DEFAULT, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
-import { HOSTED_AI, HOSTED_DISK, hostedSizes } from "@/app/pricing/pricing-content";
+import { HOSTED_AI, hostedSizes } from "@/app/pricing/pricing-content";
 import { HOSTED_COMPETITORS, hostedComparisonPath } from "@/lib/compare/hosted-competitors";
 import { ECOSYSTEM_STAGES } from "@/lib/ecosystem-map";
 import { SELF_HOST_QUICKSTART_URL } from "@/lib/public-project-links";
@@ -71,7 +71,20 @@ export function llmsTxtSections(
         { label: "Agent catalog", path: "/agents", note: "Available agents, where each one runs and how its model access works" },
         { label: "Set up from your coding agent", path: "/setup.md", note: "Step-by-step instructions for an AI coding agent (Claude Code, Codex, Cursor) to set its person up with an agent on Hivra, and to carry its current work over" },
         { label: "Pricing", path: "/pricing", note: `Self-host the open-source platform at no software cost, or use Hivra Cloud at ${sizes.map((size) => `${size.price} a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM`).join(" or ")}, with a ${MONEY_BACK_GUARANTEE}. The plan does not include AI usage. ${CONNECTED_SERVER_ELIGIBILITY}` },
-        { label: "Free tools", path: "/tools", note: "Keep-awake commands, a tmux cheat sheet, Claude Code plan and limit-reset calculators, an agent survival check and a hosting cost calculator. Free, with no signup" },
+        { label: "Free tools", path: "/tools", note: "Keep-awake commands, a tmux cheat sheet, Claude Code plan and limit-reset calculators, Codex pricing calculator, permissions risk check, Mac mini vs cloud cost calculator, AGENTS.md generator, agent survival check and hosting cost calculator. Free, with no signup" },
+        { label: "Claude Code plan calculator", path: "/tools/claude-code-plan-calculator", note: "Compares Anthropic Pro ($20), Max 5x ($100), Max 20x ($200) and estimated API list price for your weekly Claude Code schedule" },
+        { label: "Codex pricing calculator", path: "/tools/codex-pricing-calculator", note: "Compares ChatGPT Free, Go, Plus ($20), Pro 100, Pro 200, Pro 500 and API keys for OpenAI Codex by surface and speed mode" },
+        { label: "Claude Code and Codex permissions check", path: "/tools/claude-code-permissions-check", note: "Checks the blast radius of skip-permissions or Codex bypass mode and generates an example settings.json or sandbox command" },
+        { label: "Mac mini vs cloud agent cost calculator", path: "/tools/mac-mini-vs-cloud-cost", note: "Compares 12 to 36 month cost and break-even of buying a home Mac mini against an always-on Hivra Linux computer" },
+        { label: "AGENTS.md and CLAUDE.md generator", path: "/tools/agents-md-generator", note: "Generates a concise AGENTS.md and optional CLAUDE.md pointer with stack commands, unattended PR rules and guardrails" },
+        { label: "Headless agent daemon builder", path: "/tools/headless-agent-daemon-builder", note: "Builds a flock-guarded wrapper script and systemd timer, launchd plist or crontab schedule for unattended Claude Code or Codex CLI runs" },
+        { label: "Subagent fan-out cost simulator", path: "/tools/subagent-cost-simulator", note: "Simulates multi-turn coding agent cost across parallel subagents, MCP tool-schema tax, prompt caching and worst-case 3-hour runaway loops" },
+        { label: "Prompt-cache prefix auditor", path: "/tools/prompt-cache-auditor", note: "Audits a system prompt or AGENTS.md locally in the browser to flag cache-busting timestamps, estimate savings and reorder the prefix" },
+        { label: "Agent webhook and HTTP echo debugger", path: "/tools/agent-webhook-debugger", note: "Pairs a keyless, zero-CAPTCHA HTTP echo endpoint with a local Python/Node catcher and offline HMAC-SHA256 verifier" },
+        { label: "Agent environment preflight check", path: "/tools/agent-preflight", note: "Provides a read-only bash preflight script (/preflight.sh) and JSON report decoder checking RAM, disk, tmux, CLIs and outbound TLS" },
+        { label: "Agent survival check", path: "/tools/agent-survival-check", note: "Scores whether an AI coding agent survives lid close, SSH drops, crashes and reboots, with free fixes first" },
+        { label: "AI agent hosting cost calculator", path: "/tools/ai-agent-hosting-cost-calculator", note: "Compares 12-month DIY VPS cost (server plus your hours) against a managed Hivra computer" },
+        { label: "Claude Code limit reset calculator", path: "/tools/claude-code-limit-reset-calculator", note: "Estimates when a rolling five-hour Claude Code window closes on your local clock, with offline .ics calendar export" },
         { label: "Keep a Mac awake (caffeinate)", path: "/tools/keep-mac-awake", note: "Builds the caffeinate (macOS) or systemd-inhibit (Linux) command that keeps a laptop awake while an agent runs, and lists what it does not cover" },
         { label: "tmux cheat sheet", path: "/tools/tmux-cheat-sheet", note: "tmux commands and keys with copy buttons, plus running AI coding agents in named sessions" },
         ...(agentTools
@@ -90,6 +103,7 @@ export function llmsTxtSections(
         { label: "About", path: "/about", note: "How Hivra began as HermesOS, what it does today and what it is not, its open source code, what it costs, where it is going and how to contact it" },
         { label: "Why I'm building Hivra", path: "/why-hivra", note: "The founder's note on why AI agents need separate computers, meaningful limits and infrastructure people can inspect" },
         { label: "Compare", path: "/compare", note: "Compare personal agent hosting, sandbox services and self-hosting" },
+        { label: "Best OpenClaw hosting", path: "/compare/best-openclaw-hosting", note: "Compare Hivra Cloud, a connected Proxmox server, a DIY VPS and managed OpenClaw hosts" },
       ],
     },
     {
@@ -98,7 +112,7 @@ export function llmsTxtSections(
         ...sizes.map((size) => ({
           label: `Hivra Cloud: ${size.cpu} vCPU and ${size.ramGb} GB RAM`,
           path: `/pricing#cloud-${size.planKey}`,
-          note: `${size.price} USD a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM in a plan-level pool. Full virtual machine hosting. ${HOSTED_DISK}. ${paidSleep ? "Stays on by default. Supported owner access wakes eligible computers with idle sleep turned on." : "Stays on when you close your browser."} ${HOSTED_AI}`,
+          note: `${size.price} USD a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM in a plan-level pool with ${size.storageGb} GB SSD storage. Full virtual machine hosting. ${paidSleep ? "Stays on by default. Supported owner access wakes eligible computers with idle sleep turned on." : "Stays on when you close your browser."} ${HOSTED_AI}`,
         })),
         ...HOSTED_COMPETITORS.map((provider) => ({
           label: `Hivra vs ${provider.name}`,
@@ -188,7 +202,7 @@ export function buildLlmsTxt({
   lines.push(`> ${SITE_DESCRIPTION}`);
   lines.push("");
   lines.push(
-    `Examples of agents you can launch on Hivra Cloud: Claude Code, Codex, Hermes, Agent Zero, OpenClaw, Aeon and DeepSeek Harness (alpha). You can also launch an Ubuntu computer and use it yourself. Hermes runs on Hivra Cloud only. DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later. OpenBot and Nuphos are previews, off by default. ${hostedCompute} Paid Hivra Cloud plans start at ${entry.price} a month for ${entry.cpu} vCPU and ${entry.ramGb} GB of RAM. You can also self-host the platform on your own server, with no Hivra account${restricted ? "" : " and no token"}. Whole-platform self-hosting is a single-operator preview.`
+    `Examples of agents you can launch on Hivra Cloud: Claude Code, Codex, Hermes, Agent Zero, OpenClaw, Aeon and DeepSeek Harness (alpha). You can also launch an Ubuntu computer and use it yourself. Hermes runs on Hivra Cloud only. DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later. OpenBot and Nuphos are previews, off by default. They run on Hivra Cloud only with a paid plan, an enabled deployment switch and an eligible provisioner (OpenBot also needs your own CopilotKit Intelligence key; Nuphos uses your own Nuphos and Claude sign-ins). ${hostedCompute} Paid Hivra Cloud plans start at ${entry.price} a month for ${entry.cpu} vCPU and ${entry.ramGb} GB of RAM. You can also self-host the platform on your own server, with no Hivra account${restricted ? "" : " and no token"}. Whole-platform self-hosting is a single-operator preview.`
   );
   lines.push("");
   lines.push(

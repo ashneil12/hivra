@@ -1,0 +1,136 @@
+{
+  "slug": "flaresolverr",
+  "checkedAt": "2026-12-01T04:16:17.455Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "FlareSolverr/FlareSolverr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "FlareSolverr/FlareSolverr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/flaresolverr/flaresolverr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/flaresolverr/flaresolverr:latest",
+        "digest": "sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767",
+        "platforms": [
+          "linux/386",
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-flaresolverr-69vdnj",
+        "hostPort": 3358,
+        "image": "ghcr.io/flaresolverr/flaresolverr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-flaresolverr-69vdnj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3358:8191",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-flaresolverr-69vdnj-flaresolver:/config",
+          "ghcr.io/flaresolverr/flaresolverr:latest"
+        ],
+        "pullStdout": "lete\n0f9a90ca4622: Verifying Checksum\n0f9a90ca4622: Download complete\nbaecae13c23b: Verifying Checksum\nbaecae13c23b: Download complete\nbaecae13c23b: Pull complete\nf0be25e72cd9: Pull complete\n0f9a90ca4622: Pull complete\n4a88ff7fd2fe: Pull complete\n2a47c481fdb3: Pull complete\n8d526d7fbe70: Pull complete\nDigest: sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767\nStatus: Downloaded newer image for ghcr.io/flaresolverr/flaresolverr:latest\nghcr.io/flaresolverr/flaresolverr:latest\n",
+        "runStdout": "c83ed7fd8b5593e17625277a6780b60078892103a475d3015910255a334c6029",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "40.97MiB / 7.652GiB",
+        "memBytes": 42960159
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-flaresolverr-69vdnj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56005,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"msg\": \"FlareSolverr is ready!\", \"version\": \"3.5.2\", \"userAgent\": \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<redacted-ip> Safari/537.36\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\": \"Not found: '/login'\", \"status_code\": 404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 41.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 42960159,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -27,8 +27,98 @@ const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const REPO_ROOT = path.resolve(DASHBOARD_DIR, "..");
 const EVIDENCE_DIR = path.join(DASHBOARD_DIR, "catalog-curation", "evidence");
 const EVIDENCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const BOOT_TIMEOUT_MS = 240_000;
+const BOOT_TIMEOUT_MS = Number(process.env.HIVRA_BOOT_TIMEOUT_MS || 240_000);
 const POLL_INTERVAL_MS = 2_000;
+const STABILITY_SOAK_MS = 5_000;
+
+const FATAL_BODY_PATTERNS = [
+  { label: "bad-gateway", re: /\b502\s+bad\s+gateway\b/i },
+  { label: "service-unavailable", re: /\b503\s+service\s+unavailable\b/i },
+  { label: "internal-server-error", re: /<title[^>]*>[^<]*internal\s+server\s+error[^<]*<\/title>|\b500\s+internal\s+server\s+error\b/i },
+  { label: "nextjs-app-error", re: /application error:\s+a\s+(?:client|server)-side\s+exception\s+has\s+occurred/i },
+  { label: "express-cannot-get", re: /<pre>\s*cannot\s+get\s+\/\s*<\/pre>/i },
+  { label: "db-conn-refused", re: /\b(?:econnrefused|fatal:\s+password\s+authentication\s+failed|access\s+denied\s+for\s+user)\b/i },
+];
+
+export function extractFirstPartyAssetPath(html, currentPath = "/") {
+  if (!html || typeof html !== "string") return null;
+  const tagMatches = [
+    ...html.matchAll(/<script[^>]+src\s*=\s*["']([^"']+)["']/gi),
+    ...html.matchAll(/<link[^>]+rel\s*=\s*["']stylesheet["'][^>]*href\s*=\s*["']([^"']+)["']/gi),
+    ...html.matchAll(/<link[^>]+href\s*=\s*["']([^"']+)["'][^>]*rel\s*=\s*["']stylesheet["']/gi),
+  ];
+  for (const m of tagMatches) {
+    const raw = (m[1] ?? "").trim();
+    if (!raw || raw.startsWith("data:") || raw.startsWith("javascript:") || raw.startsWith("//")) continue;
+    if (/^https?:\/\//i.test(raw)) continue;
+    try {
+      const resolved = new URL(raw, `http://${GATEWAY_PUBLIC_HOST}${currentPath}`);
+      if (resolved.hostname === GATEWAY_PUBLIC_HOST) {
+        return resolved.pathname + resolved.search;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export function evaluateUiQuality(body, contentType = "") {
+  const text = typeof body === "string" ? body : "";
+  const isHtml = /text\/html|application\/xhtml/i.test(contentType) || /<!doctype html|<html\b/i.test(text);
+  if (isHtml && text.trim().length < 64) {
+    return { ok: false, reason: `HTML body too short (${text.trim().length} bytes)` };
+  }
+  if (!isHtml && text.trim().length === 0) {
+    return { ok: false, reason: "empty response body" };
+  }
+  // Strip script/style blocks before checking visible error signatures so JS
+  // bundles containing error strings do not cause false positives.
+  const visible = isHtml
+    ? text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
+    : text;
+  for (const { label, re } of FATAL_BODY_PATTERNS) {
+    if (re.test(visible)) {
+      return { ok: false, reason: `disguised error page (${label})` };
+    }
+  }
+  return { ok: true, isHtml };
+}
+
+async function checkContainerStability(containerIds) {
+  await new Promise((r) => setTimeout(r, STABILITY_SOAK_MS));
+  const states = [];
+  const problems = [];
+  for (const id of containerIds) {
+    const res = shOut(
+      "docker",
+      ["inspect", "--format", "{{.Name}}|{{.State.Running}}|{{.RestartCount}}|{{.State.OOMKilled}}", id],
+      { timeout: 20_000 },
+    );
+    if (res.status !== 0) {
+      problems.push(`${id}: inspect failed`);
+      continue;
+    }
+    const [cname, running, restarts, oom] = res.stdout.trim().split("|");
+    const entry = {
+      name: (cname ?? id).replace(/^\//, ""),
+      running: running === "true",
+      restartCount: Number(restarts) || 0,
+      oomKilled: oom === "true",
+    };
+    states.push(entry);
+    if (!entry.running) problems.push(`${entry.name} exited after boot`);
+    if (entry.restartCount > 0) problems.push(`${entry.name} restarted ${entry.restartCount}x`);
+    if (entry.oomKilled) problems.push(`${entry.name} was OOM-killed`);
+  }
+  if (problems.length) {
+    return check("stability", "fail", problems.join("; "), { soakMs: STABILITY_SOAK_MS, states });
+  }
+  return check("stability", "pass", `${states.length} container(s) stayed running with 0 restarts over ${STABILITY_SOAK_MS / 1000}s`, {
+    soakMs: STABILITY_SOAK_MS,
+    states,
+  });
+}
 
 // Keep in sync with CATALOG_OSI_LICENSES in src/lib/hivra/catalog-manifests/schema.ts.
 const OSI_LICENSES = new Set([
@@ -100,6 +190,27 @@ function shOut(cmd, args, opts = {}) {
   };
 }
 
+function isTransientRegistryBurst(res) {
+  const txt = `${res.stderr ?? ""}\n${res.stdout ?? ""}\n${res.error ?? ""}`;
+  if (/you have reached your pull rate limit|unauthenticated pull rate limit/i.test(txt)) return false;
+  return /toomanyrequests:.*retry-after:\s*[0-9.]+(?:ns|µs|us|ms)/i.test(txt) || /toomanyrequests:.*allowed:\s*44000\/minute/i.test(txt);
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function shOutWithBurstRetry(cmd, args, opts = {}, maxAttempts = 4) {
+  let res;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    res = shOut(cmd, args, opts);
+    if (res.status === 0 || !isTransientRegistryBurst(res) || attempt === maxAttempts) return res;
+    const waitMs = 1500 * attempt + Math.floor(Math.random() * 800);
+    sleepSync(waitMs);
+  }
+  return res;
+}
+
 function gitSha() {
   const res = shOut("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT });
   return res.status === 0 ? res.stdout.trim() : "unknown";
@@ -153,7 +264,7 @@ function parseImagePlatforms(raw) {
 }
 
 function imageDigest(ref) {
-  const res = shOut("docker", ["buildx", "imagetools", "inspect", ref], { timeout: 60_000 });
+  const res = shOutWithBurstRetry("docker", ["buildx", "imagetools", "inspect", ref], { timeout: 60_000 });
   if (res.status !== 0) return { ok: false, stderr: (res.stderr || res.error || "inspect failed").slice(0, 400) };
   const digest = /Digest:\s+(sha256:[a-f0-9]{64})/.exec(res.stdout)?.[1] ?? null;
   return { ok: true, digest, inspect: res.stdout.slice(0, 800) };
@@ -171,12 +282,12 @@ export async function inspectDockerImage(repo, tag, expectedDigest) {
   }
 
   let platforms = [];
-  const raw = shOut("docker", ["buildx", "imagetools", "inspect", "--raw", ref], { timeout: 60_000 });
+  const raw = shOutWithBurstRetry("docker", ["buildx", "imagetools", "inspect", "--raw", ref], { timeout: 60_000 });
   if (raw.status === 0) platforms = parseImagePlatforms(raw.stdout);
   if (platforms.length === 0) {
     // Single-manifest images carry no platform list; imagetools resolves the
     // image config and reports os/architecture for the one variant it serves.
-    const fmt = shOut("docker", ["buildx", "imagetools", "inspect", "--format", "{{json .}}", ref], { timeout: 60_000 });
+    const fmt = shOutWithBurstRetry("docker", ["buildx", "imagetools", "inspect", "--format", "{{json .}}", ref], { timeout: 60_000 });
     if (fmt.status === 0) {
       try {
         const doc = JSON.parse(fmt.stdout);
@@ -187,7 +298,7 @@ export async function inspectDockerImage(repo, tag, expectedDigest) {
     }
   }
   if (platforms.length === 0) {
-    const man = shOut("docker", ["manifest", "inspect", ref], { timeout: 60_000 });
+    const man = shOutWithBurstRetry("docker", ["manifest", "inspect", ref], { timeout: 60_000 });
     if (man.status === 0) platforms = parseImagePlatforms(man.stdout);
   }
   const evidence = { ref, digest: digestInfo.digest, platforms: platforms.length ? platforms : ["unknown"] };
@@ -270,7 +381,7 @@ function freePort() {
 // publish on the manifest's own hostPort — exactly what production binds.
 async function freeCatalogPort() {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const port = 3200 + Math.floor(Math.random() * 800);
+    const port = 3200 + Math.floor(Math.random() * 1800);
     const busy = await new Promise((resolve) => {
       const srv = createServer();
       srv.once("error", () => resolve(true));
@@ -278,7 +389,7 @@ async function freeCatalogPort() {
     });
     if (!busy) return port;
   }
-  throw new Error("no free catalog port in 3200-3999");
+  throw new Error("no free catalog port in 3200-4999");
 }
 
 function mergedDockerEnv(runtime) {
@@ -297,12 +408,13 @@ function mergedDockerEnv(runtime) {
   return env;
 }
 
-async function pollHealth(port, healthPath, timeoutMs) {
+async function pollHealth(port, healthPath, timeoutMs, containerName = null) {
   const deadline = Date.now() + timeoutMs;
   let lastStatus = null;
   let lastError = null;
   const start = Date.now();
   let attempts = 0;
+  let consecutiveClientErrors = 0;
   while (Date.now() < deadline) {
     attempts += 1;
     try {
@@ -314,8 +426,26 @@ async function pollHealth(port, healthPath, timeoutMs) {
       if (res.status < 400) {
         return { ok: true, status: res.status, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts };
       }
+      if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+        consecutiveClientErrors += 1;
+        if (consecutiveClientErrors >= 8) {
+          return { ok: false, status: lastStatus, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts, error: `persistent HTTP ${res.status} on ${healthPath}` };
+        }
+      } else {
+        consecutiveClientErrors = 0;
+      }
     } catch (err) {
+      consecutiveClientErrors = 0;
       lastError = err?.message ?? String(err);
+    }
+    // Fail fast if a single-container app has already exited instead of
+    // waiting out the full 4-minute boot timeout.
+    if (containerName && attempts >= 3 && attempts % 3 === 0) {
+      const st = shOut("docker", ["inspect", "--format", "{{.State.Status}}", containerName], { timeout: 10_000 });
+      const statusStr = st.stdout.trim();
+      if (st.status === 0 && (statusStr === "exited" || statusStr === "dead")) {
+        return { ok: false, status: lastStatus, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts, error: `container ${statusStr} during boot` };
+      }
     }
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
   }
@@ -551,6 +681,26 @@ async function gatewayCheck(spec, hostPort, route = null) {
       return check("gateway", "fail", `final HTML references loopback ${hostPort}`, evidence);
     }
 
+    const uiQuality = evaluateUiQuality(body, String(final.headers["content-type"] ?? ""));
+    evidence.uiQuality = uiQuality;
+    if (!uiQuality.ok) {
+      return check("gateway", "fail", `UI quality check failed: ${uiQuality.reason}`, evidence);
+    }
+    if (uiQuality.isHtml) {
+      const assetPath = extractFirstPartyAssetPath(body, reqPath);
+      if (assetPath) {
+        const cookie = gwCookieHeader(jar);
+        const assetRes = await gwRequest(gwPort, {
+          reqPath: assetPath,
+          headers: { accept: "*/*", ...(cookie ? { cookie } : {}) },
+        });
+        evidence.assetProbe = { path: assetPath, status: assetRes.status };
+        if (assetRes.status === 0 || assetRes.status >= 400) {
+          return check("gateway", "fail", `first-party asset ${assetPath} failed through gateway (status ${assetRes.status})`, evidence);
+        }
+      }
+    }
+
     // Login/setup form probe: POST it empty through the same gateway origin.
     const formMatch = /<form[^>]*>/i.exec(body);
     const isPostForm = formMatch && /method\s*=\s*["']?post/i.test(formMatch[0]);
@@ -635,7 +785,7 @@ async function gatewayCheck(spec, hostPort, route = null) {
   }
 }
 
-async function bootDockerWeb(spec, { ref, platforms }) {
+async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = {}) {
   const rt = spec.runtime;
   const slug = spec.id;
   const name = `hivra-verify-${slug}-${Math.random().toString(36).slice(2, 8)}`;
@@ -671,7 +821,7 @@ async function bootDockerWeb(spec, { ref, platforms }) {
     // Pull separately so a registry or Docker-desktop stall is evidence, not an
     // unattended runner sitting in `docker run` for the whole curation pass.
     const pullArgs = ["pull", ...platformArgs, ref];
-    const pull = shOut("docker", pullArgs, { timeout: 240_000 });
+    const pull = shOutWithBurstRetry("docker", pullArgs, { timeout: 240_000 });
     evidence.pullStdout = pull.stdout.slice(-500);
     if (pull.status !== 0) {
       evidence.pullStderr = (pull.stderr || pull.error || "").slice(-800);
@@ -685,7 +835,7 @@ async function bootDockerWeb(spec, { ref, platforms }) {
       return { checks: [check("boot", "fail", `docker run failed: ${runRes.stderr.slice(0, 300)}`, evidence), check("gateway", "skipped", "container did not start")], memBytes };
     }
 
-    const health = await pollHealth(hostPort, rt.healthPath, BOOT_TIMEOUT_MS);
+    const health = await pollHealth(hostPort, rt.healthPath, BOOT_TIMEOUT_MS, name);
     evidence.health = health;
     if (!health.ok) {
       const logs = shOut("docker", ["logs", "--tail", "40", name], { timeout: 30_000 });
@@ -699,12 +849,14 @@ async function bootDockerWeb(spec, { ref, platforms }) {
     evidence.memUsage = memText;
     evidence.memBytes = memBytes;
     const bootCheck = check("boot", "pass", `health ${rt.healthPath} -> ${health.status} in ${health.seconds}s`, evidence);
+    const stability = await checkContainerStability([name]);
     const gateway = await gatewayCheck(spec, hostPort);
-    return { checks: [bootCheck, gateway], memBytes };
+    return { checks: [bootCheck, stability, gateway], memBytes };
   } finally {
-    shOut("docker", ["rm", "-f", name], { timeout: 60_000 });
+    shOut("docker", ["rm", "-f", "-v", name], { timeout: 60_000 });
     const vols = rt.volumes.map((v) => `${name}-${v.name}`);
     if (vols.length) shOut("docker", ["volume", "rm", ...vols], { timeout: 60_000 });
+    if (pruneImage) shOut("docker", ["rmi", "-f", ref], { timeout: 60_000 });
     rmSync(work, { recursive: true, force: true });
   }
 }
@@ -712,7 +864,7 @@ async function bootDockerWeb(spec, { ref, platforms }) {
 // docker-stack: render through the guest runner's own --render-only mode so
 // the verifier exercises exactly what install writes, then bring the compose
 // project up and check the web service through the real gateway.
-async function bootDockerStack(spec, imageEvidence) {
+async function bootDockerStack(spec, imageEvidence, { pruneImage = false } = {}) {
   const rt = spec.runtime;
   const web = rt.web;
   const slug = spec.id;
@@ -750,7 +902,7 @@ async function bootDockerStack(spec, imageEvidence) {
     const composeEnv = { ...process.env, ...(allArm64 ? {} : { DOCKER_DEFAULT_PLATFORM: "linux/amd64" }) };
     evidence.defaultPlatform = allArm64 ? "host" : "linux/amd64";
 
-    const pull = shOut("docker", ["compose", "-p", project, "-f", composeFile, "pull", "--quiet"], { timeout: 480_000, env: composeEnv });
+    const pull = shOutWithBurstRetry("docker", ["compose", "-p", project, "-f", composeFile, "pull", "--quiet"], { timeout: 480_000, env: composeEnv });
     evidence.pullStdout = pull.stdout.slice(-500);
     if (pull.status !== 0) {
       evidence.pullStderr = (pull.stderr || pull.error || "").slice(-800);
@@ -797,13 +949,21 @@ async function bootDockerStack(spec, imageEvidence) {
     evidence.memBytes = memBytes;
 
     const bootCheck = check("boot", "pass", `stack up; health ${web.healthPath} -> ${health.status} in ${health.seconds}s across ${ids.length} container(s)`, evidence);
+    const stability = await checkContainerStability(ids);
     const gateway = await gatewayCheck(spec, web.hostPort);
-    return { checks: [bootCheck, gateway], memBytes };
+    return { checks: [bootCheck, stability, gateway], memBytes };
   } finally {
     shOut("docker", ["compose", "-p", project, "-f", composeFile, "down", "-v", "--remove-orphans"], { timeout: 120_000 });
     const vols = shOut("docker", ["volume", "ls", "-q", "--filter", `name=hivra-app-${slug}-`], { timeout: 30_000 });
     const volNames = vols.stdout.split(/\s+/).filter(Boolean);
     if (volNames.length) shOut("docker", ["volume", "rm", ...volNames], { timeout: 60_000 });
+    if (pruneImage) {
+      for (const svc of rt.services) {
+        if (svc.name === rt.web.service) {
+          shOut("docker", ["rmi", "-f", `${svc.imageRepo}:${svc.imageTag}`], { timeout: 60_000 });
+        }
+      }
+    }
     rmSync(work, { recursive: true, force: true });
   }
 }
@@ -1038,7 +1198,7 @@ function dumpManifest(slug) {
       env: {
         ...process.env,
         TS_NODE_TRANSPILE_ONLY: "true",
-        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node" }),
+        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node", resolveJsonModule: true }),
       },
       maxBuffer: 64 * 1024 * 1024,
     },
@@ -1058,7 +1218,7 @@ function dumpAllManifests() {
       env: {
         ...process.env,
         TS_NODE_TRANSPILE_ONLY: "true",
-        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node" }),
+        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node", resolveJsonModule: true }),
       },
       maxBuffer: 64 * 1024 * 1024,
     },
@@ -1067,7 +1227,7 @@ function dumpAllManifests() {
   return JSON.parse(res.stdout);
 }
 
-async function verifyOne(spec, { force = false } = {}) {
+export async function verifyOne(spec, { force = false, pruneImage = false } = {}) {
   const slug = spec.id;
   const evidencePath = path.join(EVIDENCE_DIR, `${slug}.json`);
   if (!force && spec.runtime.imageDigest === undefined && existsSync(evidencePath)) {
@@ -1094,8 +1254,8 @@ async function verifyOne(spec, { force = false } = {}) {
     }
   } else if (spec.runtime.kind === "docker-web" || spec.runtime.kind === "docker-stack") {
     const bootResult = spec.runtime.kind === "docker-stack"
-      ? await bootDockerStack(spec, imageCheck.evidence)
-      : await bootDockerWeb(spec, imageCheck.evidence);
+      ? await bootDockerStack(spec, imageCheck.evidence, { pruneImage })
+      : await bootDockerWeb(spec, imageCheck.evidence, { pruneImage });
     checks.push(...bootResult.checks);
 
     // Floor check: measured idle memory must fit under 80% of the floor.
@@ -1140,6 +1300,7 @@ async function verifyOne(spec, { force = false } = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   const force = argv.includes("--force");
+  const pruneImage = argv.includes("--prune-image");
   const all = argv.includes("--all");
   const specIdx = argv.indexOf("--spec");
   const positional = argv.filter((a, i) => !a.startsWith("--") && !(specIdx >= 0 && i === specIdx + 1));
@@ -1181,7 +1342,7 @@ async function main() {
   }
 
   try {
-    const result = await verifyOne(spec, { force });
+    const result = await verifyOne(spec, { force, pruneImage });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     process.exit(result.verdict === "pass" ? 0 : 1);
   } catch (err) {

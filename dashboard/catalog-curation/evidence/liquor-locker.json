@@ -1,0 +1,136 @@
+{
+  "slug": "liquor-locker",
+  "checkedAt": "2026-12-02T23:55:29.225Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nguyenjessev/liquor-locker is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "nguyenjessev/liquor-locker",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nguyenjessev/liquor-locker:2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nguyenjessev/liquor-locker:2",
+        "digest": "sha256:31a430490d320c937546359f50663327e9b3a34694bd997f240322b26de8b8e1",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-liquor-locker-yf7xi4",
+        "hostPort": 4049,
+        "image": "ghcr.io/nguyenjessev/liquor-locker:2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-liquor-locker-yf7xi4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4049:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-liquor-locker-yf7xi4-data:/app/internal/database/data",
+          "ghcr.io/nguyenjessev/liquor-locker:2"
+        ],
+        "pullStdout": "Download complete\n24f7b4c5a483: Download complete\n5c7290e222c9: Verifying Checksum\n5c7290e222c9: Download complete\n21b7accdc53f: Pull complete\n35e77d6d26a7: Pull complete\n477f15edc899: Pull complete\n129d4bd87787: Pull complete\n5c7290e222c9: Pull complete\n798955a56db7: Pull complete\n24f7b4c5a483: Pull complete\nDigest: sha256:31a430490d320c937546359f50663327e9b3a34694bd997f240322b26de8b8e1\nStatus: Downloaded newer image for ghcr.io/nguyenjessev/liquor-locker:2\nghcr.io/nguyenjessev/liquor-locker:2\n",
+        "runStdout": "33da1cc424982ea1a013297c1a6f218999c0b3e32b2b8b021ac38a59b96b2cca",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "14.86MiB / 7.747GiB",
+        "memBytes": 15581839
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-liquor-locker-yf7xi4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62083,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"UTF-8\" />\n\t\t<link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\t\t<title>Liquor Locker</title>\n\t\t<script type=\"module\" crossorigin src=\"/assets/index-Bih7qh_b.js\"></script>\n\t\t<link rel=\"stylesheet\" crossorigin href=\"/assets/index-ZMRFiB5O.css\">\n\t</head>\n\t<body>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Bih7qh_b.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15581839,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

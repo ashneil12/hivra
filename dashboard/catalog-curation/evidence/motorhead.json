@@ -1,0 +1,132 @@
+{
+  "slug": "motorhead",
+  "checkedAt": "2026-12-03T01:30:08.633Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "getmetal/motorhead is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "getmetal/motorhead",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/getmetal/motorhead:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/getmetal/motorhead:latest",
+        "digest": "sha256:19469be79ac32788eb4cee07c1471f22da79ba5c016315156c9553bbf7b1fca4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 1.1s",
+      "evidence": {
+        "container": "hivra-verify-motorhead-9vf6br",
+        "hostPort": 3892,
+        "image": "ghcr.io/getmetal/motorhead:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-motorhead-9vf6br",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3892:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-motorhead-9vf6br-data:/data",
+          "ghcr.io/getmetal/motorhead:latest"
+        ],
+        "pullStdout": " layer\n2a0035ae4132: Pulling fs layer\n2a0035ae4132: Verifying Checksum\n2a0035ae4132: Download complete\ne57d13c222ab: Verifying Checksum\ne57d13c222ab: Download complete\n396a672fee8b: Verifying Checksum\n396a672fee8b: Download complete\n396a672fee8b: Pull complete\ne57d13c222ab: Pull complete\n2a0035ae4132: Pull complete\nDigest: sha256:19469be79ac32788eb4cee07c1471f22da79ba5c016315156c9553bbf7b1fca4\nStatus: Downloaded newer image for ghcr.io/getmetal/motorhead:latest\nghcr.io/getmetal/motorhead:latest\n",
+        "runStdout": "b5e3aaa462d77d44eb394ad3408a1284bcefe7b7c1fb0c3d7367c249af6a7203",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 1.1,
+          "attempts": 1
+        },
+        "memUsage": "13.61MiB / 7.747GiB",
+        "memBytes": 14271119
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-motorhead-9vf6br",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61880,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"now\":1796261368021}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14271119,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

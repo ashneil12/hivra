@@ -238,6 +238,8 @@ function buildSweepStub(params: {
       if (mode === "select-recheck" && col === "id") recheckId = value;
       return query;
     });
+    query.is = jest.fn(() => query);
+    query.order = jest.fn(() => query);
     query.limit = jest.fn(async () => {
       filters.push(filter);
       const selected = filter.excludesHolder ? rows.filter(row => row.seat_funding !== "holder") : rows;

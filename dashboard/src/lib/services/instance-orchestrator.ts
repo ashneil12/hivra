@@ -144,15 +144,23 @@ export interface InstanceRowForOrchestration extends InstanceLiveMutationState {
 }
 
 export function getHonchoSettingsFromInstance(instance: InstanceRowForOrchestration): HonchoSettings {
-  const honchoApiKey = instance.honcho_api_key_encrypted
+  let honchoApiKey = instance.honcho_api_key_encrypted
     ? decryptApiKey(instance.honcho_api_key_encrypted)
     : undefined;
   const cfg = instance.config?.honcho as Record<string, unknown> | undefined;
+  const decryptedMem = decryptMemorySystemSecrets(
+    instance.config?.memorySystem as MemorySystemConfig | undefined
+  );
+  if (!honchoApiKey && decryptedMem?.provider === "honcho" && decryptedMem.honchoApiKey) {
+    honchoApiKey = decryptedMem.honchoApiKey;
+  }
 
   return {
     enabled: Boolean(cfg?.enabled ?? true),
     apiKey: honchoApiKey || undefined,
-    baseUrl: typeof cfg?.baseUrl === "string" ? cfg.baseUrl : undefined,
+    baseUrl:
+      (typeof cfg?.baseUrl === "string" ? cfg.baseUrl : undefined) ||
+      (decryptedMem?.provider === "honcho" ? decryptedMem.honchoBaseUrl : undefined),
     peerName: typeof cfg?.peerName === "string" ? cfg.peerName : undefined,
     aiPeer: typeof cfg?.aiPeer === "string" ? cfg.aiPeer : undefined,
     memoryMode: cfg?.memoryMode === "honcho" ? "honcho" : "hybrid",
@@ -742,6 +750,16 @@ export async function applyLiveUpdate(
       // it, resolveWebUIAgentImage falls back to the env-default vanilla image
       // and every dashboard-driven update evicts the operatoros runtime.
       ...(resolvedAgentImage ? { agentImage: resolvedAgentImage } : {}),
+      honchoSettings: getHonchoSettingsFromInstance(instance),
+      memorySystem: (() => {
+        const decrypted = decryptMemorySystemSecrets(
+          instance.config?.memorySystem as MemorySystemConfig | undefined
+        );
+        if (decrypted?.provider === "honcho" && !decrypted.honchoApiKey && instance.honcho_api_key_encrypted) {
+          return { ...decrypted, honchoApiKey: decryptApiKey(instance.honcho_api_key_encrypted) };
+        }
+        return decrypted;
+      })(),
     };
     log.info("seeding WebUI default model from dashboard deployment selection", {
       source: LOG_SOURCE,

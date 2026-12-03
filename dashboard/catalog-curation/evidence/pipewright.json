@@ -1,0 +1,134 @@
+{
+  "slug": "pipewright",
+  "checkedAt": "2026-12-01T03:17:38.967Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "huangchengsir/pipewright is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "huangchengsir/pipewright",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/huangchengsir/pipewright:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/huangchengsir/pipewright:latest",
+        "digest": "sha256:4fafeaa1eaa571e00917ffaf1a8661c229a7a5c3dcfffe9b1665ec5474363cc5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-pipewright-yc1m7t",
+        "hostPort": 3366,
+        "image": "ghcr.io/huangchengsir/pipewright:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pipewright-yc1m7t",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3366:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pipewright-yc1m7t-pipewright-data:/data",
+          "ghcr.io/huangchengsir/pipewright:latest"
+        ],
+        "pullStdout": "030400d4a3d: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n83e9f6c4c4a2: Download complete\n0a0440f181f3: Verifying Checksum\n0a0440f181f3: Download complete\n0a0440f181f3: Pull complete\nb030400d4a3d: Pull complete\n83e9f6c4c4a2: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:4fafeaa1eaa571e00917ffaf1a8661c229a7a5c3dcfffe9b1665ec5474363cc5\nStatus: Downloaded newer image for ghcr.io/huangchengsir/pipewright:latest\nghcr.io/huangchengsir/pipewright:latest\n",
+        "runStdout": "422a2c21e8039ee71b61f3e054dec0b111e1dfbce0599df7d3f33765c92c96c7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "79.01MiB / 7.652GiB",
+        "memBytes": 82847990
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pipewright-yc1m7t",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50837,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"theme-color\" content=\"#3b66f0\" />\n    <title>Pipewright</title>\n    <meta name=\"description\" content=\"轻量、自托管、单二进制 CI/CD 与部署编排平台\" />\n    <!-- Fonts are self-hosted via @",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BuiOXHM-.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"theme-color\" content=\"#3b66f0\" />\n    <title>Pipewright</title>\n    "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 79.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 82847990,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

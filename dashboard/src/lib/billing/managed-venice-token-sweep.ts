@@ -48,6 +48,8 @@ import {
 import {
   getBankrDepositWalletCredentialForAddress,
   getBankrDepositWalletCredentialForUser,
+  getOrMintTreasurySweepApiKey,
+  markBankrDepositWalletKeyRevoked,
 } from "./bankr-deposit-wallets";
 import { BankrTransferHttpError, mintScopedTransferApiKey, submitBankrTransfer } from "./bankr-withdraw";
 import { loadManagedVeniceTokenDepositLot } from "./managed-venice-token-quotes";
@@ -609,12 +611,16 @@ export async function sweepManagedVeniceTokenQuote(
   }
 
   const mintApiKey = options.mintApiKey ?? mintScopedTransferApiKey;
-  const apiKey = await mintApiKey({
-    bankrWalletId: credential.bankrWalletId,
-    recipientAddress: treasury,
+  const resolvedKey = await getOrMintTreasurySweepApiKey({
+    db,
+    credential,
+    treasuryAddress: treasury,
+    mintApiKey,
     env,
     fetchImpl: options.fetchImpl,
   });
+  const apiKey = resolvedKey.apiKey;
+  const apiKeyFromCache = resolvedKey.fromCache;
 
   if (!apiKey) {
     const error = "Bankr scoped transfer API key unavailable";
@@ -651,6 +657,9 @@ export async function sweepManagedVeniceTokenQuote(
     });
   } catch (error) {
     const message = `transfer failed: ${safeErrorMessage(error)}`;
+    if (apiKeyFromCache && error instanceof BankrTransferHttpError && (error.status === 401 || error.status === 403)) {
+      await markBankrDepositWalletKeyRevoked(db, credential.id);
+    }
     if (isDefiniteTransferRejection(error)) {
       // Bankr refused it: nothing moved, so the quote is retried next run.
       await release(message, treasury);

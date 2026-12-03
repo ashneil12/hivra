@@ -1,0 +1,145 @@
+{
+  "slug": "suchi",
+  "checkedAt": "2026-12-03T03:46:01.140Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "johnnybravo-xyz/suchi is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "johnnybravo-xyz/suchi",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/johnnybravo-xyz/suchi:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/johnnybravo-xyz/suchi:latest",
+        "digest": "sha256:91894f6b7c4906ede3331d79c13421b8d3ef6284a4f946bf045c2ab4af4c4e25",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-suchi-eh2sdl",
+        "hostPort": 3917,
+        "image": "ghcr.io/johnnybravo-xyz/suchi:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-suchi-eh2sdl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3917:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-suchi-eh2sdl-suchi-data:/data",
+          "ghcr.io/johnnybravo-xyz/suchi:latest"
+        ],
+        "pullStdout": "a46032: Verifying Checksum\nca5922a46032: Download complete\nca5922a46032: Pull complete\nd0ab6c00f1bd: Pull complete\nbab80292d2b3: Pull complete\n4cf39e40781f: Pull complete\n8f18089ad604: Pull complete\nb7bba9bb4d37: Pull complete\nf0d2f711ba20: Pull complete\ncf72c2c7291d: Pull complete\n6477c1a23dd6: Pull complete\nDigest: sha256:91894f6b7c4906ede3331d79c13421b8d3ef6284a4f946bf045c2ab4af4c4e25\nStatus: Downloaded newer image for ghcr.io/johnnybravo-xyz/suchi:latest\nghcr.io/johnnybravo-xyz/suchi:latest\n",
+        "runStdout": "3c9141d7bad36a76189dc256048a70d151393a434feaaf4a52d4c2ae443409b5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "11.3MiB / 7.747GiB",
+        "memBytes": 11848909
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-suchi-eh2sdl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /bootstrap; form POST -> 403",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54292,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/bootstrap"
+          },
+          {
+            "hop": 2,
+            "path": "/bootstrap",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/bootstrap",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <meta name=\"color-scheme\" content=\"light dark\" />\n  <title>Set up suchi</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/brand/favicon.svg\">\n  <link rel=\"alternate icon\" type=\"image/x-icon\" href=\"/assets/brand/favicon.ico\">\n  <link rel",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/bootstrap",
+          "status": 403,
+          "location": null,
+          "bodyHead": "cross-site request refused\n"
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "cross-site request refused\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11848909,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

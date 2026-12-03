@@ -1,3 +1,4 @@
+import { buildVmidBoundGuestSshPrelude } from "@/lib/hivra/vmid-bound-guest-ssh";
 import { hibernationDiscardBody, lifecycleMutationPrelude, lifecycleVmAuthorityBody, verifiedStopVmBody, verifiedStopVmScript } from "@/lib/hivra/agent-power-scripts";
 // Hivra agent lifecycle: stop / start / restart / force_stop / force_restart /
 // update_runtime / resize / snapshot / restore / rename.
@@ -1280,26 +1281,39 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
             strict: true,
           }), "utf8").toString("base64")
         : null;
+      const cgroupSshPrelude = strictContainerCgroup
+        ? buildVmidBoundGuestSshPrelude({
+            sshUser: env.PROXMOX_VM_SSH_USER || "hermes",
+            connectTimeoutSeconds: 5,
+            callerOwnsExitTrap: true,
+          })
+        : "";
       const containerCgroupEnforcement = strictContainerCgroup ? `
 CGROUP_SCRIPT_B64=${shellQuote(strictContainerCgroup)}
 PREVIOUS_CGROUP_SCRIPT_B64=${shellQuote(previousContainerCgroup ?? "")}
+VMID=${shellQuote(String(vmid))}
 GUEST_IP=${shellQuote(`${subnetPrefix}.${octet}`)}
-GUEST_SSH_USER=${shellQuote(env.PROXMOX_VM_SSH_USER || "hermes")}
-GUEST_SSH_KEY=${shellQuote(executionContext.paths.vmSshKeyPath ?? "")}
+VM_KEY=${shellQuote(executionContext.paths.vmSshKeyPath ?? "")}
 apply_guest_cgroup() {
   local script_b64="$1"
-  local known_hosts
-  [ -r "$GUEST_SSH_KEY" ] || { echo "guest SSH key is unavailable for container ceiling enforcement" >&2; return 1; }
-  known_hosts="$(mktemp /tmp/hivra-envelope-known-hosts.XXXXXX)" || return 1
+  [ -r "$VM_KEY" ] || { echo "guest SSH key is unavailable for container ceiling enforcement" >&2; return 1; }
+  local qga_up=0
   for _ in $(seq 1 24); do
-    if printf '%s' "$script_b64" | base64 -d | ssh -i "$GUEST_SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$known_hosts" -o ConnectTimeout=5 "$GUEST_SSH_USER@$GUEST_IP" "sudo bash -s"; then
-      rm -f -- "$known_hosts"
-      return 0
-    fi
+    if timeout 5 qm guest cmd "$VMID" ping </dev/null >/dev/null 2>&1; then qga_up=1; break; fi
     sleep 5
   done
-  rm -f -- "$known_hosts"
-  return 1
+  [ "$qga_up" = "1" ] || { echo "guest agent unavailable for VMID-bound container ceiling enforcement" >&2; return 1; }
+  (
+    trap 'cleanup_hivra_guest_ssh_identity' EXIT HUP INT TERM
+    ${cgroupSshPrelude}
+    for _ in $(seq 1 24); do
+      if printf '%s' "$script_b64" | base64 -d | "\${GUEST_SSH[@]}" "sudo bash -s"; then
+        exit 0
+      fi
+      sleep 5
+    done
+    exit 1
+  )
 }
 ` : "";
       const r = await runProxmoxHostScript(

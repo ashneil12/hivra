@@ -22,7 +22,7 @@ export const connectBankrWalletBodySchema = z.object({
   // Explicit, per-agent consent. The dialog shows the wording versioned by
   // AGENT_WALLET_CONNECT_CONSENT_VERSION; the server records that version.
   consent: z.literal(true, {
-    errorMap: () => ({ message: "Confirm that this agent may use your Bankr API key." }),
+    error: "Confirm that this agent may use your Bankr API key.",
   }),
   replaceProvisionedWallet: z.boolean().optional(),
 });

@@ -22,11 +22,17 @@ export interface LocalOperatorUser {
   publicMetadata: Record<string, unknown>;
 }
 
+export interface LocalOperatorIdentity {
+  email?: string | null;
+  name?: string | null;
+}
+
 export function createLocalOperatorUser(
   publicMetadata: Record<string, unknown> = {},
+  identity?: LocalOperatorIdentity,
 ): LocalOperatorUser {
-  const email = localOperatorEmail();
-  const name = localOperatorName();
+  const email = identity?.email?.trim().toLowerCase() || localOperatorEmail();
+  const name = identity?.name?.trim() || localOperatorName();
   const emailAddress: LocalEmailAddress = {
     id: "hivra-local-email",
     emailAddress: email,

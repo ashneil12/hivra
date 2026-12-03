@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
@@ -21,7 +22,7 @@ const Payload = z.object({
         const url = new URL(value);
         return !url.hostname.endsWith(".") && !url.username && !url.password && !url.search && !url.hash;
       } catch { return false; }
-    }).transform(value => value.replace(/\/+$/, "")),
+    }).transform(value => trimTrailingSlashes(value)),
   apiKey: z.string().regex(/^[\x21-\x7e]{8,256}$/),
   model: Model,
 }).strict().nullable();
@@ -36,16 +37,17 @@ const Application = z.object({
   expectedStateDigest: Digest,
   payload: Payload,
 }).strict();
-const Receipt = z.object({
+const ReceiptBase = z.object({
   protocol: z.literal(GUEST_LLM_APPLICATION_PROTOCOL),
   stateDigest: Digest,
   operationId: OperationId.nullable(),
   payloadDigest: Digest.nullable(),
   provider: z.literal("venice").nullable(),
   model: Model,
-}).strict().refine(value => (value.operationId === null) === (value.payloadDigest === null)
+}).strict();
+const Receipt = ReceiptBase.refine(value => (value.operationId === null) === (value.payloadDigest === null)
   && (value.provider !== null || value.model === null));
-const ResponseReceipt = z.object({ ok: z.literal(true) }).merge(Receipt.innerType()).strict()
+const ResponseReceipt = z.object({ ok: z.literal(true), ...ReceiptBase.shape }).strict()
   .transform(value => Receipt.parse({ protocol: value.protocol, stateDigest: value.stateDigest,
     operationId: value.operationId, payloadDigest: value.payloadDigest, provider: value.provider, model: value.model }));
 

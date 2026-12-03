@@ -398,4 +398,29 @@ describe('next config', () => {
       expect(formAction).toContain(origin);
     }
   });
+
+  it('hardens Next.js image optimization, disables X-Powered-By, and sends Permissions-Policy', async () => {
+    expect(nextConfig.poweredByHeader).toBe(false);
+    expect(nextConfig.images?.dangerouslyAllowSVG).toBe(false);
+    expect(nextConfig.images?.contentDispositionType).toBe('attachment');
+    expect(nextConfig.images?.contentSecurityPolicy).toContain("script-src 'none'");
+    expect(nextConfig.images?.remotePatterns).toEqual([]);
+
+    const headers = await resolveHeaders('/');
+    expect(headers['permissions-policy']).toContain('camera=()');
+    expect(headers['permissions-policy']).toContain('microphone=()');
+    expect(headers['permissions-policy']).toContain('geolocation=()');
+  });
+});
+
+describe('outputFileTracingIncludes provisioner routes (P1-9)', () => {
+  it('includes provisioner and release manifests for provisioner-bundle and remote-desktop routes', () => {
+    const includes = nextConfig.outputFileTracingIncludes ?? {};
+    expect(includes['/api/ops/hivra/provisioner-bundle']).toEqual(
+      expect.arrayContaining(['./provisioner/**/*', './provisioner/.gitignore', './provisioner-releases/**/*']),
+    );
+    expect(includes['/api/hivra/agents/*/remote-desktop']).toEqual(
+      expect.arrayContaining(['./provisioner/**/*', './provisioner/.gitignore']),
+    );
+  });
 });

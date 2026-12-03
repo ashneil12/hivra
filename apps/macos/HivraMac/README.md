@@ -15,7 +15,7 @@ The native workspace adapter is enabled only for a main-frame page on the
 connection's exact trusted origin. Older control planes without the adapter
 remain usable in the embedded pane. Native metadata contains resource names,
 observed status and safe dashboard routes; it carries no guest tokens or keys.
-The adapter does not add a lifecycle API or replace an existing runtime.
+The adapter does not add a lifecycle API or replace an existing runtime. The app also handles `hivra://host/enable` (1-button spare-laptop Host Mode with outbound HTTPS command/screen polling) and `hivra://agents/connect` (1-click MCP auto-wiring for T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity).
 
 Dashboard routes pass through the route grammar shared with the dashboard
 (`apps/shared/native-contract`). A launch result is adopted into its resource tab
@@ -35,8 +35,7 @@ including popped-out resources) also get the workspace marker, and only there
 does the dashboard leave out its sidebar, phone header, bottom bar and
 environment banner; Settings then shows account and sign-out in the page.
 URL-based separate windows and web pop-ups get the token but not the marker, so
-they keep the dashboard's own navigation. A later desktop shell (none exists
-yet; it would send `HivraDesktop/<version>`) follows the same rule: the
+they keep the dashboard's own navigation. The Windows and Linux desktop shell ([`apps/desktop/HivraDesktop`](../../desktop/HivraDesktop/README.md), sending `HivraDesktop/<version>`) follows the same rule: the
 user-agent token alone never hides web navigation, and a shell that injects the
 marker must provide navigation and account/sign-out itself. Both signals are
 presentation only and grant no bridge or other capability.

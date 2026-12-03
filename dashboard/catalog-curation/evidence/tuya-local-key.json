@@ -1,0 +1,134 @@
+{
+  "slug": "tuya-local-key",
+  "checkedAt": "2026-12-01T05:21:46.634Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "vineetchoudhary/tuya-local-key is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "vineetchoudhary/tuya-local-key",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vineetchoudhary/tuya-local-key:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vineetchoudhary/tuya-local-key:latest",
+        "digest": "sha256:8767b80141975d2774bc831e4040003cc3e94c41f4a8f8a06123ac8d1c814db4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-tuya-local-key-hk50hv",
+        "hostPort": 3457,
+        "image": "ghcr.io/vineetchoudhary/tuya-local-key:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tuya-local-key-hk50hv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3457:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tuya-local-key-hk50hv-tuya-session:/data",
+          "ghcr.io/vineetchoudhary/tuya-local-key:latest"
+        ],
+        "pullStdout": "99cf3046328f: Download complete\n934316fe99fc: Verifying Checksum\n934316fe99fc: Download complete\n730c02e7da4a: Pull complete\n5959ec86ddab: Pull complete\n9c35443b07f9: Pull complete\nf9c0d10dc310: Pull complete\n99cf3046328f: Pull complete\n1840a361ce77: Pull complete\n934316fe99fc: Pull complete\nDigest: sha256:8767b80141975d2774bc831e4040003cc3e94c41f4a8f8a06123ac8d1c814db4\nStatus: Downloaded newer image for ghcr.io/vineetchoudhary/tuya-local-key:latest\nghcr.io/vineetchoudhary/tuya-local-key:latest\n",
+        "runStdout": "05b86b843e1e76a018a31c4864266b2aa067c9c818dacbcf33d4831aa1a33d41",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "30.05MiB / 7.652GiB",
+        "memBytes": 31509709
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tuya-local-key-hk50hv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60928,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Tuya Local Key</title>\n<link rel=\"icon\" href=\"icon.png\" type=\"image/png\">\n<link rel=\"apple-touch-icon\" href=\"icon.png\">\n<link rel=\"stylesheet\" href=\"static/css/base.css\">\n<link rel=\"stylesheet\" href=\"static/css/header.css\">\n<link rel=\"stylesheet\" href=\"static/c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 30.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 31509709,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

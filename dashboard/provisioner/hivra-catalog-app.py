@@ -14,6 +14,7 @@ All inputs are strictly validated; zero shell interpolation is used when
 invoking package managers, Docker, or systemd.
 """
 import argparse
+import concurrent.futures
 import io
 import json
 import os
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import zipfile
@@ -55,7 +57,7 @@ PUBLIC_PLACEHOLDERS = ("HIVRA_PUBLIC_ORIGIN", "HIVRA_PUBLIC_HOST")
 STACK_SERVICE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 
 PORT_MIN = 3200
-PORT_MAX = 3999
+PORT_MAX = 4999
 MAX_SPEC_BYTES = 16384
 MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 
@@ -71,6 +73,161 @@ COMPOSE_PATH = APP_ROOT / "compose.yaml"
 RECORD_PATH = Path(os.environ.get("HIVRA_AGENT_APP_RECORD", "/var/lib/hivra/agent-app.json"))
 AGENT_USER = os.environ.get("HIVRA_AGENT_USER", "bux")
 AGENT_HOME = Path(os.environ.get("HIVRA_AGENT_HOME", "/home/bux"))
+SECCOMP_PROFILES = ("default", "userns")
+SHM_SIZE_MB_MIN = 64
+SHM_SIZE_MB_MAX = 2048
+SECCOMP_USERNS_PATH = APP_ROOT / "seccomp-userns.json"
+
+_MOBY_BASE_SYSCALLS = (
+    "accept", "accept4", "access", "adjtimex", "alarm", "bind", "brk", "cachestat", "capget", "capset",
+    "chdir", "chmod", "chown", "chown32", "clock_adjtime", "clock_adjtime64", "clock_getres",
+    "clock_getres_time64", "clock_gettime", "clock_gettime64", "clock_nanosleep", "clock_nanosleep_time64",
+    "close", "close_range", "connect", "copy_file_range", "creat", "dup", "dup2", "dup3", "epoll_create",
+    "epoll_create1", "epoll_ctl", "epoll_ctl_old", "epoll_pwait", "epoll_pwait2", "epoll_wait",
+    "epoll_wait_old", "eventfd", "eventfd2", "execve", "execveat", "exit", "exit_group", "faccessat",
+    "faccessat2", "fadvise64", "fadvise64_64", "fallocate", "fanotify_mark", "fchdir", "fchmod",
+    "fchmodat", "fchmodat2", "fchown", "fchown32", "fchownat", "fcntl", "fcntl64", "fdatasync",
+    "fgetxattr", "flistxattr", "flock", "fork", "fremovexattr", "fsetxattr", "fstat", "fstat64",
+    "fstatat64", "fstatfs", "fstatfs64", "fsync", "ftruncate", "ftruncate64", "futex", "futex_requeue",
+    "futex_time64", "futex_wait", "futex_waitv", "futex_wake", "futimesat", "getcpu", "getcwd",
+    "getdents", "getdents64", "getegid", "getegid32", "geteuid", "geteuid32", "getgid", "getgid32",
+    "getgroups", "getgroups32", "getitimer", "getpeername", "getpgid", "getpgrp", "getpid", "getppid",
+    "getpriority", "getrandom", "getresgid", "getresgid32", "getresuid", "getresuid32", "getrlimit",
+    "get_robust_list", "getrusage", "getsid", "getsockname", "getsockopt", "get_thread_area", "gettid",
+    "gettimeofday", "getuid", "getuid32", "getxattr", "getxattrat", "inotify_add_watch", "inotify_init",
+    "inotify_init1", "inotify_rm_watch", "io_cancel", "ioctl", "io_destroy", "io_getevents",
+    "io_pgetevents", "io_pgetevents_time64", "ioprio_get", "ioprio_set", "io_setup", "io_submit", "ipc",
+    "kill", "landlock_add_rule", "landlock_create_ruleset", "landlock_restrict_self", "lchown", "lchown32",
+    "lgetxattr", "link", "linkat", "listen", "listmount", "listxattr", "listxattrat", "llistxattr",
+    "_llseek", "lremovexattr", "lseek", "lsetxattr", "lstat", "lstat64", "madvise", "map_shadow_stack",
+    "membarrier", "memfd_create", "memfd_secret", "mincore", "mkdir", "mkdirat", "mknod", "mknodat",
+    "mlock", "mlock2", "mlockall", "mmap", "mmap2", "mprotect", "mq_getsetattr", "mq_notify", "mq_open",
+    "mq_timedreceive", "mq_timedreceive_time64", "mq_timedsend", "mq_timedsend_time64", "mq_unlink",
+    "mremap", "mseal", "msgctl", "msgget", "msgrcv", "msgsnd", "msync", "munlock", "munlockall", "munmap",
+    "name_to_handle_at", "nanosleep", "newfstatat", "_newselect", "open", "openat", "openat2", "pause",
+    "pidfd_open", "pidfd_send_signal", "pipe", "pipe2", "pkey_alloc", "pkey_free", "pkey_mprotect",
+    "poll", "ppoll", "ppoll_time64", "prctl", "pread64", "preadv", "preadv2", "prlimit64",
+    "process_mrelease", "pselect6", "pselect6_time64", "pwrite64", "pwritev", "pwritev2", "read",
+    "readahead", "readlink", "readlinkat", "readv", "recv", "recvfrom", "recvmmsg", "recvmmsg_time64",
+    "recvmsg", "remap_file_pages", "removexattr", "removexattrat", "rename", "renameat", "renameat2",
+    "restart_syscall", "riscv_hwprobe", "rmdir", "rseq", "rt_sigaction", "rt_sigpending",
+    "rt_sigprocmask", "rt_sigqueueinfo", "rt_sigreturn", "rt_sigsuspend", "rt_sigtimedwait",
+    "rt_sigtimedwait_time64", "rt_tgsigqueueinfo", "sched_getaffinity", "sched_getattr",
+    "sched_getparam", "sched_get_priority_max", "sched_get_priority_min", "sched_getscheduler",
+    "sched_rr_get_interval", "sched_rr_get_interval_time64", "sched_setaffinity", "sched_setattr",
+    "sched_setparam", "sched_setscheduler", "sched_yield", "seccomp", "select", "semctl", "semget",
+    "semop", "semtimedop", "semtimedop_time64", "send", "sendfile", "sendfile64", "sendmmsg", "sendmsg",
+    "sendto", "setfsgid", "setfsgid32", "setfsuid", "setfsuid32", "setgid", "setgid32", "setgroups",
+    "setgroups32", "setitimer", "setpgid", "setpriority", "setregid", "setregid32", "setresgid",
+    "setresgid32", "setresuid", "setresuid32", "setreuid", "setreuid32", "setrlimit", "set_robust_list",
+    "setsid", "setsockopt", "set_thread_area", "set_tid_address", "setuid", "setuid32", "setxattr",
+    "setxattrat", "shmat", "shmctl", "shmdt", "shmget", "shutdown", "sigaltstack", "signalfd",
+    "signalfd4", "sigprocmask", "sigreturn", "socketcall", "socketpair", "splice", "stat", "stat64",
+    "statfs", "statfs64", "statmount", "statx", "symlink", "symlinkat", "sync", "sync_file_range",
+    "syncfs", "sysinfo", "tee", "tgkill", "time", "timer_create", "timer_delete", "timer_getoverrun",
+    "timer_gettime", "timer_gettime64", "timer_settime", "timer_settime64", "timerfd_create",
+    "timerfd_gettime", "timerfd_gettime64", "timerfd_settime", "timerfd_settime64", "times", "tkill",
+    "truncate", "truncate64", "ugetrlimit", "umask", "uname", "unlink", "unlinkat", "uretprobe", "utime",
+    "utimensat", "utimensat_time64", "utimes", "vfork", "vmsplice", "wait4", "waitid", "waitpid", "write",
+    "writev",
+)
+
+_MOBY_SOCKET_DOMAINS = (
+    7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 21, 22, 24, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 39, 41, 42, 43, 44, 45,
+)
+
+_MOBY_PERSONALITIES = (0, 8, 131072, 131080, 4294967295)
+
+
+def _userns_seccomp_profile_bytes() -> bytes:
+    """Canonical Moby default seccomp profile plus unprivileged clone/unshare
+    so Electron and Chromium sandboxes can create user namespaces without
+    disabling seccomp or granting extra capabilities."""
+    syscalls = [
+        {"names": list(_MOBY_BASE_SYSCALLS), "action": "SCMP_ACT_ALLOW"},
+        {"names": ["process_vm_readv", "process_vm_writev", "ptrace"], "action": "SCMP_ACT_ALLOW", "includes": {"minKernel": "4.8"}},
+        {"names": ["socket"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": 3, "op": "SCMP_CMP_LT"}]},
+        *(
+            {"names": ["socket"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": dom, "op": "SCMP_CMP_EQ"}]}
+            for dom in _MOBY_SOCKET_DOMAINS
+        ),
+        *(
+            {"names": ["personality"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": val, "op": "SCMP_CMP_EQ"}]}
+            for val in _MOBY_PERSONALITIES
+        ),
+        {"names": ["sync_file_range2", "swapcontext"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["ppc64le"]}},
+        {"names": ["arm_fadvise64_64", "arm_sync_file_range", "sync_file_range2", "breakpoint", "cacheflush", "set_tls"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["arm", "arm64"]}},
+        {"names": ["arch_prctl"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["amd64", "x32"]}},
+        {"names": ["modify_ldt"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["amd64", "x32", "x86"]}},
+        {"names": ["s390_pci_mmio_read", "s390_pci_mmio_write", "s390_runtime_instr"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["s390", "s390x"]}},
+        {"names": ["riscv_flush_icache"], "action": "SCMP_ACT_ALLOW", "includes": {"arches": ["riscv64"]}},
+        {"names": ["open_by_handle_at"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_DAC_READ_SEARCH"]}},
+        {
+            "names": [
+                "bpf", "clone", "clone3", "fanotify_init", "fsconfig", "fsmount", "fsopen", "fspick",
+                "lookup_dcookie", "lsm_get_self_attr", "lsm_list_modules", "lsm_set_self_attr", "mount",
+                "mount_setattr", "move_mount", "open_tree", "perf_event_open", "quotactl", "quotactl_fd",
+                "setdomainname", "sethostname", "setns", "syslog", "umount", "umount2", "unshare",
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "includes": {"caps": ["CAP_SYS_ADMIN"]},
+        },
+        {"names": ["clone"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": 2114060288, "op": "SCMP_CMP_MASKED_EQ"}], "excludes": {"caps": ["CAP_SYS_ADMIN"], "arches": ["s390", "s390x"]}},
+        {"names": ["clone"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 1, "value": 2114060288, "op": "SCMP_CMP_MASKED_EQ"}], "includes": {"arches": ["s390", "s390x"]}, "excludes": {"caps": ["CAP_SYS_ADMIN"]}},
+        {"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38, "excludes": {"caps": ["CAP_SYS_ADMIN"]}},
+        {"names": ["reboot"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_BOOT"]}},
+        {"names": ["chroot"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_CHROOT"]}},
+        {"names": ["delete_module", "init_module", "finit_module"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_MODULE"]}},
+        {"names": ["acct"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_PACCT"]}},
+        {"names": ["kcmp", "pidfd_getfd", "process_madvise", "process_vm_readv", "process_vm_writev", "ptrace"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_PTRACE"]}},
+        {"names": ["iopl", "ioperm"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_RAWIO"]}},
+        {"names": ["settimeofday", "stime", "clock_settime", "clock_settime64"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_TIME"]}},
+        {"names": ["vhangup"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_TTY_CONFIG"]}},
+        {"names": ["get_mempolicy", "mbind", "set_mempolicy", "set_mempolicy_home_node"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYS_NICE"]}},
+        {"names": ["syslog"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYSLOG"]}},
+        {"names": ["bpf"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_BPF"]}},
+        {"names": ["perf_event_open"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_PERFMON"]}},
+        {
+            "names": ["clone", "unshare"],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [{"index": 0, "value": 235012096, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
+            "excludes": {"arches": ["s390", "s390x"]},
+        },
+    ]
+    profile = {
+        "defaultAction": "SCMP_ACT_ERRNO",
+        "defaultErrnoRet": 1,
+        "archMap": [
+            {"architecture": "SCMP_ARCH_X86_64", "subArchitectures": ["SCMP_ARCH_X86", "SCMP_ARCH_X32"]},
+            {"architecture": "SCMP_ARCH_AARCH64", "subArchitectures": ["SCMP_ARCH_ARM"]},
+            {"architecture": "SCMP_ARCH_MIPS64", "subArchitectures": ["SCMP_ARCH_MIPS", "SCMP_ARCH_MIPS64N32"]},
+            {"architecture": "SCMP_ARCH_MIPS64N32", "subArchitectures": ["SCMP_ARCH_MIPS", "SCMP_ARCH_MIPS64"]},
+            {"architecture": "SCMP_ARCH_MIPSEL64", "subArchitectures": ["SCMP_ARCH_MIPSEL", "SCMP_ARCH_MIPSEL64N32"]},
+            {"architecture": "SCMP_ARCH_MIPSEL64N32", "subArchitectures": ["SCMP_ARCH_MIPSEL", "SCMP_ARCH_MIPSEL64"]},
+            {"architecture": "SCMP_ARCH_S390X", "subArchitectures": ["SCMP_ARCH_S390"]},
+            {"architecture": "SCMP_ARCH_RISCV64", "subArchitectures": None},
+            {"architecture": "SCMP_ARCH_LOONGARCH64", "subArchitectures": None},
+        ],
+        "syscalls": syscalls,
+    }
+    return (json.dumps(profile, indent=2) + "\n").encode("utf-8")
+
+
+def _validate_seccomp_profile(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in SECCOMP_PROFILES:
+        raise CatalogAppError("invalid seccompProfile")
+    return value
+
+
+def _validate_shm_size_mb(value):
+    if value is None:
+        return None
+    if type(value) is not int or not (SHM_SIZE_MB_MIN <= value <= SHM_SIZE_MB_MAX):
+        raise CatalogAppError("invalid shmSizeMb")
+    return value
+
 
 
 class CatalogAppError(Exception):
@@ -206,7 +363,7 @@ def validate_catalog_app_spec(spec):
         allowed = {
             "kind", "imageRepo", "imageTag", "imageDigest", "containerPort", "hostPort",
             "healthPath", "volumes", "env", "generatedSecrets", "modelEnv",
-            "dropAllCaps", "stopTimeoutSeconds", "proxyMode",
+            "dropAllCaps", "seccompProfile", "shmSizeMb", "stopTimeoutSeconds", "proxyMode",
         }
         if not set(runtime).issubset(allowed):
             raise CatalogAppError("unexpected docker-web field")
@@ -252,6 +409,8 @@ def validate_catalog_app_spec(spec):
             raise CatalogAppError("invalid dropAllCaps")
         if type(stop_timeout) is not int or not (5 <= stop_timeout <= 120):
             raise CatalogAppError("invalid stopTimeoutSeconds")
+        seccomp_profile = _validate_seccomp_profile(runtime.get("seccompProfile"))
+        shm_size_mb = _validate_shm_size_mb(runtime.get("shmSizeMb"))
         env = _validate_env_map(runtime.get("env"))
         generated_secrets = _validate_generated_secrets(runtime.get("generatedSecrets"))
         model_env = _validate_model_env(runtime.get("modelEnv"))
@@ -269,6 +428,10 @@ def validate_catalog_app_spec(spec):
             "stopTimeoutSeconds": stop_timeout,
             "proxyMode": proxy_mode,
         }
+        if seccomp_profile is not None:
+            norm_runtime["seccompProfile"] = seccomp_profile
+        if shm_size_mb is not None:
+            norm_runtime["shmSizeMb"] = shm_size_mb
         if generated_secrets:
             norm_runtime["generatedSecrets"] = generated_secrets
         if digest:
@@ -418,7 +581,7 @@ def validate_catalog_app_spec(spec):
         all_secret_names = set()
         for index, svc in enumerate(services):
             if not isinstance(svc, dict) or not set(svc).issubset(
-                {"name", "imageRepo", "imageTag", "env", "generatedSecrets", "volumes", "dropAllCaps", "dependsOn"}
+                {"name", "imageRepo", "imageTag", "env", "generatedSecrets", "volumes", "dropAllCaps", "seccompProfile", "shmSizeMb", "dependsOn"}
             ):
                 raise CatalogAppError("invalid docker-stack service")
             sname = svc.get("name")
@@ -456,12 +619,14 @@ def validate_catalog_app_spec(spec):
             sdrop = svc.get("dropAllCaps", False)
             if type(sdrop) is not bool:
                 raise CatalogAppError("invalid docker-stack dropAllCaps")
+            sseccomp = _validate_seccomp_profile(svc.get("seccompProfile"))
+            sshm = _validate_shm_size_mb(svc.get("shmSizeMb"))
             sdeps = svc.get("dependsOn") or []
             if not isinstance(sdeps, list) or len(sdeps) > 5 or not all(
                 isinstance(d, str) and STACK_SERVICE_NAME_RE.fullmatch(d) for d in sdeps
             ):
                 raise CatalogAppError("invalid docker-stack dependsOn")
-            norm_services.append({
+            norm_svc = {
                 "name": sname,
                 "imageRepo": srepo,
                 "imageTag": stag,
@@ -470,7 +635,12 @@ def validate_catalog_app_spec(spec):
                 "volumes": norm_vols,
                 "dropAllCaps": sdrop,
                 "dependsOn": list(sdeps),
-            })
+            }
+            if sseccomp is not None:
+                norm_svc["seccompProfile"] = sseccomp
+            if sshm is not None:
+                norm_svc["shmSizeMb"] = sshm
+            norm_services.append(norm_svc)
         if w_service not in seen_names:
             raise CatalogAppError("docker-stack web service is not declared")
         earlier = set()
@@ -651,20 +821,140 @@ def _as_agent(cmd, *, env_extra=None, timeout=1200):
     )
 
 
-def _ensure_docker():
+def _apt_lists_are_fresh(max_age_seconds: int = 600) -> bool:
+    lists_dir = Path("/var/lib/apt/lists")
+    if not lists_dir.is_dir():
+        return False
+    now = time.time()
+    newest = 0.0
+    try:
+        for entry in lists_dir.iterdir():
+            if entry.is_file() and entry.name not in ("lock", "partial"):
+                mtime = entry.stat().st_mtime
+                if mtime > newest:
+                    newest = mtime
+    except OSError:
+        return False
+    return newest > 0.0 and (now - newest) < max_age_seconds
+
+
+def _apt_install(packages: list[str]):
+    if not packages:
+        return
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"}
+    apt_opts = ["-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none", "-o", "DPkg::Lock::Timeout=300"]
+    install_cmd = ["/usr/bin/apt-get", *apt_opts, "install", "-y", "--no-install-recommends", *packages]
+    if _apt_lists_are_fresh():
+        try:
+            subprocess.run(install_cmd, check=True, timeout=600, stdin=subprocess.DEVNULL, env=env)
+            return
+        except subprocess.CalledProcessError:
+            pass
+    subprocess.run(
+        ["/usr/bin/apt-get", *apt_opts, "update"],
+        check=True, timeout=300, stdin=subprocess.DEVNULL, env=env,
+    )
+    subprocess.run(install_cmd, check=True, timeout=600, stdin=subprocess.DEVNULL, env=env)
+
+
+def _docker_compose_available() -> bool:
+    try:
+        subprocess.run(
+            ["/usr/bin/docker", "compose", "version"],
+            check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _detect_default_gateway():
+    try:
+        with open("/proc/net/route", "r", encoding="utf-8") as fh:
+            for line in fh.readlines()[1:]:
+                parts = line.strip().split()
+                if len(parts) >= 3 and parts[1] == "00000000":
+                    gw_hex = parts[2]
+                    if len(gw_hex) == 8:
+                        octets = [str(int(gw_hex[i:i + 2], 16)) for i in (6, 4, 2, 0)]
+                        return ".".join(octets)
+    except Exception:
+        return None
+    return None
+
+
+def _probe_host_registry_mirror():
+    gw = _detect_default_gateway()
+    if not gw:
+        return None
+    mirror_url = f"http://{gw}:5000"
+    req = urllib.request.Request(f"{mirror_url}/v2/", method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=0.5) as resp:
+            if resp.status in (200, 401):
+                return mirror_url
+    except urllib.error.HTTPError as exc:
+        if exc.code in (200, 401):
+            return mirror_url
+    except Exception:
+        return None
+    return None
+
+
+def _configure_docker_daemon():
+    daemon_path = Path("/etc/docker/daemon.json")
+    existing = {}
+    if daemon_path.exists():
+        try:
+            parsed = json.loads(daemon_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                existing = parsed
+        except Exception:
+            existing = {}
+    desired = dict(existing)
+    changed = False
+    if int(desired.get("max-concurrent-downloads", 0) or 0) < 10:
+        desired["max-concurrent-downloads"] = 10
+        changed = True
+    mirror_url = _probe_host_registry_mirror()
+    if mirror_url:
+        mirrors = list(desired.get("registry-mirrors") or [])
+        if mirror_url not in mirrors:
+            mirrors.insert(0, mirror_url)
+            desired["registry-mirrors"] = mirrors
+            changed = True
+    if not changed:
+        return False
+    daemon_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = daemon_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(desired, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, daemon_path)
+    return True
+
+
+def _ensure_docker(need_compose: bool = False):
+    packages = []
     if shutil.which("docker") is None:
-        subprocess.run(
-            ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "update"],
-            check=True, timeout=300, stdin=subprocess.DEVNULL,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"},
-        )
-        subprocess.run(
-            ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "install", "-y", "--no-install-recommends", "docker.io"],
-            check=True, timeout=600, stdin=subprocess.DEVNULL,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"},
-        )
+        packages.append("docker.io")
+    if need_compose and (shutil.which("docker") is None or not _docker_compose_available()):
+        packages.append("docker-compose-v2")
+    if packages:
+        _apt_install(packages)
+    daemon_changed = False
+    try:
+        daemon_changed = _configure_docker_daemon()
+    except Exception:
+        daemon_changed = False
     subprocess.run(["/usr/bin/systemctl", "enable", "--now", "docker"], check=True, timeout=60, stdin=subprocess.DEVNULL)
+    if daemon_changed:
+        subprocess.run(["/usr/bin/systemctl", "restart", "docker"], check=True, timeout=60, stdin=subprocess.DEVNULL)
     subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "docker"], check=True, timeout=15, stdin=subprocess.DEVNULL)
+    if need_compose:
+        subprocess.run(
+            ["/usr/bin/docker", "compose", "version"],
+            check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+        )
 
 
 def _pull_and_resolve_digest(repo: str, tag: str, expected_digest=None) -> str:
@@ -746,6 +1036,18 @@ def install_docker_web(spec, model_key="", model_base_url="", model_name="", pub
         "unit": "hivra-catalog-app.service",
         "containerName": f"hivra-app-{app_id}",
     }
+    seccomp_flags = []
+    if rt.get("seccompProfile") == "userns":
+        seccomp_file = APP_ROOT / "seccomp-userns.json"
+        _write_atomic(seccomp_file, _userns_seccomp_profile_bytes(), 0o644)
+        seccomp_flags = ["--security-opt", f"seccomp={seccomp_file}"]
+        meta["seccompProfile"] = "userns"
+    elif "seccompProfile" in rt:
+        meta["seccompProfile"] = rt["seccompProfile"]
+    shm_flags = []
+    if rt.get("shmSizeMb"):
+        shm_flags = ["--shm-size", f"{rt['shmSizeMb']}m"]
+        meta["shmSizeMb"] = rt["shmSizeMb"]
     if "imageDigest" in rt:
         meta["imageDigest"] = rt["imageDigest"]
     _write_atomic(METADATA_PATH, (json.dumps(meta, indent=2) + "\n").encode("utf-8"), 0o644)
@@ -764,6 +1066,8 @@ def install_docker_web(spec, model_key="", model_base_url="", model_name="", pub
         *(["--pull=never"] if image_pin else []),
         "--name", container_name,
         "--security-opt", "no-new-privileges",
+        *seccomp_flags,
+        *shm_flags,
         *cap_flags,
         "-p", port_spec,
         "--env-file", str(DOCKER_ENV_PATH),
@@ -876,12 +1180,21 @@ def install_cli_web(spec, model_key="", model_base_url="", model_name="", public
 
     if inst["method"] == "uv-tool":
         if shutil.which("uv") is None and not (bin_dir / "uv").exists():
+            pip_check = subprocess.run(
+                ["/usr/bin/python3", "-m", "pip", "--version"],
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=15,
+            )
+            if pip_check.returncode != 0:
+                _apt_install(["python3-pip"])
             _as_agent(["/usr/bin/python3", "-m", "pip", "install", "--user", "--break-system-packages", "uv"])
         uv_bin = str(bin_dir / "uv") if (bin_dir / "uv").exists() else (shutil.which("uv") or "uv")
         _as_agent([uv_bin, "tool", "install", "--force", inst["packageName"]])
         resolved_bin = str(bin_dir / inst["binName"])
     elif inst["method"] == "npm-global":
-        _as_agent(["/usr/bin/npm", "install", "-g", f"{inst['packageName']}@latest"])
+        npm_bin = shutil.which("npm") or ("/usr/local/bin/npm" if Path("/usr/local/bin/npm").exists() else "/usr/bin/npm")
+        if not Path(npm_bin).exists():
+            raise CatalogAppError("npm runtime is unavailable for cli-web install")
+        _as_agent([npm_bin, "install", "-g", f"{inst['packageName']}@latest"])
         resolved_bin = str(AGENT_HOME / ".npm-global" / "bin" / inst["binName"])
     elif inst["method"] == "github-release-tar":
         arch = platform.machine().lower()
@@ -989,23 +1302,9 @@ def install_cli_web(spec, model_key="", model_base_url="", model_name="", public
 def _ensure_compose():
     """docker compose v2 is required for docker-stack runtimes. On the guest
     image it may be absent; install the distro package and verify."""
-    try:
-        subprocess.run(
-            ["/usr/bin/docker", "compose", "version"],
-            check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
-        )
+    if _docker_compose_available():
         return
-    except Exception:
-        pass
-    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive"}
-    subprocess.run(
-        ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "update"],
-        check=True, timeout=300, stdin=subprocess.DEVNULL, env=env,
-    )
-    subprocess.run(
-        ["/usr/bin/apt-get", "-o", "Acquire::Retries=3", "install", "-y", "--no-install-recommends", "docker-compose-v2"],
-        check=True, timeout=600, stdin=subprocess.DEVNULL, env=env,
-    )
+    _apt_install(["docker-compose-v2"])
     subprocess.run(
         ["/usr/bin/docker", "compose", "version"],
         check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
@@ -1018,12 +1317,16 @@ def _yaml_scalar(value):
     return json.dumps(str(value))
 
 
-def _compose_service_block(service, pinned_image, env_dir, app_id):
+def _compose_service_block(service, pinned_image, env_dir, app_id, seccomp_path=None):
     lines = [f"  {_yaml_scalar(service['name'])}:"]
     lines.append(f"    image: {_yaml_scalar(pinned_image)}")
     lines.append("    restart: unless-stopped")
     lines.append("    security_opt:")
     lines.append('      - "no-new-privileges:true"')
+    if service.get("seccompProfile") == "userns":
+        lines.append(f"      - {_yaml_scalar('seccomp=' + str(seccomp_path or (APP_ROOT / 'seccomp-userns.json')))}")
+    if service.get("shmSizeMb"):
+        lines.append(f"    shm_size: {_yaml_scalar(str(service['shmSizeMb']) + 'm')}")
     if service.get("dropAllCaps"):
         lines.append("    cap_drop:")
         lines.append('      - "ALL"')
@@ -1044,7 +1347,7 @@ def _compose_service_block(service, pinned_image, env_dir, app_id):
     return lines
 
 
-def _compose_yaml(app_id, runtime, resolve_image, env_dir):
+def _compose_yaml(app_id, runtime, resolve_image, env_dir, seccomp_path=None):
     """Single composer for install, --render-only and the update path. The
     manifest never supplies YAML. `resolve_image(service_name)` returns the
     image ref to pin (repo@sha256:... on real installs)."""
@@ -1055,7 +1358,7 @@ def _compose_yaml(app_id, runtime, resolve_image, env_dir):
         pinned = resolve_image(service["name"])
         if not pinned:
             raise CatalogAppError(f"missing image for service {service['name']}")
-        lines.extend(_compose_service_block(service, pinned, env_dir, app_id))
+        lines.extend(_compose_service_block(service, pinned, env_dir, app_id, seccomp_path=seccomp_path))
         if service["name"] == web["service"]:
             port_spec = "127.0.0.1:%s:%s" % (web["hostPort"], web["containerPort"])
             lines.append("    ports:")
@@ -1109,8 +1412,7 @@ def install_docker_stack(spec, public_origin=""):
     app_id = spec["appId"]
     name = spec["name"]
     rt = spec["runtime"]
-    _ensure_docker()
-    _ensure_compose()
+    _ensure_docker(need_compose=True)
 
     public_origin, public_host = _public_origin_parts(public_origin)
     secret_names = _stack_secret_names(rt)
@@ -1122,12 +1424,29 @@ def install_docker_stack(spec, public_origin=""):
     env_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(env_dir, 0o700)
 
+    services = rt["services"]
     digests = {}
-    for service in rt["services"]:
-        pinned = _pull_and_resolve_digest(service["imageRepo"], service["imageTag"])
-        digests[service["name"]] = pinned
+    max_workers = min(4, max(1, len(services)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {
+            pool.submit(_pull_and_resolve_digest, service["imageRepo"], service["imageTag"]): service["name"]
+            for service in services
+        }
+        try:
+            for future in concurrent.futures.as_completed(future_map):
+                service_name = future_map[future]
+                digests[service_name] = future.result()
+        except Exception:
+            for pending in future_map:
+                pending.cancel()
+            raise
+
+    for service in services:
         env_bytes = _stack_env_bytes(service, secret_map, public_origin, public_host)
         _write_atomic(env_dir / f"{service['name']}.env", env_bytes, 0o600)
+
+    if any(svc.get("seccompProfile") == "userns" for svc in services):
+        _write_atomic(APP_ROOT / "seccomp-userns.json", _userns_seccomp_profile_bytes(), 0o644)
 
     compose_bytes = render_compose_yaml(app_id, rt, digests, str(env_dir))
     _write_atomic(COMPOSE_PATH, compose_bytes, 0o600)
@@ -1199,6 +1518,11 @@ def render_only(spec_path, out_dir):
         meta = {"schema": 1, "appId": spec["appId"], "name": spec["name"], "kind": "docker-web",
                 "hostPort": rt["hostPort"], "healthPath": rt["healthPath"], "proxyMode": rt["proxyMode"],
                 "image": image}
+        if rt.get("seccompProfile") == "userns":
+            _write_atomic(out / "seccomp-userns.json", _userns_seccomp_profile_bytes(), 0o644)
+            meta["seccompProfile"] = "userns"
+        if rt.get("shmSizeMb"):
+            meta["shmSizeMb"] = rt["shmSizeMb"]
         _write_atomic(out / "meta.json", (json.dumps(meta, indent=2) + "\n").encode("utf-8"), 0o644)
     elif rt["kind"] == "cli-web":
         names = rt.get("generatedSecrets") or []
@@ -1217,9 +1541,13 @@ def render_only(spec_path, out_dir):
             _write_atomic(env_dir / f"{service['name']}.env",
                           _stack_env_bytes(service, all_fake, public_origin, public_host), 0o600)
         refs = {service["name"]: f"{service['imageRepo']}:{service['imageTag']}" for service in rt["services"]}
+        stack_seccomp = None
+        if any(svc.get("seccompProfile") == "userns" for svc in rt["services"]):
+            stack_seccomp = out / "seccomp-userns.json"
+            _write_atomic(stack_seccomp, _userns_seccomp_profile_bytes(), 0o644)
         # Tag refs, not digests: render-only performs no pull. The verifier
         # pulls through compose itself; install pins digests instead.
-        compose = _compose_yaml(spec["appId"], rt, lambda name: refs[name], str(env_dir))
+        compose = _compose_yaml(spec["appId"], rt, lambda name: refs[name], str(env_dir), seccomp_path=stack_seccomp)
         _write_atomic(out / "compose.yaml", compose, 0o600)
         web = rt["web"]
         meta = {"schema": 1, "appId": spec["appId"], "name": spec["name"], "kind": "docker-stack",
@@ -1237,6 +1565,8 @@ def render_compose_for_update(meta_path, digests):
     if meta.get("kind") != "docker-stack" or not isinstance(meta.get("runtime"), dict):
         raise CatalogAppError("catalog app meta is not a docker-stack install")
     runtime = meta["runtime"]
+    if any(svc.get("seccompProfile") == "userns" for svc in runtime.get("services") or []):
+        _write_atomic(APP_ROOT / "seccomp-userns.json", _userns_seccomp_profile_bytes(), 0o644)
     env_dir = str(APP_ROOT / "env")
     compose = render_compose_yaml(meta["appId"], runtime, digests, env_dir)
     _write_atomic(COMPOSE_PATH, compose, 0o600)

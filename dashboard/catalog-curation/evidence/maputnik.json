@@ -1,0 +1,136 @@
+{
+  "slug": "maputnik",
+  "checkedAt": "2026-12-02T22:25:25.059Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "maplibre/maputnik is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "maplibre/maputnik",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/maplibre/maputnik:main linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/maplibre/maputnik:main",
+        "digest": "sha256:0642e2f63f77e7d52e08eb8e1b5b8d4f94534665bc9acf1239f1e1938233d6c1",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 3s",
+      "evidence": {
+        "container": "hivra-verify-maputnik-cyv6m2",
+        "hostPort": 3955,
+        "image": "ghcr.io/maplibre/maputnik:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-maputnik-cyv6m2",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3955:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-maputnik-cyv6m2-data:/data",
+          "ghcr.io/maplibre/maputnik:main"
+        ],
+        "pullStdout": "g fs layer\n881fc932939e: Waiting\nb013b778383a: Waiting\n62e29a1a1102: Waiting\n881fc932939e: Verifying Checksum\n881fc932939e: Download complete\nb013b778383a: Download complete\n62e29a1a1102: Verifying Checksum\n62e29a1a1102: Download complete\n881fc932939e: Pull complete\nb013b778383a: Pull complete\n62e29a1a1102: Pull complete\nDigest: sha256:0642e2f63f77e7d52e08eb8e1b5b8d4f94534665bc9acf1239f1e1938233d6c1\nStatus: Downloaded newer image for ghcr.io/maplibre/maputnik:main\nghcr.io/maplibre/maputnik:main\n",
+        "runStdout": "52e00ccd14ab9e4e9a8e07b9b1875e9fcf06e9cbd183f4d931c2761cc762fc14",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 3,
+          "attempts": 2
+        },
+        "memUsage": "10.38MiB / 7.747GiB",
+        "memBytes": 10884219
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-maputnik-cyv6m2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56879,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Maputnik</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <link rel=\"manifest\" href=\"/assets/manifest-BrZzkYP9.json\">\n  <link rel=\"icon\" href=\"/assets/favicon-DBn6BKLx.ico\" type=\"image/x-icon\" />\n  <style>html{background-color:#1c1f24}.loading{text-align:center;flex-direction:column;justify-co",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-w0_aYxRa.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10884219,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

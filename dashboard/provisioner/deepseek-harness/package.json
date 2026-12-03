@@ -8,5 +8,21 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh": "0.1.2-alpha.2"
+  },
+  "overrides": {
+    "@hono/node-server": "2.1.6",
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "body-parser": "2.4.0",
+    "compression": "1.8.2",
+    "cross-spawn": "7.1.0",
+    "fast-uri": "3.1.9",
+    "hono": "4.13.16",
+    "ip-address": "10.7.4",
+    "proxy-addr": "2.0.8",
+    "qs": "6.16.1",
+    "sharp": "0.35.5",
+    "undici": "8.12.2",
+    "ws": "8.23.0",
+    "zod": "4.6.6"
   }
 }

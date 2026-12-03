@@ -162,21 +162,41 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    // Push tokens: hard-delete (the account is going away; nothing should
-    // ever notify this user again). Best-effort — a leftover disabled row
-    // must not block the account deletion.
-    const { error: tokenError } = await supabaseAdmin
-      .from("device_tokens")
-      .delete()
-      .eq("user_id", userId);
-    if (tokenError) {
-      log.warn("account deletion: device token cleanup failed (continuing)", {
-        source: LOG_SOURCE,
-        route: ROUTE,
-        failureType: "account_delete_device_tokens_failed",
-        userId,
-        errorMessage: tokenError.message,
-      });
+    const cleanupNow = new Date().toISOString();
+    // Revoke Managed Venice proxy keys and active remote-desktop sessions so
+    // no credentials remain usable after account deletion.
+    try {
+      await supabaseAdmin
+        .from("managed_venice_proxy_keys")
+        .update({ status: "revoked", updated_at: cleanupNow })
+        .eq("user_id", userId)
+        .neq("status", "revoked");
+    } catch {
+      // Best-effort cleanup
+    }
+    try {
+      await supabaseAdmin
+        .from("hivra_remote_desktop_sessions")
+        .update({ revoked_at: cleanupNow })
+        .eq("user_id", userId)
+        .is("revoked_at", null);
+    } catch {
+      // Best-effort cleanup
+    }
+    for (const cleanupTable of ["user_memory", "apple_iap_account_tokens", "device_tokens"] as const) {
+      const { error: cleanupErr } = await supabaseAdmin
+        .from(cleanupTable)
+        .delete()
+        .eq("user_id", userId);
+      if (cleanupErr && cleanupTable === "device_tokens") {
+        log.warn("account deletion: device token cleanup failed (continuing)", {
+          source: LOG_SOURCE,
+          route: ROUTE,
+          failureType: "account_delete_device_tokens_failed",
+          userId,
+          errorMessage: cleanupErr.message,
+        });
+      }
     }
 
     // Clerk user last — after this the session is gone and nothing below the

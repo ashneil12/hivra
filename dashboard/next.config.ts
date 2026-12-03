@@ -20,6 +20,7 @@ function resolveSiteHost(): string {
 }
 
 const selfHostAuthEnabled = process.env.HIVRA_AUTH_MODE?.trim().toLowerCase() === "local";
+const standaloneBuild = process.env.HIVRA_STANDALONE_BUILD === "1";
 
 const selfHostOperationalSecretKeys = new Set([
   // Named access is part of the self-hosted deployment contract. These values
@@ -109,20 +110,27 @@ const nextConfig: NextConfig = {
   // in the full npm typecheck, not in the production build's compiler graph.
   typescript: {
     tsconfigPath: process.env.NODE_ENV === "production" ? "tsconfig.build.json" : "tsconfig.json",
+    ...(standaloneBuild ? { ignoreBuildErrors: true } : {}),
   },
+  ...(standaloneBuild ? { output: "standalone" as const } : {}),
   env: {
     NEXT_PUBLIC_BUILD_GENERATED_AT: buildGeneratedAt,
     NEXT_PUBLIC_HIVRA_AUTH_MODE: selfHostAuthEnabled ? "local" : "hosted",
   },
-  distDir: process.env.VERCEL ? ".next" : ".next.nosync", // Prevent iCloud Drive thrashing locally
+  distDir: process.env.VERCEL || standaloneBuild ? ".next" : ".next.nosync", // Prevent iCloud Drive thrashing locally
   trailingSlash: false,
   // Keep Next's default list and add the AI crawlers (src/lib/ai-crawlers.ts).
   // Setting this option replaces the default, so it must extend it.
   htmlLimitedBots: htmlLimitedBotsWithAiCrawlers(HTML_LIMITED_BOT_UA_RE),
   compress: false, // Disable built-in gzip — it buffers entire responses, defeating SSE streaming
+  poweredByHeader: false,
   crossOrigin: "anonymous",
   images: {
     formats: ["image/avif", "image/webp"],
+    dangerouslyAllowSVG: false,
+    contentDispositionType: "attachment",
+    contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
+    remotePatterns: [],
   },
   experimental: {
     optimizePackageImports: [
@@ -209,16 +217,23 @@ const nextConfig: NextConfig = {
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
-    "/api/ops/hivra/provisioner-bundle": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-    ],
     "/api/cron/sync-managed-provisioner-bundles": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
     // The attach worker sends the pinned staging and lifecycle programs.
     "/api/cron/progress-agent-attachments": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
+    // Provisioner bundle export and remote-desktop capability probe routes read
+    // the reviewed provisioner files and release manifests at runtime.
+    "/api/ops/hivra/provisioner-bundle": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+      "./provisioner-releases/**/*",
+    ],
+    "/api/hivra/agents/*/remote-desktop": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
@@ -371,6 +386,10 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=(self)",
+          },
           // Content-Security-Policy-Report-Only ships a draft policy that
           // browsers VALIDATE but DO NOT enforce — violations show up in
           // browser console (and a future report-uri endpoint) without

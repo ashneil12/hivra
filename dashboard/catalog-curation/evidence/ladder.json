@@ -1,0 +1,136 @@
+{
+  "slug": "ladder",
+  "checkedAt": "2026-12-02T21:22:08.816Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "everywall/ladder is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "everywall/ladder",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/everywall/ladder:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/everywall/ladder:latest",
+        "digest": "sha256:cf30c32ac046a5554a4e829f46546d68ed6056986ba5ba83c65a5a705828d5fe",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ladder-711tp4",
+        "hostPort": 3907,
+        "image": "ghcr.io/everywall/ladder:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ladder-711tp4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3907:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ladder-711tp4-data:/data",
+          "ghcr.io/everywall/ladder:latest"
+        ],
+        "pullStdout": ": Download complete\nb839dfae01f6: Pull complete\nebddc55facdc: Download complete\nebddc55facdc: Pull complete\nbdfd7f7e5bf6: Verifying Checksum\nbdfd7f7e5bf6: Download complete\nbdfd7f7e5bf6: Pull complete\naaf82d41947e: Download complete\naaf82d41947e: Pull complete\n673f070e515d: Download complete\n673f070e515d: Pull complete\nDigest: sha256:cf30c32ac046a5554a4e829f46546d68ed6056986ba5ba83c65a5a705828d5fe\nStatus: Downloaded newer image for ghcr.io/everywall/ladder:latest\nghcr.io/everywall/ladder:latest\n",
+        "runStdout": "7c1d2c727af1ac35682e92ec9adb6711dce6a21bb46ccf525dc2fe45d81c1811",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "14.38MiB / 7.747GiB",
+        "memBytes": 15078523
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ladder-711tp4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54204,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>ladder</title>\n    <link rel=\"icon\" href=\"favicon.ico\">\n    <link rel=\"stylesheet\" href=\"styles.css\">\n</head>\n\n<body class=\"antialiased text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900\">\n    <div class=\"grid grid-cols-1 gap-4 max-w-3",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/styles.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15078523,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

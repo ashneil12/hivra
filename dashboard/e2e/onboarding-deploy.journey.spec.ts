@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CANARY_QA_EMAIL_ENV } from './canary-qa/config';
+import { CANARY_QA_EMAIL_ENV, hasCanaryQaEmail } from './canary-qa/config';
 
 /**
  * Tier-3 SYNTHETIC USER JOURNEY A: Launch readiness (assert-only).
@@ -10,7 +10,7 @@ import { CANARY_QA_EMAIL_ENV } from './canary-qa/config';
  */
 
 test.describe('Tier 3 Journey A: Launch Readiness', () => {
-  test.skip(!process.env[CANARY_QA_EMAIL_ENV], `${CANARY_QA_EMAIL_ENV} is not set.`);
+  test.skip(!hasCanaryQaEmail(), `${CANARY_QA_EMAIL_ENV} is not set.`);
 
   test('walks from Choose to Codex review without provisioning', async ({ page }) => {
     const consoleErrors: string[] = [];

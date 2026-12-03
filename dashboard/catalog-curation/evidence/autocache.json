@@ -1,0 +1,132 @@
+{
+  "slug": "autocache",
+  "checkedAt": "2026-12-03T08:27:12.751Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "montevive/autocache is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "montevive/autocache",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/montevive/autocache:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/montevive/autocache:latest",
+        "digest": "sha256:9dfbbc283f9d0e57449c050555433e3eaa2e5d7849f01707928d01cd815b7e6e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-autocache-wnaomb",
+        "hostPort": 4109,
+        "image": "ghcr.io/montevive/autocache:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-autocache-wnaomb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4109:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-autocache-wnaomb-data:/data",
+          "ghcr.io/montevive/autocache:latest"
+        ],
+        "pullStdout": "ing Checksum\n457b5560fbf1: Download complete\n6224f1c84260: Verifying Checksum\n6224f1c84260: Download complete\ne2e7d2dd4cd1: Verifying Checksum\ne2e7d2dd4cd1: Download complete\n2cdba2dcab95: Pull complete\na02ebe4d48d2: Pull complete\n457b5560fbf1: Pull complete\n6224f1c84260: Pull complete\ne2e7d2dd4cd1: Pull complete\nDigest: sha256:9dfbbc283f9d0e57449c050555433e3eaa2e5d7849f01707928d01cd815b7e6e\nStatus: Downloaded newer image for ghcr.io/montevive/autocache:latest\nghcr.io/montevive/autocache:latest\n",
+        "runStdout": "aeef24b8b6483605c973f4ab697e935102d8782f7120d74426afbd3bb677e470",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "50.73MiB / 7.747GiB",
+        "memBytes": 53194260
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-autocache-wnaomb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54668,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"status\":\"healthy\",\"strategy\":\"moderate\",\"version\":\"v1.1.1\"}\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "{\"status\":\"healthy\",\"strategy\":\"moderate\",\"version\":\"v1.1.1\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 50.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 53194260,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

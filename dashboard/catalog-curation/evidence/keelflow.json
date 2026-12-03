@@ -1,0 +1,136 @@
+{
+  "slug": "keelflow",
+  "checkedAt": "2026-12-01T06:32:24.014Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Perruer/keelflow is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Perruer/keelflow",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/perruer/keelflow:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/perruer/keelflow:latest",
+        "digest": "sha256:c1889a42c8e06175dd9238dc71b520749fdaa03bd16d2a8b8dbda3649246ea17",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-keelflow-o5ylqc",
+        "hostPort": 3552,
+        "image": "ghcr.io/perruer/keelflow:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-keelflow-o5ylqc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3552:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-keelflow-o5ylqc-keelflow:/home/node/.keelflow",
+          "ghcr.io/perruer/keelflow:latest"
+        ],
+        "pullStdout": "19ad074: Pull complete\nd4a23e25aa71: Pull complete\ne2f4a003057d: Pull complete\nb12be48533be: Verifying Checksum\nb12be48533be: Download complete\nb12be48533be: Pull complete\n8616834c3057: Verifying Checksum\n8616834c3057: Download complete\n8616834c3057: Pull complete\nbe2638502ca8: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:c1889a42c8e06175dd9238dc71b520749fdaa03bd16d2a8b8dbda3649246ea17\nStatus: Downloaded newer image for ghcr.io/perruer/keelflow:latest\nghcr.io/perruer/keelflow:latest\n",
+        "runStdout": "6417034b92f1680e1c8f6c96b919811f2ace4e17d954198178241f39b585b7e3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "855.5MiB / 7.652GiB",
+        "memBytes": 897056768
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-keelflow-o5ylqc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51176,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <title>Keelflow</title>\n        <link rel=\"icon\" href=\"favicon.ico\" />\n        <meta charset=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n        <meta name=\"theme-color\" content=\"#0B3B5C\" />\n        <meta name=\"description\" content=\"Build AI agents and LLM workflows visually. Self-hosted, security-mai",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DpKUNfEK.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <title>Keelflow</title>\n        <link rel=\"icon\" href=\"favicon.ico\" />\n        <meta charset=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n        <meta name=\"theme-color\" content=\"#0B3B5C\" />\n        <me"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 855.5MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 897056768,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

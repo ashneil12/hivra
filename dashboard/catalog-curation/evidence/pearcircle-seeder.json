@@ -1,0 +1,134 @@
+{
+  "slug": "pearcircle-seeder",
+  "checkedAt": "2026-12-02T21:00:45.297Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "peerloomllc/pearcircle is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "peerloomllc/pearcircle",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/peerloomllc/pearcircle-seeder:1.1.4 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/peerloomllc/pearcircle-seeder:1.1.4",
+        "digest": "sha256:ad80eaa9156c19f13c02c19f0d70602724ec2bec8002dfb25cb580e18f35f400",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-pearcircle-seeder-ow17aq",
+        "hostPort": 3818,
+        "image": "ghcr.io/peerloomllc/pearcircle-seeder:1.1.4",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pearcircle-seeder-ow17aq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3818:8730",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pearcircle-seeder-ow17aq-data:/data",
+          "ghcr.io/peerloomllc/pearcircle-seeder:1.1.4"
+        ],
+        "pullStdout": "sum\n31646379344d: Download complete\necfe31a512df: Verifying Checksum\necfe31a512df: Download complete\n41fa469bc7ed: Pull complete\nad77819a745a: Pull complete\nba6753b9ec78: Pull complete\n31646379344d: Pull complete\n850b5088c636: Pull complete\naaa0c70057c6: Pull complete\necfe31a512df: Pull complete\nDigest: sha256:ad80eaa9156c19f13c02c19f0d70602724ec2bec8002dfb25cb580e18f35f400\nStatus: Downloaded newer image for ghcr.io/peerloomllc/pearcircle-seeder:1.1.4\nghcr.io/peerloomllc/pearcircle-seeder:1.1.4\n",
+        "runStdout": "f4e155d72b5611a662038faf0b0230ee33efab175b9a7c63b2215af38ace7248",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "129.2MiB / 7.747GiB",
+        "memBytes": 135476019
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pearcircle-seeder-ow17aq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50868,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>PearCircle Seeder</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <!-- Browser-tab favicon: the PearCircle app icon (assets/images/icon.png,\n       resized to 96px) inlined as a data URI so it needs no extra served file\n       or build/staging step. -->\n  <link rel=\"icon\" type=\"image/png\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/ui/dist/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 129.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 135476019,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

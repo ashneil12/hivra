@@ -1,0 +1,132 @@
+{
+  "slug": "fh6-tel",
+  "checkedAt": "2026-12-03T07:03:26.753Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TheBanHammer/fh6-tel is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "TheBanHammer/fh6-tel",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/thebanhammer/fh6-tel-serve:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/thebanhammer/fh6-tel-serve:latest",
+        "digest": "sha256:06c3f0c90070533fd9bbe1dca5143568c71f3a1ca7d36cfd5fcbc9f5e5f95a3a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-fh6-tel-07smes",
+        "hostPort": 4151,
+        "image": "ghcr.io/thebanhammer/fh6-tel-serve:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fh6-tel-07smes",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4151:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fh6-tel-07smes-fh6-tel-data:/data",
+          "ghcr.io/thebanhammer/fh6-tel-serve:latest"
+        ],
+        "pullStdout": "1a820f3: Download complete\n015cf5eb999d: Download complete\n8419f4a27c97: Verifying Checksum\n8419f4a27c97: Download complete\n8f3122e78fd7: Verifying Checksum\n8f3122e78fd7: Download complete\n8419f4a27c97: Pull complete\n015cf5eb999d: Pull complete\nf60071a820f3: Pull complete\n8f3122e78fd7: Pull complete\nDigest: sha256:06c3f0c90070533fd9bbe1dca5143568c71f3a1ca7d36cfd5fcbc9f5e5f95a3a\nStatus: Downloaded newer image for ghcr.io/thebanhammer/fh6-tel-serve:latest\nghcr.io/thebanhammer/fh6-tel-serve:latest\n",
+        "runStdout": "7f3e21b10415ad23c4074439cf96058069623fe21af14d6017d217364b4801b3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "10.48MiB / 7.747GiB",
+        "memBytes": 10989076
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fh6-tel-07smes",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62038,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>Forza Horizon 6: Telemetry App</title>\n    <link href=\"/_app/immutable/entry/start.BFb5vEr5.js\" rel=\"modulepreload\">\n\t\t<link href=\"/_app/immutable/chunks/BzMrzA0f.js\" rel=\"modulepreload\">\n\t\t<link hre",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 415,
+          "bodyHead": "Form requests must have `Content-Type: application/x-www-form-urlencoded`"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10989076,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "cheshire-cat-ai",
+  "checkedAt": "2026-12-02T20:49:39.736Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "cheshire-cat-ai/core is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "cheshire-cat-ai/core",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/cheshire-cat-ai/core:1.9.2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/cheshire-cat-ai/core:1.9.2",
+        "digest": "sha256:79e27004db1ce034f62e4697ef198e0dcb7d6c61443e23c9783e24d384a03f80",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-cheshire-cat-ai-7e480o",
+        "hostPort": 3615,
+        "image": "ghcr.io/cheshire-cat-ai/core:1.9.2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cheshire-cat-ai-7e480o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3615:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cheshire-cat-ai-7e480o-static:/app/cat/static",
+          "-v",
+          "hivra-verify-cheshire-cat-ai-7e480o-plugins:/app/cat/plugins",
+          "-v",
+          "hivra-verify-cheshire-cat-ai-7e480o-data:/app/cat/data",
+          "ghcr.io/cheshire-cat-ai/core:1.9.2"
+        ],
+        "pullStdout": "mplete\n7d227b6d9182: Pull complete\n4433e51b3e1e: Pull complete\n934009ab126a: Pull complete\n95d01113fdda: Pull complete\nea1bfebee83e: Pull complete\ne9a0d92a3f5c: Pull complete\n72fd6dbbd41c: Pull complete\n4f4fb700ef54: Pull complete\nf661cd186f5b: Pull complete\n3ee6cef3a889: Pull complete\n514697847199: Pull complete\nDigest: sha256:79e27004db1ce034f62e4697ef198e0dcb7d6c61443e23c9783e24d384a03f80\nStatus: Downloaded newer image for ghcr.io/cheshire-cat-ai/core:1.9.2\nghcr.io/cheshire-cat-ai/core:1.9.2\n",
+        "runStdout": "cf5c39ea43d2a4ced84c09e0c3b917599a4071a51110848a05d2e5d2d9e7ba58",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "266MiB / 7.747GiB",
+        "memBytes": 278921216
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cheshire-cat-ai-7e480o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57582,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"status\":\"We're all mad here, dear!\",\"version\":\"1.9.2\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 266.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 278921216,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

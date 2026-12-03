@@ -1,0 +1,136 @@
+{
+  "slug": "frametv-art-gallery",
+  "checkedAt": "2026-12-03T08:15:27.804Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mrtncode/frametv-art-gallery is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mrtncode/frametv-art-gallery",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mrtncode/frametv-art-gallery:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mrtncode/frametv-art-gallery:latest",
+        "digest": "sha256:90837e1cafe7b1a46f524457d671379f4c1d850b2e53328b4cb5056912d33f2b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-frametv-art-gallery-e13xp5",
+        "hostPort": 4010,
+        "image": "ghcr.io/mrtncode/frametv-art-gallery:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-frametv-art-gallery-e13xp5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4010:8005",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-frametv-art-gallery-e13xp5-frametv-data:/data",
+          "ghcr.io/mrtncode/frametv-art-gallery:latest"
+        ],
+        "pullStdout": "omplete\na5e72d5d2579: Verifying Checksum\na5e72d5d2579: Download complete\ncda0d73a3447: Pull complete\n5a68082d8c2a: Pull complete\n3ea0f3443f40: Pull complete\na5e72d5d2579: Pull complete\n4491a3b14c93: Pull complete\n991d389e6cd7: Pull complete\nc3d941238881: Pull complete\n6c6070fd3286: Pull complete\nDigest: sha256:90837e1cafe7b1a46f524457d671379f4c1d850b2e53328b4cb5056912d33f2b\nStatus: Downloaded newer image for ghcr.io/mrtncode/frametv-art-gallery:latest\nghcr.io/mrtncode/frametv-art-gallery:latest\n",
+        "runStdout": "7fa8d4798c6bf7943e897af0ad3091d603ce744c8636d2b0a6e1ff4607ff5595",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "244.8MiB / 7.747GiB",
+        "memBytes": 256691405
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-frametv-art-gallery-e13xp5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64323,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><meta name=\"theme-color\" content=\"#FFFFFF\" media=\"(prefers-color-scheme: light)\"/><meta name=\"theme-color\" content=\"#0A0A0A\" media=\"(prefers-color-scheme: dark)\"/><link rel=\"icon\" href=\"/favicon.png\" type=\"image/png\"/><link rel=\"apple-touch-icon\" href",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/root-2B1n9QGr.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 244.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 256691405,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

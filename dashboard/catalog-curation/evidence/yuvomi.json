@@ -1,0 +1,142 @@
+{
+  "slug": "yuvomi",
+  "checkedAt": "2026-12-01T02:55:36.716Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ulsklyc/yuvomi is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ulsklyc/yuvomi",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ulsklyc/yuvomi:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ulsklyc/yuvomi:latest",
+        "digest": "sha256:21c3670c7b854e713e16c40353f2cdc14a7c3ae19b91b7e9d08c7bef44c3b823",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-yuvomi-ic758l",
+        "hostPort": 3382,
+        "image": "ghcr.io/ulsklyc/yuvomi:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-yuvomi-ic758l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3382:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-yuvomi-ic758l-data:/data",
+          "-v",
+          "hivra-verify-yuvomi-ic758l-backups:/backups",
+          "-v",
+          "hivra-verify-yuvomi-ic758l-modules:/app/modules",
+          "-v",
+          "hivra-verify-yuvomi-ic758l-documents:/documents",
+          "ghcr.io/ulsklyc/yuvomi:latest"
+        ],
+        "pullStdout": "bb: Pull complete\ne788fe291b58: Pull complete\n66a85420fcd4: Verifying Checksum\n66a85420fcd4: Download complete\n62fd8c4fdfb0: Verifying Checksum\n62fd8c4fdfb0: Download complete\nf69523f2ee3d: Verifying Checksum\nf69523f2ee3d: Download complete\nf69523f2ee3d: Pull complete\n66a85420fcd4: Pull complete\n62fd8c4fdfb0: Pull complete\nDigest: sha256:21c3670c7b854e713e16c40353f2cdc14a7c3ae19b91b7e9d08c7bef44c3b823\nStatus: Downloaded newer image for ghcr.io/ulsklyc/yuvomi:latest\nghcr.io/ulsklyc/yuvomi:latest\n",
+        "runStdout": "a368d9b450df1270591623f5d4ca2c8217cd3302db3a2b7a53b2e841370e92b6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "206.5MiB / 7.652GiB",
+        "memBytes": 216530944
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-yuvomi-ic758l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56121,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"de\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <!-- Viewport: edge-to-edge, kein Zoom (PWA-native feel) -->\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5\" />\n\n  <!-- PWA / Theme.\n       Die Werte SIND --color-bg aus tokens.css (hell --neutral-100 #F5F3ED,\n       dunkel #191816). Ein Meta-Attribut nimmt an keiner Kask",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/browser-floor.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 206.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 216530944,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "edentext",
+  "checkedAt": "2026-12-01T04:47:15.309Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "stffnb/edentext is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "stffnb/edentext",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stffnb/edentext:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stffnb/edentext:latest",
+        "digest": "sha256:3f5e9e72f833ce683383297cea05c18c264f58086d7e0f4cf459ba6f256056bb",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-edentext-ideh5k",
+        "hostPort": 3425,
+        "image": "ghcr.io/stffnb/edentext:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-edentext-ideh5k",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3425:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-edentext-ideh5k-data:/data",
+          "ghcr.io/stffnb/edentext:latest"
+        ],
+        "pullStdout": "wnload complete\n1a46f3b7807f: Pull complete\nbbafeec41f96: Verifying Checksum\nbbafeec41f96: Download complete\nbbafeec41f96: Pull complete\nc401058a47bf: Verifying Checksum\nc401058a47bf: Download complete\nef00410ea0e7: Verifying Checksum\nef00410ea0e7: Download complete\nef00410ea0e7: Pull complete\nc401058a47bf: Pull complete\nDigest: sha256:3f5e9e72f833ce683383297cea05c18c264f58086d7e0f4cf459ba6f256056bb\nStatus: Downloaded newer image for ghcr.io/stffnb/edentext:latest\nghcr.io/stffnb/edentext:latest\n",
+        "runStdout": "e1584a67ba1eba856f91ed84c34d43ebf34af19bbe0e55d2311ed00c6a251442",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.08MiB / 7.652GiB",
+        "memBytes": 12666798
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-edentext-ideh5k",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64304,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-wjyyMWzRsuH4OM3Cb4euAldhdwK04UIE6LHf/K6Uxy0='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' * data: blob:; worker-src 'self' blob:; object-src",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CFhCq88e.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.10</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12666798,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

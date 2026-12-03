@@ -16,7 +16,7 @@
 // pre-pairing-runtime version skew (writes TELEGRAM_ALLOWED_USERS / TG_OWNER_ID
 // directly), gated behind an "advanced" disclosure.
 
-const TELEGRAM_BOT_TOKEN_RE = /^\d{6,}:[A-Za-z0-9_-]{30,}$/;
+const TELEGRAM_BOT_TOKEN_RE = /^\d{6,20}:[A-Za-z0-9_-]{30,128}$/;
 const TELEGRAM_OWNER_ID_RE = /^\d{3,}$/;
 
 export function isValidBotTokenShape(token: string): boolean {

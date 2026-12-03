@@ -1,0 +1,135 @@
+{
+  "slug": "easypdf-lite",
+  "checkedAt": "2026-12-01T07:22:47.300Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "H1D/easypdf-lite is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "H1D/easypdf-lite",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/h1d/easypdf-lite:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/h1d/easypdf-lite:latest",
+        "digest": "sha256:969c8d183ec3569271d9102b1629568bd79fd4d31a8089f1a0999cfdd98ccd53",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-easypdf-lite-93zzew",
+        "hostPort": 3709,
+        "image": "ghcr.io/h1d/easypdf-lite:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-easypdf-lite-93zzew",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3709:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-easypdf-lite-93zzew-data:/data",
+          "ghcr.io/h1d/easypdf-lite:latest"
+        ],
+        "pullStdout": "load complete\n6d37097521bd: Pull complete\ndd543cfb8f2b: Verifying Checksum\ndd543cfb8f2b: Download complete\ndd543cfb8f2b: Pull complete\n79966ccd69f1: Verifying Checksum\n79966ccd69f1: Download complete\n79966ccd69f1: Pull complete\n8993610ffcbe: Verifying Checksum\n8993610ffcbe: Download complete\n8993610ffcbe: Pull complete\nDigest: sha256:969c8d183ec3569271d9102b1629568bd79fd4d31a8089f1a0999cfdd98ccd53\nStatus: Downloaded newer image for ghcr.io/h1d/easypdf-lite:latest\nghcr.io/h1d/easypdf-lite:latest\n",
+        "runStdout": "3e544a76ddb33a500389acc6b0d67413b4f0dddce41db095be860b51322ca05a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "8.02MiB / 7.652GiB",
+        "memBytes": 8409580
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-easypdf-lite-93zzew",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53398,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>EasyPDF Lite — Free Invoice Generator</title>\n  <meta name=\"description\" content=\"Generate professional PDF invoices for free. No sign-up, no watermarks. Supports 10 languages and 45+ currencies.\">\n\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favico",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/vendor/jspdf.umd.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\"><title>405 Method Not Allowed</title><style>html { color-scheme: light dark; } body { font-family: sans-serif; text-align: center; }</style></head><body><h1>405 Method "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8409580,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

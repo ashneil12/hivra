@@ -775,6 +775,7 @@ describe("POST /api/hivra/agents", () => {
         return {
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           // loadCurrentComputeUsage now chains a second .not() for the
           // lifecycle exclusion, so the first .not() must stay chainable.
           not: jest.fn().mockReturnValue({ not: jest.fn(async () => ({ data: [], error: null })) }),
@@ -1453,7 +1454,7 @@ describe("POST /api/hivra/agents", () => {
     }));
   });
 
-  it("persists the disk-idle default when launching a paid KVM on Git Canary", async () => {
+  it("persists the two-tier full sleep default when launching a paid KVM on Git Canary", async () => {
     Object.assign(process.env, {
       VERCEL_TARGET_ENV: "canary", VERCEL: "1", VERCEL_ENV: "production",
       VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud", VERCEL_GIT_COMMIT_REF: "canary",
@@ -1461,14 +1462,37 @@ describe("POST /api/hivra/agents", () => {
       HIVRA_SLEEP_MODE: "canary", NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
     });
     mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
-      ok: true, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      ok: true as const, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
       env: { PROXMOX_NODE: "fixturenode7", PROXMOX_VMID_START: "200", PROXMOX_VMID_END: "249",
         PROXMOX_IP_LAST_OCTET_START: "50", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
         PROXMOX_PRIVATE_GATEWAY: "10.250.21.1" },
     });
-    const response = await POST(makeRequest({ type: "claude-code", name: "CANARY_DISK_IDLE", cpu: 0.5, ram: 1 }));
+    const response = await POST(makeRequest({ type: "claude-code", name: "CANARY_FULL_SLEEP", cpu: 0.5, ram: 1 }));
     expect(response.status).toBe(201);
-    expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ seat_funding: "paid", sleep_policy: "t3" }));
+    expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ seat_funding: "paid", sleep_policy: "full" }));
+  });
+
+  it("honors HIVRA_CANARY_DISK_ONLY_SLEEP=1 to persist t3 sleep policy on Git Canary", async () => {
+    Object.assign(process.env, {
+      VERCEL_TARGET_ENV: "canary", VERCEL: "1", VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud", VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_SLEEP_MODE: "canary", NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+      HIVRA_CANARY_DISK_ONLY_SLEEP: "1",
+    });
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true as const, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      env: { PROXMOX_NODE: "fixturenode7", PROXMOX_VMID_START: "200", PROXMOX_VMID_END: "249",
+        PROXMOX_IP_LAST_OCTET_START: "50", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1" },
+    });
+    try {
+      const response = await POST(makeRequest({ type: "claude-code", name: "CANARY_DISK_IDLE", cpu: 0.5, ram: 1 }));
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ seat_funding: "paid", sleep_policy: "t3" }));
+    } finally {
+      delete process.env.HIVRA_CANARY_DISK_ONLY_SLEEP;
+    }
   });
 
   it("rejects a model ID that the official Hermes installer cannot apply", async () => {

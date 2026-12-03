@@ -9,14 +9,16 @@
 //! The app's own pages (`ui/`) are the only ones that can call into the app.
 //! Hivra's web pages get no access to it (see capabilities/default.json).
 
+mod host_mode;
 mod sign_in;
 
 use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
 
@@ -318,7 +320,85 @@ fn take_matching_pending(
     }
 }
 
+fn confirm_and_connect_agents(app: &AppHandle, agents_req: host_mode::AgentsConnectDeepLink) {
+    let app_handle = app.clone();
+    let msg = format!(
+        "Sign in your local Hivra CLI (~/.hivra/cli.json) and add the Hivra MCP server for {}?",
+        agents_req.hub_url
+    );
+    app.dialog()
+        .message(msg)
+        .title("Connect Coding Agents to Hivra?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Connect Agents".to_string(),
+            "Cancel".to_string(),
+        ))
+        .show(move |confirmed| {
+            if !confirmed {
+                return;
+            }
+            let http = app_handle.state::<Shell>().http.clone();
+            tauri::async_runtime::spawn(async move {
+                match host_mode::connect_coding_agents_from_deep_link(agents_req, http).await {
+                    Ok(names) => eprintln!("hivra: connected coding agents: {}", names.join(", ")),
+                    Err(err) => eprintln!("hivra: coding agent connect failed: {err}"),
+                }
+            });
+        });
+}
+
+fn confirm_and_enable_host(app: &AppHandle, host_req: host_mode::HostEnableDeepLink) {
+    let app_handle = app.clone();
+    let mut perms = Vec::new();
+    if host_req.settings.allow_remote_commands {
+        perms.push("remote terminal commands");
+    }
+    if host_req.settings.allow_screen_stream {
+        perms.push("desktop screen capture");
+    }
+    if host_req.settings.allow_agents {
+        perms.push("coding-agent access");
+    }
+    let msg = format!(
+        "Pair this computer with {}?\n\nRequested permissions: {}.",
+        host_req.hub_url,
+        if perms.is_empty() { "none".to_string() } else { perms.join(", ") }
+    );
+    app.dialog()
+        .message(msg)
+        .title("Enable Hivra Host Mode?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Enable Host Mode".to_string(),
+            "Cancel".to_string(),
+        ))
+        .show(move |confirmed| {
+            if !confirmed {
+                return;
+            }
+            let nav_handle = app_handle.clone();
+            let http = app_handle.state::<Shell>().http.clone();
+            tauri::async_runtime::spawn(async move {
+                let manager = nav_handle.state::<host_mode::HostModeManager>();
+                if let Err(err) = manager.enable_from_deep_link(host_req, http).await {
+                    eprintln!("hivra: host mode deep-link enable failed: {err}");
+                }
+            });
+        });
+}
+
 fn handle_link(app: &AppHandle, url: &Url) {
+    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+        show(app);
+        confirm_and_connect_agents(app, agents_req);
+        return;
+    }
+    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+        show(app);
+        confirm_and_enable_host(app, host_req);
+        return;
+    }
     let Some(callback) = sign_in::callback(url) else { return };
     show(app);
     let shell = app.state::<Shell>();
@@ -406,6 +486,24 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             platform()
         ))
         .on_navigation(move |url| {
+            if url.scheme() == "hivra" {
+                let shell = handle.state::<Shell>();
+                let current_is_trusted = handle
+                    .get_webview_window("main")
+                    .and_then(|w| w.url().ok())
+                    .is_some_and(|current| same_origin(&current, &shell.connection));
+                if current_is_trusted {
+                    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+                        confirm_and_connect_agents(&handle, agents_req);
+                        return false;
+                    }
+                    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+                        confirm_and_enable_host(&handle, host_req);
+                        return false;
+                    }
+                }
+                return false;
+            }
             let shell = handle.state::<Shell>();
             if should_reset_embedded(url, &shell.connection) {
                 *shell.embedded.lock().unwrap() = false;
@@ -478,6 +576,42 @@ fn check_for_updates(app: AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[tauri::command]
+fn host_mode_status(host: State<'_, host_mode::HostModeManager>) -> host_mode::HostModeStatus {
+    host.status()
+}
+
+#[tauri::command]
+fn host_mode_enable(
+    host: State<'_, host_mode::HostModeManager>,
+    name: Option<String>,
+    lid_closed: Option<bool>,
+) -> Result<host_mode::HostModeStatus, String> {
+    host.enable(name, lid_closed.unwrap_or(true))
+}
+
+#[tauri::command]
+fn host_mode_disable(host: State<'_, host_mode::HostModeManager>) -> host_mode::HostModeStatus {
+    host.disable()
+}
+
+#[tauri::command]
+fn host_mode_update_settings(
+    host: State<'_, host_mode::HostModeManager>,
+    settings: host_mode::HostSettings,
+) -> host_mode::HostModeStatus {
+    host.update_settings(settings)
+}
+
+#[tauri::command]
+fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
+    host_mode::discover_lan_hosts_on(
+        timeout_ms.unwrap_or(1500),
+        host_mode::DEFAULT_DISCOVERY_PORT,
+        &[host_mode::HIVRA_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"],
+    )
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default()
         // First, so a second launch (a hivra:// link) goes to the running app.
@@ -503,12 +637,18 @@ pub fn run() {
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
+        .manage(host_mode::HostModeManager::new())
         .invoke_handler(tauri::generate_handler![
             open_hivra,
             begin_sign_in,
             reopen_browser,
             cancel_sign_in,
-            use_embedded_sign_in
+            use_embedded_sign_in,
+            host_mode_status,
+            host_mode_enable,
+            host_mode_disable,
+            host_mode_update_settings,
+            discover_lan_hosts
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

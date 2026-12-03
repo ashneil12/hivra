@@ -1,0 +1,136 @@
+{
+  "slug": "yagi",
+  "checkedAt": "2026-12-01T07:53:34.775Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "johnschult/yagi is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "johnschult/yagi",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/johnschult/yagi:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/johnschult/yagi:latest",
+        "digest": "sha256:71f9d2bf7158574146981f36d8e6d87f8b8b26936a7639fa8526efd2cd57f3f6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-yagi-e7ynxc",
+        "hostPort": 3533,
+        "image": "ghcr.io/johnschult/yagi:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-yagi-e7ynxc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3533:9244",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-yagi-e7ynxc-data:/data",
+          "ghcr.io/johnschult/yagi:latest"
+        ],
+        "pullStdout": "rifying Checksum\nd3531b7a4f21: Download complete\nd3531b7a4f21: Pull complete\n1367b973898f: Download complete\nbb20fdfc11ac: Verifying Checksum\nbb20fdfc11ac: Download complete\n36336f2c6f0a: Verifying Checksum\n36336f2c6f0a: Download complete\n1367b973898f: Pull complete\n36336f2c6f0a: Pull complete\nbb20fdfc11ac: Pull complete\nDigest: sha256:71f9d2bf7158574146981f36d8e6d87f8b8b26936a7639fa8526efd2cd57f3f6\nStatus: Downloaded newer image for ghcr.io/johnschult/yagi:latest\nghcr.io/johnschult/yagi:latest\n",
+        "runStdout": "d78041f219d2f0be9e29256b12d41126f6c71bb33160737580b60efa7ab2361a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "8.242MiB / 7.652GiB",
+        "memBytes": 8642363
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-yagi-e7ynxc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56631,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <script src=\"/theme-init.js\"></script>\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>Yagi</title>\n    <meta name=\"description\" content=\"P",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "method not allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8642363,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

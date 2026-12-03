@@ -99,12 +99,16 @@ case "$HERMES_BAKED" in
   *) exit 1 ;;
 esac
 BUX_BAKED="${HIVRA_BUX_DEPENDENCIES_BAKED:-0}"
+UNIVERSAL_BASE_BAKED="${HIVRA_UNIVERSAL_BASE_BAKED:-0}"
 case "$BUX_BAKED:$AGENT_KIND:$COMPUTER_SUBSTRATE:${HIVRA_WANT_BROWSER:-}" in
   0:*|1:claude:proxmox-kvm:0|1:codex:proxmox-kvm:0) ;;
   *) printf '%s\n' 'unsupported baked bux dependency profile' >&2; exit 1 ;;
 esac
 uses_standalone_access_base() {
-  is_linux_computer || [ "$HERMES_BAKED" = 1 ]
+  is_linux_computer || [ "$HERMES_BAKED" = 1 ] || case "${AGENT_KIND:-}" in
+    catalog-app|openbot|nuphos|hermes) true ;;
+    *) false ;;
+  esac
 }
 # A private provider desktop worker must publish its ownership plan before
 # activating chat, Selkies or the broker. This mode only prepares the shared
@@ -381,7 +385,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt_get() {
   local attempt
   for attempt in 1 2 3 4; do
-    apt-get -o DPkg::Lock::Timeout=300 "$@" && return 0
+    apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Languages=none "$@" && return 0
     [ "$attempt" -lt 4 ] || break
     warn "apt-get $1 failed (attempt ${attempt}/4); retrying in $((attempt * 10))s"
     sleep $((attempt * 10))
@@ -409,12 +413,16 @@ elif [ "$BUX_BAKED" = 1 ]; then
   python3 -I "$SRC_DIR/hivra-bux-bake.py" verify "$BUX_REF" "$GH_VERSION" \
     || die "baked bux dependency verification failed"
   ok "verified baked bux dependencies"
+elif [ "$UNIVERSAL_BASE_BAKED" = 1 ]   && [ -f /etc/hivra/universal-base-bake.json ] && [ ! -L /etc/hivra/universal-base-bake.json ]   && [ "$(stat -c '%u:%g' /etc/hivra/universal-base-bake.json 2>/dev/null)" = "0:0" ]   && command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1   && command -v tmux >/dev/null 2>&1 && command -v qemu-ga >/dev/null 2>&1; then
+  ok "verified baked universal base packages"
 else
   apt_get update -y || die "apt-get update failed after retries"
-  apt_get install -y curl ca-certificates git wget gnupg tmux sudo xz-utils \
-    || die "base package installation failed after retries"
-  if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ]; then
-    apt_get install -y qemu-guest-agent || die "qemu-guest-agent installation failed after retries"
+  if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ] && ! command -v qemu-ga >/dev/null 2>&1; then
+    apt_get install -y --no-install-recommends curl ca-certificates git wget gnupg tmux sudo xz-utils qemu-guest-agent \
+      || die "base package installation failed after retries"
+  else
+    apt_get install -y --no-install-recommends curl ca-certificates git wget gnupg tmux sudo xz-utils \
+      || die "base package installation failed after retries"
   fi
 fi
 if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ]; then
@@ -440,7 +448,7 @@ latest_or_die() {
   value="$(with_retries npm_latest_version "$1")" || die "could not find the newest $1 release on npm"
   printf '%s\n' "$value"
 }
-if [ "$HERMES_BAKED" != 1 ]; then
+if ! uses_standalone_access_base; then
   if [ -z "${CLAUDE_CODE_VERSION:-}" ]; then CLAUDE_CODE_VERSION="$(latest_or_die @anthropic-ai/claude-code)"; fi
   if [ -z "${CODEX_CLI_VERSION:-}" ]; then CODEX_CLI_VERSION="$(latest_or_die @openai/codex)"; fi
   [[ "$CLAUDE_CODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "CLAUDE_CODE_VERSION must be an x.y.z version"
@@ -461,7 +469,7 @@ case "$AGENT_KIND" in
     ;;
 esac
 
-if [ -z "$ACCESS_HOSTNAME" ] && { ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version 2>/dev/null | grep -Fq "$CLOUDFLARED_VERSION"; }; then
+if ! uses_standalone_access_base && [ -z "$ACCESS_HOSTNAME" ] && { ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version 2>/dev/null | grep -Fq "$CLOUDFLARED_VERSION"; }; then
   say "installing verified cloudflared ${CLOUDFLARED_VERSION}"
   CLOUDFLARED_TMP="$(mktemp /tmp/cloudflared.XXXXXX)"
   trap 'rm -f -- "${CLOUDFLARED_TMP:-}"' EXIT
@@ -530,23 +538,74 @@ if uses_standalone_access_base; then
     || die "existing desktop user has an unexpected home"
 
   NODE_ROOT="/opt/hivra/node-v${NODE_VERSION}-linux-x64"
+  NEED_CLOUDFLARED=0
+  if [ -z "$ACCESS_HOSTNAME" ] && { ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version 2>/dev/null | grep -Fq "$CLOUDFLARED_VERSION"; }; then
+    NEED_CLOUDFLARED=1
+  fi
+  NEED_NODE=0
   if [ ! -x "${NODE_ROOT}/bin/node" ] || [ "$("${NODE_ROOT}/bin/node" --version 2>/dev/null || true)" != "v${NODE_VERSION}" ]; then
     [ "$HERMES_BAKED" != 1 ] || die "baked Hermes Node.js is missing or stale"
     [ ! -e "${NODE_ROOT}" ] || die "existing Node.js runtime differs from the pinned desktop runtime"
-    NODE_TMP_DIR="$(mktemp -d /tmp/hivra-node.XXXXXX)"
-    trap 'rm -rf -- "${NODE_TMP_DIR:-}"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
-      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
-      -o "${NODE_TMP_DIR}/node.tar.xz"
-    printf '%s  %s\n' "$NODE_LINUX_X64_SHA256" "${NODE_TMP_DIR}/node.tar.xz" | sha256sum -c - >/dev/null \
-      || die "Node.js archive checksum verification failed"
-    install -d -m 0755 /opt/hivra
-    # Vendor archives carry build-machine numeric owners. Do not give a local
-    # unprivileged UID ownership of the gateway's executable or its parents.
-    # Keep the checksum-pinned archive modes: the private worker uses umask077,
-    # but the bux service must still traverse and execute this root-owned tree.
+    NEED_NODE=1
+  fi
+  NEED_TTYD=0
+  if [ ! -x /usr/local/bin/ttyd ] || ! /usr/local/bin/ttyd --version 2>&1 | grep -Fq "$TTYD_VERSION"; then
+    [ "$HERMES_BAKED" != 1 ] || die "baked Hermes ttyd is missing or stale"
+    NEED_TTYD=1
+  fi
+
+  if [ "$NEED_CLOUDFLARED" = 1 ] || [ "$NEED_NODE" = 1 ] || [ "$NEED_TTYD" = 1 ]; then
+    STANDALONE_DL_DIR="$(mktemp -d /tmp/hivra-standalone-dl.XXXXXX)"
+    trap 'rm -rf -- "${STANDALONE_DL_DIR:-}"' EXIT
+    CF_PID="" NODE_PID="" TTYD_PID=""
+    if [ "$NEED_CLOUDFLARED" = 1 ]; then
+      say "downloading verified cloudflared ${CLOUDFLARED_VERSION}"
+      (
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+          "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
+          -o "${STANDALONE_DL_DIR}/cloudflared" \
+        && printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "${STANDALONE_DL_DIR}/cloudflared" | sha256sum -c - >/dev/null
+      ) &
+      CF_PID=$!
+    fi
+    if [ "$NEED_NODE" = 1 ]; then
+      (
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+          "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+          -o "${STANDALONE_DL_DIR}/node.tar.xz" \
+        && printf '%s  %s\n' "$NODE_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/node.tar.xz" | sha256sum -c - >/dev/null
+      ) &
+      NODE_PID=$!
+    fi
+    if [ "$NEED_TTYD" = 1 ]; then
+      (
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+          "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+          -o "${STANDALONE_DL_DIR}/ttyd" \
+        && printf '%s  %s\n' "$TTYD_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/ttyd" | sha256sum -c - >/dev/null
+      ) &
+      TTYD_PID=$!
+    fi
+    if [ -n "$CF_PID" ]; then
+      wait "$CF_PID" || die "cloudflared checksum verification failed"
+      install -o root -g root -m 0755 "${STANDALONE_DL_DIR}/cloudflared" /usr/local/bin/cloudflared
+      ok "installed $(cloudflared --version)"
+    fi
+    if [ -n "$TTYD_PID" ]; then
+      wait "$TTYD_PID" || die "ttyd binary checksum verification failed"
+      install -o root -g root -m 0755 "${STANDALONE_DL_DIR}/ttyd" /usr/local/bin/ttyd
+    fi
+    if [ -n "$NODE_PID" ]; then
+      wait "$NODE_PID" || die "Node.js archive checksum verification failed"
+      install -d -m 0755 /opt/hivra
+      NODE_TMP_DIR="$STANDALONE_DL_DIR"
+      # Vendor archives carry build-machine numeric owners. Do not give a local
+      # unprivileged UID ownership of the gateway's executable or its parents.
+      # Keep the checksum-pinned archive modes: the private worker uses umask077,
+      # but the bux service must still traverse and execute this root-owned tree.
     tar --no-same-owner -xJf "${NODE_TMP_DIR}/node.tar.xz" -C /opt/hivra
-    rm -rf -- "$NODE_TMP_DIR"
+    fi
+    rm -rf -- "$STANDALONE_DL_DIR"
     trap - EXIT
   fi
   for binary in node npm npx corepack; do
@@ -554,20 +613,6 @@ if uses_standalone_access_base; then
     ln -sfn "${NODE_ROOT}/bin/${binary}" "/usr/local/bin/${binary}"
   done
   [ "$(node --version)" = "v${NODE_VERSION}" ] || die "pinned Node.js runtime is unavailable"
-
-  if [ ! -x /usr/local/bin/ttyd ] || ! /usr/local/bin/ttyd --version 2>&1 | grep -Fq "$TTYD_VERSION"; then
-    [ "$HERMES_BAKED" != 1 ] || die "baked Hermes ttyd is missing or stale"
-    TTYD_TMP="$(mktemp /tmp/hivra-ttyd.XXXXXX)"
-    trap 'rm -f -- "${TTYD_TMP:-}"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
-      "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
-      -o "$TTYD_TMP"
-    printf '%s  %s\n' "$TTYD_LINUX_X64_SHA256" "$TTYD_TMP" | sha256sum -c - >/dev/null \
-      || die "ttyd binary checksum verification failed"
-    install -o root -g root -m 0755 "$TTYD_TMP" /usr/local/bin/ttyd
-    rm -f -- "$TTYD_TMP"
-    trap - EXIT
-  fi
   install -d -o root -g root -m 0755 "${BUX_DIR}" /var/log/bux
   cat > /etc/systemd/system/bux-ttyd.service <<'UNIT'
 [Unit]
@@ -2122,11 +2167,13 @@ say "6/7  strip the base installer's coding-agent cruft (${AGENT_KIND} profile)"
 rm -f "${AGENT_HOME}/system-prompt.md" "${AGENT_HOME}/CLAUDE.md" "${AGENT_HOME}/AGENTS.md" \
       "${AGENT_HOME}/SOUL.md" "${AGENT_HOME}/.claude.json" 2>/dev/null || true
 rm -rf "${AGENT_HOME}/.codex" 2>/dev/null || true
-# Uninstall the coding CLIs: codex = the bux user's npm-global; claude = system npm
-# (/usr/lib/node_modules + /usr/bin/claude). rm-fallback if npm can't resolve them.
-sudo -iu "${AGENT_USER}" bash -lc 'npm uninstall -g @openai/codex >/dev/null 2>&1' || true
-npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
-rm -rf /usr/lib/node_modules/@anthropic-ai/claude-code /usr/bin/claude 2>/dev/null || true
+if ! uses_standalone_access_base; then
+  # Uninstall the coding CLIs: codex = the bux user's npm-global; claude = system npm
+  # (/usr/lib/node_modules + /usr/bin/claude). rm-fallback if npm can't resolve them.
+  sudo -iu "${AGENT_USER}" bash -lc 'npm uninstall -g @openai/codex >/dev/null 2>&1' || true
+  npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
+  rm -rf /usr/lib/node_modules/@anthropic-ai/claude-code /usr/bin/claude 2>/dev/null || true
+fi
 if is_linux_computer; then
   # No browser automation or agent skill contract survives on a plain computer.
   rm -rf "${AGENT_HOME}/.claude" "${AGENT_HOME}/.agents" 2>/dev/null || true
@@ -2284,29 +2331,30 @@ fi
 echo
 say "post-flight checks"
 wait_for_http() {
-  local url="$1" tries="${2:-60}" code
-  for _ in $(seq 1 "$tries"); do
+  local url="$1" tries="${2:-60}" max_tries code attempt
+  max_tries=$((tries * 2))
+  for attempt in $(seq 1 "$max_tries"); do
     code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     case "$code" in 2??|3??|401|403) return 0 ;; esac
-    sleep 2
+    if [ "$attempt" -le 10 ]; then sleep 0.5; else sleep 1; fi
   done
   return 1
 }
 wait_for_exact_http_200() {
-  local url="$1" code
-  for _ in $(seq 1 60); do
+  local url="$1" code attempt
+  for attempt in $(seq 1 120); do
     code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     [ "$code" = 200 ] && return 0
-    sleep 2
+    if [ "$attempt" -le 10 ]; then sleep 0.5; else sleep 1; fi
   done
   return 1
 }
 wait_for_unix_http_200() {
-  local socket="$1" url="$2" code
-  for _ in $(seq 1 60); do
+  local socket="$1" url="$2" code attempt
+  for attempt in $(seq 1 120); do
     code="$(curl -sS --max-time 5 --unix-socket "$socket" -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     [ "$code" = 200 ] && return 0
-    sleep 2
+    if [ "$attempt" -le 10 ]; then sleep 0.5; else sleep 1; fi
   done
   return 1
 }

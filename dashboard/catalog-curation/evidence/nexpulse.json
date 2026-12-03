@@ -1,0 +1,136 @@
+{
+  "slug": "nexpulse",
+  "checkedAt": "2026-12-01T07:23:00.660Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexpulse is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexpulse",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexpulse:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexpulse:latest",
+        "digest": "sha256:5533b75252e5843f1bf107ed570df6d234074860308ea8554f0eb8ad8612576e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nexpulse-dzrwue",
+        "hostPort": 3708,
+        "image": "ghcr.io/derkezorm/nexpulse:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexpulse-dzrwue",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3708:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexpulse-dzrwue-data:/data",
+          "ghcr.io/derkezorm/nexpulse:latest"
+        ],
+        "pullStdout": "nload complete\n965868427a33: Verifying Checksum\n965868427a33: Download complete\n3988433b2a4b: Verifying Checksum\n3988433b2a4b: Download complete\n3988433b2a4b: Pull complete\n75b58c1a7540: Pull complete\n5b93361b753b: Pull complete\n5aa65a99eb8c: Download complete\n5aa65a99eb8c: Pull complete\n965868427a33: Pull complete\nDigest: sha256:5533b75252e5843f1bf107ed570df6d234074860308ea8554f0eb8ad8612576e\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexpulse:latest\nghcr.io/derkezorm/nexpulse:latest\n",
+        "runStdout": "7b4ee43026ce57a018c0fa2607756648615add350c267adddd7aebd50290c009",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "65.89MiB / 7.652GiB",
+        "memBytes": 69090673
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexpulse-dzrwue",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53679,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- Das Zeichen traegt eine Fassung (?v=2): ein neues Zeichen darf nicht aus einem alten Eintrag im Browser kommen. -->\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg?v=2\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#0b0b0f\" /",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DiQyR4fa.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 65.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 69090673,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

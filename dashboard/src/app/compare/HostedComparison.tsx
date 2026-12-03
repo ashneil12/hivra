@@ -8,7 +8,7 @@ import { getCardTrialOffer } from "@/lib/billing/card-trial";
 import { hostedComparisonPath, HOSTED_COMPETITORS, type HostedCompetitor } from "@/lib/compare/hosted-competitors";
 import { CLOSING } from "@/lib/compare/shared-copy";
 import { SITE_URL } from "@/lib/seo-urls";
-import { buildHostedProducts, formatPricesAsOf, HOSTED_AI, HOSTED_DISK, hostedSizes, type HostedSize } from "../pricing/pricing-content";
+import { buildHostedProducts, formatPricesAsOf, HOSTED_AI, hostedSizes, type HostedSize } from "../pricing/pricing-content";
 import styles from "@/components/public-editorial/secondary-site.module.css";
 import compare from "./compare.module.css";
 import Inline from "./Inline";
@@ -125,7 +125,7 @@ export default function HostedComparison({ provider, sleep }: { provider: Hosted
                   { label: "Monthly price", cells: [...sizes.map((size) => `${size.price} for ${size.cpu} vCPU and ${size.ramGb} GB`), cite(tier.monthlyCents === null ? "Contact sales" : money(tier.monthlyCents))] },
                   { label: "CPU", cells: [...sizes.map((size) => `${size.cpu} vCPU`), cite(`${tier.cpu} ${provider.cpuLabel ?? "vCPU"}`)] },
                   { label: "RAM", cells: [...sizes.map((size) => `${size.ramGb} GB`), cite(`${tier.ramGb} GB`)] },
-                  { label: "Disk storage", cells: [HOSTED_DISK, HOSTED_DISK, cite(tier.disk)] },
+                  { label: "Disk storage", cells: [...sizes.map((size) => `${size.storageGb} GB SSD`), cite(tier.disk)] },
                   { label: "Computer", cells: ["Full virtual machine", "Full virtual machine", cite(provider.environment.label, provider.environment.source)] },
                   { label: "Uptime", cells: [...sizes.map(() => sleep ? "Stays on by default; optional idle sleep on eligible paid VMs" : "Stays on; closing your browser does not stop it"), cite(tier.sleeps ?? "Always on", provider.uptimeSource)] },
                   { label: "Wake behavior", cells: [...sizes.map(() => sleep ? "Supported owner access wakes a sleeping VM with its files intact" : "No idle wake needed"), cite(tier.wake ?? "No idle wake needed", provider.uptimeSource)] },

@@ -28,19 +28,18 @@ import Closing from "@/components/landing/home/Closing";
 import StickyCta from "@/components/landing/home/StickyCta";
 import HomeAnalytics from "@/components/landing/home/HomeAnalytics";
 import { getHomeAgentsDeployed } from "@/components/landing/home/agents-deployed";
-import { AGENT_LAUNCH_HREF, SHOW_FOUNDER_SECTION, STICKY, homepageFaq } from "@/components/landing/home/content";
+import { AGENT_LAUNCH_HREF, HOME_AGENTS, SHOW_FOUNDER_SECTION, STICKY, homepageFaq, publicLaunchHref } from "@/components/landing/home/content";
 import styles from "@/components/landing/home/home.module.css";
 
 // "Hermes OS" stays at the front of the homepage title: in Search Console
 // (Jun-Sep 2026) about three quarters of hivra.cloud's clicks came from
 // "hermes os" / "hermes agent os" / "hermesos" searches landing here, and the
 // retired site's "Hermes OS is now Hivra" title earned 20-26% CTR at positions
-// 1-3. The tagline and description are the website pack's (01-homepage.md);
-// the description leaves out its keep-running sentence, which is not true of
-// every run (lib/blog/runtime-facts.ts). The title is written finished, so
-// the root layout's " | Hivra" template is not added a second time.
-const HOME_TITLE = "Hermes OS is now Hivra | Give your AI agent a computer of its own";
-const HOME_DESCRIPTION = `Run Claude Code, Codex, Hermes and other AI agents on separate computers. Open-source Hivra, hosted from ${ENTRY_PLAN_PRICE} a month or self-hosted.`;
+// 1-3. Kept at 59 characters so Google does not truncate it in SERPs, while
+// adding non-brand "Cloud computers for your AI agents" intent. The title is
+// written finished, so the root layout's " | Hivra" template is not added twice.
+const HOME_TITLE = "Hermes OS is now Hivra | Cloud computers for your AI agents";
+const HOME_DESCRIPTION = `Run Claude Code, Codex, Hermes and OpenClaw on dedicated cloud computers. Bring your own AI key. Hivra Cloud from ${ENTRY_PLAN_PRICE}/month, or use your own server.`;
 
 export const metadata: Metadata = {
   title: absoluteTitle(HOME_TITLE),
@@ -101,9 +100,10 @@ function buildHomepageSchema(faq: readonly { q: string; a: string }[]) {
         "@id": `${SITE_URL}/#softwareapp`,
         name: "Hivra",
         applicationCategory: "DeveloperApplication",
-        operatingSystem: "Ubuntu",
+        operatingSystem: "Web, macOS, Windows, Linux, Ubuntu",
         description: SITE_DESCRIPTION,
         url: SITE_URL,
+        publisher: { "@id": `${SITE_URL}/#organization` },
         offers: [
           {
             "@type": "Offer",
@@ -135,6 +135,17 @@ function buildHomepageSchema(faq: readonly { q: string; a: string }[]) {
           "Use Hivra Cloud or your own infrastructure",
           "Bring your own AI key",
         ],
+      },
+      {
+        "@type": "ItemList",
+        "@id": `${SITE_URL}/#agents`,
+        name: "AI agents you can run on Hivra",
+        itemListElement: HOME_AGENTS.map((agent, index) => ({
+          "@type": "ListItem",
+          position: index + 1,
+          name: agent.name,
+          url: `${SITE_URL}${agent.detailsHref}`,
+        })),
       },
       {
         "@type": "FAQPage",
@@ -203,21 +214,23 @@ export default async function LandingPage(_props: { searchParams?: Promise<{ lan
   const detectedPlatform = hasDesktopDownloads ? detectDesktopPlatformFromHeaders(headerStore) : null;
   const heroDesktopDownload = resolveHeroDesktopDownload(downloads, detectedPlatform);
 
+  const isSignedIn = Boolean(userId);
+
   return (
     <PublicSite variant="home" isSignedIn={userId ? true : undefined} tokenSurfaces={tokenSurfacesVisible(tokenView)}>
       <StructuredData schema={buildHomepageSchema(faq)} />
       <main id="main-content" className={styles.home}>
         <HomeMotion>
-          <Hero agentsDeployed={agentsDeployed} desktopDownload={heroDesktopDownload} />
+          <Hero agentsDeployed={agentsDeployed} desktopDownload={heroDesktopDownload} isSignedIn={isSignedIn} />
           <Separate />
-          <Agents />
-          <Steps />
+          <Agents isSignedIn={isSignedIn} />
+          <Steps isSignedIn={isSignedIn} />
           <Pricing />
           {hasDesktopDownloads ? <DownloadsSection downloads={downloads} detectedPlatform={detectedPlatform} /> : null}
           {SHOW_FOUNDER_SECTION ? <Founder /> : null}
           <Faq items={faq} />
-          <Closing />
-          <StickyCta href={AGENT_LAUNCH_HREF} label={STICKY.cta} note={STICKY.note} />
+          <Closing isSignedIn={isSignedIn} />
+          <StickyCta href={publicLaunchHref(AGENT_LAUNCH_HREF, isSignedIn)} label={STICKY.cta} note={STICKY.note} />
           <HomeAnalytics />
         </HomeMotion>
       </main>

@@ -120,3 +120,6 @@ begin
      'managed_venice_debit', p_reference_id, '{}'::jsonb);
 end;
 $$;
+
+revoke all on function public.managed_venice_debit_wallet_locked(text, text, bigint, text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.managed_venice_debit_wallet_locked(text, text, bigint, text, uuid, uuid) to service_role;

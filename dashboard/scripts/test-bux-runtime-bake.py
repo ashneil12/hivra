@@ -78,7 +78,7 @@ class BuxBake(unittest.TestCase):
         guard_start = source.index('BUX_BAKED="${HIVRA_BUX_DEPENDENCIES_BAKED:-0}"')
         guard = source[guard_start:source.index("uses_standalone_access_base()", guard_start)]
         for mode, browser, invalid, retained, expected in [
-            (0, 0, 0, 0, ["apt:update", "apt:install", "apt:install", "systemctl"]),
+            (0, 0, 0, 0, ["apt:update", "apt:install", "systemctl"]),
             (1, 0, 0, 0, ["verify", "systemctl"]),
             (1, 1, 0, 0, []),
             (1, 0, 1, 0, ["verify", "baked bux dependency verification failed"]),

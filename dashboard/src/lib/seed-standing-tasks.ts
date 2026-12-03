@@ -59,6 +59,12 @@ const CRON_REQUEST_TIMEOUT_MS = 15_000;
 
 /** 09:00 UTC daily — mirrors the manual TaskModal default ("Daily at 9:00 AM"). */
 export const STANDING_TASK_SCHEDULE = "0 9 * * *";
+
+export function buildJitteredStandingTaskSchedule(instanceId: string): string {
+  const hash = crypto.createHash("sha256").update(instanceId).digest();
+  const minute = hash[0] % 60;
+  return `${minute} 9 * * *`;
+}
 export const STANDING_TASK_NAME = "Daily progress";
 /** Profile every newly-provisioned box has; matches the route's create default. */
 const DEFAULT_PROFILE = "default";
@@ -307,30 +313,38 @@ export async function runStandingTaskSeedSweep(opts?: {
 
   // Eligibility query: running, not deleted, goal OR first_task present, never
   // seeded. The 0-jobs guard is a per-box check below (can't be a SQL filter).
-  const { data, error } = await db
+  const baseQuery = db
     .from("hermes_instances")
     .select("id, user_id, name, goal, first_task, standing_task_seeded_at")
     .eq("status", "running")
     .is("deleted_at", null)
     .is("standing_task_seeded_at", null)
-    .or("goal.not.is.null,first_task.not.is.null")
-    .limit(QUERY_LIMIT);
+    .or("goal.not.is.null,first_task.not.is.null");
+  const orderedQuery =
+    typeof (baseQuery as unknown as { order?: unknown }).order === "function"
+      ? (baseQuery as unknown as {
+          order: (col: string, opts: { ascending: boolean }) => typeof baseQuery;
+        })
+          .order("updated_at", { ascending: true })
+          .order("id", { ascending: true })
+      : baseQuery;
+  const { data, error } = await orderedQuery.limit(QUERY_LIMIT);
   if (error) throw new Error(`candidate query failed: ${error.message || "query failed"}`);
 
-  let candidates = ((data ?? []) as SeedCandidateRow[]).filter(isSeedEligible);
+  const candidates = ((data ?? []) as SeedCandidateRow[]).filter(isSeedEligible);
   summary.candidates = candidates.length;
   if (candidates.length === 0) return summary;
 
-  if (candidates.length > batchSize) {
-    summary.capHit = true;
-    candidates = candidates.slice(0, batchSize);
-  }
-
-  // One Telegram-connection lookup for the whole (capped) batch.
+  // One Telegram-connection lookup for the candidate pool.
   const telegramIds = await telegramConnections(candidates.map((c) => c.id));
 
   let captured = 0;
+  let processedActionable = 0;
   for (const row of candidates) {
+    if (processedActionable >= batchSize) {
+      summary.capHit = true;
+      break;
+    }
     const userId = row.user_id;
     if (!userId) {
       summary.failed += 1;
@@ -352,11 +366,13 @@ export async function runStandingTaskSeedSweep(opts?: {
       if (existing >= 1) {
         // Stamp anyway: the agent already has a standing task (the user made
         // one), so the loop is live and we never want to re-evaluate this row.
+        processedActionable += 1;
         await stampSeeded(db, row.id, now, summary);
         summary.skipped_existing_jobs += 1;
         continue;
       }
 
+      processedActionable += 1;
       const prompt = buildStandingTaskPrompt(row);
       if (!prompt) {
         // isSeedEligible already filtered these out; defensive.
@@ -367,7 +383,7 @@ export async function runStandingTaskSeedSweep(opts?: {
 
       const created = await createTask(secureInstance, {
         prompt,
-        schedule: STANDING_TASK_SCHEDULE,
+        schedule: buildJitteredStandingTaskSchedule(row.id),
         name: STANDING_TASK_NAME,
         deliver,
       });

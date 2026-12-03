@@ -38,8 +38,9 @@ function intSetting(value: string | undefined, fallback: number, min: number, ma
 }
 
 export function readComputerExportSettings(env: Record<string, string | undefined> = process.env): ComputerExportSettings {
+  const rawEnabled = env.HIVRA_COMPUTER_EXPORT_ENABLED?.trim().toLowerCase();
   return {
-    enabled: env.HIVRA_COMPUTER_EXPORT_ENABLED === "1",
+    enabled: rawEnabled === "1" || rawEnabled === "true",
     bucket: readExportBucketConfig(env),
     maxGiB: intSetting(env.HIVRA_COMPUTER_EXPORT_MAX_GIB, 20, 1, 100),
     keepDays: intSetting(env.HIVRA_COMPUTER_EXPORT_KEEP_DAYS, 7, 1, 7),

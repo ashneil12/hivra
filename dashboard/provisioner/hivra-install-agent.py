@@ -123,8 +123,20 @@ def parse_launch(raw, *, provider_desktop=False):
         if "preparedRuntime" in value:
             runtime = value["preparedRuntime"]
             kind = value.get("agentKind")
-            if (version not in (1, 4) or (kind, runtime) not in (
-                    ("agent-zero", "agent-zero"), ("claude", "bux-dependencies"), ("codex", "bux-dependencies"))
+            universal_ok = (
+                runtime == "universal-base"
+                and version in (1, 4, 5)
+                and (kind in KINDS or kind == "catalog-app")
+            )
+            legacy_ok = (
+                version in (1, 4)
+                and (kind, runtime) in (
+                    ("agent-zero", "agent-zero"),
+                    ("claude", "bux-dependencies"),
+                    ("codex", "bux-dependencies"),
+                )
+            )
+            if ((not universal_ok and not legacy_ok)
                     or value.get("computerSubstrate") != "proxmox-kvm" or value.get("wantBrowser") is not False):
                 raise ValueError()
             expected_fields = expected_fields | {"preparedRuntime"}
@@ -490,6 +502,8 @@ def install_agent(launch, source, *, provider_desktop=None):
         environment["HIVRA_AGENT_ZERO_BAKED"] = "1"
     if launch.get("preparedRuntime") == "bux-dependencies":
         environment["HIVRA_BUX_DEPENDENCIES_BAKED"] = "1"
+    if launch.get("preparedRuntime") == "universal-base":
+        environment["HIVRA_UNIVERSAL_BASE_BAKED"] = "1"
     if launch["tunnelToken"] is not None:
         check_named_tunnel(launch["tunnelToken"], 0)
         check_effective_tunnel(allow_missing=True)
@@ -554,9 +568,10 @@ def install_agent(launch, source, *, provider_desktop=None):
             raise
     elif launch["agentKind"] == "catalog-app":
         # Install the lightweight base box first (gateway, terminal, files, bux
-        # user), then run the validated declarative catalog app installer over
-        # stdin so secrets never appear in argv or environment logs.
+        # user), then start Cloudflare Tunnel registration so it connects in the
+        # background while the catalog app installs Docker and pulls images.
         bootstrap()
+        configure_access(launch, source)
         install_payload = json.dumps({
             "spec": launch["catalogApp"],
             "modelKey": launch["modelKey"],
@@ -572,7 +587,6 @@ def install_agent(launch, source, *, provider_desktop=None):
         )
         # Restart the gateway so it loads /etc/hivra/catalog-app.json.
         service(("restart", "bux-hivra-chat.service"))
-        configure_access(launch, source)
     else:
         bootstrap()
         if launch.get("version") == 4:

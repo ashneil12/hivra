@@ -1,0 +1,138 @@
+{
+  "slug": "trackseerr",
+  "checkedAt": "2026-12-03T09:27:46.494Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "RonFBurgundy/trackseerr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "RonFBurgundy/trackseerr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ronfburgundy/trackseerr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ronfburgundy/trackseerr:latest",
+        "digest": "sha256:f0b139b953b9033705f5914305f028c69dc7bc6a9fa24b2dbb96f46281203437",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.5s",
+      "evidence": {
+        "container": "hivra-verify-trackseerr-xvvqhr",
+        "hostPort": 4396,
+        "image": "ghcr.io/ronfburgundy/trackseerr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-trackseerr-xvvqhr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4396:5250",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-trackseerr-xvvqhr-appdata:/config",
+          "-v",
+          "hivra-verify-trackseerr-xvvqhr-data:/data",
+          "ghcr.io/ronfburgundy/trackseerr:latest"
+        ],
+        "pullStdout": "de: Pull complete\n34e10703baa0: Verifying Checksum\n34e10703baa0: Download complete\n34e10703baa0: Pull complete\n81bc76b0a9bd: Pull complete\n6eb35e55f329: Pull complete\nf23c77180d46: Pull complete\n4849596ae8d3: Pull complete\n4f4fb700ef54: Pull complete\nd5786e9e8685: Pull complete\n53c2abc15e1c: Pull complete\nDigest: sha256:f0b139b953b9033705f5914305f028c69dc7bc6a9fa24b2dbb96f46281203437\nStatus: Downloaded newer image for ghcr.io/ronfburgundy/trackseerr:latest\nghcr.io/ronfburgundy/trackseerr:latest\n",
+        "runStdout": "4c86080d09744fc89005581cc7464e781c359dd266710d33116b478a3894ab63",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.5,
+          "attempts": 3
+        },
+        "memUsage": "124.8MiB / 7.747GiB",
+        "memBytes": 130862285
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-trackseerr-xvvqhr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59348,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"h-full w-full overflow-hidden bg-[#0a0a0a] text-white selection:bg-[#e5a00d] selection:text-black\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>TrackSeerr</title>\n    \n    <!-- PWA & Mobile Meta Tags -->\n    <link rel=\"manifest\" href=\"/manifest.json\" />\n    <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CrKsdEae.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 124.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 130862285,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

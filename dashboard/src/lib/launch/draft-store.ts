@@ -9,6 +9,7 @@ import {
   profileHasBrowser,
   type LaunchCapacityChoice,
   type LaunchDraft,
+  type LaunchDraftLiteHandoff,
   type LaunchDraftTemplate,
   type LaunchGitHubDeployDraft,
   type LaunchDeploymentSnapshot,
@@ -21,7 +22,9 @@ import {
   type LaunchStage,
   type LaunchState,
 } from "./contracts";
+import { MAX_CONTEXT_LEN } from "@/lib/hivra/agent-limits";
 import { GitHubDeployRuntimeSchema, parseGitHubRepoUrl } from "@/lib/hivra/github-deploy";
+import { safeLiteAgentRef } from "./lite-handoff";
 import { launchProfileForTemplate, safeTemplateRef } from "./launch-template";
 
 /** Drafts live in this browser's localStorage under this prefix plus the
@@ -79,6 +82,7 @@ export function createLaunchDraft(): LaunchDraft {
     modelAccess: { ...DEFAULT_MODEL_ACCESS },
     sendMemoryKey: false,
     template: null,
+    liteHandoff: null,
     githubDeploy: null,
     submittedDeployment: null,
     submittedAt: null,
@@ -255,6 +259,26 @@ function safeGitHubDeploy(value: unknown, profileId: LaunchProfileId | null): La
   };
 }
 
+function safeLiteHandoff(value: unknown): LaunchDraftLiteHandoff | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const liteAgentId = safeLiteAgentRef(raw.liteAgentId);
+  const name = typeof raw.name === "string" ? raw.name.trim().slice(0, LAUNCH_NAME_MAX_LENGTH) : "";
+  if (!liteAgentId || !name) return null;
+  const context = typeof raw.context === "string" ? raw.context.trim().slice(0, MAX_CONTEXT_LEN) : "";
+  const noteCount =
+    typeof raw.noteCount === "number" && Number.isInteger(raw.noteCount) && raw.noteCount >= 0
+      ? Math.min(20, raw.noteCount)
+      : 0;
+  return {
+    liteAgentId,
+    name,
+    context,
+    noteCount,
+    sharedMemoryConnected: raw.sharedMemoryConnected === true,
+  };
+}
+
 function safeDraft(value: unknown): LaunchDraft | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
@@ -364,6 +388,7 @@ function safeDraft(value: unknown): LaunchDraft | null {
     // Consent to send a saved memory key is Hermes' only, and only ever true.
     sendMemoryKey: profileId === "hermes" && input.sendMemoryKey === true,
     template: safeTemplate(input.template, profileId),
+    liteHandoff: safeLiteHandoff(input.liteHandoff),
     githubDeploy: safeGitHubDeploy(input.githubDeploy, profileId),
     submittedDeployment: safeSubmittedDeployment(input.submittedDeployment),
     submittedAt: safeTimestamp(input.submittedAt),

@@ -1,0 +1,140 @@
+{
+  "slug": "page-spy-web",
+  "checkedAt": "2026-12-02T22:07:46.498Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "HuolalaTech/page-spy-web is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "HuolalaTech/page-spy-web",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/huolalatech/page-spy-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/huolalatech/page-spy-web:latest",
+        "digest": "sha256:97a5efe4096fd6edcb667717e02c3eecbdf38599b456b96598d8261f79bb4966",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-page-spy-web-5zohup",
+        "hostPort": 3850,
+        "image": "ghcr.io/huolalatech/page-spy-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-page-spy-web-5zohup",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3850:6752",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-page-spy-web-5zohup-log:/app/log",
+          "-v",
+          "hivra-verify-page-spy-web-5zohup-data:/app/data",
+          "ghcr.io/huolalatech/page-spy-web:latest"
+        ],
+        "pullStdout": "ing\n98e2fbf3773a: Waiting\na9986cd6f37d: Verifying Checksum\na9986cd6f37d: Download complete\na9a4783a6904: Verifying Checksum\na9a4783a6904: Download complete\n98e2fbf3773a: Verifying Checksum\n98e2fbf3773a: Download complete\na9986cd6f37d: Pull complete\na9a4783a6904: Pull complete\n98e2fbf3773a: Pull complete\nDigest: sha256:97a5efe4096fd6edcb667717e02c3eecbdf38599b456b96598d8261f79bb4966\nStatus: Downloaded newer image for ghcr.io/huolalatech/page-spy-web:latest\nghcr.io/huolalatech/page-spy-web:latest\n",
+        "runStdout": "a7fa3ee24ee16336bc2f7b6b28781788b4ba3d9b0762246b69314ba9790f5dcf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "10.73MiB / 7.747GiB",
+        "memBytes": 11251220
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-page-spy-web-5zohup",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62686,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>PageSpy</title>\n    <link rel=\"icon\" href=\"./favicon.ico\" />\n    <link rel=\"shortcut icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n    <script>\n      const { href, hash } = win",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BVs3sUqN.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "{\"code\":\"error\",\"data\":null,\"success\":false,\"message\":\"code=405, message=Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11251220,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "calino",
+  "checkedAt": "2026-12-03T09:04:47.363Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Ivan-Malinovski/calino is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Ivan-Malinovski/calino",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ivan-malinovski/calino:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ivan-malinovski/calino:latest",
+        "digest": "sha256:24fb843d23330d53d436a19600a723afc16e96ba626417c33b25982ec0370559",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-calino-otmusg",
+        "hostPort": 4328,
+        "image": "ghcr.io/ivan-malinovski/calino:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-calino-otmusg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4328:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-calino-otmusg-data:/data",
+          "ghcr.io/ivan-malinovski/calino:latest"
+        ],
+        "pullStdout": "exists\n020ddb702a1f: Already exists\nd01380b75b6b: Already exists\n4f4fb700ef54: Already exists\n8168effa59f2: Pulling fs layer\n07b20a10946a: Pulling fs layer\n07b20a10946a: Verifying Checksum\n07b20a10946a: Download complete\n8168effa59f2: Download complete\n8168effa59f2: Pull complete\n07b20a10946a: Pull complete\nDigest: sha256:24fb843d23330d53d436a19600a723afc16e96ba626417c33b25982ec0370559\nStatus: Downloaded newer image for ghcr.io/ivan-malinovski/calino:latest\nghcr.io/ivan-malinovski/calino:latest\n",
+        "runStdout": "386deb5c5e62a2994532344d37abaf579c8fa3de09841b9c980301a7e481a17e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "18.58MiB / 7.747GiB",
+        "memBytes": 19482542
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-calino-otmusg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62053,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/calino-icon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"theme-color\" content=\"#faf9f7\" />\n    <meta\n      http-equiv=\"Content-Security-Policy\"\n      content=\"default-src 'self'; script-src 'self' 'sha256",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/main-BxCjXC2U.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 18.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 19482542,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

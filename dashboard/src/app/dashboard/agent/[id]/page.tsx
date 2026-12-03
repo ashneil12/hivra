@@ -36,7 +36,7 @@ import { AgentWakePanel, WokeUpNote } from "@/components/hivra/AgentWakePanel";
 import { linkNamesManageSection } from "@/components/hivra/useManageSection";
 import { useChatReadiness } from "@/components/hivra/useChatReadiness";
 import { createChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
-import { createSurfaceMetadataCache, surfaceEndpoints, useSurfaceBootstrap, type SurfaceMetadataCache } from "@/components/hivra/useSurfaceBootstrap";
+import { createSurfaceMetadataCache, nativeStartCopy, surfaceEndpoints, useSurfaceBootstrap, type SurfaceAccessStatus, type SurfaceMetadataCache } from "@/components/hivra/useSurfaceBootstrap";
 import { providerReadinessMessage } from "@/lib/hivra/provider-readiness-contract";
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
 import { ResourceSurfaceNavigation } from "@/components/hivra/ResourceSurfaceNavigation";
@@ -48,6 +48,8 @@ import { AgentDesktopEntry } from "@/components/hivra/AgentDesktopEntry";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
 import { HivraProviderWorkspace } from "@/components/hivra/HivraProviderWorkspace";
 import { AgentSoftwareChip } from "@/components/hivra/AgentSoftwareChip";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
+import { AgentSharedMemoryCard } from "@/components/dashboard/AgentSharedMemoryCard";
 import type { ManageSectionId } from "@/lib/hivra/manage-sections";
 import { ResourceSwitcher } from "@/components/hivra/ResourceSwitcher";
 import { AgentShell } from "@/components/hivra/agent-shell/AgentShell";
@@ -349,6 +351,8 @@ function AuthenticatedSurface({
   expected = true,
   active = true,
   onAccessReady,
+  onStatusChange,
+  displayName,
   connectName,
 }: {
   url: string;
@@ -366,6 +370,10 @@ function AuthenticatedSurface({
   active?: boolean;
   /** Called once the runtime is verified and the surface is being opened. */
   onAccessReady?: () => void;
+  /** Reports surface access status so the page shell reflects starting state accurately. */
+  onStatusChange?: (status: SurfaceAccessStatus | null) => void;
+  /** Friendly name shown in the styled starting screen while the embedded app boots. */
+  displayName?: string;
   /** When set, this surface can be handed to an external app (e.g. Agent Zero's
       desktop app "Add remote Instance") via a connect link or its sign-in form. */
   connectName?: string;
@@ -380,6 +388,7 @@ function AuthenticatedSurface({
   const metadataCache = useContext(SurfaceMetadataContext);
   const {
     status: accessStatus,
+    agentKind: surfaceAgentKind,
     generation,
     starting,
     stalled,
@@ -389,6 +398,13 @@ function AuthenticatedSurface({
     formRef,
     retry,
   } = useSurfaceBootstrap({ url, token, active, recheck: signInEpoch, metadataCache, surface, expected });
+  const surfaceCopy = displayName ? nativeStartCopy(surfaceAgentKind, displayName) : { starting, stalled };
+  useLayoutEffect(() => {
+    onStatusChange?.(accessStatus);
+    return () => {
+      onStatusChange?.(null);
+    };
+  }, [accessStatus, onStatusChange]);
   const missingToken = !token;
   // With no src attribute, bare feature names target the initial document's
   // origin, not the guest reached by POST. Scope each permission to the same
@@ -795,15 +811,15 @@ function AuthenticatedSurface({
         <div className={styles.statusPanel} role="status">
           {accessStatus === "checking" || accessStatus === "starting" ? <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}><ThinkingOrb size={32} state="connecting" /></div> : null}
           <div className="serif" style={{ fontSize: 22, color: "var(--ink-black)", marginBottom: 8 }}>
-            {accessStatus === "checking" ? "Connecting securely…" : accessStatus === "starting" ? starting.title : accessStatus === "stalled" ? stalled.title : accessStatus === "upgrade-required" ? "Connection update needed" : "Couldn’t verify secure access"}
+            {accessStatus === "checking" ? "Connecting securely…" : accessStatus === "starting" ? surfaceCopy.starting.title : accessStatus === "stalled" ? surfaceCopy.stalled.title : accessStatus === "upgrade-required" ? "Connection update needed" : "Couldn’t verify secure access"}
           </div>
           <p style={{ fontSize: 13, maxWidth: 460, margin: "0 auto", lineHeight: 1.6 }}>
             {accessStatus === "checking"
               ? "Checking this computer’s connection service."
               : accessStatus === "starting"
-                ? starting.detail
+                ? surfaceCopy.starting.detail
                 : accessStatus === "stalled"
-                  ? stalled.detail
+                  ? surfaceCopy.stalled.detail
                   : accessStatus === "upgrade-required"
                     ? "This computer uses an older connection service. It needs a runtime update before this surface can be opened securely. Your computer and its data are unchanged."
                     : missingToken
@@ -971,8 +987,8 @@ function RetainedTerminal({ active, surfaceId, label, sessionName, ...surface }:
 // Embedded web dashboard (Aeon) — the box hosts a Next.js app on a loopback
 // port; the box's token-gated proxy fronts it under /aeon. Rendered in an iframe
 // just like the terminal/browser surfaces.
-function DashboardView({ url, token, label, onManage, surfaceId, active = true, connectName }: { url: string; token: string; label: string; onManage: () => void; surfaceId?: string; active?: boolean; connectName?: string }) {
-  return <AuthenticatedSurface url={url} token={token} label={label} background="var(--bg-surface)" permissions={["clipboard-read", "clipboard-write"]} onManage={onManage} surfaceId={surfaceId} surface="agent-runtime" active={active} connectName={connectName} />;
+function DashboardView({ url, token, label, onManage, surfaceId, active = true, connectName, displayName, onStatusChange }: { url: string; token: string; label: string; onManage: () => void; surfaceId?: string; active?: boolean; connectName?: string; displayName?: string; onStatusChange?: (status: SurfaceAccessStatus | null) => void }) {
+  return <AuthenticatedSurface url={url} token={token} label={label} background="var(--bg-surface)" permissions={["clipboard-read", "clipboard-write"]} onManage={onManage} surfaceId={surfaceId} surface="agent-runtime" active={active} connectName={connectName} displayName={displayName} onStatusChange={onStatusChange} />;
 }
 
 // Live browser — the agent's real Chrome (headful on the box's Xvfb), streamed
@@ -1260,7 +1276,30 @@ function AuthenticatedAgentPage() {
   // the sleep switch off, every agent reads as awake and none of this runs.
   const sleepView = agent?.id === id ? agentSleepView(agent) : "awake";
   const awake = sleepView === "awake";
-  const wake = useAgentWake(id, sleepView, agent?.id === id ? agent.sleep_state : undefined, () => setReloadKey((k) => k + 1), agent?.id === id, retainKvmChat && tab === "chat", tab === "chat");
+  const cachedType = (() => {
+    const body = resourceInventory.getSnapshot().hivra.body as { data?: { agents?: Array<{ id?: unknown; type?: unknown }> } } | null | undefined;
+    const found = body?.data?.agents?.find((item) => item?.id === id);
+    return typeof found?.type === "string" ? found.type : null;
+  })();
+  const knownNonChatAgent = cachedType !== null && cachedType !== "claude-code" && cachedType !== "codex";
+  const waitForChatEligibility = tab === "chat" && !knownNonChatAgent;
+  const wake = useAgentWake(id, sleepView, agent?.id === id ? agent.sleep_state : undefined, (serverGeneration) => {
+    if (typeof serverGeneration === "number") {
+      setAgent((prev) => {
+        if (!prev || prev.id !== id || prev.sleep_state === "awake") return prev;
+        if (serverGeneration < sleepGenerationOf(prev)) return prev;
+        return { ...prev, sleep_state: "awake", sleep_generation: serverGeneration };
+      });
+    }
+    setReloadKey((k) => k + 1);
+  }, agent?.id === id, retainKvmChat && tab === "chat", waitForChatEligibility);
+  const [dashboardSurface, setDashboardSurface] = useState<{ agentId: string; status: SurfaceAccessStatus } | null>(null);
+  const handleDashboardStatusChange = useCallback((nextStatus: SurfaceAccessStatus | null) => {
+    setDashboardSurface((prev) => {
+      if (nextStatus === null) return prev?.agentId === id ? null : prev;
+      return prev?.agentId === id && prev.status === nextStatus ? prev : { agentId: id, status: nextStatus };
+    });
+  }, [id]);
   // The surfaces start fresh after every wake: their connections died with the sleep.
   const wakeEpoch = agentSleepUiEnabled() && agent?.id === id ? sleepGenerationOf(agent) : 0;
   const surfaceEpoch = wakeEpoch ? `:g${wakeEpoch}` : "";
@@ -1702,6 +1741,14 @@ function AuthenticatedAgentPage() {
   const isFreePlan = agent.deployment_mode !== "self-managed" && Boolean(plan && (!plan.subscribed || plan.key === "free"));
   const managePanel = (
     <SurfaceCodeBoundary>
+      {!isComputer && isSharedMemoryCompatibleType(agent.type) ? (
+        <AgentSharedMemoryCard
+          agentId={agent.id}
+          agentName={agent.name}
+          agentType={agent.type}
+          lazy
+        />
+      ) : null}
       <HivraManage
         key={agent.id}
         agent={agent}
@@ -1738,7 +1785,7 @@ function AuthenticatedAgentPage() {
         />
       ) : null}
 
-      {wake.wokeMs !== null && awake ? <WokeUpNote ms={wake.wokeMs} /> : null}
+      {wake.wokeMs !== null && awake && !(effectiveTab === "aeon" && (!dashboardSurface || dashboardSurface.agentId !== agent.id || dashboardSurface.status === "checking" || dashboardSurface.status === "starting")) ? <WokeUpNote ms={wake.wokeMs} /> : null}
 
       <div id={WORK_PANE_ID} className={styles.workPane} style={{ flex: 1, minHeight: 0, position: "relative" }}>
         {/* A desktop session is expensive to establish and is revoked when this
@@ -1826,7 +1873,7 @@ function AuthenticatedAgentPage() {
           </div>
         ) : null}
         {showManage || (showChat && showRetainedChat) ? null : !awake ? (
-          <AgentWakePanel name={agent.name} failure={wake.failure} onRetry={wake.retry} resting={wake.resting} />
+          <AgentWakePanel name={agent.name} failure={wake.failure} onRetry={wake.retry} resting={wake.resting} sleepState={agent.sleep_state} stored={Boolean(agent.sleep_stored_at)} />
         ) : provisioning && !setupIssue && agent.computer_profile === "windows" && agent.deployment_mode === "self-managed" ? (
           <div style={{ padding: "clamp(32px, 6vw, 56px) clamp(16px, 4vw, 40px)", maxHeight: "100%", overflowY: "auto", textAlign: "center", color: "var(--text-muted)" }}>
             <div role="status" aria-live="polite">
@@ -1897,7 +1944,7 @@ function AuthenticatedAgentPage() {
             // own gate + auto-login handle access. ONLY Aeon (connect:"github") ever
             // sees HivraGitHubConnect, whose "your Aeon fork" copy is Aeon-specific.
             <DashboardView url={`${agent.chat_url.replace(/\/$/, "")}${dashboardPath}`}
-              token={tok} label={`${def?.name || "Agent"} · dashboard`} surfaceId="aeon" active={effectiveTab === "aeon"} onManage={() => selectTab("manage")} connectName={def?.name} />
+              token={tok} label={`${def?.name || "Agent"} · dashboard`} surfaceId="aeon" active={effectiveTab === "aeon"} onManage={() => selectTab("manage")} connectName={def?.name} displayName={agent.name || def?.name} onStatusChange={handleDashboardStatusChange} />
           ) : (
             <HivraGitHubConnect boxUrl={agent.chat_url} boxId={agent.id} onDone={refreshChatReadiness} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} defaultManagedCredits={Boolean(agent.managed_venice)} />
           )
@@ -2027,7 +2074,7 @@ function AuthenticatedAgentPage() {
           {({ settings, busy, suggestion }) => (
           <AgentShell
             name={`${agent.emoji ? `${agent.emoji} ` : ""}${agent.name}`}
-            status={setupIssue ? "error" : provisioning ? activity.label : sleepView === "asleep" ? "asleep" : sleepView === "waking" ? "waking up" : agent.status}
+            status={setupIssue ? "error" : provisioning ? activity.label : sleepView === "asleep" ? "asleep" : sleepView === "waking" ? "waking up" : (effectiveTab === "aeon" && awake && agent.status === "running" && Boolean(agent.chat_url) && dashboardSurface?.agentId === agent.id && (dashboardSurface.status === "stalled" || dashboardSurface.status === "unavailable" || dashboardSurface.status === "upgrade-required")) ? "error" : agent.status}
             nameTitle={isComputer ? undefined : computerNote}
             switcher={<ResourceSwitcher variant="sidebar" showKind={false} currentUid={agent.id} name={`${agent.emoji ? `${agent.emoji} ` : ""}${agent.name}`} kind={switcherKind} />}
             titleExtras={isComputer ? null : <AgentSoftwareChip agent={agent} onOpen={openManageUpdates} />}
@@ -2041,7 +2088,7 @@ function AuthenticatedAgentPage() {
             surfaceNote={{ browser: "View only" }}
             homeLabel={isDashboard ? def?.name : undefined}
             quickSettings={settings}
-            busy={busy}
+            busy={busy ?? (effectiveTab === "aeon" && awake && agent.status === "running" && Boolean(agent.chat_url) && dashboardSurface?.agentId === agent.id && dashboardSurface.status === "starting" ? "Starting" : null)}
             suggestion={suggestion}
           >
             {content}

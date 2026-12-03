@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { AlertTriangle, ArrowRight, ExternalLink, GitBranch, Loader2, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, ArrowRight, Check, Copy, ExternalLink, GitBranch, Loader2, ShieldAlert } from "lucide-react";
 
 import {
   describeGitHubRuntimeImages,
@@ -15,6 +15,7 @@ import type { LaunchGitHubDeployDraft } from "@/lib/launch/contracts";
 import styles from "./GitHubDeployPanel.module.css";
 
 interface Props {
+  initialRepoUrl?: string | null;
   onSelectGitHubDeploy: (selection: {
     name: string;
     resources: { cpu: number; ram: number };
@@ -30,9 +31,22 @@ function sourceLabel(source: GitHubInspectResponse["detection"]["source"]): stri
       return "README Docker";
     case "dockerfile-image":
       return "Dockerfile";
+    case "pasted-snippet":
+      return "Pasted config";
     case "manual":
       return "Manual setup";
   }
+}
+
+function displayLicenseLabel(repo: GitHubInspectResponse["repo"]): string {
+  if (repo.licenseSpdx && repo.licenseSpdx !== "NOASSERTION") {
+    return repo.licenseSpdx;
+  }
+  const cleanName = repo.licenseName?.trim();
+  if (cleanName && cleanName.toLowerCase() !== "other") {
+    return cleanName;
+  }
+  return "Custom / Source-available";
 }
 
 function parseEnvLines(text: string): Record<string, string> {
@@ -56,15 +70,19 @@ function formatEnvLines(env: Record<string, string> | undefined): string {
     .join("\n");
 }
 
-export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
-  const [url, setUrl] = useState("");
+export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy }: Props) {
+  const [url, setUrl] = useState(initialRepoUrl ?? "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inspected, setInspected] = useState<GitHubInspectResponse | null>(null);
   const [licenseAccepted, setLicenseAccepted] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [snippetInput, setSnippetInput] = useState("");
+  const autoInspectedRef = useRef<string | null>(null);
 
-  // Editable docker-web overrides (used for manual fallback or user tweaks)
+  // Editable container overrides (used for manual fallback or user tweaks)
   const [customizing, setCustomizing] = useState(false);
+  const [hasEditedFields, setHasEditedFields] = useState(false);
   const [imageInput, setImageInput] = useState("");
   const [portInput, setPortInput] = useState("8080");
   const [healthPathInput, setHealthPathInput] = useState("/");
@@ -73,12 +91,14 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
   const [secretsText, setSecretsText] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const applyInspected = (data: GitHubInspectResponse) => {
+  const applyInspected = useCallback((data: GitHubInspectResponse) => {
     setInspected(data);
     setLicenseAccepted(false);
     setValidationError(null);
+    setCopiedLink(false);
     const isManual = data.runtime === null;
     setCustomizing(isManual);
+    setHasEditedFields(isManual);
 
     if (data.runtime?.kind === "docker-web") {
       setImageInput(`${data.runtime.imageRepo}:${data.runtime.imageTag}`);
@@ -108,45 +128,84 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
       setEnvText(formatEnvLines(data.manualHints.env));
       setSecretsText(data.manualHints.generatedSecrets.join(", "));
     }
-  };
+  }, []);
+
+  const runInspect = useCallback(
+    async (targetUrl: string, snippet?: string) => {
+      const trimmed = targetUrl.trim();
+      if (!trimmed) {
+        setError("Paste a public GitHub repository URL first.");
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      setValidationError(null);
+      try {
+        const body: { url: string; snippet?: string } = { url: trimmed };
+        if (snippet && snippet.trim()) {
+          body.snippet = snippet.trim();
+        }
+        const response = await fetch("/api/hivra/github-deploy/inspect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const json = (await response.json().catch(() => null)) as
+          | { data?: GitHubInspectResponse; error?: string }
+          | null;
+        if (!response.ok || !json?.data) {
+          setInspected(null);
+          setError(json?.error || "Could not inspect that GitHub repository.");
+          return;
+        }
+        applyInspected(json.data);
+      } catch {
+        setInspected(null);
+        setError("Network error while inspecting that GitHub repository. Try again.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyInspected],
+  );
+
+  useEffect(() => {
+    const trimmed = initialRepoUrl?.trim();
+    if (!trimmed || autoInspectedRef.current === trimmed) return;
+    autoInspectedRef.current = trimmed;
+    setUrl(trimmed);
+    void runInspect(trimmed);
+  }, [initialRepoUrl, runInspect]);
 
   const handleInspect = async (event: FormEvent) => {
     event.preventDefault();
-    const trimmed = url.trim();
-    if (!trimmed) {
-      setError("Paste a public GitHub repository URL first.");
+    await runInspect(url);
+  };
+
+  const handleApplySnippet = async () => {
+    if (!snippetInput.trim()) {
+      setError("Paste a docker run command or docker-compose.yml snippet first.");
       return;
     }
-    setLoading(true);
-    setError(null);
-    setValidationError(null);
+    await runInspect(url, snippetInput);
+  };
+
+  const handleCopyDropInLink = async () => {
+    if (!inspected || typeof window === "undefined") return;
+    const shareUrl = `${window.location.origin}/dashboard/launch?github=${encodeURIComponent(inspected.repo.fullName)}`;
     try {
-      const response = await fetch("/api/hivra/github-deploy/inspect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: trimmed }),
-      });
-      const json = (await response.json().catch(() => null)) as
-        | { data?: GitHubInspectResponse; error?: string }
-        | null;
-      if (!response.ok || !json?.data) {
-        setInspected(null);
-        setError(json?.error || "Could not inspect that GitHub repository.");
-        return;
-      }
-      applyInspected(json.data);
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
-      setInspected(null);
-      setError("Network error while inspecting that GitHub repository. Try again.");
-    } finally {
-      setLoading(false);
+      // Clipboard unavailable in restricted context
     }
   };
 
   const buildActiveRuntime = (): { ok: true; runtime: GitHubDeployRuntime } | { ok: false; message: string } => {
     if (!inspected) return { ok: false, message: "Inspect a repository first." };
-    // If the user didn't customize a detected docker-stack, use it directly.
-    if (!customizing && inspected.runtime) {
+    // Preserve the detected spec verbatim unless the user edited a field.
+    if (!hasEditedFields && inspected.runtime) {
       return { ok: true, runtime: inspected.runtime };
     }
     const rawImage = imageInput.trim();
@@ -166,6 +225,40 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
       .map((s) => s.trim())
       .filter(Boolean);
 
+    // If the detected spec is a docker-stack, patch its web service in place
+    // so supporting services (databases, queues) stay intact.
+    if (inspected.runtime?.kind === "docker-stack") {
+      const baseStack = inspected.runtime;
+      const updatedServices = baseStack.services.map((svc) => {
+        if (svc.name !== baseStack.web.service) return svc;
+        return {
+          ...svc,
+          imageRepo,
+          imageTag,
+          ...(Object.keys(env).length > 0 ? { env } : { env: undefined }),
+          ...(generatedSecrets.length > 0 ? { generatedSecrets } : { generatedSecrets: undefined }),
+        };
+      });
+      const candidateStack = {
+        ...baseStack,
+        services: updatedServices,
+        web: {
+          ...baseStack.web,
+          containerPort,
+          hostPort: GITHUB_APP_HOST_PORT,
+          healthPath,
+        },
+      };
+      const parsedStack = GitHubDeployRuntimeSchema.safeParse(candidateStack);
+      if (!parsedStack.success) {
+        return {
+          ok: false,
+          message: parsedStack.error.issues[0]?.message || "Check the container image, port, and env vars.",
+        };
+      }
+      return { ok: true, runtime: parsedStack.data };
+    }
+
     const candidate = {
       kind: "docker-web" as const,
       imageRepo,
@@ -176,6 +269,15 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
       volumes: [{ name: "data", mountPath }],
       ...(Object.keys(env).length > 0 ? { env } : {}),
       ...(generatedSecrets.length > 0 ? { generatedSecrets } : {}),
+      ...(inspected.runtime?.kind === "docker-web" && inspected.runtime.seccompProfile
+        ? { seccompProfile: inspected.runtime.seccompProfile }
+        : {}),
+      ...(inspected.runtime?.kind === "docker-web" && inspected.runtime.shmSizeMb !== undefined
+        ? { shmSizeMb: inspected.runtime.shmSizeMb }
+        : {}),
+      ...(inspected.runtime?.kind === "docker-web" && inspected.runtime.stopTimeoutSeconds
+        ? { stopTimeoutSeconds: inspected.runtime.stopTimeoutSeconds }
+        : {}),
       proxyMode: "standard" as const,
     };
 
@@ -212,7 +314,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
         licenseUrl: inspected.repo.licenseUrl,
         licenseCategory: inspected.repo.licenseCategory,
         licenseAccepted: true,
-        detectionSource: customizing && !inspected.runtime ? "manual" : inspected.detection.source,
+        detectionSource: hasEditedFields && !inspected.runtime ? "manual" : inspected.detection.source,
         detectedFile: inspected.detection.detectedFile,
         warnings: inspected.detection.warnings,
         runtime: built.runtime,
@@ -225,6 +327,10 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
         inspected.repo.fullName,
         inspected.repo.licenseSpdx,
         inspected.repo.licenseCategory,
+        {
+          licenseName: inspected.repo.licenseName,
+          nonCommercialOnly: inspected.repo.nonCommercialOnly,
+        },
       )
     : null;
 
@@ -237,7 +343,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
             Deploy from a GitHub link
           </h2>
           <p className={styles.subtitle}>
-            Paste any public GitHub repo with Docker or Compose. Hivra detects how it runs so you can launch it on your own computer.
+            Paste any public GitHub repo with Docker or Compose, including source-available apps you deploy onto your own computer under their upstream license.
           </p>
         </div>
       </div>
@@ -262,6 +368,30 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
         </button>
       </form>
 
+      <details className={styles.snippetDetails}>
+        <summary>Have a docker run command or docker-compose.yml from docs? Paste it here</summary>
+        <div className={styles.snippetBody}>
+          <textarea
+            rows={4}
+            className={styles.snippetTextarea}
+            aria-label="Docker Compose or docker run snippet"
+            placeholder={"docker run -p 8080:8080 ghcr.io/owner/app:latest\n# or paste a docker-compose.yml"}
+            value={snippetInput}
+            onChange={(e) => setSnippetInput(e.target.value)}
+          />
+          <div className={styles.snippetActions}>
+            <button
+              type="button"
+              className={styles.detectButton}
+              disabled={loading || !url.trim() || !snippetInput.trim()}
+              onClick={() => void handleApplySnippet()}
+            >
+              Parse pasted config
+            </button>
+          </div>
+        </div>
+      </details>
+
       {error ? (
         <div className={styles.error} role="alert">
           <AlertTriangle size={15} aria-hidden />
@@ -282,6 +412,14 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                 {inspected.repo.fullName}
                 <ExternalLink size={13} aria-hidden />
               </a>
+              <button
+                type="button"
+                className={styles.copyLinkButton}
+                onClick={() => void handleCopyDropInLink()}
+              >
+                {copiedLink ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                {copiedLink ? "Copied" : "Copy drop-in link"}
+              </button>
             </div>
             <div className={styles.badges}>
               <span className={styles.badge}>{sourceLabel(inspected.detection.source)}</span>
@@ -290,10 +428,11 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                   inspected.repo.licenseCategory === "osi-approved" ? styles.badgeOk : styles.badgeWarn
                 }`}
               >
-                {inspected.repo.licenseSpdx && inspected.repo.licenseSpdx !== "NOASSERTION"
-                  ? inspected.repo.licenseSpdx
-                  : "Custom / Source-available"}
+                {displayLicenseLabel(inspected.repo)}
               </span>
+              {inspected.repo.nonCommercialOnly ? (
+                <span className={`${styles.badge} ${styles.badgeDanger}`}>Non-commercial license</span>
+              ) : null}
             </div>
           </div>
 
@@ -347,6 +486,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                   placeholder="ghcr.io/owner/app:latest"
                   onChange={(e) => {
                     setCustomizing(true);
+                    setHasEditedFields(true);
                     setImageInput(e.target.value);
                   }}
                 />
@@ -360,6 +500,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                   value={portInput}
                   onChange={(e) => {
                     setCustomizing(true);
+                    setHasEditedFields(true);
                     setPortInput(e.target.value);
                   }}
                 />
@@ -372,22 +513,26 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                   placeholder="/"
                   onChange={(e) => {
                     setCustomizing(true);
+                    setHasEditedFields(true);
                     setHealthPathInput(e.target.value);
                   }}
                 />
               </label>
-              <label className={styles.field}>
-                <span>Persistent data path</span>
-                <input
-                  type="text"
-                  value={volumeMountInput}
-                  placeholder="/data"
-                  onChange={(e) => {
-                    setCustomizing(true);
-                    setVolumeMountInput(e.target.value);
-                  }}
-                />
-              </label>
+              {inspected.runtime?.kind !== "docker-stack" ? (
+                <label className={styles.field}>
+                  <span>Persistent data path</span>
+                  <input
+                    type="text"
+                    value={volumeMountInput}
+                    placeholder="/data"
+                    onChange={(e) => {
+                      setCustomizing(true);
+                      setHasEditedFields(true);
+                      setVolumeMountInput(e.target.value);
+                    }}
+                  />
+                </label>
+              ) : null}
               <label className={`${styles.field} ${styles.fieldFull}`}>
                 <span>Environment variables (KEY=VALUE, one per line)</span>
                 <textarea
@@ -396,6 +541,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                   placeholder="APP_URL=${HIVRA_PUBLIC_ORIGIN}"
                   onChange={(e) => {
                     setCustomizing(true);
+                    setHasEditedFields(true);
                     setEnvText(e.target.value);
                   }}
                 />
@@ -408,6 +554,7 @@ export function GitHubDeployPanel({ onSelectGitHubDeploy }: Props) {
                   placeholder="APP_SECRET, ADMIN_PASSWORD"
                   onChange={(e) => {
                     setCustomizing(true);
+                    setHasEditedFields(true);
                     setSecretsText(e.target.value);
                   }}
                 />

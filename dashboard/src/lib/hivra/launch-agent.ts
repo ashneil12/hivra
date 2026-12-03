@@ -4,6 +4,8 @@
 // launchHivraAgentForUser directly for a known owner.
 
 import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { issueProvisionCallbackConfig, type ProvisionCallbackConfig } from "@/lib/hivra/provision-callback";
+import { resolveUniversalBaseImageSha256 } from "@/lib/hivra/universal-standby-store";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { supabaseAdmin } from "@/lib/supabase";
@@ -21,6 +23,7 @@ import { catalogAppRequiresPinnedDigest } from "@/lib/hivra/catalog-manifests/la
 import {
   buildCatalogAppLaunchSpec,
   getCatalogAppManifest,
+  isCatalogAppId,
   isCatalogAppLaunchable,
   UNIVERSAL_CATALOG_IDS,
   type CatalogAppLaunchSpec,
@@ -57,7 +60,7 @@ import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement
 import { decideProvisionSeatFunding } from "@/lib/billing/provision-seat-funding";
 import { CANARY_QA_HOLDER_NAME, readCanaryQaHolderEnrollment } from "@/lib/hivra/canary-qa-holder";
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
-import { canaryIdleHibernateEnabled } from "@/lib/hivra/canary-idle-hibernate";
+import { canaryDefaultPaidSleepPolicy, canaryIdleHibernateEnabled } from "@/lib/hivra/canary-idle-hibernate";
 import { HERMES_STANDBY_CPU_UNITS, HERMES_STANDBY_PROVISIONER_VERSIONS, parseHermesStandbyIdentity, type HermesStandby } from "@/lib/hivra/hermes-standby";
 import { parseSleepMode, supportsIdleNap } from "@/lib/hivra/agent-sleep-policy";
 import type { SeatFunding } from "@/lib/hivra/seat-funding";
@@ -149,6 +152,7 @@ import {
   HIVRA_AGENT_VM_STORAGE_HEADROOM_GB,
   isCompatibleProxmoxProvisionerVersion,
   provisionerVersionMeetsRuntimeMinimum,
+  CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID,
   CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID,
   provisionerSupportsActivityTelemetry,
   provisionerSupportsHostCapacityAdmission,
@@ -267,11 +271,15 @@ function submittedLaunchRequestIntent(
 // Phase 1 (synchronous over SSH): pick a free VMID in range, kick the host
 // orchestrator in the background (it does VM create + provisioner + tunnel,
 // ~10 min), and print a marker so this call returns in seconds.
-type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies"; digest: string };
-const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero"];
+type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies" | "universal-base"; digest: string };
+const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server"];
 const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
 function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: string | undefined, agentKind: string) {
+  if (kind === "universal-base") {
+    return ["2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1", "2026.12.03.2"].includes(version ?? "")
+      && ["catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon"].includes(agentKind);
+  }
   if (kind === "agent-zero" || kind === "bux-dependencies") {
     return (version === PREPARED_RUNTIME_BUNDLE_VERSION || HERMES_STANDBY_PROVISIONER_VERSIONS.includes(version ?? ""))
       && (kind === "agent-zero" ? agentKind === kind : agentKind === "claude" || agentKind === "codex");
@@ -337,6 +345,8 @@ export function phase1Script(params: {
   activityTelemetry?: ActivityCollectorCredential | null;
   /** Validated manifest runtime spec for agentKind === "catalog-app". */
   catalogAppSpec?: CatalogAppLaunchSpec | null;
+  /** Optional signed host->dashboard progress & ready push callback. */
+  provisionCallback?: ProvisionCallbackConfig | null;
 }): string {
   const runtime = params.portableRuntime ?? null;
   const runtimePaths = runtime ?? params.managedRuntimePaths;
@@ -409,12 +419,17 @@ fi`
       `HIVRA_HERMES_STANDBY_CLAIM_GENERATION=${shellQuote(standby.generation)}`,
       `HIVRA_HERMES_STANDBY_HOST=${shellQuote(standby.host)}`,
     ] : []),
-    ...(preparedImage?.kind === "agent-zero" || preparedImage?.kind === "bux-dependencies"
+    ...(preparedImage?.kind === "agent-zero" || preparedImage?.kind === "bux-dependencies" || preparedImage?.kind === "universal-base"
       ? [`HIVRA_PREPARED_RUNTIME=${shellQuote(preparedImage.kind)}`] : []),
   ].join(" ") + " ";
-  const batchQemuAdmission = !runtime
-    && ["2026.11.27.3", "2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].includes(params.canaryProvisionerVersion ?? "")
-    && ["hermes", "claude", "codex", "openclaw", "deepseek-harness", "agent-zero"].includes(params.agentKind);
+  const canaryVer = params.canaryProvisionerVersion ?? "";
+  const isModernCanaryBundle = HERMES_STANDBY_PROVISIONER_VERSIONS.includes(canaryVer);
+  const batchQemuAdmission = !runtime && (
+    (["2026.11.27.3", "2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].includes(canaryVer)
+      && ["hermes", "claude", "codex", "openclaw", "deepseek-harness", "agent-zero"].includes(params.agentKind))
+    || (isModernCanaryBundle
+      && ["catalog-app", "openbot", "nuphos", "aeon", "linux-desktop", "linux-server"].includes(params.agentKind))
+  );
   const hostCapacityAdmission = canaryMemoryOvercommitShell(params.memoryOvercommit)
     + (batchQemuAdmission ? "HIVRA_CAPACITY_BATCH_QEMU=1 " : "") + buildHostCapacityAdmissionCommand({
     provisionerDirectory: runtimePaths.provisionerDirectory,
@@ -435,6 +450,11 @@ if [ "$STORAGE_AVAILABLE_KB" -lt "$STORAGE_REQUIRED_KB" ]; then
   exit 1
 fi`
     : "";
+  // Sealed Canary bundles natively read HIVRA_SECRET_ENV_FILE, stamp ownership
+  // tags + write /run/hivra-provision/$VMID.allocated right after qm create,
+  // and release FD 8 after qm start. Using the native kickoff avoids waiting
+  // ~45s in the legacy QM_WRAPPER lock-guardian during POST /api/hivra/agents.
+  const nativeAtomicKickoff = Boolean(runtime) || isModernCanaryBundle;
   const kickoff = standby
     ? `(
   exec 8>&-
@@ -444,7 +464,7 @@ fi`
 PROVISION_PID=$!
 printf '%s\\n' "$PROVISION_PID" > "$PIDFILE"
 disown`
-    : runtime
+    : nativeAtomicKickoff
     ? `nohup env HIVRA_PID_FILE="$PIDFILE" HIVRA_SECRET_ENV_FILE="$SECRET_ENV_FILE" HIVRA_OPERATION_ID=${shellQuote(params.operationId)} HIVRA_BINDING_TAG=${shellQuote(params.infrastructureBindingTag)} HIVRA_ALLOCATION_LOCK_FD=8 ${hostEnvironment}HIVRA_WANT_BROWSER=${shellQuote(wantBrowserEnvValue)} HIVRA_SUBNET_PREFIX=${shellQuote(params.subnetPrefix)} HIVRA_GW=${shellQuote(params.gateway)} bash ${shellQuote(provisionerDirectory)}/hivra-provision-on-host.sh "$VMID" "$OCTET" "${params.cpu}" "${params.memMb}" "${params.agentKind}" "${params.cpuLimit}" >> "$LOG" 2>&1 < /dev/null &
 PROVISION_PID=$!
 printf '%s\\n' "$PROVISION_PID" > "$PIDFILE"
@@ -721,6 +741,9 @@ write_secret_b64() { printf '%s' "$1" | base64 -w 0; printf '\n'; }
   printf 'HIVRA_HERMES_MODEL_B64='; write_secret_b64 ${shellQuote(params.model ?? "")}
   ${activityTelemetryHandoff}
   ${params.catalogAppSpec ? `printf 'HIVRA_CATALOG_APP_B64='; write_secret_b64 ${shellQuote(JSON.stringify(params.catalogAppSpec))}` : ""}
+  ${params.provisionCallback ? `printf 'HIVRA_CALLBACK_URL_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.url)}
+  printf 'HIVRA_CALLBACK_TOKEN_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.token)}
+  printf 'HIVRA_CALLBACK_AGENT_ID_B64='; write_secret_b64 ${shellQuote(params.provisionCallback.agentId)}` : ""}
 } > "$SECRET_ENV_FILE"
 if [ "$HIVRA_ACTIVITY_STAGE" = 1 ]; then echo ${ACTIVITY_CREDENTIAL_STAGED}; fi
 ${kickoff}
@@ -1310,12 +1333,22 @@ export async function launchHivraAgentForUser(
     // A Linux computer without a desktop is a new provisioner kind and placement
     // key, so a host bundle that predates it cannot run it by accident. Every
     // universal catalog manifest shares the single "catalog-app" placement key.
-    const compatibilityRuntimeId = headless ? "linux-server" : (catalogManifest || parsedGithubDeploySpec) ? "catalog-app" : type;
     const catalogAppSpec = catalogManifest
       ? buildCatalogAppLaunchSpec(catalogManifest)
       : parsedGithubDeploySpec
         ? buildGitHubAppLaunchSpec(name, parsedGithubDeploySpec)
         : null;
+    const usesContainerSandbox = Boolean(
+      catalogAppSpec && (
+        (catalogAppSpec.runtime.kind === "docker-web"
+          && (catalogAppSpec.runtime.seccompProfile !== undefined || catalogAppSpec.runtime.shmSizeMb !== undefined))
+        || (catalogAppSpec.runtime.kind === "docker-stack"
+          && catalogAppSpec.runtime.services.some(
+            (svc) => svc.seccompProfile !== undefined || svc.shmSizeMb !== undefined,
+          ))
+      ),
+    );
+    const compatibilityRuntimeId = headless ? "linux-server" : catalogAppSpec ? "catalog-app" : type;
     const desktopControlOrigin = type === "linux-desktop" ? activityControlOrigin() : null;
     if (type === "linux-desktop" && (!desktopControlOrigin || !isTunnelConfigured())) {
       return apiError(
@@ -1510,6 +1543,7 @@ export async function launchHivraAgentForUser(
     let stickyHost: string | null = null;
     let explicitClaudeHost: string | null = null;
     let preferSleepPlacement = false;
+    let precheckedWakeCapacity: Awaited<ReturnType<typeof checkHostWakeCapacity>> | null = null;
     let seatFunding: SeatFunding | null = null;
 
     if (deployment.mode === "self-managed") {
@@ -1546,6 +1580,10 @@ export async function launchHivraAgentForUser(
         if (anthropicCredits
           && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID)) {
           return apiError(`This server needs an update before ${def.name} can use Hivra credits. Prepare it again, or launch with native sign-in.`, 409);
+        }
+        if (usesContainerSandbox
+          && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID)) {
+          return apiError(`This server needs an update before it can run ${launchLabel}. Prepare it again, then launch.`, 409);
         }
         if (launchAdmission && !targetSupportsLaunchModelSettings(context.target, type)) {
           return apiError("This host needs the model-settings provisioner update before launch with an API key. Prepare it again, or launch with native sign-in.", 409);
@@ -1655,7 +1693,11 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
             ...candidate,
             channel: managedProvisionerChannel,
             requirePinnedCatalogDigest: requiresPinnedCatalogDigest,
-            runtimeId: anthropicCredits ? CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID : compatibilityRuntimeId,
+            runtimeId: anthropicCredits
+              ? CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID
+              : usesContainerSandbox
+                ? CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID
+                : compatibilityRuntimeId,
             runtimeLabel: launchLabel,
             // Claude Code takes model settings only on Hivra credits; its native
             // sign-in launch does not need them.
@@ -1664,13 +1706,23 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
               : {}),
           });
           if (!readiness.ok || !preferSleepPlacement) return readiness;
-          if (!await hostFitsMaximum(candidate.env)) {
+          const [fitsMaximum, admission] = await Promise.all([
+            hostFitsMaximum(candidate.env),
+            checkHostWakeCapacity(ram * 1024, candidate.env),
+          ]);
+          if (!fitsMaximum) {
             return { ok: false, status: 409, message: "No managed host can enforce that CPU and memory maximum." };
           }
-          const admission = await checkHostWakeCapacity(ram * 1024, candidate.env);
           return admission.ok ? readiness : { ok: false, status: 503, message: "Host is at capacity — try again shortly" };
         },
-      }), { forced: Boolean(forceTargetId) });
+      }), {
+        forced: Boolean(forceTargetId),
+        densityRequest: {
+          ramMib: Math.max(ram, maximumRam) * 1024,
+          vcpus: Math.max(cpu, maximumCpu),
+          diskGib: HIVRA_AGENT_VM_DISK_GB,
+        },
+      });
       let placement = await placeOn(qaHolderEnrollment?.hostId ?? explicitClaudeHost ?? (preferSleepPlacement ? null : stickyHost));
       // A paid user's usual host may be full or unavailable. Try the rotation.
       if (!placement.ok && stickyHost && !preferSleepPlacement) {
@@ -1695,6 +1747,8 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
           failureType: serversFull ? "hivra_fleet_full" : "hivra_agent_no_proxmox_placement_target",
           userId,
           agentType: type,
+          catalogFailure: isCatalogAppId(type) || type === "github-app",
+          failureStage: "placement",
           requestedCpu: cpu,
           requestedRam: ram,
           placementStatus: placement.status,
@@ -1777,9 +1831,30 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           preparedImage = candidate;
           break;
         }
+        if (!preparedImage && !wantBrowser) {
+          const universalSha = resolveUniversalBaseImageSha256(process.env);
+          if (universalSha && supportsPreparedKvmImage("universal-base", canaryProvisionerVersion, agentKind)) {
+            const candidate: PreparedKvmImage = { kind: "universal-base", digest: universalSha };
+            const imageCheck = await runProxmoxHostScript(`set -euo pipefail
+${preparedKvmImageGate(candidate)}
+printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
+            if (imageCheck.ok && imageCheck.stdout.split("\n").includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
+              preparedImage = candidate;
+            }
+          }
+        }
       }
-      if (!preferSleepPlacement && !await hostFitsMaximum(env)) {
-        return apiError("No managed host can enforce that CPU and memory maximum.", 409);
+      if (!preferSleepPlacement) {
+        if (hasExplicitEnvelope) {
+          const [fitsMaximum, wakeCapacity] = await Promise.all([
+            hostFitsMaximum(env),
+            checkHostWakeCapacity(ram * 1024, env),
+          ]);
+          if (!fitsMaximum) {
+            return apiError("No managed host can enforce that CPU and memory maximum.", 409);
+          }
+          precheckedWakeCapacity = wakeCapacity;
+        }
       }
     }
 
@@ -1825,7 +1900,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     // box (the recurring fixturenodea failure). Fail fast with the "at capacity" UX
     // instead. Fails open on a flaky probe, so it never blocks on noise.
     if (!preferSleepPlacement) {
-      const provisionCapacity = await checkHostWakeCapacity(ram * 1024, env);
+      const provisionCapacity = precheckedWakeCapacity ?? await checkHostWakeCapacity(ram * 1024, env);
       // Managed fleet admission has historically failed open so a transient
       // telemetry probe does not block every customer. A user-selected target is
       // different: before creating a DB row, tunnel, key, or VM, require live
@@ -2040,8 +2115,11 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       }
       return apiError(planAgentLimitMessage(slotPlan?.planName ?? "current", Math.max(0, error.limit - slotAllowance)), 403, undefined, { code: "plan_agent_limit" });
     };
-    const diskSleepDefault = managedGitCanary && seatFunding === "paid" && !options?.moveFromInstanceId
-      && supportsIdleNap(type) && canaryIdleHibernateEnabled();
+    const canaryPaidSleepPolicy = managedGitCanary && seatFunding === "paid" && !options?.moveFromInstanceId
+      && supportsIdleNap(type) && canaryIdleHibernateEnabled()
+      ? canaryDefaultPaidSleepPolicy()
+      : null;
+    const diskSleepDefault = canaryPaidSleepPolicy === "t3";
     let reservedLaunch;
     try {
       reservedLaunch = launchAdmission && launchModels ? await launchModels.reserve(launchAdmission, {
@@ -2062,6 +2140,34 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     if (reservedLaunch && !reservedLaunch.created) return apiSuccess({
       agent: sanitizeHivraAgentRow(reservedLaunch.agent), launchRequestId: reservedLaunch.requestId,
     }, 200);
+    if (reservedLaunch?.created && canaryPaidSleepPolicy === "full" && supabaseAdmin && typeof reservedLaunch.agent?.id === "string") {
+      const { data: updatedPolicyRows, error: sleepPolicyError } = await supabaseAdmin
+        .from("hivra_agents")
+        .update({ sleep_policy: "full" })
+        .eq("id", reservedLaunch.agent.id)
+        .eq("user_id", userId)
+        .eq("operation_id", provisionOperationId)
+        .eq("operation_kind", "provision")
+        .eq("status", "provisioning")
+        .eq("deployment_mode", "hivra-managed")
+        .eq("computer_substrate", "proxmox-kvm")
+        .eq("seat_funding", "paid")
+        .eq("type", "codex")
+        .eq("managed_provisioner_channel", "canary")
+        .eq("sleep_policy", "off")
+        .eq("always_on", false)
+        .select("id");
+      if (!sleepPolicyError && Array.isArray(updatedPolicyRows) && updatedPolicyRows.length === 1) {
+        reservedLaunch.agent = { ...reservedLaunch.agent, sleep_policy: "full" };
+      } else {
+        log.warn("Could not apply Canary two-tier sleep policy to reserved codex launch", {
+          source: "hivra/agents",
+          failureType: "canary_reserved_sleep_policy_update_missed",
+          instanceId: reservedLaunch.agent.id,
+          userId,
+        });
+      }
+    }
     if (launchOperations && launchOperationAdmission) {
       // This is the last safe boundary before the owner row mutation. Provider
       // launches reserve at their adapter boundary above.
@@ -2077,7 +2183,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       deployment_mode: deployment.mode,
       seat_funding: seatFunding,
       computer_substrate: "proxmox-kvm",
-      ...(diskSleepDefault ? { sleep_policy: "t3" } : {}),
+      ...(canaryPaidSleepPolicy ? { sleep_policy: canaryPaidSleepPolicy } : {}),
       managed_provisioner_channel: managedProvisionerChannel,
       desired_state: "running",
       operation_id: provisionOperationId,
@@ -2524,8 +2630,15 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         controlOriginConfigured: activityControlOrigin() !== null,
       });
     }
+    const provisionCallback = !isLocalAuthMode()
+      ? issueProvisionCallbackConfig({
+          agentId: String(agent.id),
+          operationId: provisionOperationId,
+        })
+      : null;
     checkpointLaunchTiming("allocationStartedMs");
     const result = await runProxmoxHostScript(phase1Script({
+      provisionCallback,
       cpu: provisionCores,
       cpuLimit: maximumCpu,
       memMb: ramEnvelope.ceilingMb,
@@ -2606,8 +2719,13 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       vmidEnd: hermesStandby?.vmid ?? vmidEnd,
       subnetPrefix: networkConfig.subnetPrefix,
     });
-    const allocationIdentity = hermesStandby && (observedIdentity?.receipt !== "allocated"
-      || observedIdentity.ip !== hermesStandby.privateIp) ? null : observedIdentity;
+    const allocationIdentity = hermesStandby
+      ? (observedIdentity?.receipt === "allocated" && observedIdentity.ip === hermesStandby.privateIp
+          ? observedIdentity
+          : (!result.ok
+              ? { vmid: hermesStandby.vmid, ip: hermesStandby.privateIp, receipt: "selected" as const }
+              : null))
+      : observedIdentity;
     if (!result.ok) {
       let providerAbsenceVerified = false;
       let terminalPersisted = false;
@@ -2653,9 +2771,12 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           detail: { reason: "ssh_kickoff_compensated", vmid: allocationIdentity?.vmid ?? null },
         });
       } else {
-        await retainAmbiguousProvisionOperation(
-          result.error || result.stderr || "Provision kickoff outcome is unknown.",
-        );
+        const safeKickoffError = result.error
+          ? redactSensitiveCommandOutput(result.error, 300)
+          : result.stderr
+            ? redactSensitiveCommandOutput(result.stderr, 300)
+            : "Provision kickoff outcome is unknown.";
+        await retainAmbiguousProvisionOperation(safeKickoffError);
       }
       log.error("hivra agent provision kickoff failed", new Error(result.error || "ssh failed"), {
         source: "hivra/agents",
@@ -2690,7 +2811,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     const ip = allocationIdentity?.receipt === "allocated" ? allocationIdentity.ip : null;
     if (!vmid || !ip) {
       await retainAmbiguousProvisionOperation(
-        ("valid allocation receipt missing: " + (result.stdout || "")).slice(0, 300),
+        ("valid allocation receipt missing: " + redactSensitiveCommandOutput(result.stdout || "", 260)).slice(0, 300),
       );
       return apiError("The provider allocation receipt is missing; recovery will reconcile this launch.", 502);
     }
@@ -2838,11 +2959,27 @@ printf 'HIVRA_ALLOCATION_VERIFIED %s\\n' ${vmid}`;
       ), env, {
         timeoutMs: (HIVRA_LAUNCH_FOLLOW_UP_LOCK_WAIT_SECONDS + 60) * 1000,
       });
-      const terminalPersisted = rollback.ok
-        ? await releaseProvisionOperation(cpuLimitResult.error || "cpu limit apply failed", true)
-        : await retainAmbiguousProvisionOperation(
+      let terminalPersisted = false;
+      if (rollback.ok) {
+        terminalPersisted = await releaseProvisionOperation(
+          redactSensitiveCommandOutput(cpuLimitResult.error || "cpu limit apply failed", 300),
+          true,
+        );
+        if (!terminalPersisted) {
+          terminalPersisted = await completeHivraAgentDelete({
+            userId,
+            agentId: agent.id,
+            operationId: provisionOperationId,
+          }).catch(() => false);
+        }
+      } else {
+        await retainAmbiguousProvisionOperation(
+          redactSensitiveCommandOutput(
             rollback.error || rollback.stderr || "Resource-cap rollback could not be verified.",
-          ).then(() => false);
+            300,
+          ),
+        );
+      }
       if (rollback.ok && terminalPersisted) {
         await releaseProvisionIntent();
         await releaseTunnelForFailedProvision();
@@ -2854,6 +2991,10 @@ printf 'HIVRA_ALLOCATION_VERIFIED %s\\n' ${vmid}`;
         failureType: "hivra_agent_cpu_limit_apply_failed",
         userId,
         agentId: agent.id,
+        agentType: type,
+        catalogFailure: isCatalogAppId(type) || type === "github-app",
+        failureStage: "provision",
+        proxmoxHost: host,
         vmid,
         cpu,
         rollbackOk: rollback.ok,

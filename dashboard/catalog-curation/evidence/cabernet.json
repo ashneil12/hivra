@@ -1,0 +1,146 @@
+{
+  "slug": "cabernet",
+  "checkedAt": "2026-12-03T07:04:38.553Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "cabernetwork/cabernet is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "cabernetwork/cabernet",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/cabernetwork/cabernet:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/cabernetwork/cabernet:latest",
+        "digest": "sha256:b71e006cd3e7043098d862b4de369446b162167dcd756639d5d60a3cae8fe0d9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-cabernet-w0jwbu",
+        "hostPort": 4156,
+        "image": "ghcr.io/cabernetwork/cabernet:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cabernet-w0jwbu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4156:6077",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cabernet-w0jwbu-data:/app/data",
+          "-v",
+          "hivra-verify-cabernet-w0jwbu-plugins-ext:/app/plugins_ext",
+          "-v",
+          "hivra-verify-cabernet-w0jwbu-secrets:/app/.cabernet",
+          "ghcr.io/cabernetwork/cabernet:latest"
+        ],
+        "pullStdout": "oad complete\n4aa1584d71c0: Verifying Checksum\n4aa1584d71c0: Download complete\n0eea6371d752: Pull complete\naf6249c05239: Pull complete\n7970bd897195: Pull complete\nf572f6c59ea1: Pull complete\n4aa1584d71c0: Pull complete\n9e9994a5759e: Verifying Checksum\n9e9994a5759e: Download complete\n9e9994a5759e: Pull complete\nDigest: sha256:b71e006cd3e7043098d862b4de369446b162167dcd756639d5d60a3cae8fe0d9\nStatus: Downloaded newer image for ghcr.io/cabernetwork/cabernet:latest\nghcr.io/cabernetwork/cabernet:latest\n",
+        "runStdout": "2634401b892247ff0ba6adb855d93dce129558563f026618766ae1a49ce85ebe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "68.94MiB / 7.747GiB",
+        "memBytes": 72288829
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cabernet-w0jwbu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /html/index.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62578,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "html/index.html"
+          },
+          {
+            "hop": 2,
+            "path": "/html/index.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/html/index.html",
+        "bodyHead": "﻿<!DOCTYPE html>\n<html data-appversion=\"<redacted-ip>\" data-culture=\"en-US\" lang=\"en\" class=\"noScrollY\">\n\n<head>\n\n    <meta name=\"viewport\"\n        content=\"viewport-fit=cover, width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no\">\n    <meta name=\"format-detection\" content=\"telephone=no\">\n    <meta name=\"msapplication-tap-highlight\" content=\"no\">\n\n    <meta http-equiv=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/api/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 501,
+          "bodyHead": "<html>\n        <head></head>\n        <body>\n            <h2>501 - Not Implemented</h2>\n        </body>\n    </html>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 68.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 72288829,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

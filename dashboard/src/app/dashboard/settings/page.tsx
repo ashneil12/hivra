@@ -11,6 +11,7 @@ import {
   CreditCard,
   Download,
   Eraser,
+  FlaskConical,
   Gift,
   KeyRound,
   Languages,
@@ -227,6 +228,9 @@ export default function SettingsPage() {
   ];
   const appRows: LinkRowItem[] = [
     { id: 'applications', href: '/dashboard/settings/applications', icon: Download, title: hub.rows.applications.title, description: hub.rows.applications.description },
+    ...(!selfHosted
+      ? [{ id: 'lab', href: '/dashboard/settings/lab', icon: FlaskConical, title: 'Hivra Lab', description: 'Opt in to early desktop and app previews' }]
+      : []),
     { id: 'help', href: '/dashboard/settings/help', icon: CircleHelp, title: hub.rows.help.title, description: hub.rows.help.description },
   ];
 

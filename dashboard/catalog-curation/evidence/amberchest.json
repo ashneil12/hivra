@@ -1,0 +1,138 @@
+{
+  "slug": "amberchest",
+  "checkedAt": "2026-12-01T07:25:09.047Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sphings79/amberchest is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sphings79/amberchest",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sphings79/amberchest:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sphings79/amberchest:latest",
+        "digest": "sha256:576759d3b53b07d31d7f7a2acd9803a5609a1edb89280cf4e466f5e73e8f02be",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-amberchest-a60er9",
+        "hostPort": 3725,
+        "image": "ghcr.io/sphings79/amberchest:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-amberchest-a60er9",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3725:8484",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-amberchest-a60er9-config:/config",
+          "-v",
+          "hivra-verify-amberchest-a60er9-archive:/archive",
+          "ghcr.io/sphings79/amberchest:latest"
+        ],
+        "pullStdout": "lete\n1d956ee17c56: Pull complete\n95b618cc7a33: Pull complete\n4d00751bec93: Pull complete\n633c138e86c5: Pull complete\n9535e4bb6604: Pull complete\n410350ca6ae9: Pull complete\n8c473be4753c: Pull complete\nc1afcf7df7d0: Pull complete\n7e111aa5a855: Pull complete\n309cbd35e481: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:576759d3b53b07d31d7f7a2acd9803a5609a1edb89280cf4e466f5e73e8f02be\nStatus: Downloaded newer image for ghcr.io/sphings79/amberchest:latest\nghcr.io/sphings79/amberchest:latest\n",
+        "runStdout": "503722ebd49d50f1a7326bd8e8ae6834673e9950694d2d586e8f67f7d3e747fd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "64.53MiB / 7.652GiB",
+        "memBytes": 67664609
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-amberchest-a60er9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57315,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\" translate=\"no\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- The interface is translated by the app. A browser translating it as well rewrites text nodes and breaks React. -->\n    <meta name=\"google\" content=\"notranslate\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>AmberChest</title>\n    <meta name",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BMYpYGyH.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"de\" translate=\"no\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- The interface is translated by the app. A browser translating it as well rewrites text nodes and breaks React. -->\n    <meta name=\"google\" content=\"notranslate\" />\n    <meta name=\"viewport\" content=\"width="
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 64.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 67664609,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

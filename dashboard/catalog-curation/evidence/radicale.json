@@ -1,0 +1,150 @@
+{
+  "slug": "radicale",
+  "checkedAt": "2026-12-01T02:49:07.332Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kozea/Radicale is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kozea/Radicale",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kozea/radicale:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kozea/radicale:stable",
+        "digest": "sha256:c74545ef669a3166646ec13438a31b5d0bfff198d8ba7ecd214c0a5f40f03fb4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-radicale-y6zgpc",
+        "hostPort": 3359,
+        "image": "ghcr.io/kozea/radicale:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-radicale-y6zgpc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3359:5232",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-radicale-y6zgpc-data:/var/lib/radicale",
+          "ghcr.io/kozea/radicale:stable"
+        ],
+        "pullStdout": "3d: Verifying Checksum\n19c7d7d3123d: Download complete\n297a5ceff0ed: Pull complete\n1c4457ee0114: Pull complete\n19c7d7d3123d: Pull complete\nab4360d678fe: Verifying Checksum\nab4360d678fe: Download complete\nd288d44b0ebf: Verifying Checksum\nd288d44b0ebf: Download complete\nd288d44b0ebf: Pull complete\nab4360d678fe: Pull complete\nDigest: sha256:c74545ef669a3166646ec13438a31b5d0bfff198d8ba7ecd214c0a5f40f03fb4\nStatus: Downloaded newer image for ghcr.io/kozea/radicale:stable\nghcr.io/kozea/radicale:stable\n",
+        "runStdout": "aa5ffff20335ab2c677f5f35cd9dcb5c44b5f0d467008481a1d873aaed320a49",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.87MiB / 7.652GiB",
+        "memBytes": 30272389
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-radicale-y6zgpc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /.web -> 200 /.web/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62170,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/.web"
+          },
+          {
+            "hop": 2,
+            "path": "/.web",
+            "status": 302,
+            "location": "/.web/"
+          },
+          {
+            "hop": 3,
+            "path": "/.web/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/.web/",
+        "bodyHead": "<!DOCTYPE html>\n<!--\n * Copyright © 2018-2020 Unrud <unrud@outlook.com>\n * Copyright © 2023-2023 Henning <github@henning-ullrich.de>\n * Copyright © 2023-2024 Matthew Hana <matthew.hana@gmail.com>\n * Copyright © 2024-2025 Peter Bieringer <pb@bieringer.de>\n-->\n<html lang=\"en\">\n\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta http-equiv=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/.web/js/main.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "The method is not allowed on the requested resource."
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30272389,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

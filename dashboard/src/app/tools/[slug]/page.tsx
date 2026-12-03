@@ -9,18 +9,27 @@ import StructuredData from "@/components/StructuredData";
 import AgentJobLibraryTool from "@/components/tools/AgentJobLibraryTool";
 import AgentModelFinderTool from "@/components/tools/AgentModelFinderTool";
 import AgentPickerTool from "@/components/tools/AgentPickerTool";
+import AgentPreflightTool from "@/components/tools/AgentPreflightTool";
 import AgentRunningCostTool from "@/components/tools/AgentRunningCostTool";
 import AgentSecurityCheckTool from "@/components/tools/AgentSecurityCheckTool";
+import AgentsMdGeneratorTool from "@/components/tools/AgentsMdGeneratorTool";
 import BotConnectWizardTool from "@/components/tools/BotConnectWizardTool";
+import HeadlessDaemonBuilderTool from "@/components/tools/HeadlessDaemonBuilderTool";
+import PromptCacheAuditorTool from "@/components/tools/PromptCacheAuditorTool";
 import SoulMdBuilderTool from "@/components/tools/SoulMdBuilderTool";
+import SubagentCostSimulatorTool from "@/components/tools/SubagentCostSimulatorTool";
+import WebhookDebuggerTool from "@/components/tools/WebhookDebuggerTool";
 import AgentSurvivalCheckTool from "@/components/tools/AgentSurvivalCheckTool";
 import FaqAnswer from "@/components/tools/FaqAnswer";
 import HostingCostCalculatorTool from "@/components/tools/HostingCostCalculatorTool";
 import KeepMacAwakeTool from "@/components/tools/KeepMacAwakeTool";
 import LimitResetCalculatorTool from "@/components/tools/LimitResetCalculatorTool";
+import MacMiniCostCalculatorTool from "@/components/tools/MacMiniCostCalculatorTool";
 import Markup from "@/components/tools/Markup";
+import PermissionsCheckTool from "@/components/tools/PermissionsCheckTool";
 import PlanCalculatorTool from "@/components/tools/PlanCalculatorTool";
 import TmuxCheatSheetTool from "@/components/tools/TmuxCheatSheetTool";
+import CodexPlanCalculatorTool from "@/components/tools/CodexPlanCalculatorTool";
 import { buildAbsoluteTitleMetadata } from "@/lib/metadata";
 import { SITE_URL } from "@/lib/seo-urls";
 import { TOOL_PAGE_LAST_MODIFIED } from "@/lib/seo-lastmod";
@@ -46,6 +55,15 @@ const TOOL_COMPONENTS: Record<ToolComponentKey, ComponentType> = {
   "limit-reset-calculator": LimitResetCalculatorTool,
   "keep-mac-awake": KeepMacAwakeTool,
   "tmux-cheat-sheet": TmuxCheatSheetTool,
+  "codex-pricing-calculator": CodexPlanCalculatorTool,
+  "claude-code-permissions-check": PermissionsCheckTool,
+  "mac-mini-vs-cloud-cost": MacMiniCostCalculatorTool,
+  "agents-md-generator": AgentsMdGeneratorTool,
+  "headless-agent-daemon-builder": HeadlessDaemonBuilderTool,
+  "subagent-cost-simulator": SubagentCostSimulatorTool,
+  "prompt-cache-auditor": PromptCacheAuditorTool,
+  "agent-webhook-debugger": WebhookDebuggerTool,
+  "agent-preflight": AgentPreflightTool,
   "agent-picker": AgentPickerTool,
   "agent-running-cost": AgentRunningCostTool,
   "agent-model-finder": AgentModelFinderTool,
@@ -179,6 +197,7 @@ export default async function ToolPage({ params }: ToolPageParams) {
         </div>
 
         <ToolsCta
+          slug={entry.slug}
           title={
             <>
               When you need a computer that <strong>stays on</strong>

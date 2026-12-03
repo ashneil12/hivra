@@ -2,6 +2,7 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { canonicalRequestPath } from "@/lib/canonical-request-path";
 import { crossOriginMutationRefusal } from "@/lib/cross-origin-mutation-guard";
+import { evaluateEmergencyMitigation } from "@/lib/emergency-mitigation";
 import { isProtectedPath, PROTECTED_ROUTE_MATCHERS } from "@/lib/protected-routes";
 import { isHostedBillingPath } from "@/lib/self-host/hosted-surface-guard";
 import { isNoIndexHost } from "@/lib/seo-host";
@@ -14,6 +15,32 @@ export default clerkMiddleware(async (auth, request) => {
   const response = NextResponse.next();
   if (noIndexHost) {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+
+  const mitigation = evaluateEmergencyMitigation(request, request.nextUrl.pathname);
+  if (mitigation) {
+    // eslint-disable-next-line no-console -- Proxy runs on every request without DB/logger imports; single structured JSON line.
+    console.warn(JSON.stringify({
+      level: "warn",
+      msg: "refused request via emergency mitigation",
+      source: "proxy",
+      failureType: mitigation.code,
+      method: request.method,
+      path: request.nextUrl.pathname,
+      status: mitigation.status,
+    }));
+    const headers: Record<string, string> = { "Cache-Control": "no-store" };
+    if (mitigation.retryAfter) {
+      headers["Retry-After"] = mitigation.retryAfter;
+    }
+    const blocked = NextResponse.json(
+      { error: mitigation.reason, code: mitigation.code },
+      { status: mitigation.status, headers },
+    );
+    if (noIndexHost) {
+      blocked.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return blocked;
   }
 
   // Before Clerk: a state-changing API request that a browser sent from
@@ -132,6 +159,11 @@ export const config = {
      * - exactly /api/agent-bridge: the same agent link key, for the local bridge
      *   (off unless HIVRA_LOCAL_BRIDGE_ENABLED). The owner's approval routes
      *   under /api/hivra/bridge stay covered by Clerk.
+     * - exactly /api/agent-network/brain/mcp: agents and external MCP clients
+     *   call it with a signed hvra_brain_v1 capability bearer token, which the
+     *   route verifies against HIVRA_BRAIN_TOKEN_KEY. Clerk cannot decode that
+     *   3-part capability as a session JWT. Owner routes under
+     *   /api/account/shared-memory stay covered by Clerk.
      * - exactly /api/hivra/bridge/install and /api/hivra/bridge/enrol: a computer
      *   with no session fetches the bridge installer and redeems its one-time
      *   code. Both are public by design and answer 404 unless
@@ -184,8 +216,8 @@ export const config = {
      * the box's own dashboard in a cross-origin iframe (WebuiIframe). No SSE
      * route needs a bypass, so there is no SSE bypass list.
      */
-    "/((?!_next|api/instances/[^/]+/aeon-gate$|api/infrastructure/first-boot/enroll$|api/infrastructure/server-enrollments/report$|api/infrastructure/home-connector/install$|api/infrastructure/home-connector/enrol$|api/activity/ingest$|api/activity/collector/renew$|api/agent-link$|api/agent-bridge$|api/hivra/bridge/install$|api/hivra/bridge/enrol$|api/hivra/ingress/wake-report$|api/hivra/ingress/wake-request$|enroll$|enroll/uninstall$|enroll/script$|enroll/script\\.sha256$|apple-icon|pwa-icon-192|pwa-icon-512|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
-    "/api/((?!instances/[^/]+/aeon-gate$|infrastructure/first-boot/enroll$|infrastructure/server-enrollments/report$|infrastructure/home-connector/install$|infrastructure/home-connector/enrol$|activity/ingest$|activity/collector/renew$|agent-link$|agent-bridge$|hivra/bridge/install$|hivra/bridge/enrol$|hivra/ingress/wake-report$|hivra/ingress/wake-request$).*)",
+    "/((?!_next|api/instances/[^/]+/aeon-gate$|api/infrastructure/first-boot/enroll$|api/infrastructure/server-enrollments/report$|api/infrastructure/home-connector/install$|api/infrastructure/home-connector/enrol$|api/activity/ingest$|api/activity/collector/renew$|api/agent-link$|api/agent-bridge$|api/agent-network/brain/mcp$|api/hivra/bridge/install$|api/hivra/bridge/enrol$|api/hivra/ingress/wake-report$|api/hivra/ingress/wake-request$|enroll$|enroll/uninstall$|enroll/script$|enroll/script\\.sha256$|apple-icon|pwa-icon-192|pwa-icon-512|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    "/api/((?!instances/[^/]+/aeon-gate$|infrastructure/first-boot/enroll$|infrastructure/server-enrollments/report$|infrastructure/home-connector/install$|infrastructure/home-connector/enrol$|activity/ingest$|activity/collector/renew$|agent-link$|agent-bridge$|agent-network/brain/mcp$|hivra/bridge/install$|hivra/bridge/enrol$|hivra/ingress/wake-report$|hivra/ingress/wake-request$).*)",
     "/trpc/(.*)",
     "/((?!_next/).*%[0-9A-Fa-f]{2}.*)",
   ],

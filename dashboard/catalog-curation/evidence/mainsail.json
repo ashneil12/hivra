@@ -1,0 +1,140 @@
+{
+  "slug": "mainsail",
+  "checkedAt": "2026-12-02T20:57:58.327Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mainsail-crew/mainsail is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "mainsail-crew/mainsail",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mainsail-crew/mainsail:v2.19.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mainsail-crew/mainsail:v2.19.0",
+        "digest": "sha256:adcadcdb6f9f6ede1f347ca4ac5f469dcc07f3677d46f8ffcd23696c66681893",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "linux/arm/v6",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-mainsail-ja7oqt",
+        "hostPort": 3794,
+        "image": "ghcr.io/mainsail-crew/mainsail:v2.19.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mainsail-ja7oqt",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3794:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mainsail-ja7oqt-data:/data",
+          "ghcr.io/mainsail-crew/mainsail:v2.19.0"
+        ],
+        "pullStdout": "118df7921b1: Pull complete\n86ffcbfd30a5: Pull complete\nac2d8fcab7e1: Pull complete\n5728898b7b71: Pull complete\n8f9abe9abe21: Pull complete\n1bf9957874ad: Pull complete\nf580372e85b4: Pull complete\n6ba15472ce3b: Pull complete\n51a758e96e71: Pull complete\nfa58679e3916: Pull complete\nfb3ae3d837e2: Pull complete\nDigest: sha256:adcadcdb6f9f6ede1f347ca4ac5f469dcc07f3677d46f8ffcd23696c66681893\nStatus: Downloaded newer image for ghcr.io/mainsail-crew/mainsail:v2.19.0\nghcr.io/mainsail-crew/mainsail:v2.19.0\n",
+        "runStdout": "34776b87ac01f1ac54b8ab0889c214182ad2b9fa1613a73d34e86be896ec58d9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "14.38MiB / 7.747GiB",
+        "memBytes": 15078523
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mainsail-ja7oqt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64728,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\" />\n        <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n        <meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\" />\n        <title>Mainsail</title>\n        <meta name=\"description\" content=\"Mainsail is the popular web interface for Klipper.\" />\n\n        <link rel=\"icon\" type=\"image/png\" sizes=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-jNhnvCHe.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.30.4</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15078523,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

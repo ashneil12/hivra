@@ -103,6 +103,7 @@ export interface HivraAgent {
    *  wake_failed. `status` stays `running` while the agent sleeps. Absent from
    *  an older server, which reads as awake. */
   sleep_state?: string | null;
+  sleep_stored_at?: string | null;
   /** Bumped on every sleep or wake change (a bigint, so a number or a string). */
   sleep_generation?: number | string | null;
   /** "Sleep when idle": `full` lets it nap, `off` keeps it awake. */
@@ -181,6 +182,9 @@ export interface CreateAgentInput {
   /** A saved template to start from (id or slug). The server checks the owner
    * may use it and applies its identity and skills; fields sent here win. */
   templateId?: string;
+  /** When explicitly true, excludes this newly launched agent from auto-joining
+   * the owner's Shared Memory network. Omitted otherwise. */
+  sharedMemoryOptOut?: boolean;
 }
 
 export class HivraLaunchInProgressError extends Error {
@@ -656,7 +660,7 @@ export const restoreAgentSnapshot = async (id: string, snapshotId: string): Prom
 
 /** How a wake request ended: up, still waking (ask again), or not possible. */
 export type WakeAgentResult =
-  | { state: "awake"; wakeMs: number | null }
+  | { state: "awake"; wakeMs: number | null; sleepGeneration?: number }
   | { state: "waking" }
   | { state: "failed"; message: string };
 
@@ -678,7 +682,13 @@ export async function wakeAgent(id: string, signal?: AbortSignal, source?: ChatW
     if (r.ok && data) {
       if (r.status === 202 || data.state === "waking") return { state: "waking" };
       const wakeMs = Number(data.wakeMs);
-      return { state: "awake", wakeMs: Number.isFinite(wakeMs) && wakeMs >= 0 ? wakeMs : null };
+      const rawGen = data.sleepGeneration;
+      const sleepGeneration = typeof rawGen === "number" && Number.isSafeInteger(rawGen) && rawGen >= 0 ? rawGen : undefined;
+      return {
+        state: "awake",
+        wakeMs: Number.isFinite(wakeMs) && wakeMs >= 0 ? wakeMs : null,
+        ...(sleepGeneration !== undefined ? { sleepGeneration } : {}),
+      };
     }
     return { state: "failed", message: typeof j?.error === "string" && j.error ? j.error : "Your agent could not be woken up. Try again in a moment." };
   } catch {

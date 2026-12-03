@@ -1,0 +1,136 @@
+{
+  "slug": "homelab-manger",
+  "checkedAt": "2026-12-03T09:12:17.392Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Spillebulle/HomeLab-Manger is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Spillebulle/HomeLab-Manger",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/spillebulle/homelab-manger:0.8.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/spillebulle/homelab-manger:0.8.0",
+        "digest": "sha256:7d9949e7f8d9d78db515cda4d7d4bde9a17cd85824333e52d81a03b8311407c5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.5s",
+      "evidence": {
+        "container": "hivra-verify-homelab-manger-da7oxj",
+        "hostPort": 4350,
+        "image": "ghcr.io/spillebulle/homelab-manger:0.8.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-homelab-manger-da7oxj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4350:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-homelab-manger-da7oxj-homelab-data:/data",
+          "ghcr.io/spillebulle/homelab-manger:0.8.0"
+        ],
+        "pullStdout": "Checksum\n6b913c64766a: Verifying Checksum\n6b913c64766a: Download complete\n231765a0e256: Verifying Checksum\n6b913c64766a: Pull complete\n70c13484b6a2: Pull complete\n6cb89916df04: Pull complete\n231765a0e256: Pull complete\n2b218a87cd2f: Pull complete\n58571006be8d: Pull complete\nf2c746036e5a: Pull complete\nDigest: sha256:7d9949e7f8d9d78db515cda4d7d4bde9a17cd85824333e52d81a03b8311407c5\nStatus: Downloaded newer image for ghcr.io/spillebulle/homelab-manger:0.8.0\nghcr.io/spillebulle/homelab-manger:0.8.0\n",
+        "runStdout": "efdce0ff50105923f0b7964f129da743709e001a6c8a99b68cb881480839e5b6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.5,
+          "attempts": 2
+        },
+        "memUsage": "76.86MiB / 7.747GiB",
+        "memBytes": 80593551
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-homelab-manger-da7oxj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50033,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>HomeLab Manger - Sign in</title>\n  <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/static/favicon.png\">\n  <link rel=\"icon\" href=\"/static/favicon.ico\" sizes=\"any\">\n\n  <!-- Same three-state theme as the app, stamped before first paint so the\n      ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/tokens.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 76.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 80593551,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

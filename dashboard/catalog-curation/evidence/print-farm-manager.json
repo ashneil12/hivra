@@ -1,0 +1,138 @@
+{
+  "slug": "print-farm-manager",
+  "checkedAt": "2026-12-03T08:48:00.271Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "joeltelling/print-farm-manager is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "joeltelling/print-farm-manager",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/joeltelling/print-farm-manager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/joeltelling/print-farm-manager:latest",
+        "digest": "sha256:7a19a16db28ef92786271f7d694399cade4c5112ebc548d8e29309eccec91a49",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-print-farm-manager-tkznb4",
+        "hostPort": 4251,
+        "image": "ghcr.io/joeltelling/print-farm-manager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-print-farm-manager-tkznb4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4251:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-print-farm-manager-tkznb4-farm-data:/app/server/data",
+          "-v",
+          "hivra-verify-print-farm-manager-tkznb4-farm-gcode:/app/server/gcode",
+          "ghcr.io/joeltelling/print-farm-manager:latest"
+        ],
+        "pullStdout": "complete\n1d5d176c6da1: Download complete\n8bb20b278fc7: Pull complete\n554452bf9594: Pull complete\n9fe1c356e323: Pull complete\neb3640555696: Pull complete\ne513a29d5543: Pull complete\n1d5d176c6da1: Pull complete\n1692ce110ff9: Pull complete\n6378da86a764: Pull complete\na7912605c99c: Pull complete\nDigest: sha256:7a19a16db28ef92786271f7d694399cade4c5112ebc548d8e29309eccec91a49\nStatus: Downloaded newer image for ghcr.io/joeltelling/print-farm-manager:latest\nghcr.io/joeltelling/print-farm-manager:latest\n",
+        "runStdout": "dd6586a1ea2bf568d52f7d7481f14904b1f133c72769a3f03ced4342ecb9fe62",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "27.2MiB / 7.747GiB",
+        "memBytes": 28521267
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-print-farm-manager-tkznb4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51110,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>3DPN Print Farm Manager</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-vZMdtCWj.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 27.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 28521267,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

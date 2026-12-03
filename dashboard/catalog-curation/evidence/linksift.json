@@ -1,0 +1,132 @@
+{
+  "slug": "linksift",
+  "checkedAt": "2026-12-01T05:16:39.707Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "loveisbl1nd/linksift is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "loveisbl1nd/linksift",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/loveisbl1nd/linksift:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/loveisbl1nd/linksift:latest",
+        "digest": "sha256:4b5c6cca0658f71f0c76e739ece6e8f6fee7f3b2908909fab420c60a13cc9234",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-linksift-zdjzs5",
+        "hostPort": 3449,
+        "image": "ghcr.io/loveisbl1nd/linksift:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-linksift-zdjzs5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3449:8899",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-linksift-zdjzs5-linksift-downloads:/app/downloads",
+          "ghcr.io/loveisbl1nd/linksift:latest"
+        ],
+        "pullStdout": " Verifying Checksum\nd04ce7857b00: Download complete\n8465fc9297db: Pull complete\n4595110da9bb: Verifying Checksum\n4595110da9bb: Download complete\n4595110da9bb: Pull complete\n5b2397df1005: Pull complete\na9398662ef09: Pull complete\n340fff25d03a: Pull complete\n3769c302ba13: Pull complete\nd04ce7857b00: Pull complete\nDigest: sha256:4b5c6cca0658f71f0c76e739ece6e8f6fee7f3b2908909fab420c60a13cc9234\nStatus: Downloaded newer image for ghcr.io/loveisbl1nd/linksift:latest\nghcr.io/loveisbl1nd/linksift:latest\n",
+        "runStdout": "d649a16ddf684ed58495706dbfe4bdabea1891e6f1f5ee8ffdcf789144e26c78",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "48.23MiB / 7.652GiB",
+        "memBytes": 50572820
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-linksift-zdjzs5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53872,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <meta name=\"description\" content=\"LinkSift is a self-hosted, local-first media downloader powered by yt-dlp.\">\n  <meta name=\"theme-color\" content=\"#10171b\">\n  <script>\n    (() => {\n      try {\n        const saved = localStorage.getItem('linksift.theme');\n     ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 48.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 50572820,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

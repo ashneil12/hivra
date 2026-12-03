@@ -734,7 +734,7 @@ const HINDSIGHT_DEFAULT_MODELS: Record<string, string> = {
   openai_compatible: "your-model-name",
 };
 
-function normalizeHindsightMode(mode?: MemorySystemConfig["hindsightMode"]): "cloud" | "local_embedded" {
+export function normalizeHindsightMode(mode?: MemorySystemConfig["hindsightMode"]): "cloud" | "local_embedded" {
   return mode === "local" ? "local_embedded" : "cloud";
 }
 

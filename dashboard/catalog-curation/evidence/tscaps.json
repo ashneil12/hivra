@@ -1,0 +1,135 @@
+{
+  "slug": "tscaps",
+  "checkedAt": "2026-12-03T08:50:16.201Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "francozanardi/tscaps is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "francozanardi/tscaps",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/francozanardi/tscaps-web:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/francozanardi/tscaps-web:latest",
+        "digest": "sha256:759d8b58419d3c49fbd9c2ffd250e7e6c3067ed1442663e6b6387061413a5c5d",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-tscaps-picfha",
+        "hostPort": 4265,
+        "image": "ghcr.io/francozanardi/tscaps-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tscaps-picfha",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4265:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tscaps-picfha-data:/data",
+          "ghcr.io/francozanardi/tscaps-web:latest"
+        ],
+        "pullStdout": "a64644b756: Pull complete\n39c2ddfd6010: Verifying Checksum\n39c2ddfd6010: Download complete\n4cc413499b39: Verifying Checksum\n4cc413499b39: Download complete\n39c2ddfd6010: Pull complete\n6af58f7389bb: Verifying Checksum\n6af58f7389bb: Download complete\n6af58f7389bb: Pull complete\n4cc413499b39: Pull complete\nDigest: sha256:759d8b58419d3c49fbd9c2ffd250e7e6c3067ed1442663e6b6387061413a5c5d\nStatus: Downloaded newer image for ghcr.io/francozanardi/tscaps-web:latest\nghcr.io/francozanardi/tscaps-web:latest\n",
+        "runStdout": "de6f636561ddabfc95b73793c6c76bb8617baf7294b890b20a6bb39aed1cab05",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.02MiB / 7.747GiB",
+        "memBytes": 29381100
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tscaps-picfha",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52627,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>tscaps · the caption editor for short-form video</title>\n    <meta name=\"theme-color\" content=\"#08080B\" media=\"(prefers-color-scheme: dark)\" />\n    <meta name=\"theme-color\" con",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C4_-03aC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29381100,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

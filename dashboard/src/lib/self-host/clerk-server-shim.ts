@@ -84,7 +84,10 @@ export async function currentUser() {
   const claims = await claimsFromCurrentRequest();
   if (!claims) return null;
   const state = await loadLocalOperatorState();
-  return createLocalOperatorUser(state.publicMetadata);
+  return createLocalOperatorUser(state.publicMetadata, {
+    email: state.email,
+    name: state.displayName,
+  });
 }
 
 function ensureLocalUserId(userId: string): void {
@@ -110,13 +113,19 @@ export async function clerkClient() {
       getUser: async (userId: string) => {
         ensureLocalUserId(userId);
         const state = await loadLocalOperatorState();
-        return createLocalOperatorUser(state.publicMetadata);
+        return createLocalOperatorUser(state.publicMetadata, {
+          email: state.email,
+          name: state.displayName,
+        });
       },
       getUserList: async (params?: { userId?: string[]; limit?: number }) => {
         const include = !params?.userId || params.userId.includes(SELF_HOST_USER_ID);
         const state = await loadLocalOperatorState();
         const data = include && (params?.limit ?? 1) > 0
-          ? [createLocalOperatorUser(state.publicMetadata)]
+          ? [createLocalOperatorUser(state.publicMetadata, {
+              email: state.email,
+              name: state.displayName,
+            })]
           : [];
         return { data, totalCount: data.length };
       },
@@ -128,7 +137,10 @@ export async function clerkClient() {
         const previous = await loadLocalOperatorState();
         const nextMetadata = update.publicMetadata ?? previous.publicMetadata;
         await saveLocalOperatorMetadata(nextMetadata);
-        return createLocalOperatorUser(nextMetadata);
+        return createLocalOperatorUser(nextMetadata, {
+          email: previous.email,
+          name: previous.displayName,
+        });
       },
       deleteUser: async () => {
         throw new Error(

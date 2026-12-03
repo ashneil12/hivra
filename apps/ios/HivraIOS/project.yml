@@ -1,0 +1,48 @@
+name: HivraIOS
+options:
+  bundleIdPrefix: cloud.hivra
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  HivraIOSCore:
+    path: Packages/HivraIOSCore
+  ClerkKit:
+    url: https://github.com/clerk/clerk-ios
+    exactVersion: 1.7.5
+
+targets:
+  HivraIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App
+        excludes:
+          - "**/*.md"
+    dependencies:
+      - package: HivraIOSCore
+      - package: ClerkKit
+        product: ClerkKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cloud.hivra.app
+        PRODUCT_NAME: Hivra
+        DISPLAY_NAME: Hivra
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        DEVELOPMENT_TEAM: 9SB4XNH8C5
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: App/HivraIOS.entitlements
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        ENABLE_PREVIEWS: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    scheme:
+      storeKitConfiguration: StoreKit/Hivra.storekit

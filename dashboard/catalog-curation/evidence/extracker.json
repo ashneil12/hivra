@@ -1,0 +1,133 @@
+{
+  "slug": "extracker",
+  "checkedAt": "2026-12-03T08:45:14.888Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Dahrkael/ExTracker is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Dahrkael/ExTracker",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dahrkael/extracker:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dahrkael/extracker:latest",
+        "digest": "sha256:dfca3416811419b47d79cbc4ad81e5f88085014dc58c3482bc1cf2b845341958",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-extracker-1w5vih",
+        "hostPort": 4238,
+        "image": "ghcr.io/dahrkael/extracker:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-extracker-1w5vih",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4238:6969",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-extracker-1w5vih-extracker-backups:/backups",
+          "-v",
+          "hivra-verify-extracker-1w5vih-extracker-config:/config",
+          "ghcr.io/dahrkael/extracker:latest"
+        ],
+        "pullStdout": "nload complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nb3909ac91f20: Verifying Checksum\nb3909ac91f20: Download complete\n1eaeb174b4ce: Pull complete\n26f5eb37fd9a: Download complete\n26f5eb37fd9a: Pull complete\n7d6f19d298c3: Pull complete\nb3909ac91f20: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:dfca3416811419b47d79cbc4ad81e5f88085014dc58c3482bc1cf2b845341958\nStatus: Downloaded newer image for ghcr.io/dahrkael/extracker:latest\nghcr.io/dahrkael/extracker:latest\n",
+        "runStdout": "88dfebe06ba9792572f6972dcce3bba1fc96f8d4dda48ecf55b361888243ee3c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "1.401GiB / 7.747GiB",
+        "memBytes": 1504312295
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-extracker-1w5vih",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49349,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<p>ExTracker 0.8.0</p><a href=\"https://github.com/Dahrkael/ExTracker\">https://github.com/Dahrkael/ExTracker</a>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1434.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1504312295,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

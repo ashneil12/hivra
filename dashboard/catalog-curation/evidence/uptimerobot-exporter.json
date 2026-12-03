@@ -1,0 +1,136 @@
+{
+  "slug": "uptimerobot-exporter",
+  "checkedAt": "2026-12-01T07:08:03.425Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lekpamartin/uptimerobot_exporter is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "lekpamartin/uptimerobot_exporter",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lekpamartin/uptimerobot_exporter:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lekpamartin/uptimerobot_exporter:latest",
+        "digest": "sha256:43e7d19dd8e5f7656f1df927cdb3e07838f242b43615f227732318e798f51ea3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v6",
+          "linux/arm/v7",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-uptimerobot-exporter-5vf2cw",
+        "hostPort": 3662,
+        "image": "ghcr.io/lekpamartin/uptimerobot_exporter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-uptimerobot-exporter-5vf2cw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3662:9705",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-uptimerobot-exporter-5vf2cw-data:/data",
+          "ghcr.io/lekpamartin/uptimerobot_exporter:latest"
+        ],
+        "pullStdout": "ng from lekpamartin/uptimerobot_exporter\n32ff9ee5176f: Pulling fs layer\ncbb50ae593e8: Pulling fs layer\ncbb50ae593e8: Verifying Checksum\ncbb50ae593e8: Download complete\n32ff9ee5176f: Verifying Checksum\n32ff9ee5176f: Download complete\n32ff9ee5176f: Pull complete\ncbb50ae593e8: Pull complete\nDigest: sha256:43e7d19dd8e5f7656f1df927cdb3e07838f242b43615f227732318e798f51ea3\nStatus: Downloaded newer image for ghcr.io/lekpamartin/uptimerobot_exporter:latest\nghcr.io/lekpamartin/uptimerobot_exporter:latest\n",
+        "runStdout": "893dda5345ed1f6200f7c1d128c8b99f57bc554967308caf79c31c2fef89cd94",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "22.86MiB / 7.652GiB",
+        "memBytes": 23970447
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-uptimerobot-exporter-5vf2cw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65099,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<html><head><title>UptimeRobot Exporter</title></head><body><h1>UptimeRobot Exporter</h1><p><a href=\"/metrics\">Metrics</a></p></body></html>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 501,
+          "bodyHead": "<!DOCTYPE HTML>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <style type=\"text/css\">\n            :root {\n                color-scheme: light dark;\n            }\n        </style>\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n       "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23970447,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

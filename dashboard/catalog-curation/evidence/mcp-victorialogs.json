@@ -1,0 +1,136 @@
+{
+  "slug": "mcp-victorialogs",
+  "checkedAt": "2026-12-03T06:53:57.358Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "VictoriaMetrics/mcp-victorialogs is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "VictoriaMetrics/mcp-victorialogs",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/victoriametrics/mcp-victorialogs:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/victoriametrics/mcp-victorialogs:latest",
+        "digest": "sha256:0b3acd058159adc196ace66b2168895d4fbe6cb2ed75bbad49799863ac4dc56e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-mcp-victorialogs-p5x403",
+        "hostPort": 4111,
+        "image": "ghcr.io/victoriametrics/mcp-victorialogs:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mcp-victorialogs-p5x403",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4111:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mcp-victorialogs-p5x403-data:/data",
+          "ghcr.io/victoriametrics/mcp-victorialogs:latest"
+        ],
+        "pullStdout": "ng fs layer\n4f4fb700ef54: Pulling fs layer\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\ne4a8b2cc4a86: Download complete\ne4a8b2cc4a86: Pull complete\n8d9dbc165e8c: Verifying Checksum\n8d9dbc165e8c: Download complete\n8d9dbc165e8c: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:0b3acd058159adc196ace66b2168895d4fbe6cb2ed75bbad49799863ac4dc56e\nStatus: Downloaded newer image for ghcr.io/victoriametrics/mcp-victorialogs:latest\nghcr.io/victoriametrics/mcp-victorialogs:latest\n",
+        "runStdout": "d31d2322fd69d4db0b4d94aa470be908cdaa58d6b8d4ef8ad7c12c56dffc8a8b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "29.29MiB / 7.747GiB",
+        "memBytes": 30712791
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mcp-victorialogs-p5x403",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57286,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta\n      name=\"description\"\n      content=\"VictoriaLogs MCP server landing page with setup and inspection\"\n    />\n    <title>VictoriaLogs MCP</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-an5iyMjW.js\"></script>\n    <link rel=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-an5iyMjW.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"error\":\"missing Authorization header\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30712791,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

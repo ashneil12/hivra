@@ -9,10 +9,13 @@ import { bankrSkillsDirForType } from "./bankr-skills-seed";
 import { coerceSkillIds } from "./template-skills";
 import { resolveHivraProxmoxHost } from "./proxmox-target";
 import { isStartBlockedForLapse } from "./lapse-gate";
-import { isFastWakeEnabled } from "./fast-wake-flags";
 import {
-  supportsIdleNap,
+  isServerFastWakeEnabled,
+  isServerSleepMemoryTrimEnabled,
+} from "./server-fast-wake";
+import {
   isSleepMemoryTrimEnabled,
+  supportsIdleNap,
   parseSleepMode,
 } from "./agent-sleep-policy";
 import {
@@ -69,7 +72,12 @@ import { resolveChatEndpoints } from "./agent-profiles/resolve";
 import { probeEndpoints } from "./agent-profiles/endpoints";
 import { loadAgentIngressState } from "./ingress/wake-client";
 import { buildIngressVmStatsHostScript, parseIngressVmStats, type IngressProxyVmStats } from "./ingress/proxy-stats";
-import { CANARY_DISK_IDLE_SECONDS, canaryIdleHibernateEnabled } from "./canary-idle-hibernate";
+import { isCanonicalGitCanaryDeployment } from "./canonical-git-canary";
+import {
+  CANARY_DISK_IDLE_SECONDS,
+  CANARY_PAID_HIBERNATE_AFTER_NAP_SECONDS,
+  canaryIdleHibernateEnabled,
+} from "./canary-idle-hibernate";
 
 /**
  * Put an agent to sleep: nap (pause, RAM stays) or hibernate (RAM saved to
@@ -113,9 +121,12 @@ export interface SleepTimings {
 }
 
 export function resolveSleepTimings(env: Record<string, string | undefined> = process.env): SleepTimings {
+  const defaultHibernateAfter = isCanonicalGitCanaryDeployment(env)
+    ? CANARY_PAID_HIBERNATE_AFTER_NAP_SECONDS
+    : DEFAULT_HIBERNATE_AFTER_SECONDS;
   return {
     napAfterSeconds: envSeconds(env.HIVRA_SLEEP_NAP_AFTER_SECONDS, DEFAULT_NAP_AFTER_SECONDS),
-    hibernateAfterSeconds: envSeconds(env.HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS, DEFAULT_HIBERNATE_AFTER_SECONDS),
+    hibernateAfterSeconds: envSeconds(env.HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS, defaultHibernateAfter),
     horizonSeconds: SLEEP_JOB_HORIZON_SECONDS,
   };
 }
@@ -728,9 +739,9 @@ export async function sleepHivraAgent(agentId: string, options: SleepOptions): P
         tier,
         manual,
         ...(state === "awake" ? { expectedNextJobAt: guestNextJobAt } : { fromNap: true }),
-        ...(isFastWakeEnabled("fast_qm") ? { fastConfigRead: true } : {}),
+        ...(isServerFastWakeEnabled("fast_qm", env) ? { fastConfigRead: true } : {}),
         ...(hostIngress ? { hostIngress: true } : {}),
-        ...(isSleepMemoryTrimEnabled() ? { trimMemory: true } : {}),
+        ...((tier === "hibernate" ? isServerSleepMemoryTrimEnabled(env) : isSleepMemoryTrimEnabled(env.HIVRA_SLEEP_TRIM_MEMORY)) ? { trimMemory: true } : {}),
         ...(profile ? { profile } : {}),
         ...(sleepCoverage
           ? { channelCoverage: sleepCoverage }

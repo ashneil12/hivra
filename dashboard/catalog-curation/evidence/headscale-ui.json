@@ -1,0 +1,138 @@
+{
+  "slug": "headscale-ui",
+  "checkedAt": "2026-12-03T09:00:41.233Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gurucomputing/headscale-ui is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "gurucomputing/headscale-ui",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gurucomputing/headscale-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gurucomputing/headscale-ui:latest",
+        "digest": "sha256:015f5ba04bcbd5ee03178540a1dbbfc97b6896d7411032e3bf33c2f3e08f8b6f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-headscale-ui-715bxd",
+        "hostPort": 4306,
+        "image": "ghcr.io/gurucomputing/headscale-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-headscale-ui-715bxd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4306:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-headscale-ui-715bxd-data:/data",
+          "ghcr.io/gurucomputing/headscale-ui:latest"
+        ],
+        "pullStdout": "e07d74193c3: Verifying Checksum\nee07d74193c3: Download complete\n99e0ce494ea2: Verifying Checksum\n99e0ce494ea2: Download complete\n99e0ce494ea2: Pull complete\nde6f48691aae: Pull complete\n3229b8da21ea: Pull complete\nee07d74193c3: Pull complete\n8a9af3dbb5f2: Download complete\n8a9af3dbb5f2: Pull complete\nDigest: sha256:015f5ba04bcbd5ee03178540a1dbbfc97b6896d7411032e3bf33c2f3e08f8b6f\nStatus: Downloaded newer image for ghcr.io/gurucomputing/headscale-ui:latest\nghcr.io/gurucomputing/headscale-ui:latest\n",
+        "runStdout": "df1a2debaa4442febf9a93b7d360b1a4454e77c7507a5fa84837119378327d95",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "22.06MiB / 7.747GiB",
+        "memBytes": 23131587
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-headscale-ui-715bxd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /web",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59317,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/web"
+          },
+          {
+            "hop": 2,
+            "path": "/web",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/web",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"/web/favicon.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<meta http-equiv=\"content-security-policy\" content=\"script-src 'self' 'sha256-7Z/RW0nFEFvTasAESuyG6TIhZ+ei0VQBow21Eem/q14='\">\n\t\t<link rel=\"modulepreload\" href=\"/web/_app/immutable/entry/start.lFKkBaKJ.js\">\n\t\t<li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23131587,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

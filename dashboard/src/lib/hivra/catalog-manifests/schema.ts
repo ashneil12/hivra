@@ -14,7 +14,7 @@ export const CATALOG_APP_SLUG_RE = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
 /** Reserved guest loopback port range for universal catalog apps so they never
  * collide with the gateway (:8080), ttyd (:7681/:7682), or legacy runtimes. */
 export const CATALOG_APP_PORT_MIN = 3200;
-export const CATALOG_APP_PORT_MAX = 3999;
+export const CATALOG_APP_PORT_MAX = 4999;
 
 /** OSI-approved open-source licenses vetted for unmodified upstream
  * single-tenant hosting, permissive and copyleft alike. Source-available and
@@ -37,6 +37,9 @@ export type CatalogOsiLicense = (typeof CATALOG_OSI_LICENSES)[number];
 
 export const CATALOG_APP_CATEGORIES = ["agent", "app"] as const;
 export type CatalogAppCategory = (typeof CATALOG_APP_CATEGORIES)[number];
+
+export const CATALOG_SHARED_MEMORY_MODES = ["auto", "compatible", "none"] as const;
+export type CatalogSharedMemoryMode = (typeof CATALOG_SHARED_MEMORY_MODES)[number];
 
 export const CATALOG_APP_ICON_KEYS = [
   "bot",
@@ -180,6 +183,8 @@ export const DockerWebRuntimeSchema = z
     generatedSecrets: GeneratedSecretsSchema.optional(),
     modelEnv: ModelEnvBindingSchema.optional(),
     dropAllCaps: z.boolean().optional(),
+    seccompProfile: z.enum(["default", "userns"]).optional(),
+    shmSizeMb: z.number().int().min(64).max(2048).optional(),
     stopTimeoutSeconds: z.number().int().min(5).max(120).optional(),
     proxyMode: z.enum(["standard", "loopback-origin"]),
   })
@@ -269,6 +274,8 @@ export const DockerStackServiceSchema = z
     generatedSecrets: GeneratedSecretsSchema.optional(),
     volumes: z.array(DockerVolumeSchema).max(8).optional(),
     dropAllCaps: z.boolean().optional(),
+    seccompProfile: z.enum(["default", "userns"]).optional(),
+    shmSizeMb: z.number().int().min(64).max(2048).optional(),
     dependsOn: z.array(z.string().regex(STACK_SERVICE_NAME_RE)).max(5).optional(),
   })
   .strict();
@@ -310,7 +317,7 @@ function catalogRuntimeRefinement(runtime: CatalogRuntimeFields, ctx: z.Refineme
   if (runtime.kind === "docker-web" || runtime.kind === "cli-web") {
     const secrets = new Set(runtime.generatedSecrets ?? []);
     if (!envMapPlaceholdersOk(runtime.env, secrets) || !envMapPlaceholdersOk(runtime.modelEnv?.extraEnv, secrets)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: STACK_PLACEHOLDER_MESSAGE });
+      ctx.addIssue({ code: "custom", message: STACK_PLACEHOLDER_MESSAGE });
     }
     return;
   }
@@ -324,30 +331,30 @@ function catalogRuntimeRefinement(runtime: CatalogRuntimeFields, ctx: z.Refineme
   );
   for (const service of runtime.services) {
     if (!envMapPlaceholdersOk(service.env, allSecrets)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${STACK_PLACEHOLDER_MESSAGE} (service ${service.name})` });
+      ctx.addIssue({ code: "custom", message: `${STACK_PLACEHOLDER_MESSAGE} (service ${service.name})` });
       return;
     }
   }
 
   const names = runtime.services.map((service) => service.name);
   if (new Set(names).size !== names.length) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "docker-stack service names must be unique" });
+    ctx.addIssue({ code: "custom", message: "docker-stack service names must be unique" });
   }
   if (!names.includes(runtime.web.service)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `docker-stack web.service ${runtime.web.service} is not a declared service` });
+    ctx.addIssue({ code: "custom", message: `docker-stack web.service ${runtime.web.service} is not a declared service` });
   }
   for (const service of runtime.services) {
     // Non-web services must not track a moving tag: a `latest` pull on update
     // could silently change the database major version under existing data.
     if (service.name !== runtime.web.service && service.imageTag === "latest") {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `docker-stack non-web service ${service.name} must not use the latest tag` });
+      ctx.addIssue({ code: "custom", message: `docker-stack non-web service ${service.name} must not use the latest tag` });
     }
   }
   const seen = new Set<string>();
   for (const service of runtime.services) {
     for (const dep of service.dependsOn ?? []) {
       if (!seen.has(dep)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `docker-stack service ${service.name} dependsOn ${dep} which is not an earlier service` });
+        ctx.addIssue({ code: "custom", message: `docker-stack service ${service.name} dependsOn ${dep} which is not an earlier service` });
       }
     }
     seen.add(service.name);
@@ -401,6 +408,10 @@ export const CatalogAppManifestSchema = z
     cpuOptions: z.array(z.number().min(0.5).max(8)).min(1).max(8),
     ramOptions: z.array(z.number().int().min(1).max(24)).min(1).max(8),
     managedVenice: z.boolean(),
+    /** Optional explicit Shared Memory compatibility override. When omitted,
+     * `brain-compatibility.ts` proactively infers compatibility from the
+     * manifest's metadata so new catalog apps/agents work automatically. */
+    sharedMemory: z.enum(CATALOG_SHARED_MEMORY_MODES).optional(),
     llm: z
       .object({
         wire: z.literal("openai"),

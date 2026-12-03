@@ -1,0 +1,137 @@
+{
+  "slug": "podspine",
+  "checkedAt": "2026-12-01T07:11:58.529Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "schubydoo/podspine is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "schubydoo/podspine",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/schubydoo/podspine:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/schubydoo/podspine:latest",
+        "digest": "sha256:0c3129066ebcc20a6906fb3fb05a9fa32f63419c49c67c61ed0dbed0117dc63d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-podspine-isy1y1",
+        "hostPort": 3677,
+        "image": "ghcr.io/schubydoo/podspine:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-podspine-isy1y1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3677:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-podspine-isy1y1-audiobooks:/library",
+          "-v",
+          "hivra-verify-podspine-isy1y1-podspine-data:/data",
+          "ghcr.io/schubydoo/podspine:latest"
+        ],
+        "pullStdout": "g Checksum\n0bb59b7706bd: Download complete\n64ef2e2d0696: Download complete\n0bb59b7706bd: Pull complete\n64ef2e2d0696: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nc20b3809de48: Verifying Checksum\nc20b3809de48: Download complete\nc20b3809de48: Pull complete\nDigest: sha256:0c3129066ebcc20a6906fb3fb05a9fa32f63419c49c67c61ed0dbed0117dc63d\nStatus: Downloaded newer image for ghcr.io/schubydoo/podspine:latest\nghcr.io/schubydoo/podspine:latest\n",
+        "runStdout": "17a370ac842f93b0b5d9612ef5a9310a7705479eca41182f416f68fdf694a562",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "2.176MiB / 7.652GiB",
+        "memBytes": 2281701
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-podspine-isy1y1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 405",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53744,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Podspine</title><style>\n:root { color-scheme: light dark;\n        --bg:#ffffff; --surface:#f4f4f5; --border:#d4d4d8; --text:#18181b;\n        --muted:#52525b; --accent:#1d4ed8; --accent-text:#ffffff; --danger:#b91c1c; }\n/* Explicit \"Light\" from the picker: pin the sc",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "path": "/",
+          "status": 405,
+          "location": null,
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 2.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 2281701,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

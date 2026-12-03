@@ -1,0 +1,91 @@
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 120;
+
+import {
+  ensureLiteCloudSandbox,
+  execLiteCloudComputer,
+  execLiteCodingAgent,
+  execLiteGvisorSandbox,
+  execLiteHomeComputer,
+  listLiteComputeTargets,
+} from "@/lib/lite-agents/compute-bridge";
+import { noStoreJson, verifyLiteInternalRequest } from "@/lib/lite-agents/internal-auth";
+import {
+  LITE_COMPUTE_CALLBACK_PATH,
+  LITE_COMPUTE_SIGNATURE_VERSION,
+} from "@/lib/lite-agents/signing";
+import { log } from "@/lib/logger";
+
+const MAX_BODY_BYTES = 32 * 1024;
+
+export async function POST(request: Request) {
+  const verified = await verifyLiteInternalRequest(request, {
+    callbackPath: LITE_COMPUTE_CALLBACK_PATH,
+    signatureVersion: LITE_COMPUTE_SIGNATURE_VERSION,
+    maxBodyBytes: MAX_BODY_BYTES,
+    requireAgentId: true,
+  });
+  if (!verified.ok) return verified.response;
+
+  const { ownerId, body } = verified;
+  const agentId = verified.agentId!;
+  const action = body.action;
+
+  try {
+    if (action === "list_targets") {
+      return noStoreJson(await listLiteComputeTargets(ownerId), 200);
+    }
+    if (action === "ensure_sandbox") {
+      const agentName = typeof body.agentName === "string" ? body.agentName : undefined;
+      const res = await ensureLiteCloudSandbox(ownerId, agentName);
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "exec_sandbox") {
+      const sandboxId = typeof body.sandboxId === "string" ? body.sandboxId : "";
+      const res = await execLiteGvisorSandbox(ownerId, sandboxId, body.argv);
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "exec_cloud_computer") {
+      const computerId = typeof body.computerId === "string" ? body.computerId : "";
+      const res = await execLiteCloudComputer(ownerId, computerId, body.argv);
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "exec_home") {
+      const computerId = typeof body.computerId === "string" ? body.computerId : "";
+      const res = await execLiteHomeComputer({
+        ownerId,
+        agentId,
+        computerId,
+        argv: body.argv,
+        cwd: body.cwd,
+        ownerApproved: body.ownerApproved,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "exec_coding_agent") {
+      const targetId = typeof body.targetId === "string" ? body.targetId : "";
+      const res = await execLiteCodingAgent({
+        ownerId,
+        agentId,
+        targetKind: body.targetKind,
+        targetId,
+        cli: body.cli,
+        mode: body.mode,
+        prompt: body.prompt,
+        workdir: body.workdir,
+        ownerApproved: body.ownerApproved,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    return noStoreJson({ error: "unknown_action" }, 400);
+  } catch (err) {
+    log.error("Lite compute bridge failed", err, {
+      source: "lite-compute-bridge",
+      userId: ownerId,
+      agentId,
+      action: typeof action === "string" ? action : "unknown",
+    });
+    return noStoreJson({ error: "internal_error" }, 500);
+  }
+}

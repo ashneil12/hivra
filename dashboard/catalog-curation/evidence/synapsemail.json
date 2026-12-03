@@ -1,0 +1,145 @@
+{
+  "slug": "synapsemail",
+  "checkedAt": "2026-12-03T09:36:36.383Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xcodz/SynapseMail is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "xcodz/SynapseMail",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xcodz/synapsemail:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/xcodz/synapsemail:latest",
+        "digest": "sha256:63c4d14a806a41c5c91847388f4f0934bec180238dd01ab80e4a2b0b1c8870d4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-synapsemail-d6n38y",
+        "hostPort": 4417,
+        "image": "ghcr.io/xcodz/synapsemail:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-synapsemail-d6n38y",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4417:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-synapsemail-d6n38y-synapsemail-data:/data",
+          "ghcr.io/xcodz/synapsemail:latest"
+        ],
+        "pullStdout": "l complete\n95810a58bb1f: Pull complete\n4f4fb700ef54: Pull complete\n6142fe16fcd6: Pull complete\nd5f85fd9e5b4: Pull complete\n4d58892ad408: Pull complete\n9fb4be566869: Pull complete\n346dde3c52b5: Pull complete\n05f1a7062949: Pull complete\n3537eb7445f5: Pull complete\n1f377153607a: Pull complete\n21e9e561452f: Pull complete\nDigest: sha256:63c4d14a806a41c5c91847388f4f0934bec180238dd01ab80e4a2b0b1c8870d4\nStatus: Downloaded newer image for ghcr.io/xcodz/synapsemail:latest\nghcr.io/xcodz/synapsemail:latest\n",
+        "runStdout": "92cde026ec6dc9a4658e7d1bf3f202dbfac2dd647f2aa034bf6aca19c5a7afae",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "23.32MiB / 7.747GiB",
+        "memBytes": 24452792
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-synapsemail-d6n38y",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /install.php; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64750,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "install.php"
+          },
+          {
+            "hop": 2,
+            "path": "/install.php",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/install.php",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-theme=\"agency\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex, nofollow\"><title>SynapseMail - Setup · Ownership</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"static.php/skins/synapse/assets/synapse-cyber-logo.svg?v=1795982266\"><link rel=\"stylesheet\" href=\"static.php/skins/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static.php/skins/synapse/vendor/qrcode.js?v=1795982266",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/install.php",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-theme=\"agency\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex, nofollow\"><title>SynapseMail - Setup · Ownership</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"static.php/skins/synapse/assets/synapse-cyber-logo.svg?v=1795982266\"><link rel=\"stylesheet\" href=\"static.php/skins/"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\">\n<html><head>\n<title>404 Not Found</title>\n</head><body>\n<h1>Not Found</h1>\n<p>The requested URL was not found on this server.</p>\n</body></html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 23.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 24452792,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -91,6 +91,8 @@ export type LaunchSubmitOptions = {
   digitalOceanTarget?: DigitalOceanDeploymentTargetDto | null;
   /** The connected server a self-managed launch runs on, as Launch last read it. */
   selfManagedTarget?: DeploymentTargetDto | null;
+  /** When explicitly true, excludes this agent from Shared Memory auto-join. */
+  sharedMemoryOptOut?: boolean;
 };
 
 /** A correctable rejection that also offers a next step. */
@@ -228,6 +230,21 @@ async function submitWithReceiptOnce(
  * applies the template's identity and skills under the fields sent here. */
 function withTemplate<T extends CreateAgentInput>(input: T, draft: LaunchDraft): T {
   return draft.template ? { ...input, templateId: draft.template.id } : input;
+}
+
+function withLiteHandoff<T extends CreateAgentInput>(input: T, draft: LaunchDraft): T {
+  const context = draft.liteHandoff?.context?.trim();
+  if (!context || input.context) return input;
+  return { ...input, context };
+}
+
+/** Attaches `sharedMemoryOptOut: true` only when the owner explicitly opted
+ * this agent out at launch, leaving all other payloads untouched. */
+function withSharedMemoryOptOut<T extends object>(
+  input: T,
+  options: LaunchSubmitOptions,
+): T {
+  return options.sharedMemoryOptOut === true ? { ...input, sharedMemoryOptOut: true } : input;
 }
 
 /** A draft's model choice; drafts from before it existed sign in natively. */
@@ -369,15 +386,17 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
       baseUrl: access.baseUrl,
     };
   }
-  const body = hermesInstanceRequest({
+  const liteContext = draft.liteHandoff?.context?.trim();
+  const body = withSharedMemoryOptOut(hermesInstanceRequest({
     name: draft.name,
     model,
+    ...(liteContext ? { systemPrompt: liteContext } : {}),
     // Sent only when the owner confirmed it for this launch.
     honcho: { vaultKeyId: draft.sendMemoryKey ? savedMemoryKey(options.savedKeys)?.id ?? null : null },
     fingerprintRequestId: await getFingerprintRequestId(),
     cpu: draft.resources.cpu,
     ramGb: draft.resources.ram,
-  });
+  }), options);
   options.onObserved?.({ kind: "sent", at: Date.now() });
   let response: Response;
   let payload: Record<string, unknown> | null;
@@ -446,13 +465,13 @@ async function submitCodex(draft: LaunchDraft, deployment: AgentDeploymentDestin
     launchRequestId: draft.launchRequestId,
   };
   if (access.mode === "native") {
-    return submitWithReceipt(withTemplate({ type: "codex", ...shared }, draft), options);
+    return submitWithReceipt(withSharedMemoryOptOut(withLiteHandoff(withTemplate({ type: "codex", ...shared }, draft), draft), options), options);
   }
   const model = effectiveModel("codex", access);
   const llm = access.mode === "credits"
     ? { mode: "managed" as const, model, walletType: creditsWallet(access, options.balance ?? { state: "unknown" }) }
     : { mode: "byok" as const, model, ...(await launchKey(draft, options)) };
-  return submitWithReceipt(withTemplate(codexModelRequest({ ...shared, llm }), draft), options);
+  return submitWithReceipt(withSharedMemoryOptOut(withLiteHandoff(withTemplate(codexModelRequest({ ...shared, llm }), draft), draft), options), options);
 }
 
 /** The key a DigitalOcean launch sends: the saved Vault key the owner
@@ -548,7 +567,9 @@ export async function submitLaunchDraft(
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({
-        ...deployment,
+        connectionId: deployment.connectionId,
+        targetId: deployment.targetId,
+        expectedConnectionRevision: deployment.expectedConnectionRevision,
         launchRequestId: draft.launchRequestId,
         name: draft.name.trim(),
         isoVolume: draft.windowsIsoVolume,
@@ -637,7 +658,7 @@ export async function submitLaunchDraft(
     const model = effectiveModel("deepseek-harness", deepseekAccess);
     if (deepseekAccess.mode === "credits") {
       const walletType = creditsWallet(deepseekAccess, options.balance ?? { state: "unknown" });
-      return submitObserved(dashboardAgentRequest({
+      return submitObserved(withSharedMemoryOptOut(withLiteHandoff(dashboardAgentRequest({
         type: "deepseek-harness",
         name: draft.name.trim(),
         cpu: draft.resources.cpu,
@@ -646,12 +667,12 @@ export async function submitLaunchDraft(
         credits: { walletType },
         llm: { provider: "venice", mode: "managed", model, walletType },
         deployment,
-      }), draft, options);
+      }), draft), options), draft, options);
     }
     if (deepseekAccess.mode !== "api-key") {
       throw new HivraLaunchCorrectableError("Choose Hivra credits or your Venice API key for DeepSeek Harness.", 400, "model_access_required");
     }
-    return submitObserved(dashboardAgentRequest({
+    return submitObserved(withSharedMemoryOptOut(withLiteHandoff(dashboardAgentRequest({
       type: "deepseek-harness",
       name: draft.name.trim(),
       cpu: draft.resources.cpu,
@@ -660,7 +681,7 @@ export async function submitLaunchDraft(
       credits: null,
       llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
       deployment,
-    }), draft, options);
+    }), draft), options), draft, options);
   }
   if (profileId === "hermes-computer") {
     // Hermes as a Hivra computer: the official Hermes, its own web UI. It is
@@ -674,7 +695,7 @@ export async function submitLaunchDraft(
     const model = effectiveModel("hermes-computer", hermesAccess);
     if (hermesAccess.mode === "credits") {
       const walletType = creditsWallet(hermesAccess, options.balance ?? { state: "unknown" });
-      return submitObserved(withTemplate(dashboardAgentRequest({
+      return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
         type: "hermes",
         name: draft.name.trim(),
         cpu: draft.resources.cpu,
@@ -683,10 +704,10 @@ export async function submitLaunchDraft(
         credits: { walletType },
         llm: { provider: "venice", mode: "managed", model, walletType },
         deployment,
-      }), draft), draft, options);
+      }), draft), draft), options), draft, options);
     }
     if (hermesAccess.mode === "api-key") {
-      return submitObserved(withTemplate(dashboardAgentRequest({
+      return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
         type: "hermes",
         name: draft.name.trim(),
         cpu: draft.resources.cpu,
@@ -695,9 +716,9 @@ export async function submitLaunchDraft(
         credits: null,
         llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
         deployment,
-      }), draft), draft, options);
+      }), draft), draft), options), draft, options);
     }
-    return submitObserved(withTemplate(dashboardAgentRequest({
+    return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
       type: "hermes",
       name: draft.name.trim(),
       cpu: draft.resources.cpu,
@@ -705,11 +726,11 @@ export async function submitLaunchDraft(
       browser: false,
       credits: null,
       deployment,
-    }), draft), draft, options);
+    }), draft), draft), options), draft, options);
   }
   if (profileId === "claude-code") {
     const claudeAccess = accessOf(draft);
-    return submitObserved(withTemplate(nativeCliAgentRequest({
+    return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(nativeCliAgentRequest({
       type: "claude-code",
       name: draft.name.trim(),
       cpu: draft.resources.cpu,
@@ -722,7 +743,7 @@ export async function submitLaunchDraft(
             model: effectiveModel("claude-code", claudeAccess),
           }
         : null,
-    }), draft), draft, options);
+    }), draft), draft), options), draft, options);
   }
   if (profileId === "github-app") {
     const githubDraft = draft.githubDeploy;
@@ -761,7 +782,7 @@ export async function submitLaunchDraft(
   const credits = access.mode === "credits"
     ? { walletType: creditsWallet(access, options.balance ?? { state: "unknown" }) }
     : null;
-  return submitObserved(withTemplate(dashboardAgentRequest({
+  return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
     type: profileId,
     name: draft.name.trim(),
     cpu: draft.resources.cpu,
@@ -769,7 +790,7 @@ export async function submitLaunchDraft(
     browser: profileId === "openclaw" && draft.browser,
     credits,
     deployment,
-  }), draft), draft, options);
+  }), draft), draft), options), draft, options);
 }
 
 /** Looks, without sending anything, for the computer a launch whose answer

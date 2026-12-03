@@ -22,6 +22,7 @@ interface InstanceUpdateReportRecord {
   user_id: string;
   api_server_key_encrypted: string | null;
   status: string | null;
+  lifecycle_state?: string | null;
   deleted_at: string | null;
 }
 
@@ -248,7 +249,7 @@ async function recordUpdateReport(params: {
 
   const { data: instance, error } = await supabaseAdmin
     .from("hermes_instances")
-    .select("id, user_id, api_server_key_encrypted, status, deleted_at")
+    .select("id, user_id, api_server_key_encrypted, status, lifecycle_state, deleted_at")
     .eq("id", params.id)
     .is("deleted_at", null)
     .maybeSingle<InstanceUpdateReportRecord>();
@@ -310,7 +311,8 @@ async function recordUpdateReport(params: {
   // stopped, or cold-archived instance. The ops-event below is still recorded.
   const canResurrect =
     !instance.deleted_at &&
-    !NON_RESURRECTABLE_STATUSES.has((instance.status ?? "").toLowerCase());
+    !NON_RESURRECTABLE_STATUSES.has((instance.status ?? "").toLowerCase()) &&
+    !NON_RESURRECTABLE_STATUSES.has((instance.lifecycle_state ?? "").toLowerCase());
   const nextInstanceStatus =
     report.status === "succeeded" && canResurrect ? "running" : null;
 

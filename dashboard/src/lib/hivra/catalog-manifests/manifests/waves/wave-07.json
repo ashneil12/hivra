@@ -1,0 +1,4366 @@
+[
+  {
+    "id": "searxng",
+    "name": "SearXNG",
+    "vendor": "searxng",
+    "category": "app",
+    "license": "AGPL-3.0",
+    "sourceUrl": "https://github.com/searxng/searxng",
+    "tagline": "SearXNG is a free internet metasearch engine which aggregates results from various search services and databases. Users are neither tracked nor profiled.",
+    "description": "SearXNG is a free internet metasearch engine which aggregates results from various search services and databases. Users are neither tracked nor profiled.",
+    "capabilityLine": "SearXNG web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "research",
+      "self-hosted"
+    ],
+    "keywords": [
+      "searxng",
+      "self-hosted",
+      "open-source",
+      "bing",
+      "brave",
+      "degoogle",
+      "duckduckgo",
+      "google",
+      "metasearch"
+    ],
+    "talk": "In SearXNG's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open SearXNG",
+        "prompt": "Open SearXNG and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/searxng/searxng",
+      "imageTag": "latest",
+      "containerPort": 8080,
+      "hostPort": 3528,
+      "healthPath": "/healthz",
+      "volumes": [
+        {
+          "name": "cache",
+          "mountPath": "/var/cache/searxng"
+        }
+      ],
+      "dropAllCaps": false,
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "SearXNG Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the AGPL-3.0-licensed SearXNG on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official AGPL-3.0-licensed SearXNG container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "wireshark",
+    "name": "Wireshark",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-wireshark",
+    "tagline": "Open-source network protocol analyzer running in an isolated browser workspace.",
+    "description": "Open-source network protocol analyzer running in an isolated browser workspace.",
+    "capabilityLine": "Wireshark web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#f59e0b",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "wireshark",
+      "docker-wireshark",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Wireshark's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Wireshark",
+        "prompt": "Open Wireshark and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/wireshark",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3561,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "proxyMode": "standard",
+      "dropAllCaps": false,
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      }
+    },
+    "seo": {
+      "metaTitle": "Wireshark Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Wireshark on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Wireshark container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "libreoffice",
+    "name": "LibreOffice",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-libreoffice",
+    "tagline": "Full open-source office suite for documents, spreadsheets, and presentations in your browser.",
+    "description": "Full open-source office suite for documents, spreadsheets, and presentations in your browser.",
+    "capabilityLine": "Libreoffice web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#8b5cf6",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "libreoffice",
+      "docker-libreoffice",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Libreoffice's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Libreoffice",
+        "prompt": "Open Libreoffice and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/libreoffice",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3563,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "proxyMode": "standard",
+      "dropAllCaps": false,
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      }
+    },
+    "seo": {
+      "metaTitle": "Libreoffice Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Libreoffice on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Libreoffice container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "bambustudio",
+    "name": "Bambu Studio",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-bambustudio",
+    "tagline": "Open-source 3D printing slicer and studio accessible directly in your browser.",
+    "description": "Open-source 3D printing slicer and studio accessible directly in your browser.",
+    "capabilityLine": "Bambustudio web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#6366f1",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "bambustudio",
+      "docker-bambustudio",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Bambustudio's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Bambustudio",
+        "prompt": "Open Bambustudio and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/bambustudio",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3578,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "proxyMode": "standard",
+      "dropAllCaps": false,
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      }
+    },
+    "seo": {
+      "metaTitle": "Bambustudio Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Bambustudio on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Bambustudio container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "blender",
+    "name": "Blender",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-blender",
+    "tagline": "Responsive web accessible Blender Docker container with hardware acceleration.",
+    "description": "Responsive web accessible Blender Docker container with hardware acceleration.",
+    "capabilityLine": "Blender web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "blender",
+      "docker-blender",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Blender's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Blender",
+        "prompt": "Open Blender and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/blender",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3565,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "proxyMode": "standard",
+      "dropAllCaps": false,
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      }
+    },
+    "seo": {
+      "metaTitle": "Blender Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Blender on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Blender container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "firefox",
+    "name": "Firefox",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-firefox",
+    "tagline": "Open-source Mozilla Firefox browser running in an isolated container.",
+    "description": "Open-source Mozilla Firefox browser running in an isolated container.",
+    "capabilityLine": "Firefox web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#3b82f6",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "firefox",
+      "docker-firefox",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Firefox's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Firefox",
+        "prompt": "Open Firefox and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/firefox",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3544,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "proxyMode": "standard",
+      "dropAllCaps": false,
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      }
+    },
+    "seo": {
+      "metaTitle": "Firefox Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Firefox on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Firefox container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "inkscape",
+    "name": "Inkscape",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-inkscape",
+    "tagline": "Professional open-source vector graphics editor accessible directly in your browser.",
+    "description": "Professional open-source vector graphics editor accessible directly in your browser.",
+    "capabilityLine": "Inkscape web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#22c55e",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "inkscape",
+      "docker-inkscape",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Inkscape's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Inkscape",
+        "prompt": "Open Inkscape and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/inkscape",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3586,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "proxyMode": "standard",
+      "dropAllCaps": false,
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      }
+    },
+    "seo": {
+      "metaTitle": "Inkscape Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Inkscape on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Inkscape container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "cheshire-cat-ai",
+    "name": "Cheshire Cat AI",
+    "vendor": "cheshire-cat-ai",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/cheshire-cat-ai/core",
+    "tagline": "A production-ready AI framework to develop AI agents.",
+    "description": "A production-ready AI framework to develop AI agents.",
+    "capabilityLine": "Cheshire Cat AI web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "cheshire-cat-ai",
+      "self-hosted",
+      "open-source",
+      "ag-ui-protocol",
+      "agent",
+      "ai",
+      "assistant",
+      "chatbot",
+      "conversational"
+    ],
+    "talk": "In Cheshire Cat AI's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Cheshire Cat AI",
+        "prompt": "Open Cheshire Cat AI and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/cheshire-cat-ai/core",
+      "imageTag": "1.9.2",
+      "containerPort": 80,
+      "hostPort": 3615,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "static",
+          "mountPath": "/app/cat/static"
+        },
+        {
+          "name": "plugins",
+          "mountPath": "/app/cat/plugins"
+        },
+        {
+          "name": "data",
+          "mountPath": "/app/cat/data"
+        }
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "WATCHFILES_FORCE_POLLING": "true"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Cheshire Cat AI Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Cheshire Cat AI on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Cheshire Cat AI container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "emulatorjs",
+    "name": "EmulatorJS",
+    "vendor": "EmulatorJS",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/EmulatorJS/EmulatorJS",
+    "tagline": "Self-hosted retro game console emulator running in your browser.",
+    "description": "Self-hosted retro game console emulator running in your browser.",
+    "capabilityLine": "Emulatorjs web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "emulatorjs",
+      "self-hosted",
+      "open-source",
+      "atari-lynx",
+      "atari2600",
+      "atari7800",
+      "ds",
+      "emulation",
+      "emulator"
+    ],
+    "talk": "In Emulatorjs's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Emulatorjs",
+        "prompt": "Open Emulatorjs and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/emulatorjs",
+      "imageTag": "1.9.2",
+      "containerPort": 80,
+      "hostPort": 3632,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        },
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "UTC"
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Emulatorjs Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Emulatorjs on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Emulatorjs container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "homebox",
+    "name": "HomeBox",
+    "vendor": "sysadminsmedia",
+    "category": "app",
+    "license": "AGPL-3.0",
+    "sourceUrl": "https://github.com/sysadminsmedia/homebox",
+    "tagline": "Inventory and organization system.",
+    "description": "Inventory and organization system.",
+    "capabilityLine": "HomeBox web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "homebox",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest",
+      "homebox",
+      "inventory",
+      "selfhosted"
+    ],
+    "talk": "In HomeBox's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open HomeBox",
+        "prompt": "Open HomeBox and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/sysadminsmedia/homebox",
+      "imageTag": "0.27.1-rootless",
+      "containerPort": 7745,
+      "hostPort": 3650,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data/"
+        }
+      ],
+      "env": {
+        "HBOX_LOG_LEVEL": "info",
+        "HBOX_LOG_FORMAT": "text",
+        "HBOX_WEB_MAX_UPLOAD_SIZE": "10",
+        "HBOX_AUTH_API_KEY_PEPPER": "${HBOX_AUTH_API_KEY_PEPPER}"
+      },
+      "generatedSecrets": [
+        "HBOX_AUTH_API_KEY_PEPPER"
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "HomeBox Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the AGPL-3.0-licensed HomeBox on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official AGPL-3.0-licensed HomeBox container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "jellyfin-vue",
+    "name": "Jellyfin Vue",
+    "vendor": "jellyfin",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/jellyfin/jellyfin-vue",
+    "tagline": "Modern Vue-based web client for browsing and streaming Jellyfin media libraries.",
+    "description": "Modern Vue-based web client for browsing and streaming Jellyfin media libraries.",
+    "capabilityLine": "Jellyfin Vue (Beta) web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "jellyfin-vue",
+      "self-hosted",
+      "open-source",
+      "client",
+      "jellyfin",
+      "vite",
+      "vue",
+      "vuejs"
+    ],
+    "talk": "In Jellyfin Vue (Beta)'s web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Jellyfin Vue (Beta)",
+        "prompt": "Open Jellyfin Vue (Beta) and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/jellyfin/jellyfin-vue",
+      "imageTag": "unstable.2024-10-14.a47a7d5",
+      "containerPort": 80,
+      "hostPort": 3652,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Jellyfin Vue (Beta) Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Jellyfin Vue (Beta) on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Jellyfin Vue (Beta) container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "maintainerr",
+    "name": "Maintainerr",
+    "vendor": "Maintainerr",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/Maintainerr/Maintainerr",
+    "tagline": "Maintainerr will manage the storage space on your plex server, launching automated actions to delete your files.",
+    "description": "Maintainerr will manage the storage space on your plex server, launching automated actions to delete your files.",
+    "capabilityLine": "Maintainerr web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "maintainerr",
+      "self-hosted",
+      "open-source",
+      "docker",
+      "jellyfin",
+      "kubernetes",
+      "maintainerr",
+      "maintenance",
+      "movies"
+    ],
+    "talk": "In Maintainerr's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Maintainerr",
+        "prompt": "Open Maintainerr and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/maintainerr/maintainerr",
+      "imageTag": "3.33.0",
+      "containerPort": 6246,
+      "hostPort": 3657,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/opt/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Maintainerr Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Maintainerr on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Maintainerr container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "spoolman",
+    "name": "Spoolman",
+    "vendor": "Donkie",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/Donkie/Spoolman",
+    "tagline": "Keep track of your inventory of 3D-printer filament spools.",
+    "description": "Keep track of your inventory of 3D-printer filament spools.",
+    "capabilityLine": "Spoolman web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "spoolman",
+      "self-hosted",
+      "open-source",
+      "3d-printing",
+      "database",
+      "inventory",
+      "service"
+    ],
+    "talk": "In Spoolman's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Spoolman",
+        "prompt": "Open Spoolman and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/donkie/spoolman",
+      "imageTag": "0.27.1",
+      "containerPort": 8000,
+      "hostPort": 3664,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "spoolman",
+          "mountPath": "/home/app/.local/share/spoolman"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Spoolman Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Spoolman on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Spoolman container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "wizarr",
+    "name": "Wizarr",
+    "vendor": "wizarrrr",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/wizarrrr/wizarr",
+    "tagline": "Wizarr is an automatic user invitation system for Plex and Jellyfin.",
+    "description": "Wizarr is an automatic user invitation system for Plex and Jellyfin.",
+    "capabilityLine": "Wizarr web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "wizarr",
+      "self-hosted",
+      "open-source",
+      "emby",
+      "inviter",
+      "jellyfin",
+      "management",
+      "plex",
+      "selfhosted"
+    ],
+    "talk": "In Wizarr's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Wizarr",
+        "prompt": "Open Wizarr and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/wizarrrr/wizarr",
+      "imageTag": "v2026.10.1",
+      "containerPort": 5690,
+      "hostPort": 3690,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "database",
+          "mountPath": "/data/database"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Wizarr Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Wizarr on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Wizarr container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "embystat",
+    "name": "EmbyStat",
+    "vendor": "mregni",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/mregni/EmbyStat",
+    "tagline": "Self-hosted statistics and analytics dashboard for your media library.",
+    "description": "Self-hosted statistics and analytics dashboard for your media library.",
+    "capabilityLine": "Embystat web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "embystat",
+      "self-hosted",
+      "open-source",
+      "csharp",
+      "emby",
+      "netcore31",
+      "reactjs"
+    ],
+    "talk": "In Embystat's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Embystat",
+        "prompt": "Open Embystat and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/embystat",
+      "imageTag": "0.2.0",
+      "containerPort": 6555,
+      "hostPort": 3703,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "Europe/Madrid"
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Embystat Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Embystat on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Embystat container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "marimo",
+    "name": "Marimo",
+    "vendor": "marimo-team",
+    "category": "app",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/marimo-team/marimo",
+    "tagline": "An open-source reactive notebook for Python - reproducible, git-friendly, SQL built-in, executable as a script, and shareable as an app.",
+    "description": "An open-source reactive notebook for Python - reproducible, git-friendly, SQL built-in, executable as a script, and shareable as an app.",
+    "capabilityLine": "Marimo web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "marimo",
+      "self-hosted",
+      "open-source",
+      "artificial-intelligence",
+      "dag",
+      "data-science",
+      "data-visualization",
+      "dataflow",
+      "developer-tools"
+    ],
+    "talk": "In Marimo's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Marimo",
+        "prompt": "Open Marimo and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/marimo-team/marimo",
+      "imageTag": "0.25.2-sql",
+      "containerPort": 8080,
+      "hostPort": 3706,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "app",
+          "mountPath": "/app"
+        }
+      ],
+      "env": {
+        "TOKEN_PASSWORD": "${TOKEN_PASSWORD}"
+      },
+      "generatedSecrets": [
+        "TOKEN_PASSWORD"
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Marimo Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Marimo on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Marimo container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "budge",
+    "name": "Budge",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/budge",
+    "tagline": "A budgeting personal finance app.",
+    "description": "A budgeting personal finance app.",
+    "capabilityLine": "Budge web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "budge",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In Budge's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Budge",
+        "prompt": "Open Budge and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "lscr.io/linuxserver/budge",
+      "imageTag": "0.0.9",
+      "containerPort": 80,
+      "hostPort": 3691,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000",
+        "TZ": "Europe/Madrid"
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Budge Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Budge on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Budge container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "chatbot-ui",
+    "name": "ChatBot UI",
+    "vendor": "mckaywrigley",
+    "category": "agent",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/mckaywrigley/chatbot-ui",
+    "tagline": "ChatGPT but better.",
+    "description": "ChatGPT but better.",
+    "capabilityLine": "ChatBot UI web interface, persistent data storage, terminal and files.",
+    "badge": "AI Agent",
+    "accent": "#6366f1",
+    "icon": "bot",
+    "jobs": [
+      "assistant",
+      "self-hosted"
+    ],
+    "keywords": [
+      "chatbot-ui",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In ChatBot UI's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open ChatBot UI",
+        "prompt": "Open ChatBot UI and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/mckaywrigley/chatbot-ui",
+      "imageTag": "main",
+      "containerPort": 3000,
+      "hostPort": 3753,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "ChatBot UI Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed ChatBot UI on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed ChatBot UI container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "chromium",
+    "name": "Chromium",
+    "vendor": "linuxserver",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/linuxserver/docker-chromium",
+    "tagline": "The open-source browser project.",
+    "description": "The open-source browser project.",
+    "capabilityLine": "Chromium web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "chromium",
+      "self-hosted",
+      "open-source",
+      "hacktoberfest"
+    ],
+    "talk": "In Chromium's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Chromium",
+        "prompt": "Open Chromium and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/linuxserver/chromium",
+      "imageTag": "b8f70cfa-ls65",
+      "containerPort": 3000,
+      "hostPort": 3758,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "config",
+          "mountPath": "/config"
+        }
+      ],
+      "env": {
+        "PUID": "1000",
+        "PGID": "1000"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Chromium Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Chromium on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Chromium container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "freeport",
+    "name": "Freeport",
+    "vendor": "ptrinh",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/ptrinh/freeport",
+    "tagline": "Self-hosted Freeport - the P2P marketplace, on your own box.",
+    "description": "Self-hosted Freeport - the P2P marketplace, on your own box.",
+    "capabilityLine": "Freeport web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "freeport",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In Freeport's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Freeport",
+        "prompt": "Open Freeport and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/ptrinh/freeport-self-hosted",
+      "imageTag": "0.7.1",
+      "containerPort": 1988,
+      "hostPort": 3776,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "HOST": "0.0.0.0",
+        "PORT": "1988",
+        "RELAY_HOST": "0.0.0.0",
+        "RATE_LIMIT_PER_MIN": "300",
+        "RATE_LIMIT_BURST": "60",
+        "RATE_LIMIT_GLOBAL_PER_MIN": "2500",
+        "ENABLE_NOTIFY": "1",
+        "DATA_DIR": "/data",
+        "VAPID_SUBJECT": "mailto:admin@umbrel.local",
+        "REQUIRE_SUBSCRIBE_AUTH": "1"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Freeport Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Freeport on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Freeport container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "mainsail",
+    "name": "Mainsail",
+    "vendor": "mainsail-crew",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/mainsail-crew/mainsail",
+    "tagline": "Control and monitor your printer from everywhere, from any device.",
+    "description": "Control and monitor your printer from everywhere, from any device.",
+    "capabilityLine": "Mainsail web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "mainsail",
+      "self-hosted",
+      "open-source",
+      "3d-printing",
+      "hacktoberfest",
+      "interface",
+      "klipper",
+      "mainsail",
+      "moonraker"
+    ],
+    "talk": "In Mainsail's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Mainsail",
+        "prompt": "Open Mainsail and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/mainsail-crew/mainsail",
+      "imageTag": "v2.19.0",
+      "containerPort": 80,
+      "hostPort": 3794,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Mainsail Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Mainsail on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Mainsail container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "networkingtoolbox",
+    "name": "Networking Toolbox",
+    "vendor": "lissy93",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/lissy93/networking-toolbox",
+    "tagline": "The all-in-one offline-first networking toolbox for sysadmins.",
+    "description": "The all-in-one offline-first networking toolbox for sysadmins.",
+    "capabilityLine": "Networking Toolbox web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "networkingtoolbox",
+      "self-hosted",
+      "open-source",
+      "docker",
+      "network-analysis",
+      "network-security",
+      "offline-capable",
+      "self-hosted",
+      "sysadmin"
+    ],
+    "talk": "In Networking Toolbox's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Networking Toolbox",
+        "prompt": "Open Networking Toolbox and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/lissy93/networking-toolbox",
+      "imageTag": "1.6.0",
+      "containerPort": 3000,
+      "hostPort": 3802,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "NODE_ENV": "production",
+        "PORT": "3000",
+        "HOST": "0.0.0.0"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Networking Toolbox Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Networking Toolbox on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Networking Toolbox container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "nutstash-wallet",
+    "name": "Nutstash Wallet",
+    "vendor": "gandlafbtc",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/gandlafbtc/nutstash-wallet",
+    "tagline": "Nutstash is a Cashu wallet for your browser.",
+    "description": "Nutstash is a Cashu wallet for your browser.",
+    "capabilityLine": "Nutstash Wallet web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "nutstash-wallet",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In Nutstash Wallet's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Nutstash Wallet",
+        "prompt": "Open Nutstash Wallet and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/gandlafbtc/nutstash-wallet",
+      "imageTag": "0.1.10",
+      "containerPort": 3000,
+      "hostPort": 3804,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Nutstash Wallet Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Nutstash Wallet on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Nutstash Wallet container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "pearcircle-seeder",
+    "name": "PearCircle Seeder",
+    "vendor": "peerloomllc",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/peerloomllc/pearcircle",
+    "tagline": "Keep your PearCircle circles online 24/7.",
+    "description": "Keep your PearCircle circles online 24/7.",
+    "capabilityLine": "PearCircle Seeder web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "pearcircle-seeder",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In PearCircle Seeder's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open PearCircle Seeder",
+        "prompt": "Open PearCircle Seeder and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/peerloomllc/pearcircle-seeder",
+      "imageTag": "1.1.4",
+      "containerPort": 8730,
+      "hostPort": 3818,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "SEEDER_HOST": "0.0.0.0",
+        "SEEDER_PORT": "8730",
+        "SEEDER_NO_AUTH": "1",
+        "SEEDER_NO_UPDATE_CHECK": "1"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "PearCircle Seeder Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed PearCircle Seeder on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed PearCircle Seeder container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "satoshi-dashboard",
+    "name": "Satoshi Dashboard",
+    "vendor": "Satoshi-Dashboard",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/Satoshi-Dashboard/main",
+    "tagline": "Real-time Bitcoin analytics dashboard.",
+    "description": "Real-time Bitcoin analytics dashboard.",
+    "capabilityLine": "Satoshi Dashboard web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "satoshi-dashboard",
+      "self-hosted",
+      "open-source",
+      "bitcoin",
+      "bitcoin-api",
+      "bitcoin-metrics",
+      "dashboard",
+      "metrics",
+      "open-source"
+    ],
+    "talk": "In Satoshi Dashboard's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Satoshi Dashboard",
+        "prompt": "Open Satoshi Dashboard and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/satoshi-dashboard/main",
+      "imageTag": "v1.1.0",
+      "containerPort": 8410,
+      "hostPort": 3821,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "runtime-cache",
+          "mountPath": "/app/server/.runtime-cache"
+        }
+      ],
+      "env": {
+        "SERVE_STATIC": "true",
+        "API_PORT": "8410",
+        "API_HOST": "0.0.0.0"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Satoshi Dashboard Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Satoshi Dashboard on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Satoshi Dashboard container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "telegrapho",
+    "name": "Telegrapho",
+    "vendor": "egzola",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/egzola/telegrapho",
+    "tagline": "Private copy and paste between your devices.",
+    "description": "Private copy and paste between your devices.",
+    "capabilityLine": "Telegrapho web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "telegrapho",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In Telegrapho's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Telegrapho",
+        "prompt": "Open Telegrapho and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/egzola/telegrapho",
+      "imageTag": "1.0.1",
+      "containerPort": 3712,
+      "hostPort": 3824,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "PORT": "3712"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Telegrapho Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Telegrapho on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Telegrapho container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "specter-desktop",
+    "name": "Specter Desktop",
+    "vendor": "cryptoadvance",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/cryptoadvance/specter-desktop",
+    "tagline": "Multisig with hardware wallets made easy.",
+    "description": "Multisig with hardware wallets made easy.",
+    "capabilityLine": "Specter Desktop web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "specter-desktop",
+      "self-hosted",
+      "open-source",
+      "specter-desktop"
+    ],
+    "talk": "In Specter Desktop's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Specter Desktop",
+        "prompt": "Open Specter Desktop and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/cryptoadvance/specter-desktop",
+      "imageTag": "v2.4.0",
+      "containerPort": 25441,
+      "hostPort": 3822,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "BTC_RPC_PROTOCOL": "http"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Specter Desktop Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Specter Desktop on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Specter Desktop container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "valorgrid",
+    "name": "ValorGrid",
+    "vendor": "aivm23",
+    "category": "app",
+    "license": "MPL-2.0",
+    "sourceUrl": "https://github.com/aivm23/ValorGrid",
+    "tagline": "Private and auditable investment portfolio tracking.",
+    "description": "Private and auditable investment portfolio tracking.",
+    "capabilityLine": "ValorGrid web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "valorgrid",
+      "self-hosted",
+      "open-source",
+      "docker",
+      "electron",
+      "excel",
+      "finance",
+      "local-first",
+      "portfolio-tracker"
+    ],
+    "talk": "In ValorGrid's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open ValorGrid",
+        "prompt": "Open ValorGrid and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/aivm23/valorgrid",
+      "imageTag": "v3.36.4",
+      "containerPort": 1325,
+      "hostPort": 3825,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "HOST": "0.0.0.0",
+        "PORT": "1325",
+        "PORTFOLIO_DB_PATH": "/data/portfolio.sqlite",
+        "VALORGRID_BACKUP_DIR": "/data/backups",
+        "VALORGRID_AUTH_USER": "valorgrid"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "ValorGrid Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MPL-2.0-licensed ValorGrid on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MPL-2.0-licensed ValorGrid container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "zen",
+    "name": "Zen",
+    "vendor": "sheshbabu",
+    "category": "app",
+    "license": "AGPL-3.0",
+    "sourceUrl": "https://github.com/sheshbabu/zen",
+    "tagline": "A simple app for focused and private note-taking.",
+    "description": "A simple app for focused and private note-taking.",
+    "capabilityLine": "Zen web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "zen",
+      "self-hosted",
+      "open-source",
+      "markdown",
+      "mcp-server",
+      "notes",
+      "preact",
+      "sqlite"
+    ],
+    "talk": "In Zen's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Zen",
+        "prompt": "Open Zen and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/sheshbabu/zen/zen",
+      "imageTag": "2.0.0",
+      "containerPort": 8080,
+      "hostPort": 3829,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        },
+        {
+          "name": "images",
+          "mountPath": "/images"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Zen Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the AGPL-3.0-licensed Zen on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official AGPL-3.0-licensed Zen container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "netronome",
+    "name": "Netronome",
+    "vendor": "autobrr",
+    "category": "app",
+    "license": "GPL-2.0",
+    "sourceUrl": "https://github.com/autobrr/netronome",
+    "tagline": "Monitor, analyze, and alert on network performance.",
+    "description": "Monitor, analyze, and alert on network performance.",
+    "capabilityLine": "Netronome web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "netronome",
+      "self-hosted",
+      "open-source",
+      "go",
+      "golang",
+      "iperf3",
+      "librespeed",
+      "mtr",
+      "network"
+    ],
+    "talk": "In Netronome's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Netronome",
+        "prompt": "Open Netronome and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/autobrr/netronome",
+      "imageTag": "v0.13.0",
+      "containerPort": 7575,
+      "hostPort": 3833,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "NETRONOME__HOST": "0.0.0.0",
+        "NETRONOME__PORT": "7575"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Netronome Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-2.0-licensed Netronome on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-2.0-licensed Netronome container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "webcheck",
+    "name": "WebCheck",
+    "vendor": "lissy93",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/lissy93/web-check",
+    "tagline": "An all-in-one Open Source Intelligence tool for analyzing any website.",
+    "description": "An all-in-one Open Source Intelligence tool for analyzing any website.",
+    "capabilityLine": "WebCheck web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#0ea5e9",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "webcheck",
+      "self-hosted",
+      "open-source",
+      "osint",
+      "privacy",
+      "security",
+      "security-tools",
+      "sysadmin"
+    ],
+    "talk": "In WebCheck's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open WebCheck",
+        "prompt": "Open WebCheck and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/lissy93/web-check",
+      "imageTag": "2.4.0",
+      "containerPort": 3000,
+      "hostPort": 3827,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/app/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "WebCheck Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed WebCheck on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed WebCheck container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "deeptutor",
+    "name": "DeepTutor",
+    "vendor": "HKUDS",
+    "category": "agent",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/HKUDS/DeepTutor",
+    "tagline": "AI-powered personalized tutoring and interactive study assistant.",
+    "description": "AI-powered personalized tutoring and interactive study assistant.",
+    "capabilityLine": "DeepTutor web interface, persistent data storage, terminal and files.",
+    "badge": "AI Agent",
+    "accent": "#f59e0b",
+    "icon": "bot",
+    "jobs": [
+      "self-hosted",
+      "assistant"
+    ],
+    "keywords": [
+      "deeptutor",
+      "self-hosted",
+      "open-source",
+      "ai-agents",
+      "ai-tutor",
+      "clawbot",
+      "cli-tool",
+      "deepresearch",
+      "interactive-learning",
+      "learning"
+    ],
+    "talk": "In DeepTutor's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open DeepTutor",
+        "prompt": "Open DeepTutor and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/hkuds/deeptutor",
+      "imageTag": "latest",
+      "containerPort": 3782,
+      "hostPort": 3838,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "deeptutor-data",
+          "mountPath": "/app/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "DeepTutor Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed DeepTutor on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed DeepTutor container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "libretv",
+    "name": "LibreTV",
+    "vendor": "LibreSpark",
+    "category": "app",
+    "license": "AGPL-3.0",
+    "sourceUrl": "https://github.com/LibreSpark/LibreTV",
+    "tagline": "Lightweight self-hosted video streaming and media search web interface.",
+    "description": "Lightweight self-hosted video streaming and media search web interface.",
+    "capabilityLine": "LibreTV web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#14b8a6",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "libretv",
+      "self-hosted",
+      "open-source",
+      "css",
+      "film",
+      "html",
+      "movie-web-app",
+      "movies-and-cinemas",
+      "nextjs",
+      "tv"
+    ],
+    "talk": "In LibreTV's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open LibreTV",
+        "prompt": "Open LibreTV and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/librespark/libretv",
+      "imageTag": "latest",
+      "containerPort": 8080,
+      "hostPort": 3854,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "generatedSecrets": [
+        "PASSWORD"
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "LibreTV Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the AGPL-3.0-licensed LibreTV on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official AGPL-3.0-licensed LibreTV container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "editor",
+    "name": "Pascal 3D Editor",
+    "vendor": "pascalorg",
+    "category": "agent",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/pascalorg/editor",
+    "tagline": "Open-source 3D architecture and scan-to-BIM editor built for browsers and AI agents.",
+    "description": "Open-source 3D architecture and scan-to-BIM editor built for browsers and AI agents.",
+    "capabilityLine": "Editor web interface, persistent data storage, terminal and files.",
+    "badge": "AI Agent",
+    "accent": "#f97316",
+    "icon": "bot",
+    "jobs": [
+      "self-hosted",
+      "assistant"
+    ],
+    "keywords": [
+      "editor",
+      "self-hosted",
+      "open-source",
+      "3d",
+      "3d-scanning",
+      "aec",
+      "agent-skills",
+      "ai-agents",
+      "bim",
+      "building-design"
+    ],
+    "talk": "In Editor's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Editor",
+        "prompt": "Open Editor and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/pascalorg/pascal-editor",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3857,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "pascal-data",
+          "mountPath": "/data"
+        }
+      ],
+      "generatedSecrets": [
+        "PASCAL_ADMIN_PASSWORD"
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Editor Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Editor on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Editor container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "openui",
+    "name": "OpenUI",
+    "vendor": "wandb",
+    "category": "app",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/wandb/openui",
+    "tagline": "Describe any web interface in plain English and watch AI render it live.",
+    "description": "Describe any web interface in plain English and watch AI render it live.",
+    "capabilityLine": "Openui web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#3b82f6",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "openui",
+      "self-hosted",
+      "open-source",
+      "ai",
+      "generative-ai",
+      "html-css-javascript",
+      "tailwindcss"
+    ],
+    "talk": "In Openui's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Openui",
+        "prompt": "Open Openui and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/wandb/openui",
+      "imageTag": "latest",
+      "containerPort": 7878,
+      "hostPort": 3858,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "OLLAMA_HOST": "http://host.docker.internal:11434"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Openui Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Openui on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Openui container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "resume-matcher",
+    "name": "Resume Matcher",
+    "vendor": "srbhr",
+    "category": "app",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/srbhr/Resume-Matcher",
+    "tagline": "The #1 AI Harness for Building Resumes, PDFs, Cover Letters & more, locally with 100+ LLMs support.",
+    "description": "The #1 AI Harness for Building Resumes, PDFs, Cover Letters & more, locally with 100+ LLMs support.",
+    "capabilityLine": "Resume Matcher web interface, persistent data storage, terminal and files.",
+    "badge": "Knowledge",
+    "accent": "#8b5cf6",
+    "icon": "layers",
+    "jobs": [
+      "self-hosted",
+      "research"
+    ],
+    "keywords": [
+      "resume-matcher",
+      "self-hosted",
+      "open-source",
+      "applicant-tracking-system",
+      "ats",
+      "hacktoberfest",
+      "machine-learning",
+      "natural-language-processing",
+      "nextjs",
+      "python"
+    ],
+    "talk": "In Resume Matcher's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Resume Matcher",
+        "prompt": "Open Resume Matcher and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/srbhr/resume-matcher",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3853,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "resume-data",
+          "mountPath": "/app/backend/data"
+        }
+      ],
+      "env": {
+        "FRONTEND_BASE_URL": "http://localhost:3000",
+        "LOG_LEVEL": "INFO",
+        "LOG_LLM": "WARNING",
+        "LLM_PROVIDER": "openai"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Resume Matcher Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Resume Matcher on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Resume Matcher container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "openstock",
+    "name": "OpenStock",
+    "vendor": "Open-Dev-Society",
+    "category": "app",
+    "license": "AGPL-3.0",
+    "sourceUrl": "https://github.com/Open-Dev-Society/OpenStock",
+    "tagline": "OpenStock is an open-source alternative to expensive market platforms.",
+    "description": "OpenStock is an open-source alternative to expensive market platforms.",
+    "capabilityLine": "OpenStock web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#22c55e",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "openstock",
+      "self-hosted",
+      "open-source",
+      "coderabbit",
+      "inngest",
+      "nextjs",
+      "shadcn-ui",
+      "stock-market",
+      "tailwindcss"
+    ],
+    "talk": "In OpenStock's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open OpenStock",
+        "prompt": "Open OpenStock and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/open-dev-society/openstock",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3861,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "OpenStock Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the AGPL-3.0-licensed OpenStock on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official AGPL-3.0-licensed OpenStock container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "node-exporter",
+    "name": "Node Exporter",
+    "vendor": "prometheus",
+    "category": "app",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/prometheus/node_exporter",
+    "tagline": "Exporter for machine metrics.",
+    "description": "Exporter for machine metrics.",
+    "capabilityLine": "Node Exporter web interface, persistent data storage, terminal and files.",
+    "badge": "Monitoring",
+    "accent": "#6366f1",
+    "icon": "activity",
+    "jobs": [
+      "self-hosted",
+      "automation"
+    ],
+    "keywords": [
+      "node-exporter",
+      "nodeexporter",
+      "self-hosted",
+      "open-source",
+      "host-metrics",
+      "machine-metrics",
+      "metrics",
+      "node-metrics",
+      "procfs",
+      "prometheus"
+    ],
+    "talk": "In Node Exporter's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Node Exporter",
+        "prompt": "Open Node Exporter and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "quay.io/prometheus/node-exporter",
+      "imageTag": "latest",
+      "containerPort": 9100,
+      "hostPort": 3875,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "host",
+          "mountPath": "/host"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Node Exporter Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Node Exporter on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Node Exporter container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "presenton",
+    "name": "Presenton",
+    "vendor": "presenton",
+    "category": "agent",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/presenton/presenton",
+    "tagline": "Open-Source AI Presentation Generator and API (Gamma, Canva, Beautiful AI, Decktopus, Presentations AI Alternative).",
+    "description": "Open-Source AI Presentation Generator and API (Gamma, Canva, Beautiful AI, Decktopus, Presentations AI Alternative).",
+    "capabilityLine": "Presenton web interface, persistent data storage, terminal and files.",
+    "badge": "AI Agent",
+    "accent": "#22c55e",
+    "icon": "bot",
+    "jobs": [
+      "self-hosted",
+      "assistant",
+      "coding"
+    ],
+    "keywords": [
+      "presenton",
+      "self-hosted",
+      "open-source",
+      "ai-agent",
+      "ai-presentation",
+      "api",
+      "gamma",
+      "powerpoint-agent",
+      "powerpoint-ai",
+      "powerpoint-generation"
+    ],
+    "talk": "In Presenton's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Presenton",
+        "prompt": "Open Presenton and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/presenton/presenton",
+      "imageTag": "latest",
+      "containerPort": 80,
+      "hostPort": 3883,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "app-data",
+          "mountPath": "/app_data"
+        }
+      ],
+      "env": {
+        "AUTH_USERNAME": "admin",
+        "AUTH_PASSWORD": "change-this-password"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Presenton Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Presenton on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Presenton container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "reader",
+    "name": "Jina Reader",
+    "vendor": "jina-ai",
+    "category": "app",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/jina-ai/reader",
+    "tagline": "Convert any web URL into clean, LLM-ready Markdown via a self-hosted API.",
+    "description": "Convert any web URL into clean, LLM-ready Markdown via a self-hosted API.",
+    "capabilityLine": "Reader web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#3b82f6",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "reader",
+      "self-hosted",
+      "open-source",
+      "llm",
+      "proxy"
+    ],
+    "talk": "In Reader's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Reader",
+        "prompt": "Open Reader and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 2
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 4
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/jina-ai/reader",
+      "imageTag": "oss",
+      "containerPort": 8081,
+      "hostPort": 3882,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Reader Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Reader on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Reader container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "pdfcraft",
+    "name": "PDFCraft",
+    "vendor": "PDFCraftTool",
+    "category": "app",
+    "license": "AGPL-3.0",
+    "sourceUrl": "https://github.com/PDFCraftTool/pdfcraft",
+    "tagline": "Privacy-focused open-source PDF toolkit running in your browser.",
+    "description": "Privacy-focused open-source PDF toolkit running in your browser.",
+    "capabilityLine": "Pdfcraft web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#f97316",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "pdfcraft",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In Pdfcraft's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Pdfcraft",
+        "prompt": "Open Pdfcraft and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/pdfcrafttool/pdfcraft",
+      "imageTag": "latest",
+      "containerPort": 80,
+      "hostPort": 3901,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Pdfcraft Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the AGPL-3.0-licensed Pdfcraft on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official AGPL-3.0-licensed Pdfcraft container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "ladder",
+    "name": "Ladder",
+    "vendor": "everywall",
+    "category": "app",
+    "license": "GPL-3.0",
+    "sourceUrl": "https://github.com/everywall/ladder",
+    "tagline": "Selfhosted alternative to 12ft.io. and 1ft.io. Proxy to remove CORS headers and modify HTML.",
+    "description": "Selfhosted alternative to 12ft.io. and 1ft.io. Proxy to remove CORS headers and modify HTML.",
+    "capabilityLine": "Ladder web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#f59e0b",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "ladder",
+      "self-hosted",
+      "open-source",
+      "bypass",
+      "cors",
+      "cors-proxy",
+      "paywall",
+      "paywall-blocker",
+      "paywall-bypasser"
+    ],
+    "talk": "In Ladder's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Ladder",
+        "prompt": "Open Ladder and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/everywall/ladder",
+      "imageTag": "latest",
+      "containerPort": 8080,
+      "hostPort": 3907,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "env": {
+        "RULESET": "https://raw.githubusercontent.com/everywall/ladder-rules/main/ruleset.yaml"
+      },
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Ladder Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the GPL-3.0-licensed Ladder on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official GPL-3.0-licensed Ladder container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "dlx",
+    "name": "DLX",
+    "vendor": "OwO-Network",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/OwO-Network/DLX",
+    "tagline": "DLX - Self-hosted translation API server. Unofficial; not affiliated with DeepL SE.",
+    "description": "DLX - Self-hosted translation API server. Unofficial; not affiliated with DeepL SE.",
+    "capabilityLine": "DLX web interface, persistent data storage, terminal and files.",
+    "badge": "Dev Tool",
+    "accent": "#22c55e",
+    "icon": "code",
+    "jobs": [
+      "self-hosted",
+      "coding"
+    ],
+    "keywords": [
+      "dlx",
+      "self-hosted",
+      "open-source",
+      "bobplugin",
+      "deepl"
+    ],
+    "talk": "In DLX's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open DLX",
+        "prompt": "Open DLX and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/owo-network/deeplx",
+      "imageTag": "latest",
+      "containerPort": 1188,
+      "hostPort": 3913,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "DLX Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed DLX on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed DLX container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "scrutiny",
+    "name": "Scrutiny",
+    "vendor": "AnalogJ",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/AnalogJ/scrutiny",
+    "tagline": "Hard Drive S.M.A.R.T Monitoring, Historical Trends & Real World Failure Thresholds.",
+    "description": "Hard Drive S.M.A.R.T Monitoring, Historical Trends & Real World Failure Thresholds.",
+    "capabilityLine": "Scrutiny web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#10b981",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "scrutiny",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In Scrutiny's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Scrutiny",
+        "prompt": "Open Scrutiny and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/analogj/scrutiny",
+      "imageTag": "latest-omnibus",
+      "containerPort": 8080,
+      "hostPort": 3916,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "scrutiny",
+          "mountPath": "/opt/scrutiny/config"
+        },
+        {
+          "name": "influxdb2",
+          "mountPath": "/opt/scrutiny/influxdb"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Scrutiny Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed Scrutiny on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed Scrutiny container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "jupyterhub",
+    "name": "JupyterHub",
+    "vendor": "jupyterhub",
+    "category": "app",
+    "license": "BSD-3-Clause",
+    "sourceUrl": "https://github.com/jupyterhub/jupyterhub",
+    "tagline": "Multi-user server for launching and managing interactive Jupyter notebooks.",
+    "description": "Multi-user server for launching and managing interactive Jupyter notebooks.",
+    "capabilityLine": "Jupyterhub web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#ec4899",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "jupyterhub",
+      "self-hosted",
+      "open-source",
+      "ipython",
+      "jupyter-notebook",
+      "multi-user",
+      "python"
+    ],
+    "talk": "In Jupyterhub's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Jupyterhub",
+        "prompt": "Open Jupyterhub and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "quay.io/jupyterhub/jupyterhub",
+      "imageTag": "latest",
+      "containerPort": 8000,
+      "hostPort": 3918,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Jupyterhub Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the BSD-3-Clause-licensed Jupyterhub on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official BSD-3-Clause-licensed Jupyterhub container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "steel-browser",
+    "name": "Steel Browser",
+    "vendor": "steel-dev",
+    "category": "agent",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/steel-dev/steel-browser",
+    "tagline": "Open Source Browser API for AI Agents & Apps. Steel Browser is a batteries-included browser sandbox that lets you automate the web without worrying about infrastructure.",
+    "description": "Open Source Browser API for AI Agents & Apps. Steel Browser is a batteries-included browser sandbox that lets you automate the web without worrying about infrastructure.",
+    "capabilityLine": "Steel Browser web interface, persistent data storage, terminal and files.",
+    "badge": "Automation",
+    "accent": "#f97316",
+    "icon": "workflow",
+    "jobs": [
+      "self-hosted",
+      "assistant",
+      "automation",
+      "coding"
+    ],
+    "keywords": [
+      "steel-browser",
+      "self-hosted",
+      "open-source",
+      "ai",
+      "ai-agents",
+      "ai-tools",
+      "browser-automation",
+      "browser-use",
+      "computer-use",
+      "headless-browser"
+    ],
+    "talk": "In Steel Browser's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open Steel Browser",
+        "prompt": "Open Steel Browser and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "compatible",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/steel-dev/steel-browser",
+      "imageTag": "latest",
+      "containerPort": 3000,
+      "hostPort": 3921,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/data"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "Steel Browser Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the Apache-2.0-licensed Steel Browser on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official Apache-2.0-licensed Steel Browser container on an isolated cloud computer with persistent storage."
+    }
+  },
+  {
+    "id": "bilinote",
+    "name": "BiliNote",
+    "vendor": "JefferyHcool",
+    "category": "app",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/JefferyHcool/BiliNote",
+    "tagline": "AI video note-taking app that extracts structured Markdown summaries from videos.",
+    "description": "AI video note-taking app that extracts structured Markdown summaries from videos.",
+    "capabilityLine": "BiliNote web interface, persistent data storage, terminal and files.",
+    "badge": "Self-Hosted",
+    "accent": "#6366f1",
+    "icon": "globe",
+    "jobs": [
+      "self-hosted"
+    ],
+    "keywords": [
+      "bilinote",
+      "self-hosted",
+      "open-source"
+    ],
+    "talk": "In BiliNote's web interface.",
+    "firstTasks": [
+      {
+        "title": "Open BiliNote",
+        "prompt": "Open BiliNote and complete the initial setup for your workspace."
+      }
+    ],
+    "minPlan": "pro",
+    "weight": 1,
+    "floor": {
+      "cpu": 0.5,
+      "ram": 1
+    },
+    "recommended": {
+      "cpu": 1,
+      "ram": 2
+    },
+    "candidates": [
+      {
+        "cpu": 1,
+        "ram": 2
+      },
+      {
+        "cpu": 0.5,
+        "ram": 1
+      }
+    ],
+    "cpuOptions": [
+      0.5,
+      1,
+      2,
+      4,
+      8
+    ],
+    "ramOptions": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "managedVenice": false,
+    "sharedMemory": "none",
+    "runtime": {
+      "kind": "docker-web",
+      "imageRepo": "ghcr.io/jefferyhcool/bilinote",
+      "imageTag": "latest",
+      "containerPort": 80,
+      "hostPort": 3925,
+      "healthPath": "/",
+      "volumes": [
+        {
+          "name": "bilinote-data",
+          "mountPath": "/app/backend/data"
+        },
+        {
+          "name": "bilinote-config",
+          "mountPath": "/app/backend/config"
+        },
+        {
+          "name": "bilinote-static",
+          "mountPath": "/app/backend/static"
+        },
+        {
+          "name": "bilinote-models",
+          "mountPath": "/app/backend/models"
+        }
+      ],
+      "proxyMode": "standard"
+    },
+    "seo": {
+      "metaTitle": "BiliNote Hosting: Self-Hosted Open-Source App",
+      "metaDescription": "Run the MIT-licensed BiliNote on an isolated cloud computer with persistent storage and private access.",
+      "summary": "Run the official MIT-licensed BiliNote container on an isolated cloud computer with persistent storage."
+    }
+  }
+]

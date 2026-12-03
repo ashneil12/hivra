@@ -247,16 +247,40 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
           accountDeleted: false,
         };
         if (env.certification) {
-          const [listed, remainingInstances] = await Promise.all([
-            listHivraAgents(context.request, env.baseUrl, true),
-            listInstances(context.request, env.baseUrl, true),
-          ]);
+          let listed: Awaited<ReturnType<typeof listHivraAgents>> | null = null;
+          let remainingInstances: Awaited<ReturnType<typeof listInstances>> | null = null;
+          let lastVerifyError: unknown = null;
+          for (let attempt = 1; attempt <= 2; attempt += 1) {
+            try {
+              await verifyAuditSession(page, env.baseUrl, userId);
+              [listed, remainingInstances] = await Promise.all([
+                listHivraAgents(context.request, env.baseUrl, true),
+                listInstances(context.request, env.baseUrl, true),
+              ]);
+              lastVerifyError = null;
+              break;
+            } catch (verifyError) {
+              lastVerifyError = verifyError;
+              if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 3_000));
+            }
+          }
+          if (lastVerifyError || !listed || !remainingInstances) {
+            throw lastVerifyError instanceof Error
+              ? lastVerifyError
+              : new Error('Certification inventory verification failed');
+          }
           record.agentsLeft = Math.max(record.agentsLeft, listed.length);
           record.instancesLeft = Math.max(record.instancesLeft, remainingInstances.length);
         }
         recorder.result.teardown = record;
-      } catch {
-        recorder.result.teardown = { agentsLeft: 0, instancesLeft: 0, accountDeleted: false, error: 'Run-owned cleanup could not be verified' };
+      } catch (teardownErr) {
+        const detail = teardownErr instanceof Error ? teardownErr.message.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+        recorder.result.teardown = {
+          agentsLeft: 0,
+          instancesLeft: 0,
+          accountDeleted: false,
+          error: detail ? `Run-owned cleanup could not be verified: ${detail}` : 'Run-owned cleanup could not be verified',
+        };
       }
       recorder.done('teardown');
     }

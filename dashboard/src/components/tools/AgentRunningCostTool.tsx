@@ -124,7 +124,7 @@ export default function AgentRunningCostTool() {
 
   return (
     <div className={styles.tool}>
-      <div className={[styles.inputs, styles.inputsPreset].join(" ")}>
+      <div className={styles.inputsTwo}>
         <div>
           <label className={styles.label} htmlFor="arc-server">
             Where the agent runs

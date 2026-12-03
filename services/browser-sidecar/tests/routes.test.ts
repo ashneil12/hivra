@@ -1,7 +1,8 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import Fastify from "fastify";
 import sensible from "@fastify/sensible";
-import { fakeConfig, fakeSessionManager } from "./_fakes.js";
+import { buildBearerAuthPreHandler } from "../src/auth/bearer.js";
+import { fakeConfig, fakeSessionManager, silentLogger } from "./_fakes.js";
 import { registerHealthRoutes } from "../src/routes/health.js";
 import { registerSessionRoutes } from "../src/routes/session.js";
 import { registerNavigationRoutes } from "../src/routes/navigation.js";
@@ -248,5 +249,63 @@ describe("routes", () => {
     expect(body.ok).toBe(true);
     expect(body.path).toMatch(/\.png$/);
     expect(typeof body.base64).toBe("string");
+  });
+
+  it("POST /screenshot enforces rate limits without calling page.screenshot once exceeded", async () => {
+    const tmpdir = `/tmp/test-screenshots-rl-${Date.now()}`;
+    const cfg = fakeConfig({ SCREENSHOTS_DIR: tmpdir }) as Config;
+    const app = Fastify({ logger: false });
+    await app.register(sensible);
+    registerCaptureRoutes(app, { sessions, config: cfg, rateLimit: { max: 2, timeWindow: "1 minute" } });
+    await app.ready();
+    const session = sessions.get("fake-session-id") as unknown as {
+      page: { screenshot: ReturnType<typeof vi.fn> };
+    };
+    try {
+      const r1 = await app.inject({ method: "POST", url: "/screenshot", payload: { session_id: "fake-session-id" } });
+      const r2 = await app.inject({ method: "POST", url: "/screenshot", payload: { session_id: "fake-session-id" } });
+      const r3 = await app.inject({ method: "POST", url: "/screenshot", payload: { session_id: "fake-session-id" } });
+      expect(r1.statusCode).toBe(200);
+      expect(r2.statusCode).toBe(200);
+      expect(r3.statusCode).toBe(429);
+      expect(r3.json()).toMatchObject({ ok: false, error: "RATE_LIMITED" });
+      expect(session.page.screenshot).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("POST /screenshot rejects unauthorized requests before consuming rate-limit quota", async () => {
+    const tmpdir = `/tmp/test-screenshots-auth-${Date.now()}`;
+    const token = "s".repeat(32);
+    const cfg = fakeConfig({ SCREENSHOTS_DIR: tmpdir, SIDECAR_AUTH_TOKEN: token }) as Config;
+    const app = Fastify({ logger: false });
+    await app.register(sensible);
+    app.addHook("onRequest", buildBearerAuthPreHandler(cfg, silentLogger() as never));
+    registerCaptureRoutes(app, { sessions, config: cfg, rateLimit: { max: 1, timeWindow: "1 minute" } });
+    await app.ready();
+    try {
+      const unauth = await app.inject({ method: "POST", url: "/screenshot", payload: { session_id: "fake-session-id" } });
+      expect(unauth.statusCode).toBe(401);
+
+      const ok = await app.inject({
+        method: "POST",
+        url: "/screenshot",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { session_id: "fake-session-id" },
+      });
+      expect(ok.statusCode).toBe(200);
+
+      const limited = await app.inject({
+        method: "POST",
+        url: "/screenshot",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { session_id: "fake-session-id" },
+      });
+      expect(limited.statusCode).toBe(429);
+      expect(limited.json()).toMatchObject({ ok: false, error: "RATE_LIMITED" });
+    } finally {
+      await app.close();
+    }
   });
 });

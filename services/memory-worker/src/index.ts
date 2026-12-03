@@ -119,10 +119,46 @@ async function readKey(secret: string, key: string): Promise<{ account: string; 
   return sameText(expected, match[4]) ? { account, keyId: match[2], scope } : null;
 }
 
+function findPemPrivateKeyMarker(text: string, from: number, kind: 'BEGIN' | 'END'): { start: number; end: number } | null {
+  const prefix = `-----${kind} `;
+  let pos = from;
+  while (pos < text.length) {
+    const idx = text.indexOf(prefix, pos);
+    if (idx < 0) return null;
+    let j = idx + prefix.length;
+    while (j < text.length) {
+      const code = text.charCodeAt(j);
+      if ((code >= 65 && code <= 90) || code === 32) {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (text.slice(idx + prefix.length, j).endsWith('PRIVATE KEY') && text.startsWith('-----', j)) {
+      return { start: idx, end: j + 5 };
+    }
+    pos = Math.max(j, idx + prefix.length);
+  }
+  return null;
+}
+
+function scrubPemPrivateKeys(text: string): string {
+  let cursor = 0;
+  let result = '';
+  while (cursor < text.length) {
+    const begin = findPemPrivateKeyMarker(text, cursor, 'BEGIN');
+    if (!begin) break;
+    const end = findPemPrivateKeyMarker(text, begin.end, 'END');
+    if (!end) break;
+    result += text.slice(cursor, begin.start) + '[private key removed]';
+    cursor = end.end;
+  }
+  return cursor === 0 ? text : result + text.slice(cursor);
+}
+
 /** Masks things shaped like credentials before they are stored. */
 export function scrubSecrets(text: string): string {
-  return text
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[private key removed]')
+  return scrubPemPrivateKeys(text)
     .replace(/\b(sk|pk|rk)[-_](live|test|proj|ant|or)?[-_]?[A-Za-z0-9_-]{20,}\b/g, '[key removed]')
     .replace(/\b(ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b/g, '[key removed]')
     .replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, '[key removed]')
@@ -382,101 +418,114 @@ export class MemoryStore extends DurableObject<Env> {
         const replaces = Array.isArray(item.replaces) ? item.replaces.map(String).slice(0, 10) : [];
         return { text, kind, project, replaces };
       });
-      if (this.active() + cleaned.length > this.limit('MEMORY_MAX_ITEMS', 10000)) {
-        throw new Refusal(403, 'memory_full', 'This memory is full. Forget some memories or upgrade for more room.');
-      }
+      // Flush admission counters before awaiting async I/O so concurrent requests
+      // never share or cross-flush pending instance-level meter state across awaits.
+      this.settle();
 
-      const vectors = await embed(this.env, cleaned.map((item) => item.text));
-      if (vectors) this.count('embed_tokens', cleaned.reduce((sum, item) => sum + tokens(item.text), 0));
+      const [vectors, digests] = await Promise.all([
+        embed(this.env, cleaned.map((item) => item.text)),
+        Promise.all(
+          cleaned.map(async (item) =>
+            hex(await crypto.subtle.digest('SHA-256', encoder.encode(`${item.project}\n${item.text}`))).slice(0, 24),
+          ),
+        ),
+      ]);
+
       const replaceAbove = Number(this.env.MEMORY_REPLACE_ABOVE) || 0.97;
-      const now = Date.now();
-      let next = this.logLength();
       const saved: { id: string; replaced?: string[]; duplicate?: boolean; similar?: { n: number; id: string; text: string }[] }[] = [];
-      // The caller named what is out of date; only memories this key may touch are retired.
-      const retireNamed = (ids: string[], project: string, by: string): string[] =>
-        ids.flatMap((named) => {
-          // Either a memory's id, or its number in the view ("#2" or "2").
-          const number = /^#?(\d+)$/.exec(named.trim());
-          const [row] = this.run<{ id: string }>(
-            `SELECT id FROM memories WHERE ${number ? 'seq' : 'id'} = ? AND valid_to IS NULL ${key.project ? 'AND project = ?' : ''}`,
-            ...(key.project ? [number ? Number(number[1]) : named, project] : [number ? Number(number[1]) : named]),
+      let merges: { range: string; a: string; b: string }[] = [];
+
+      // Perform the capacity check, seq assignment, inserts, and counter flush
+      // synchronously in one transaction so concurrent remember() calls can never
+      // read the same logLength() or write duplicate seq numbers.
+      this.ctx.storage.transactionSync(() => {
+        if (this.active() + cleaned.length > this.limit('MEMORY_MAX_ITEMS', 10000)) {
+          throw new Refusal(403, 'memory_full', 'This memory is full. Forget some memories or upgrade for more room.');
+        }
+        if (vectors) this.count('embed_tokens', cleaned.reduce((sum, item) => sum + tokens(item.text), 0));
+        const now = Date.now();
+        let next = this.logLength();
+        const retireNamed = (ids: string[], project: string, by: string): string[] =>
+          ids.flatMap((named) => {
+            const number = /^#?(\d+)$/.exec(named.trim());
+            const [row] = this.run<{ id: string }>(
+              `SELECT id FROM memories WHERE ${number ? 'seq' : 'id'} = ? AND valid_to IS NULL ${key.project ? 'AND project = ?' : ''}`,
+              ...(key.project ? [number ? Number(number[1]) : named, project] : [number ? Number(number[1]) : named]),
+            );
+            if (!row || row.id === by) return [];
+            this.retire(row.id, now, by);
+            return [row.id];
+          });
+
+        cleaned.forEach((item, index) => {
+          const [same] = this.run<{ id: string }>('SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1', digests[index]);
+          if (same) {
+            const replaced = retireNamed(item.replaces, item.project, same.id);
+            saved.push(replaced.length ? { id: same.id, duplicate: true, replaced } : { id: same.id, duplicate: true });
+            return;
+          }
+          const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+          const vec = vectors ? pack(vectors[index]) : null;
+          const replaced: string[] = [];
+          const close: { id: string; score: number }[] = [];
+          if (vec) {
+            const mine = asInt8(vec.buffer as ArrayBuffer);
+            const others = this.run<{ id: string; vec: ArrayBuffer }>(
+              'SELECT id, vec FROM memories WHERE valid_to IS NULL AND project = ? AND vec IS NOT NULL',
+              item.project,
+            );
+            for (const other of others) {
+              const score = cosine(mine, asInt8(other.vec));
+              if (score >= replaceAbove) replaced.push(other.id);
+              else if (score >= SIMILAR_ABOVE) close.push({ id: other.id, score });
+            }
+          }
+          this.run(
+            'INSERT INTO memories (id, text, kind, project, agent, created_at, vec, digest, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            id,
+            item.text,
+            item.kind,
+            item.project,
+            key.label,
+            now,
+            vec,
+            digests[index],
+            next,
           );
-          if (!row || row.id === by) return [];
-          this.retire(row.id, now, by);
-          return [row.id];
+          if (next % 2 === 1) this.run('INSERT OR IGNORE INTO todo (lo, hi) VALUES (?, ?)', next - 1, next);
+          next += 1;
+          this.count('log_length', 1);
+          this.count('active', 1);
+          this.run('INSERT INTO memories_fts (rowid, text) SELECT rowid, text FROM memories WHERE id = ?', id);
+          for (const old of replaced) this.retire(old, now, id);
+          replaced.push(...retireNamed(item.replaces, item.project, id));
+          const entry: (typeof saved)[number] = replaced.length ? { id, replaced } : { id };
+          const top = close
+            .filter((row) => !replaced.includes(row.id))
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 3);
+          if (top.length) {
+            const texts = this.run<{ id: string; text: string; seq: number }>(
+              `SELECT id, text, seq FROM memories WHERE id IN (${top.map(() => '?').join(',')})`,
+              ...top.map((row) => row.id),
+            );
+            entry.similar = top.map((row) => {
+              const found = texts.find((t) => t.id === row.id);
+              return { n: found?.seq ?? -1, id: row.id, text: found?.text.slice(0, 300) ?? '' };
+            });
+          }
+          saved.push(entry);
         });
 
-      const digests = await Promise.all(
-        cleaned.map(async (item) => hex(await crypto.subtle.digest('SHA-256', encoder.encode(`${item.project}\n${item.text}`))).slice(0, 24)),
-      );
-      cleaned.forEach((item, index) => {
-        const [same] = this.run<{ id: string }>('SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1', digests[index]);
-        if (same) {
-          const replaced = retireNamed(item.replaces, item.project, same.id);
-          saved.push(replaced.length ? { id: same.id, duplicate: true, replaced } : { id: same.id, duplicate: true });
-          return;
-        }
-        const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
-        const vec = vectors ? pack(vectors[index]) : null;
-        const replaced: string[] = [];
-        const close: { id: string; score: number }[] = [];
-        if (vec) {
-          const mine = asInt8(vec.buffer as ArrayBuffer);
-          const others = this.run<{ id: string; vec: ArrayBuffer }>(
-            'SELECT id, vec FROM memories WHERE valid_to IS NULL AND project = ? AND vec IS NOT NULL',
-            item.project,
-          );
-          for (const other of others) {
-            const score = cosine(mine, asInt8(other.vec));
-            // Only a near word-for-word restatement is replaced without asking.
-            if (score >= replaceAbove) replaced.push(other.id);
-            else if (score >= SIMILAR_ABOVE) close.push({ id: other.id, score });
-          }
-        }
-        this.run(
-          'INSERT INTO memories (id, text, kind, project, agent, created_at, vec, digest, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          id,
-          item.text,
-          item.kind,
-          item.project,
-          key.label,
-          now,
-          vec,
-          digests[index],
-          next,
-        );
-        // Every second memory completes a pair that can now be summarised.
-        if (next % 2 === 1) this.run('INSERT OR IGNORE INTO todo (lo, hi) VALUES (?, ?)', next - 1, next);
-        next += 1;
-        this.count('log_length', 1);
-        this.count('active', 1);
-        this.run('INSERT INTO memories_fts (rowid, text) SELECT rowid, text FROM memories WHERE id = ?', id);
-        for (const old of replaced) this.retire(old, now, id);
-        replaced.push(...retireNamed(item.replaces, item.project, id));
-        const entry: (typeof saved)[number] = replaced.length ? { id, replaced } : { id };
-        const top = close
-          .filter((row) => !replaced.includes(row.id))
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 3);
-        if (top.length) {
-          const texts = this.run<{ id: string; text: string; seq: number }>(
-            `SELECT id, text, seq FROM memories WHERE id IN (${top.map(() => '?').join(',')})`,
-            ...top.map((row) => row.id),
-          );
-          entry.similar = top.map((row) => {
-            const found = texts.find((t) => t.id === row.id);
-            return { n: found?.seq ?? -1, id: row.id, text: found?.text.slice(0, 300) ?? '' };
-          });
-        }
-        saved.push(entry);
+        this.count('saves', cleaned.length);
+        this.note(key.label, 'remember', `${cleaned.length} saved`);
+        merges = key.project ? [] : this.dueMerges(next, 2);
+        this.settle();
       });
 
-      this.count('saves', cleaned.length);
-      this.note(key.label, 'remember', `${cleaned.length} saved`);
       const hint = saved.some((entry) => entry.similar)
         ? 'Nothing was replaced. Some older memories look similar (see "similar"). If the new one makes any of them out of date, call remember again with the same text and "replaces" set to their numbers ("n"). If they are simply different facts, do nothing.'
         : undefined;
-      const merges = key.project ? [] : this.dueMerges(next, 2);
       return { ok: true, saved, meaningSearch: Boolean(vectors), hint, ...(merges.length ? { merges, upkeep: UPKEEP } : {}) };
     } catch (error) {
       return refusalBody(error);

@@ -157,6 +157,7 @@ describe("seo urls", () => {
         "/compare",
         ...hostedDates.keys(),
         "/compare/ai-agent-hosting-alternatives",
+        "/compare/best-openclaw-hosting",
         "/compare/openclaw-to-hermes",
         "/compare/vs-agent-37",
         "/compare/vs-claude-code-on-the-web",

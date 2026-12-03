@@ -1,0 +1,162 @@
+{
+  "slug": "anysub",
+  "checkedAt": "2026-12-01T02:54:53.836Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "pluja/anysub is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "pluja/anysub",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "web",
+            "ref": "ghcr.io/pluja/anysub:4.4.0",
+            "digest": "sha256:fd9c09fed98502422646166a6c1fa96c006432fca07d55591c8fe2f84c055f23",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "worker",
+            "ref": "ghcr.io/pluja/anysub-worker:4.4.0",
+            "digest": "sha256:d431ce8286db545f6b9eab7c6d3c816f3c55d3fb66a08a087767649c8cbba5cc",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 2.1s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-anysub-djpubs",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-anysub-AWsA12/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-anysub-AWsA12/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-anysub-AWsA12/rendered\"}",
+        "defaultPlatform": "linux/amd64",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "4000c435b6a7",
+            "memUsage": "213.7MiB / 7.652GiB",
+            "memBytes": 224080691
+          },
+          {
+            "id": "7372a8ef233f",
+            "memUsage": "146.7MiB / 7.652GiB",
+            "memBytes": 153826099
+          }
+        ],
+        "memBytes": 377906790
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-anysub-djpubs-worker-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-anysub-djpubs-web-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /setup; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54912,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1, viewport-fit=cover\"\n    />\n    <link\n      rel=\"icon\"\n      href=\"./favicon.svg\"\n      type=\"image/svg+xml\"\n    />\n    <script>\n      (() => {\n        let preference = \"system\";\n        try {\n          const stored = localStorage.getItem(\"anysub",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.DwJs9ytz.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 400,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1, viewport-fit=cover\"\n    />\n    <link\n      rel=\"icon\"\n      href=\"./favicon.svg\"\n      type=\"image/svg+xml\"\n    />\n    <script>\n      (() => {\n        let preference = \"system\";\n        try {\n          const stored = localStorage.getItem(\"anysub"
+        },
+        "loginProbe": {
+          "status": 415,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1, viewport-fit=cover\"\n    />\n    <link\n      rel=\"icon\"\n      href=\"./favicon.svg\"\n      type=\"image/svg+xml\"\n    />\n    <script>\n      (() => {\n  "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 360.4MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 377906790,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

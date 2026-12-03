@@ -34,14 +34,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const { data: agent } = await supabaseAdmin
       .from("hivra_agents")
-      .select("type,status")
+      .select("type,status,computer_substrate")
       .eq("id", id)
       .eq("user_id", userId)
       .neq("status", "deleted")
       .single();
     if (!agent) return apiError("Agent not found", 404);
 
-    const supported = Boolean(bankrSkillsDirForType(agent.type as string | null));
+    const substrate = (agent as { computer_substrate?: string | null }).computer_substrate;
+    const supported =
+      Boolean(bankrSkillsDirForType(agent.type as string | null)) &&
+      (!substrate || substrate === "proxmox-kvm");
     return apiSuccess({ supported, skills: supported ? listInstallableSkillMeta() : [] });
   } catch (err) {
     return handleApiError(err);
@@ -73,9 +76,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .single();
     if (!agent) return apiError("Agent not found", 404);
 
-    // Box-type gate: only CLI boxes with a per-CLI skills dir can be seeded.
+    // Box-type gate: only CLI boxes with a per-CLI skills dir on proxmox-kvm can be seeded.
     if (!bankrSkillsDirForType(agent.type as string | null)) {
       return apiError("This agent type doesn't support installable skills", 400);
+    }
+    if (agent.computer_substrate && agent.computer_substrate !== "proxmox-kvm") {
+      return apiError("Installable skills are not supported on this computer type", 400);
     }
     if (agent.status !== "running" || !agent.ip) {
       return apiError("Agent isn't running yet", 409);

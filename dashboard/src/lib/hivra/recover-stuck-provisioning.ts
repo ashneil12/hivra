@@ -33,19 +33,27 @@
  */
 
 import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { randomUUID } from "node:crypto";
 
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import {
+  needsDashboardAppPublicReadiness,
+  verifyDashboardAppPublicRuntime,
+} from "@/lib/hivra/catalog-app-readiness";
+import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
+import {
   checkHivraAgentRecoveryAuthority,
   hivraAgentProvisionLogPath,
   hivraAgentProvisionSecretPath,
   hivraAgentStartLogPath,
+  resolveHivraAgentExecutionContext,
   resolveHivraAgentTeardownExecutionContext,
   type HivraAgentExecutionContext,
 } from "@/lib/hivra/agent-execution-context";
+import { advanceProxmoxProvisionPoll } from "@/lib/hivra/proxmox-provision-poll";
 import {
   validateHivraChatOrigin,
   validateHivraHostRunningResult,
@@ -105,7 +113,7 @@ import { preparedComputerForDelete, releasePreparedComputerClaim } from "./prepa
 
 const LOG_SOURCE = "hivra/recover-stuck-provisioning";
 
-const STUCK_AGENT_COLUMNS = "id, user_id, type, computer_profile, computer_substrate, status, vmid, ip, proxmox_host, deployment_mode, managed_provisioner_channel, infrastructure_connection_id, deployment_target_id, infrastructure_connection_revision, infrastructure_binding_token_hash, infrastructure_binding_token_enforced, cf_tunnel_id, cf_hostname, chat_url, api_token, provisioned_at, desired_state, operation_id, operation_kind, operation_started_at, operation_payload, allocation_operation_id, created_at";
+const STUCK_AGENT_COLUMNS = "id, user_id, name, type, computer_profile, computer_substrate, status, vmid, ip, proxmox_host, deployment_mode, managed_provisioner_channel, infrastructure_connection_id, deployment_target_id, infrastructure_connection_revision, infrastructure_binding_token_hash, infrastructure_binding_token_enforced, cf_tunnel_id, cf_hostname, chat_url, api_token, provisioned_at, desired_state, operation_id, operation_kind, operation_started_at, operation_payload, allocation_operation_id, created_at";
 
 /**
  * Start observing after the normal provisioning window and the DB recovery
@@ -114,6 +122,17 @@ const STUCK_AGENT_COLUMNS = "id, user_id, type, computer_profile, computer_subst
  * only re-probed and never failed merely for crossing this threshold.
  */
 export const STUCK_PROVISIONING_THRESHOLD_MS = 10 * 60 * 1000;
+export const PRE_ALLOCATION_ABANDON_THRESHOLD_MS = 60 * 60 * 1000;
+
+/**
+ * Fast closed-tab convergence window: rows younger than the 10-minute stuck
+ * threshold are still observed read-only via `advanceProxmoxProvisionPoll` so
+ * launches that finish after the user closes their browser tab flip to
+ * `running` and fire their launch-ready email within ~1-2 minutes instead of
+ * waiting 10+ minutes. Never applies destructive stuck-lease teardown.
+ */
+export const RECENT_PROVISIONING_CONVERGENCE_MIN_AGE_MS = 30 * 1000;
+const MAX_RECENT_CONVERGENCE_CANDIDATES_PER_RUN = 8;
 
 /**
  * Hard deadline for a first launch. The guest installer is bounded at 45
@@ -149,6 +168,7 @@ const SSH_TIMEOUT_MS = 120_000;
 interface StuckAgentRow {
   id: string;
   user_id: string;
+  name?: string | null;
   type: string | null;
   computer_profile: string | null;
   computer_substrate: string | null;
@@ -539,7 +559,7 @@ printf 'HIVRA_RECOVERY_INTENT %s %s\\n' "$VMID" "$IP"`,
  */
 async function probeChatHealthz(baseUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/healthz`, {
+    const res = await fetch(`${trimTrailingSlashes(baseUrl)}/healthz`, {
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(HEALTHZ_TIMEOUT_MS),
@@ -628,6 +648,25 @@ async function flipToRunning(
   ) ? row.operation_kind as "provision" | "start" | "restart" | "resize" : null;
   if (!row.operation_id || !operationKind || row.desired_state !== "running") return false;
   const isFirstProvision = operationKind === "provision" && !row.provisioned_at;
+  if (isFirstProvision && needsDashboardAppPublicReadiness(row.type) && fields.chat_url) {
+    const appReadiness = await verifyDashboardAppPublicRuntime(
+      row.type,
+      fields.chat_url,
+      fields.api_token || row.api_token || null,
+    );
+    if (!appReadiness.ok) {
+      const startedAtMs = Date.parse(row.operation_started_at || row.created_at);
+      const elapsedMs = Number.isFinite(startedAtMs) ? now.getTime() - startedAtMs : 0;
+      if (elapsedMs >= STUCK_PROVISIONING_THRESHOLD_MS * 2) {
+        await markError(
+          row,
+          "catalog_app_unresponsive",
+          "The computer started, but the app inside it did not come online. Delete it and try again, or check its container settings.",
+        );
+      }
+      return false;
+    }
+  }
   if (operationKind !== "provision" && row.status !== "provisioning") {
     const envelope = operationKind === "resize" ? resizeEnvelope(row) : null;
     if (operationKind === "resize" && !envelope) return false;
@@ -673,6 +712,11 @@ async function flipToRunning(
       vmid: row.vmid,
       evidence: via === "log_marker" ? "recovery_log_marker" : "recovery_tunnel_healthz",
     });
+    void sendAgentLaunchReadyEmail({
+      userId: row.user_id,
+      agentId: row.id,
+      agentName: row.name ?? null,
+    }).catch(() => undefined);
   }
   log.info("recovered stuck hivra agent to running", {
     source: LOG_SOURCE,
@@ -918,13 +962,60 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
   }
 
   // An interrupted access-setup request can have an unknown provider POST or
-  // key-revocation outcome. Missing VM intent is not proof that those resources
-  // are absent. Keep its lease/identities; never run legacy hostname-only cleanup.
-  if (row.operation_kind === "provision" && !row.vmid && (
-    row.operation_payload?.stage === "pre_allocation_access" ||
-    (row.cf_hostname && !row.cf_tunnel_id)
-  )) {
+  // key-revocation outcome. Retain it during the initial 60m window; once
+  // abandoned past PRE_ALLOCATION_ABANDON_THRESHOLD_MS with no VM allocation,
+  // reconcile cleanly (deleting any recorded tunnel ID and releasing the lease
+  // or completing pending delete) so the row does not stay wedged forever.
+  if (row.operation_kind === "provision" && !row.vmid && (row.cf_hostname && !row.cf_tunnel_id)) {
     return { ...base, action: "skipped", reason: "pre-allocation access setup requires reconciliation" };
+  }
+  if (row.operation_kind === "provision" && !row.vmid && row.operation_payload?.stage === "pre_allocation_access") {
+    const startedMs = Date.parse(row.operation_started_at);
+    const abandonedPreAlloc = Number.isFinite(startedMs) && (now.getTime() - startedMs) >= PRE_ALLOCATION_ABANDON_THRESHOLD_MS;
+    if (!abandonedPreAlloc) {
+      return { ...base, action: "skipped", reason: "pre-allocation access setup requires reconciliation" };
+    }
+    const claimed = await claimHivraAgentOperationRecovery({
+      userId: row.user_id,
+      agentId: row.id,
+      operationId: row.operation_id,
+      expectedOperationStartedAt: row.operation_started_at,
+      recoveredAt: now.toISOString(),
+    });
+    if (!claimed) {
+      return { ...base, action: "skipped", reason: "abandoned pre-allocation recovery lost CAS" };
+    }
+    if (row.cf_tunnel_id) {
+      try {
+        await deleteBoxTunnel({ tunnelId: row.cf_tunnel_id, hostname: row.cf_hostname });
+      } catch (tunnelErr) {
+        log.warn("abandoned pre-allocation tunnel cleanup failed", {
+          source: LOG_SOURCE,
+          agentId: row.id,
+          errorMessage: tunnelErr instanceof Error ? tunnelErr.message : String(tunnelErr),
+        });
+      }
+    }
+    if (row.desired_state === "deleted") {
+      const deleted = await completeHivraAgentDelete({
+        userId: row.user_id,
+        agentId: row.id,
+        operationId: row.operation_id,
+      });
+      return deleted
+        ? { ...base, action: "cancelled_delete", reason: "abandoned pre-allocation provision cancelled" }
+        : { ...base, action: "skipped", reason: "abandoned pre-allocation delete was superseded" };
+    }
+    const released = await releaseHivraAgentOperation({
+      userId: row.user_id,
+      agentId: row.id,
+      operationId: row.operation_id,
+      error: "Provisioning stalled before host allocation completed. Remove this computer and start a new launch.",
+      markError: true,
+    });
+    return released
+      ? { ...base, action: "marked_error", reason: "abandoned pre-allocation access setup reconciled" }
+      : { ...base, action: "skipped", reason: "abandoned pre-allocation release was superseded" };
   }
 
   // Resolve and exercise the exact teardown authority before renewing the DB
@@ -1810,6 +1901,28 @@ async function recoverStaleDesktopPreparation(row: StuckAgentRow, now: Date): Pr
   };
 }
 
+async function convergeRecentProvisioningRow(row: StuckAgentRow): Promise<StuckRecoveryResult> {
+  const base = { agentId: row.id, vmid: row.vmid };
+  let context: HivraAgentExecutionContext | null = null;
+  const getExecutionContext = async (): Promise<HivraAgentExecutionContext> => {
+    if (!context) {
+      context = await resolveHivraAgentExecutionContext(row.user_id, row);
+    }
+    return context;
+  };
+  const polled = await advanceProxmoxProvisionPoll(row.user_id, row, getExecutionContext);
+  if ("error" in polled) {
+    return { ...base, action: "skipped", reason: `recent convergence skipped: ${polled.error.message}` };
+  }
+  if (polled.agent.status === "running") {
+    return { ...base, action: "recovered_from_log", reason: "recent provisioning converged to running" };
+  }
+  if (polled.agent.status === "error") {
+    return { ...base, action: "marked_error", reason: "recent provisioning reported terminal host failure" };
+  }
+  return { ...base, action: "skipped", reason: "recent provisioning still in progress" };
+}
+
 export async function runRecoverStuckHivraProvisioningSweep(
   options: RecoverStuckHivraProvisioningOptions = {},
 ): Promise<RecoverStuckHivraProvisioningSummary> {
@@ -1894,7 +2007,37 @@ export async function runRecoverStuckHivraProvisioningSweep(
     throw new Error(`orphaned delete candidate query failed: ${orphanError.message}`);
   }
   const orphanRows = (Array.isArray(orphanData) ? orphanData : []) as StuckAgentRow[];
-  summary.scanned = rows.length + prepareRows.length + orphanRows.length;
+
+  // Fast closed-tab convergence pass: observe recent (30s..10m) Proxmox
+  // provisions via the same read-only poll path the browser uses so users who
+  // close the launch tab flip to running and receive their ready email within
+  // ~1-2 minutes instead of waiting for the 10-minute stuck threshold.
+  const recentMaxStartedIso = new Date(
+    now.getTime() - RECENT_PROVISIONING_CONVERGENCE_MIN_AGE_MS,
+  ).toISOString();
+  let recentQuery = supabaseAdmin
+    .from("hivra_agents")
+    .select(STUCK_AGENT_COLUMNS)
+    .eq("status", "provisioning")
+    .eq("operation_kind", "provision")
+    .not("vmid", "is", null)
+    .gte("operation_started_at", cutoffIso)
+    .lte("operation_started_at", recentMaxStartedIso)
+    .or("computer_substrate.is.null,computer_substrate.eq.proxmox-kvm")
+    .order("operation_started_at", { ascending: true })
+    .limit(MAX_RECENT_CONVERGENCE_CANDIDATES_PER_RUN);
+  if (options.agentId) recentQuery = recentQuery.eq("id", options.agentId);
+  const { data: recentData, error: recentError } = await recentQuery;
+  if (recentError) {
+    log.warn("recent provisioning convergence candidate query failed", {
+      source: LOG_SOURCE,
+      failureType: "hivra_recent_convergence_query_failed",
+      errorMessage: recentError.message,
+    });
+  }
+  const recentRows = (Array.isArray(recentData) ? recentData : []) as StuckAgentRow[];
+
+  summary.scanned = rows.length + prepareRows.length + orphanRows.length + recentRows.length;
 
   // Sequential on purpose: each probe is an SSH session against a prod Proxmox
   // host; a stampede of parallel sessions is worse than a slightly longer cron.
@@ -1902,6 +2045,7 @@ export async function runRecoverStuckHivraProvisioningSweep(
     ...rows.map(row => ({ row, recover: recoverOne })),
     ...orphanRows.map(row => ({ row, recover: recoverOne })),
     ...prepareRows.map(row => ({ row, recover: recoverStaleDesktopPreparation })),
+    ...recentRows.map(row => ({ row, recover: (candidate: StuckAgentRow) => convergeRecentProvisioningRow(candidate) })),
   ];
   for (const { row, recover } of candidates) {
     try {

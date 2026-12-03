@@ -1,0 +1,136 @@
+{
+  "slug": "maskit",
+  "checkedAt": "2026-12-03T02:17:57.231Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xiaYuTian11/maskit is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "xiaYuTian11/maskit",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xiayutian11/maskit:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/xiayutian11/maskit:latest",
+        "digest": "sha256:2f63cfefdfa4f8bd38e4ded443125a265c6977aadf952e09e544395768882b48",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-maskit-bp611i",
+        "hostPort": 4077,
+        "image": "ghcr.io/xiayutian11/maskit:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-maskit-bp611i",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4077:5801",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-maskit-bp611i-maskit-data:/data",
+          "ghcr.io/xiayutian11/maskit:latest"
+        ],
+        "pullStdout": "8ba130001ed4: Verifying Checksum\n8ba130001ed4: Download complete\ncda0d73a3447: Pull complete\n5a68082d8c2a: Pull complete\nc43dcfb9c5cd: Pull complete\n22cfc7e3409c: Pull complete\nc5c4169ee87b: Pull complete\n8ba130001ed4: Pull complete\nec2fc18837a4: Pull complete\naa3c89b906fd: Pull complete\n07e6444dad5b: Pull complete\nDigest: sha256:2f63cfefdfa4f8bd38e4ded443125a265c6977aadf952e09e544395768882b48\nStatus: Downloaded newer image for ghcr.io/xiayutian11/maskit:latest\nghcr.io/xiayutian11/maskit:latest\n",
+        "runStdout": "13c42a00c6a710e3fee75269da3a08e42572aadc0130d25774883ab68141f232",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "120.8MiB / 7.747GiB",
+        "memBytes": 126667981
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-maskit-bp611i",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58449,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Data Maskit local LLM privacy and data masking gateway\" />\n    <meta name=\"theme-color\" content=\"#17171a\" />\n    <meta name=\"referrer\" content=\"sa",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-tUyZH6s-.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"error\":\"The method is not allowed for the requested URL.\",\"ok\":false}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 120.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 126667981,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

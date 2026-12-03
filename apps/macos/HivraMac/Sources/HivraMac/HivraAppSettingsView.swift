@@ -5,6 +5,7 @@ struct HivraAppSettingsView: View {
     @EnvironmentObject private var profileStore: HivraProfileStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var runtime: HivraLocalRuntimeManager
+    @ObservedObject var hostMode: HivraHostModeManager
     @AppStorage("hivra.mac.appearance") private var appearance = HivraAppearance.system.rawValue
 
     @State private var showingAddConnection = false
@@ -17,6 +18,8 @@ struct HivraAppSettingsView: View {
         TabView {
             appearanceSettings
                 .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
+            hostLanSettings
+                .tabItem { Label("Host & LAN", systemImage: "wifi") }
             if profileStore.developerConnections {
                 connectionSettings
                     .tabItem { Label("Connections", systemImage: "network") }
@@ -76,6 +79,77 @@ struct HivraAppSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+
+    private var hostLanSettings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Host Mode & Local Network")
+                    .font(.headline)
+                Text("Turn this Mac into an always-on Hivra Host with one click, or automatically find your other Hivra computers on the same Wi-Fi.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Button(hostMode.isHostModeEnabled ? "Stop Host Mode" : "Turn this Mac into a Hivra Host") {
+                        hostMode.toggleHostMode()
+                    }
+                    .buttonStyle(HivraButtonStyle())
+
+                    Button(hostMode.isScanning ? "Scanning…" : "Scan Wi-Fi") {
+                        hostMode.scanLocalNetwork()
+                    }
+                    .disabled(hostMode.isScanning)
+                    .buttonStyle(HivraButtonStyle())
+                }
+
+                Text(hostMode.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let hub = hostMode.pairedHubUrl {
+                    Text("Connected hub: \(hub)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                DisclosureGroup("Customize Host Permissions") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Keep awake with lid closed on AC power", isOn: $hostMode.lidClosedAwake)
+                        Toggle("Allow full remote terminal & commands", isOn: $hostMode.settings.allowRemoteCommands)
+                        Toggle("Allow secondary desktop screen view", isOn: $hostMode.settings.allowScreenStream)
+                        Toggle("Let Hivra & coding agents run tasks here", isOn: $hostMode.settings.allowAgents)
+                        Toggle("Auto-discover on local Wi-Fi", isOn: $hostMode.settings.lanDiscoverable)
+                    }
+                    .padding(.top, 6)
+                }
+
+                if !hostMode.discoveredHosts.isEmpty {
+                    Divider()
+                    Text("Nearby Hivra Computers (\(hostMode.discoveredHosts.count))")
+                        .font(.subheadline.weight(.semibold))
+                    ForEach(hostMode.discoveredHosts) { host in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(host.name).font(.body.weight(.medium))
+                                Text("\(host.platform)/\(host.arch) · \(host.address):\(host.daemonPort)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(host.pairingHint)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .padding(20)
+            .onAppear {
+                hostMode.scanLocalNetwork()
+            }
+        }
     }
 
     private var connectionSettings: some View {

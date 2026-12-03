@@ -30,6 +30,7 @@ import {
   type ServerDensityReport,
 } from "@/lib/hivra/capacity/density-admission";
 import { agentMemorySamplingEnabled, recordHostMemorySamples } from "@/lib/hivra/capacity/memory-use";
+import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
 
 /**
  * Host capacity sweep: one read-only script per active host, the agents on it
@@ -76,6 +77,10 @@ export type StoredCapacityReading = {
   agents: AgentTotals;
   /** Live multi-tier KVM density report for this host when computable. */
   densityReport?: ServerDensityReport;
+  /** Real host density snapshot persisted for per-request placement admission. */
+  densityHost?: DensityHostSnapshot;
+  /** Raw monotonic /proc/vmstat counters used to compute per-sweep deltas. */
+  vmstatCounters?: { swapOutPages?: number; oomKills?: number };
 };
 
 type AgentTotals = {
@@ -133,7 +138,21 @@ type HostAgentInventory = {
   seatsByHost: Map<string, DensitySeatSummary[]>;
 };
 
-function seatTierFromSleepState(sleepState: string | null | undefined): SeatSleepTier {
+/** Computes a non-negative delta from a monotonic host counter; returns 0 on first sample, stale prior reading, or reboot. */
+export function computeCounterDelta(
+  current: number | undefined,
+  previous: number | undefined,
+  previousFresh: boolean,
+): number {
+  if (current === undefined || !Number.isFinite(current) || current < 0) return 0;
+  if (!previousFresh || previous === undefined || !Number.isFinite(previous) || previous < 0) return 0;
+  return current >= previous ? current - previous : 0;
+}
+
+function seatTierFromSleepState(
+  sleepState: string | null | undefined,
+  reclaimActive: boolean,
+): SeatSleepTier {
   const normalized = typeof sleepState === "string" ? sleepState.trim().toLowerCase() : "";
   if (normalized === "hibernated") return "hibernated-nvme";
   if (
@@ -144,58 +163,80 @@ function seatTierFromSleepState(sleepState: string | null | undefined): SeatSlee
   ) {
     return "cold-offloaded";
   }
-  return "awake-stock";
+  return reclaimActive ? "awake-reclaimed" : "awake-stock";
 }
 
 function buildHostDensitySnapshot(
   hostId: string,
   probe: HostCapacityProbe,
   seats: readonly DensitySeatSummary[],
+  options: { env: EnvLike; previous: StoredCapacityReading | null; previousFresh: boolean },
 ): DensityHostSnapshot {
-  let awakeSeats = 0;
   let awakeCommittedRamMib = 0;
+  let activeVcpuLoad = 0;
   for (const seat of seats) {
     if (seat.tier === "awake-stock" || seat.tier === "awake-reclaimed") {
-      awakeSeats += 1;
       awakeCommittedRamMib += seat.ramMib;
+      activeVcpuLoad += seat.vcpus * DEFAULT_SLOT_PROFILE_4GIB.activeVcpuWeight;
     }
   }
+  const density = probe.density;
   return {
     hostId,
     memTotalMib: probe.memTotalMb,
     memAvailableMib: probe.memAvailableMb,
     awakeCommittedRamMib,
-    ksmRun: 0,
-    idleReclaimActive: false,
+    ksmRun: density?.ksmRun ?? 0,
+    idleReclaimActive: isIdleRamReclaimEnabled(options.env),
     pressure: {
-      swapOutPages: 0,
-      oomKills: 0,
-      memPsiFullAvg10: 0,
-      memPsiSomeAvg10: 0,
+      swapOutPages: computeCounterDelta(
+        density?.swapOutPages,
+        options.previous?.vmstatCounters?.swapOutPages,
+        options.previousFresh,
+      ),
+      oomKills: computeCounterDelta(
+        density?.oomKills,
+        options.previous?.vmstatCounters?.oomKills,
+        options.previousFresh,
+      ),
+      memPsiFullAvg10: density?.memPsiFullAvg10 ?? 0,
+      memPsiSomeAvg10: density?.memPsiSomeAvg10 ?? 0,
     },
     cpu: {
-      physicalCores: DEFAULT_HOST_PHYSICAL_CORES,
-      activeVcpuLoad: awakeSeats * DEFAULT_SLOT_PROFILE_4GIB.vcpus * DEFAULT_SLOT_PROFILE_4GIB.activeVcpuWeight,
+      physicalCores: density?.physicalCores ?? DEFAULT_HOST_PHYSICAL_CORES,
+      activeVcpuLoad,
     },
     thinPool: probe.pool
       ? {
           name: probe.pool.name,
           sizeGib: probe.pool.sizeMb / 1024,
           dataUsedPercent: probe.pool.usedPercent,
-          metadataUsedPercent: 0,
+          metadataUsedPercent: probe.pool.metadataUsedPercent ?? 0,
         }
       : null,
   };
 }
 
-/** Hivra-managed agents on Proxmox, by host: every row that exists holds its memory when awake. */
-async function loadAgentTotals(db: Db): Promise<HostAgentInventory | null> {
+const INACTIVE_CLASSIC_LIFECYCLE_STATES = new Set([
+  "deleted",
+  "destroyed",
+  "terminated",
+  "failed",
+  "archived",
+  "suspended",
+  "paused",
+  "stopped",
+]);
+
+/** Hivra-managed agents and classic Hermes Proxmox instances, by host. */
+async function loadAgentTotals(db: Db, env: EnvLike): Promise<HostAgentInventory | null> {
   const totalsByHost = new Map<string, AgentTotals>();
   const seatsByHost = new Map<string, DensitySeatSummary[]>();
+  const reclaimActive = isIdleRamReclaimEnabled(env);
   for (let page = 0; page < AGENT_PAGES_MAX; page += 1) {
     const { data, error } = await db
       .from("hivra_agents")
-      .select("id, proxmox_host, ram, ram_max, sleep_state")
+      .select("id, proxmox_host, cpu, cpu_max, ram, ram_max, sleep_state")
       .eq("deployment_mode", "hivra-managed")
       .eq("computer_substrate", "proxmox-kvm")
       .is("deployment_target_id", null)
@@ -203,7 +244,14 @@ async function loadAgentTotals(db: Db): Promise<HostAgentInventory | null> {
       .order("id", { ascending: true })
       .range(page * AGENT_PAGE, (page + 1) * AGENT_PAGE - 1);
     if (error) return null;
-    const rows = (data ?? []) as Array<{ proxmox_host: string | null; ram: number | null; ram_max: number | null; sleep_state: string | null }>;
+    const rows = (data ?? []) as Array<{
+      proxmox_host: string | null;
+      cpu?: number | null;
+      cpu_max?: number | null;
+      ram: number | null;
+      ram_max: number | null;
+      sleep_state: string | null;
+    }>;
     for (const row of rows) {
       const host = resolveHivraProxmoxHost(row.proxmox_host).toLowerCase();
       const totals = totalsByHost.get(host) ?? emptyTotals();
@@ -211,6 +259,7 @@ async function loadAgentTotals(db: Db): Promise<HostAgentInventory | null> {
       // The VM's memory is its maximum (ram_max, GB) when one is set, else ram (GB).
       const gb = Math.max(Number(row.ram) || 0, Number(row.ram_max) || 0);
       const ramMb = Math.round(gb * 1024);
+      const vcpus = Math.max(Number(row.cpu) || 0, Number(row.cpu_max) || 0) || DEFAULT_SLOT_PROFILE_4GIB.vcpus;
       totals.total += 1;
       totals.committedRamMb += ramMb;
       if (row.sleep_state === "napping") totals.napping += 1;
@@ -221,7 +270,7 @@ async function loadAgentTotals(db: Db): Promise<HostAgentInventory | null> {
       }
       totalsByHost.set(host, totals);
 
-      const tier = seatTierFromSleepState(row.sleep_state);
+      const tier = seatTierFromSleepState(row.sleep_state, reclaimActive);
       const nvmeDiskGib = tier === "cold-offloaded"
         ? 0
         : ramMb >= DEFAULT_SLOT_PROFILE_8GIB.ramMib
@@ -229,14 +278,71 @@ async function loadAgentTotals(db: Db): Promise<HostAgentInventory | null> {
           : DEFAULT_SLOT_PROFILE_4GIB.diskGib;
       seats.push({
         ramMib: ramMb,
-        vcpus: DEFAULT_SLOT_PROFILE_4GIB.vcpus,
+        vcpus,
         nvmeDiskGib,
         tier,
       });
       seatsByHost.set(host, seats);
     }
-    if (rows.length < AGENT_PAGE) return { totalsByHost, seatsByHost };
+    if (rows.length < AGENT_PAGE) break;
   }
+
+  // Also include active classic hermes_instances sharing Proxmox hosts so
+  // density accounting reflects total awake RAM/vCPU pressure on each node.
+  try {
+    for (let page = 0; page < AGENT_PAGES_MAX; page += 1) {
+      const { data, error } = await db
+        .from("hermes_instances")
+        .select("id, proxmox_node, cpu_limit, ram_limit, disk_size_gb, lifecycle_state, status")
+        .neq("status", "deleted")
+        .order("id", { ascending: true })
+        .range(page * AGENT_PAGE, (page + 1) * AGENT_PAGE - 1);
+      if (error) {
+        log.warn("host capacity: failed to load classic hermes instances for density seats", {
+          source: LOG_SOURCE,
+          failureType: "host_capacity_classic_instances_query_failed",
+        });
+        break;
+      }
+      const rows = (data ?? []) as Array<{
+        proxmox_node?: string | null;
+        cpu_limit?: number | null;
+        ram_limit?: number | null;
+        disk_size_gb?: number | null;
+        lifecycle_state?: string | null;
+        status?: string | null;
+      }>;
+      for (const row of rows) {
+        const node = typeof row.proxmox_node === "string" ? row.proxmox_node.trim().toLowerCase() : "";
+        if (!node) continue;
+        const lifecycle = typeof row.lifecycle_state === "string" ? row.lifecycle_state.trim().toLowerCase() : "";
+        const status = typeof row.status === "string" ? row.status.trim().toLowerCase() : "";
+        if (INACTIVE_CLASSIC_LIFECYCLE_STATES.has(lifecycle) || status === "deleted" || status === "stopped") {
+          continue;
+        }
+        const ramMb = Math.round(Number(row.ram_limit) || 0);
+        if (ramMb <= 0) continue;
+        const vcpus = Number(row.cpu_limit) > 0 ? Number(row.cpu_limit) : DEFAULT_SLOT_PROFILE_4GIB.vcpus;
+        const diskGib = Number(row.disk_size_gb) > 0
+          ? Number(row.disk_size_gb)
+          : ramMb >= DEFAULT_SLOT_PROFILE_8GIB.ramMib
+            ? DEFAULT_SLOT_PROFILE_8GIB.diskGib
+            : DEFAULT_SLOT_PROFILE_4GIB.diskGib;
+        const seats = seatsByHost.get(node) ?? [];
+        seats.push({
+          ramMib: ramMb,
+          vcpus,
+          nvmeDiskGib: diskGib,
+          tier: reclaimActive ? "awake-reclaimed" : "awake-stock",
+        });
+        seatsByHost.set(node, seats);
+      }
+      if (rows.length < AGENT_PAGE) break;
+    }
+  } catch {
+    // Non-fatal: classic Hermes seat accounting fails open if table is unavailable.
+  }
+
   return { totalsByHost, seatsByHost };
 }
 
@@ -295,7 +401,7 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
     });
     return { ...summary, errors: 1, failed: true, reason: "hosts_query_failed" };
   }
-  const agentInventory = await loadAgentTotals(db);
+  const agentInventory = await loadAgentTotals(db, env);
   if (!agentInventory) {
     log.error("host capacity: failed to load agents", new Error("hivra_agents query failed"), {
       source: LOG_SOURCE, failureType: "host_capacity_agents_query_failed",
@@ -386,9 +492,12 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       largestHibernatedRamMb: agents.largestHibernatedRamMb,
     }, thresholds);
     let densityReport: ServerDensityReport | undefined;
+    let densityHost: DensityHostSnapshot | undefined;
     try {
-      const snapshot = buildHostDensitySnapshot(hostId, probe, seats);
+      const previousFresh = previous !== null && isFresh(previous.at);
+      const snapshot = buildHostDensitySnapshot(hostId, probe, seats, { env, previous, previousFresh });
       densityReport = computeDensityReport(snapshot, seats, { env });
+      densityHost = snapshot;
     } catch (err) {
       log.warn("host capacity: failed to compute density report", {
         source: LOG_SOURCE,
@@ -397,6 +506,13 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    const vmstatCounters =
+      probe.density && (probe.density.swapOutPages !== undefined || probe.density.oomKills !== undefined)
+        ? {
+            ...(probe.density.swapOutPages !== undefined ? { swapOutPages: probe.density.swapOutPages } : {}),
+            ...(probe.density.oomKills !== undefined ? { oomKills: probe.density.oomKills } : {}),
+          }
+        : undefined;
     const at = new Date(now()).toISOString();
     const reading: StoredCapacityReading = {
       v: 1,
@@ -413,6 +529,8 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       vms: probe.vms,
       agents,
       ...(densityReport ? { densityReport } : {}),
+      ...(densityHost ? { densityHost } : {}),
+      ...(vmstatCounters ? { vmstatCounters } : {}),
     };
     readings.set(hostId, reading);
     if (densityReport) {

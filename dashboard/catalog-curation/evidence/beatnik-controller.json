@@ -1,0 +1,136 @@
+{
+  "slug": "beatnik-controller",
+  "checkedAt": "2026-12-01T08:44:09.103Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "byrdsandbytes/beatnik-controller is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "byrdsandbytes/beatnik-controller",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/byrdsandbytes/beatnik-controller:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/byrdsandbytes/beatnik-controller:latest",
+        "digest": "sha256:5c70e8fcb3e9324b5fe59bbd29179abafb7542e3bc7ae2beaa84460801818705",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-beatnik-controller-nyk0gz",
+        "hostPort": 3810,
+        "image": "ghcr.io/byrdsandbytes/beatnik-controller:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-beatnik-controller-nyk0gz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3810:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-beatnik-controller-nyk0gz-data:/data",
+          "ghcr.io/byrdsandbytes/beatnik-controller:latest"
+        ],
+        "pullStdout": "fying Checksum\nd01380b75b6b: Download complete\n5aa8c85ce1c3: Verifying Checksum\n5aa8c85ce1c3: Download complete\nd01380b75b6b: Pull complete\n4f4fb700ef54: Pull complete\n5aa8c85ce1c3: Pull complete\nd91fe450e20a: Verifying Checksum\nd91fe450e20a: Download complete\nd91fe450e20a: Pull complete\nDigest: sha256:5c70e8fcb3e9324b5fe59bbd29179abafb7542e3bc7ae2beaa84460801818705\nStatus: Downloaded newer image for ghcr.io/byrdsandbytes/beatnik-controller:latest\nghcr.io/byrdsandbytes/beatnik-controller:latest\n",
+        "runStdout": "250aa37fafa4c7e1367d6c0935f172476eebce61bb2763134f1e3c6918ee22c2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "20.8MiB / 7.652GiB",
+        "memBytes": 21810381
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-beatnik-controller-nyk0gz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54620,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-beasties-container>\n\n<head>\n  <meta charset=\"utf-8\">\n  <title>Beatnik</title>\n\n  <base href=\"/\">\n\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"viewport\" content=\"viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no\">\n  <meta name=\"format-detection\" content=\"telephone=no\">\n  <meta na",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/runtime.0de4d6fb6ebfea89.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 20.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 21810381,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

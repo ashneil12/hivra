@@ -7,7 +7,7 @@ import path from "node:path";
 import {
   buildIdleProbeHostScript, buildMemoryDropHostScript, buildSleepHostScript, buildWakeHostScript, idleVerdict, parseIdleProbeOutput,
   parseMemoryDropReceipt,
-  parseIdleProbeRefusal, parseSleepReceipt, parseWakeReceipt, TRIM_GUEST_COMMAND, type WakeAdmission,
+  parseIdleProbeRefusal, parseSleepReceipt, parseWakeReceipt, TRIM_GUEST_COMMAND, TRIM_HIBERNATE_GUEST_COMMAND, type WakeAdmission,
 } from "../agent-sleep-scripts";
 import { HOST_VM_CONTROL_PROGRAM, HOST_VM_CONTROL_SOCKETS_PROGRAM } from "../sleep/host-vm-control-program";
 import { IDLE_PROBE_PROGRAM } from "../sleep/idle-probe-program";
@@ -53,7 +53,16 @@ describe("script construction", () => {
     expect(digest(withoutProbe(buildSleepHostScript({ ...target, tier: "hibernate", manual: false }))))
       .toBe("6afca6eae86892fd2115fe862baa9f475e1dc777f6cc2d699bc5aa4b3b87314e");
     expect(digest(buildWakeHostScript({ ...target, admission })))
-      .toBe("8ec80fd373f88f038fc366471b5b84ae486d51391b759fdb4f486abecf179524");
+      .toBe("423a1fe96bc554fafe87a00905fb4d37f319b0fefc6e3adb55a97f8227dec202");
+  });
+
+  it("polls qmp_fast at 0.2s resolution right after qm start before falling back to observe", () => {
+    const script = buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION("/opt/hivra") });
+    const fastIdx = script.indexOf("sleep 0.2");
+    const fallbackIdx = script.indexOf('if [ "$OBS" != awake ]; then');
+    expect(fastIdx).toBeGreaterThan(-1);
+    expect(fallbackIdx).toBeGreaterThan(fastIdx);
+    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
   });
 
   it("trims memory only when asked, and only for a computer that is running", () => {
@@ -61,12 +70,40 @@ describe("script construction", () => {
     for (const tier of ["nap", "hibernate"] as const) {
       expect(buildSleepHostScript({ ...target, tier })).not.toContain("drop_caches");
       const trimmed = buildSleepHostScript({ ...target, tier, trimMemory: true });
-      expect(trimmed).toContain(shellQuote(TRIM_GUEST_COMMAND));
+      expect(trimmed).toContain(shellQuote(tier === "hibernate" ? TRIM_HIBERNATE_GUEST_COMMAND : TRIM_GUEST_COMMAND));
       expect(spawnSync("bash", ["-n"], { input: trimmed }).status).toBe(0);
     }
     // A paused computer cannot answer its guest agent: the hibernate trims only inside the awake branch.
     const hibernate = buildSleepHostScript({ ...target, tier: "hibernate", trimMemory: true });
     expect(hibernate).toMatch(/if \[ "\$FROM" = awake \]; then\n[^]*?probe_or_finish\n[^]*?  trim_memory\nfi/);
+  });
+
+  it("builds valid bash for fastAdmission, inlineSlotAdmission, and asyncOnboot and rejects conflicting slot options", () => {
+    const admission = ADMISSION("/opt/hivra");
+    const combined = buildWakeHostScript({
+      vmid: VMID,
+      bindingTag: TAG,
+      admission,
+      fastConfigRead: true,
+      batchQemuAdmission: true,
+      fastAdmission: true,
+      asyncOnboot: true,
+      inlineSlotAdmission: { operationId: "11111111-1111-4111-8111-111111111111", neededRamMb: 4096, cap: 4, waitForConcurrencySeconds: 30 },
+    });
+    expect(combined).toContain("FAST_ADMISSION_PROGRAM=");
+    expect(combined).toContain("acquire_inline_slot()");
+    expect(combined).toContain("INLINE_SLOT_HELD=0");
+    expect(combined).toContain("START_DISPATCHED=1");
+    expect(combined).toContain("systemd-run --unit=\"hivra-onboot-$VMID-$$\"");
+    expect(spawnSync("bash", ["-n"], { input: combined }).status).toBe(0);
+
+    expect(() => buildWakeHostScript({
+      vmid: VMID,
+      bindingTag: TAG,
+      admission,
+      slotOperationId: "11111111-1111-4111-8111-111111111111",
+      inlineSlotAdmission: { operationId: "11111111-1111-4111-8111-111111111111", neededRamMb: 4096, cap: 4, waitForConcurrencySeconds: 0 },
+    })).toThrow(/both external and inline/);
   });
 
   it("carries the sockets helper only in a wake that asks for it", () => {

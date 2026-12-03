@@ -1,0 +1,134 @@
+{
+  "slug": "self-host",
+  "checkedAt": "2026-12-01T03:00:27.398Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ajnart/self-host is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ajnart/self-host",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ajnart/dcm:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ajnart/dcm:latest",
+        "digest": "sha256:e826b2f9b555051dc205c6f3c2d0192f21669271d511dab076ea23af2b5252d8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-self-host-ribakg",
+        "hostPort": 3223,
+        "image": "ghcr.io/ajnart/dcm:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-self-host-ribakg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3223:7576",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-self-host-ribakg-data:/data",
+          "ghcr.io/ajnart/dcm:latest"
+        ],
+        "pullStdout": ": Waiting\na7d9e3a38880: Waiting\n9bd216fe75e5: Waiting\naf820adcc158: Verifying Checksum\naf820adcc158: Download complete\naf820adcc158: Pull complete\na7d9e3a38880: Verifying Checksum\na7d9e3a38880: Download complete\n9bd216fe75e5: Verifying Checksum\n9bd216fe75e5: Download complete\na7d9e3a38880: Pull complete\n9bd216fe75e5: Pull complete\nDigest: sha256:e826b2f9b555051dc205c6f3c2d0192f21669271d511dab076ea23af2b5252d8\nStatus: Downloaded newer image for ghcr.io/ajnart/dcm:latest\nghcr.io/ajnart/dcm:latest\n",
+        "runStdout": "9f674889908c4f7266e6a16cfc6cb0bab839fd40f89b4083d58ff45ded1349b1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "652KiB / 7.652GiB",
+        "memBytes": 667648
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-self-host-ribakg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65481,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><meta charset=\"utf-8\"><title>Docker Compose Maker</title><script>location.replace(\"/compose/\"+location.search+location.hash)</script><noscript><meta http-equiv=\"refresh\" content=\"0;url=/compose/\"></noscript>\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 501,
+          "bodyHead": "<HTML><HEAD><TITLE>501 Not Implemented</TITLE></HEAD>\n<BODY><H1>501 Not Implemented</H1>\nThe requested method is not recognized\n</BODY></HTML>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 0.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 667648,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

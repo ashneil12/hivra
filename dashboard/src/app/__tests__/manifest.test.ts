@@ -48,4 +48,10 @@ describe("app manifest", () => {
       expect(`${width}x${height}`).toBe(icon.sizes);
     }
   });
+
+  it("contains zero Canary or internal domain references so production installs stay clean", () => {
+    const serialized = JSON.stringify(manifest()).toLowerCase();
+    expect(serialized).not.toContain("canary");
+    expect(serialized).not.toContain("hermesos");
+  });
 });

@@ -1,0 +1,136 @@
+{
+  "slug": "flyprint",
+  "checkedAt": "2026-12-01T07:12:38.649Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "billpwchan/flyprint is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "billpwchan/flyprint",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/billpwchan/flyprint:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/billpwchan/flyprint:latest",
+        "digest": "sha256:682c4610b38d32eef43f3cd5ce5eed72d9a885e6da698d4ba4d7ad6147e34566",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-flyprint-juhaek",
+        "hostPort": 3680,
+        "image": "ghcr.io/billpwchan/flyprint:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-flyprint-juhaek",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3680:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-flyprint-juhaek-flyprint-data:/data",
+          "ghcr.io/billpwchan/flyprint:latest"
+        ],
+        "pullStdout": "8: Pull complete\n531d26818bab: Pull complete\na04acfa653f3: Pull complete\ncd2542c81c3c: Pull complete\nf8599e04ffd3: Verifying Checksum\nf8599e04ffd3: Download complete\nf8599e04ffd3: Pull complete\n6ae650adf604: Verifying Checksum\n6ae650adf604: Download complete\n6ae650adf604: Pull complete\n96fd6b62f985: Pull complete\nDigest: sha256:682c4610b38d32eef43f3cd5ce5eed72d9a885e6da698d4ba4d7ad6147e34566\nStatus: Downloaded newer image for ghcr.io/billpwchan/flyprint:latest\nghcr.io/billpwchan/flyprint:latest\n",
+        "runStdout": "68bd6c9377beb8e624f4307cc3cb5c15af82117d25d68a8d598e9260eca67069",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "98.41MiB / 7.652GiB",
+        "memBytes": 103190364
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-flyprint-juhaek",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54551,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"zh-Hans\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" crossorigin=\"anonymous\" href=\"/_next/static/css/DUUZuZZs.css\" data-rsc-css-href=\"/_next/static/css/DUUZuZZs.css\" data-precedence=\"vite-rsc/importer-resources\"/><link rel=\"stylesheet\" href=\"/_next/static/css/CDfqGpnw.css\" da",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/CcyWYbDU.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 98.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 103190364,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

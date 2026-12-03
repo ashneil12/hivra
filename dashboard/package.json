@@ -82,8 +82,9 @@
     "test:hot-paths": "jest --runInBand --runTestsByPath \"__tests__/check-runtime-topology-contract.test.ts\" \"src/__tests__/gateway-probe.test.ts\" \"src/__tests__/hetzner-service.test.ts\" \"src/__tests__/plan-limits.test.ts\" \"src/__tests__/profile-service.test.ts\" \"src/app/api/billing/backup-addon/__tests__/route.test.ts\" \"src/app/api/billing/confirm-checkout/__tests__/route.test.ts\" \"src/app/api/billing/subscribe/__tests__/route.test.ts\" \"src/app/api/billing/usage/__tests__/route.test.ts\" \"src/app/api/instances/[id]/integrations/__tests__/route.test.ts\" \"src/app/api/instances/[id]/official-dashboard/__tests__/route.test.ts\" \"src/app/api/instances/[id]/terminal/interactive/__tests__/route.test.ts\" \"src/lib/__tests__/agent-web-api.test.ts\" \"src/lib/__tests__/hermes-upstream-audit.test.ts\" \"src/lib/__tests__/hermes-web.test.ts\" \"src/lib/__tests__/official-dashboard-handoff.test.ts\" \"src/lib/__tests__/sidecar-script.test.ts\" \"src/lib/hivra/__tests__/launch-model-admission.test.ts\"",
     "test:smoke-contracts": "jest --runInBand --runTestsByPath \"__tests__/check-runtime-topology-contract.test.ts\" \"__tests__/live-instance-smoke.test.ts\" \"src/__tests__/gateway-probe.test.ts\" \"src/lib/__tests__/agent-gateway.test.ts\" \"src/lib/services/__tests__/hetzner-instance-builders.test.ts\" \"src/lib/services/__tests__/default-backend-public-shell-contract.test.ts\" \"src/lib/services/__tests__/hetzner-instance-service.test.ts\" \"src/app/api/instances/[id]/__tests__/route.test.ts\" \"src/app/api/instances/[id]/browser-sessions/__tests__/route.test.ts\" \"src/app/api/instances/[id]/health/__tests__/route.test.ts\" \"src/app/api/instances/[id]/integrations/__tests__/route.test.ts\" \"src/app/api/instances/[id]/official-dashboard/__tests__/route.test.ts\" \"src/app/api/instances/[id]/terminal/interactive/__tests__/route.test.ts\" \"src/lib/__tests__/agent-web-api.test.ts\" \"src/lib/__tests__/hermes-web.test.ts\" \"src/lib/__tests__/official-dashboard-handoff.test.ts\" \"src/lib/__tests__/sidecar-script.test.ts\"",
     "smoke:live-instance": "node scripts/live-instance-smoke.cjs",
-    "verify": "npm run lint && npm run typecheck && npm run test:ci && npm run build",
+    "verify": "node ../scripts/release/public-tree-hygiene.mjs && npm run lint && npm run typecheck && npm run test:ci && npm run build",
     "verify:public-artifact": "node ../scripts/release/check-dashboard-public-artifact.mjs .next .next.nosync",
+    "verify:formal": "node --test ../formal/verify.test.mjs && node ../formal/verify.mjs",
     "test:e2e": "playwright test",
     "test:e2e:public": "playwright test --project=public",
     "test:e2e:update": "playwright test --update-snapshots",
@@ -134,7 +135,7 @@
     "undici": "7.30.2",
     "uuid": "^13.0.1",
     "viem": "^2.48.4",
-    "zod": "^3.25.30"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8",
@@ -167,16 +168,16 @@
   },
   "overrides": {
     "@tootallnate/once": "3.0.1",
-    "brace-expansion@^1": "1.1.18",
-    "brace-expansion@^5": "5.0.9",
-    "dompurify": "3.4.16",
+    "brace-expansion@^1": "1.1.21",
+    "brace-expansion@^5": "5.0.12",
+    "dompurify": "3.4.17",
     "js-cookie": "3.0.7",
     "js-yaml@^3": "3.15.2",
     "js-yaml@^4": "4.3.2",
     "nanoid@^3": "3.3.18",
     "postcss": "8.5.26",
     "uuid@^10.0.0": "11.1.1",
-    "ws": "8.21.0",
+    "ws": "8.23.0",
     "eslint-plugin-react-hooks": "7.0.1"
   }
 }

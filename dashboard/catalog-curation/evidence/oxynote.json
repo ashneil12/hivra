@@ -1,0 +1,142 @@
+{
+  "slug": "oxynote",
+  "checkedAt": "2026-12-01T08:18:06.041Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "oxynote/oxynote is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "oxynote/oxynote",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/oxynote/oxynote:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/oxynote/oxynote:latest",
+        "digest": "sha256:bed91713aa4e33b1abe70696b8f321ff554d2e1abb0c9df27b0a6726fece784b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-oxynote-z9qznl",
+        "hostPort": 3687,
+        "image": "ghcr.io/oxynote/oxynote:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-oxynote-z9qznl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3687:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-oxynote-z9qznl-oxynote-data:/oxynote/data",
+          "ghcr.io/oxynote/oxynote:latest"
+        ],
+        "pullStdout": "e67203371: Verifying Checksum\ndf5e67203371: Download complete\n6b558e0a954e: Verifying Checksum\n6b558e0a954e: Download complete\ncf2530759995: Pull complete\n03100d5ca6ea: Pull complete\ndcefe57634af: Pull complete\n115118d3d868: Pull complete\n7f3c485476ec: Pull complete\ndf5e67203371: Pull complete\n6b558e0a954e: Pull complete\nDigest: sha256:bed91713aa4e33b1abe70696b8f321ff554d2e1abb0c9df27b0a6726fece784b\nStatus: Downloaded newer image for ghcr.io/oxynote/oxynote:latest\nghcr.io/oxynote/oxynote:latest\n",
+        "runStdout": "ee907d0774e1b70b643e7418fae4276d2e663dab19f40dbd216bdf765258b220",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 3
+        },
+        "memUsage": "517MiB / 7.652GiB",
+        "memBytes": 542113792
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-oxynote-z9qznl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54377,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html><html  class=\"\" style=\"\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1\"><title>Log In to Oxynote</title><script type=\"importmap\">{\"imports\":{\"#entry\":\"/_nuxt/C_vUjElT.js\"}}</script><link rel=\"stylesheet\" href=\"/_nuxt/entry.m42TilJc.css\" crossorigin><style>@layer base {:where(.i-custom-icons\\:main-logo){display:inline-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_nuxt/C_vUjElT.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1\"><title>500 - Server Error | Nuxt</title><script type=\"importmap\">{\"imports\":{\"#entry\":\"/_nuxt/C_vUjElT.js\"}}</script><style>*,:after,:before{box-sizing:border-box;bor"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 517.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 542113792,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

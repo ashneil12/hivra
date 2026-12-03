@@ -1,0 +1,136 @@
+{
+  "slug": "one-api",
+  "checkedAt": "2026-12-01T03:56:37.123Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "songquanpeng/one-api is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "songquanpeng/one-api",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "justsong/one-api:latest linux/amd64 only",
+      "evidence": {
+        "ref": "justsong/one-api:latest",
+        "digest": "sha256:a55fb5181854aa0823cc04797ee875dfc5a953c0deb5e7e7ec39a8148e70cbc3",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 14.1s",
+      "evidence": {
+        "container": "hivra-verify-one-api-qdjw8i",
+        "hostPort": 3248,
+        "image": "justsong/one-api:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-one-api-qdjw8i",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3248:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-one-api-qdjw8i-one-api:/data",
+          "justsong/one-api:latest"
+        ],
+        "pullStdout": ": Download complete\nf18232174bc9: Verifying Checksum\nf18232174bc9: Download complete\nf18232174bc9: Pull complete\n946e869fb9b5: Pull complete\n645d7fe5b40d: Verifying Checksum\n645d7fe5b40d: Download complete\n60d58dd0cd7f: Verifying Checksum\n60d58dd0cd7f: Download complete\n60d58dd0cd7f: Pull complete\n645d7fe5b40d: Pull complete\nDigest: sha256:a55fb5181854aa0823cc04797ee875dfc5a953c0deb5e7e7ec39a8148e70cbc3\nStatus: Downloaded newer image for justsong/one-api:latest\ndocker.io/justsong/one-api:latest\n",
+        "runStdout": "8184f1ecbfbd1149d255437db69defe456652e3790abe3e07aee11fff5daab75",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 14.1,
+          "attempts": 8
+        },
+        "memUsage": "71.93MiB / 7.652GiB",
+        "memBytes": 75424072
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-one-api-qdjw8i",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63137,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"logo.png\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#ffffff\"/><meta name=\"description\" content=\"OpenAI 接口聚合管理，支持多种渠道包括 Azure，可用于二次分发管理 key，仅单可执行文件，已打包好 Docker 镜像，一键部署，开箱即用\"/><title>One API</title><script defer=\"defer\" src=\"/static/js/main.60bacb1b.js\"><",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.60bacb1b.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"logo.png\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#ffffff\"/><meta name=\"description\" content=\"OpenAI 接口聚合管理，支持多种渠道包括 Azure，可用于二次分发管理 key，仅单可执行文件，已打包好 D"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 71.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 75424072,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

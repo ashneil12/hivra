@@ -1,0 +1,136 @@
+{
+  "slug": "gocron",
+  "checkedAt": "2026-12-01T04:31:54.473Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "flohoss/gocron is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "flohoss/gocron",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/flohoss/gocron:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/flohoss/gocron:latest",
+        "digest": "sha256:3297a6ebb4fcfe7ee09173a5a6dbb198a8a53624dc1d274c07b51635f8204172",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-gocron-f42wik",
+        "hostPort": 3410,
+        "image": "ghcr.io/flohoss/gocron:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gocron-f42wik",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3410:8156",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gocron-f42wik-config:/app/config/",
+          "ghcr.io/flohoss/gocron:latest"
+        ],
+        "pullStdout": "Download complete\n210fcdbb828c: Verifying Checksum\n210fcdbb828c: Download complete\nacd43e9bebc3: Verifying Checksum\nacd43e9bebc3: Download complete\n0b6c0df4fff3: Verifying Checksum\n0b6c0df4fff3: Download complete\nacd43e9bebc3: Pull complete\n210fcdbb828c: Pull complete\n37f6df6e2c47: Pull complete\n0b6c0df4fff3: Pull complete\nDigest: sha256:3297a6ebb4fcfe7ee09173a5a6dbb198a8a53624dc1d274c07b51635f8204172\nStatus: Downloaded newer image for ghcr.io/flohoss/gocron:latest\nghcr.io/flohoss/gocron:latest\n",
+        "runStdout": "ed45a62ba7362869cd5fa5e00714e963eab2496ddbe0c673e8ead6102fb9c475",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "21.25MiB / 7.652GiB",
+        "memBytes": 22282240
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gocron-f42wik",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60938,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Backup and manage your services with ease.\" />\n    <meta name=\"google\" content=\"notranslate\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/static/favicon-96x96.png\" sizes=\"96x96\" />\n    <link rel=\"icon\" type=\"ima",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CWW8BkhG.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Not found\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 21.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 22282240,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

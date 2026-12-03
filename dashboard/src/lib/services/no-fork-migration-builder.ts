@@ -76,12 +76,16 @@ import hashlib, json, os, sqlite3, sys
 SKIP_DIRS = {"cache", ".cache", "logs", "state", "hermes-agent", ".local", "uv", "yarn", "npm", "python",
              "lazy-packages", "backups", "bin", "installs", "plugin-update-checks", "sandboxes", "gh",
              ".config", "audio_cache", "image_cache", "pending_messages", "pipx", "go", "cargo", "rustup",
-             "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm"}
+             "bun", "deno", "gem", "composer", "dotnet", "corepack", "pnpm", "runtime", "source-checks"}
+NESTED_SKIP_DIRS = {"cache", ".cache", "logs", "runtime", "source-checks", "audio_cache", "image_cache"}
 SKIP_FILES = {".clean_shutdown", "gateway.pid", "gateway.lock", "gateway_state.json", "gateway-starts.log", "auth.lock",
               "spawn-ledger.json", ".skills_prompt_snapshot.json", "channel_directory.json", "ticker_heartbeat",
-              "ticker_last_success", "install_id"}
-SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp")
+              "ticker_last_success", "install_id", "models_dev_cache.json", "models_dev_cache.etag",
+              "context_length_cache.yaml", "provider_models_cache.json", "ollama_cloud_models_cache.json",
+              "mcp_schema_cache.json", ".install_method", "pip.conf"}
+SKIP_SUFFIX = (".lock", "-wal", "-shm", ".pyc", ".log", ".tmp", ".etag")
 DB_SUFFIX = (".db", ".sqlite", ".sqlite3")
+FTS_SHADOW_SUFFIX = ("_fts_data", "_fts_idx", "_fts_docsize", "_fts_config", "_fts_content")
 MAX_HASH = 20 * 1024 * 1024
 MAX_IDS = 200000
 
@@ -100,6 +104,8 @@ def walk(root, top_skip):
         rel_d = os.path.relpath(d, root)
         if rel_d == ".":
             dirs[:] = [x for x in dirs if x not in top_skip]
+        elif top_skip:
+            dirs[:] = [x for x in dirs if x not in NESTED_SKIP_DIRS]
         for f in files:
             p = os.path.join(d, f)
             rel = os.path.relpath(p, root)
@@ -130,6 +136,8 @@ def db_summary(path):
         conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=10)
         tables = [r[0] for r in conn.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
         for t in tables:
+            if t.endswith(FTS_SHADOW_SUFFIX):
+                continue
             try:
                 n = conn.execute('select count(*) from "%s"' % t).fetchone()[0]
             except Exception:
@@ -158,11 +166,15 @@ def bundled_managed(state, user_modified):
     return sorted(names - set(user_modified))
 
 def build(state, workspace, user_modified):
-    out = {"files": {}, "dbs": {}, "workspace": {}, "env_keys": [], "config_lines": [], "config_leaves": None,
-           "bundled_managed": bundled_managed(state, user_modified)}
+    out = {"files": {}, "dbs": {}, "workspace": {}, "env_keys": [], "auth_keys": [], "cron_jobs": [],
+           "config_lines": [], "config_leaves": None, "bundled_managed": bundled_managed(state, user_modified)}
     for rel, p in sorted(walk(state, SKIP_DIRS).items()):
         base = os.path.basename(rel)
-        if base in SKIP_FILES or base.endswith(SKIP_SUFFIX):
+        if base in SKIP_FILES or base.endswith(SKIP_SUFFIX) or base.startswith("config.yaml.bak."):
+            continue
+        if rel == "cron/executions.db" or rel.endswith("/cron/executions.db"):
+            continue
+        if rel.startswith("cron/output/") or "/cron/output/" in rel:
             continue
         if base.endswith(DB_SUFFIX):
             out["dbs"][rel] = db_summary(p)
@@ -172,6 +184,42 @@ def build(state, workspace, user_modified):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     out["env_keys"].append(line.split("=", 1)[0])
+            continue
+        if rel == "auth.json":
+            try:
+                auth_data = json.load(open(p, errors="replace"))
+                if isinstance(auth_data, dict):
+                    keys = sorted(str(k) for k in auth_data.keys())
+                    providers = auth_data.get("providers")
+                    if isinstance(providers, dict):
+                        keys += sorted("providers." + str(k) for k in providers.keys())
+                    out["auth_keys"].extend(keys or ["__present__"])
+                else:
+                    out["auth_keys"].append("__present__")
+            except Exception:
+                out["auth_keys"].append("__present__")
+            continue
+        if (rel.startswith("mcp-tokens/") or "/mcp-tokens/" in rel) and base.endswith(".json"):
+            try:
+                tok_data = json.load(open(p, errors="replace"))
+                if isinstance(tok_data, dict) and tok_data:
+                    out["auth_keys"].extend(sorted(rel + ":" + str(k) for k in tok_data.keys()))
+                else:
+                    out["auth_keys"].append(rel + ":__present__")
+            except Exception:
+                out["auth_keys"].append(rel + ":__present__")
+            continue
+        if rel == "cron/jobs.json" or rel.endswith("/cron/jobs.json"):
+            try:
+                cron_data = json.load(open(p, errors="replace"))
+                jobs = cron_data.get("jobs") if isinstance(cron_data, dict) else cron_data
+                if isinstance(jobs, list) and jobs:
+                    ids = sorted(rel + ":" + str(j.get("id") or j.get("name") or i) for i, j in enumerate(jobs) if isinstance(j, dict))
+                    out["cron_jobs"].extend(ids or [rel + ":__present__"])
+                else:
+                    out["cron_jobs"].append(rel + ":__present__")
+            except Exception:
+                out["cron_jobs"].append(rel + ":__present__")
             continue
         if rel == "config.yaml":
             text = open(p, errors="replace").read()
@@ -221,8 +269,19 @@ def compare(before, after, allow_env_drop):
     missing_keys = [k for k in before["env_keys"] if k not in after["env_keys"] and k not in allow_env_drop]
     for k in missing_keys:
         bad.append("env key gone: " + k)
+    after_auth = set(after.get("auth_keys", []))
+    for k in before.get("auth_keys", []):
+        if k not in after_auth:
+            bad.append("auth provider gone: " + k)
+    after_cron = set(after.get("cron_jobs", []))
+    for k in before.get("cron_jobs", []):
+        if k not in after_cron:
+            bad.append("cron job gone: " + k)
+    SKIP_CONFIG_KEYS = {"/_config_version", "/terminal/docker_image"}
     if before.get("config_leaves") is not None and after.get("config_leaves") is not None:
         for key, val in before["config_leaves"].items():
+            if key in SKIP_CONFIG_KEYS:
+                continue
             if after["config_leaves"].get(key) != val:
                 bad.append("config setting changed: " + key)
     else:
@@ -264,6 +323,19 @@ text = pattern.sub(lambda m: m.group(1) + new_image, text)
 import os
 open(path + ".tmp", "w").write(text)
 os.replace(path + ".tmp", path)
+override_path = os.path.join(os.path.dirname(path), "docker-compose.override.yml")
+if os.path.isfile(override_path):
+    ov_text = open(override_path).read()
+    ov_found = pattern.findall(ov_text)
+    if ov_found:
+        base_repos = {re.sub(r"[@:].*$", "", f[1]) for f in found}
+        ov_repos = {re.sub(r"[@:].*$", "", f[1]) for f in ov_found}
+        if ov_repos != base_repos:
+            print("compose override: agent image lines name unexpected repository: %s" % sorted(ov_repos), file=sys.stderr)
+            sys.exit(4)
+        ov_text = pattern.sub(lambda m: m.group(1) + new_image, ov_text)
+        open(override_path + ".tmp", "w").write(ov_text)
+        os.replace(override_path + ".tmp", override_path)
 print(sorted(repos)[0])
 `;
 
@@ -296,7 +368,14 @@ GOVERNED="/var/lib/hermes-release-governed-$INST"
 DONE_MARK="/var/lib/hermes-nofork-migrated-$INST"
 LKG_TAG="hivra-local/pre-nofork:$INST"
 IDLE_MIN=45
-MIN_FREE_GB=8
+MIN_FREE_GB=5
+STATE_SKIP_DIRS=(cache .cache logs hermes-agent .local uv yarn npm python lazy-packages backups bin installs plugin-update-checks sandboxes gh .config audio_cache image_cache pipx go cargo rustup bun deno gem composer dotnet corepack pnpm runtime source-checks)
+STATE_DU_EXCLUDES=(); STATE_TAR_EXCLUDES=(); STATE_FIND_PRUNE=()
+for _d in "\${STATE_SKIP_DIRS[@]}"; do
+  STATE_DU_EXCLUDES+=("--exclude=$_d")
+  STATE_TAR_EXCLUDES+=("--exclude=./$_d")
+  STATE_FIND_PRUNE+=(! -name "$_d")
+done
 mkdir -p "$STATUS_DIR" "$(dirname "$LOG")" 2>/dev/null
 ts() { date -u -Iseconds; }
 log() { echo "$(ts) $*" >> "$LOG"; echo "$*"; }
@@ -413,14 +492,14 @@ rollback() {
   docker compose stop official-dashboard gateway >> "$LOG" 2>&1 || true
   if [ "\${REVERTING:-0}" = 1 ]; then
     # Going back restores the data as it was at the move. Keep what has happened since, so nothing is lost.
-    tar -C "$STATE_DIR" --exclude=./cache --exclude=./.cache --exclude=./hermes-agent -czf "$SNAP/state-at-revert.tgz" . \
+    tar -C "$STATE_DIR" "\${STATE_TAR_EXCLUDES[@]}" -czf "$SNAP/state-at-revert.tgz" . \
       && log "kept the current data at $SNAP/state-at-revert.tgz" || log "warning: could not keep the current data"
   fi
   cp -a "$SNAP/docker-compose.yml" "$DIR/docker-compose.yml"
-  for f in .env hermes.env config.yaml Caddyfile; do [ -f "$SNAP/$f" ] && cp -a "$SNAP/$f" "$DIR/$f"; done
+  for f in docker-compose.override.yml .env hermes.env config.yaml Caddyfile; do [ -f "$SNAP/$f" ] && cp -a "$SNAP/$f" "$DIR/$f"; done
   # The new version may have upgraded the databases in place. Restore the saved state.
   if [ -f "$SNAP/state.tgz" ]; then
-    find "$STATE_DIR" -mindepth 1 -maxdepth 1 ! -name hermes-agent ! -name cache ! -name .cache -exec rm -rf {} + 2>/dev/null
+    find "$STATE_DIR" -mindepth 1 -maxdepth 1 "\${STATE_FIND_PRUNE[@]}" -exec rm -rf {} + 2>/dev/null
     tar -C "$STATE_DIR" -xzf "$SNAP/state.tgz" >> "$LOG" 2>&1 || log "CRITICAL: state restore failed"
   fi
   for m in webchat dash; do [ -f "$SNAP/$m.tgz" ] && { rm -rf "$DIR/$m"; tar -C "$DIR" -xzf "$SNAP/$m.tgz"; }; done
@@ -494,11 +573,47 @@ WORK_DIR="$(docker volume inspect "$WORK_VOL" -f '{{.Mountpoint}}' 2>/dev/null)"
 [ -d "$STATE_DIR" ] && [ -d "$WORK_DIR" ] || refuse "cannot find the agent's data volumes"
 if [ "\${HERMES_MIGRATE_FORCE:-0}" != 1 ]; then
   /usr/local/bin/hermes-idle-sampler-"$INST" >/dev/null 2>&1 || true
-  [ -f "$MARK" ] || refuse "no idle marker yet; try again later"
-  idle_min=$(( ( $(date +%s) - $(stat -c %Y "$MARK") ) / 60 ))
+  if [ -f "$MARK" ]; then
+    idle_min=$(( ( $(date +%s) - $(stat -c %Y "$MARK") ) / 60 ))
+  else
+    idle_min="$(python3 - "$STATE_DIR" <<'PYI'
+import json, os, sys, time
+state_dir = sys.argv[1]
+try:
+    gw_path = os.path.join(state_dir, "gateway_state.json")
+    if os.path.isfile(gw_path):
+        data = json.load(open(gw_path, errors="replace"))
+        if isinstance(data, dict) and (data.get("active_agents") or data.get("active_turns")):
+            print(-1)
+            sys.exit(0)
+    mtimes = []
+    for name in ("state.db", "state.db-wal"):
+        p = os.path.join(state_dir, name)
+        if os.path.isfile(p):
+            mtimes.append(os.path.getmtime(p))
+    if not mtimes:
+        print(-2)
+        sys.exit(0)
+    print(max(0, int((time.time() - max(mtimes)) // 60)))
+except Exception:
+    print(-2)
+PYI
+)"
+    [ -n "$idle_min" ] && [ "$idle_min" -ge -1 ] 2>/dev/null || refuse "no idle marker yet; try again later"
+    [ "$idle_min" -ge 0 ] || refuse "the agent is active right now; it moves after $IDLE_MIN idle minutes"
+  fi
   [ "$idle_min" -ge "$IDLE_MIN" ] || refuse "the agent was active $idle_min minutes ago; it moves after $IDLE_MIN idle minutes"
 fi
-STATE_KB="$(du -sk --exclude=cache --exclude=.cache --exclude=hermes-agent "$STATE_DIR" 2>/dev/null | cut -f1)"
+# Reclaim safe, unreferenced disk space before checking headroom (never touches running containers or user volumes).
+docker container prune -f >> "$LOG" 2>&1 || true
+docker builder prune -af >> "$LOG" 2>&1 || true
+docker image prune -af --filter "until=24h" >> "$LOG" 2>&1 || true
+journalctl --vacuum-size=100M >> "$LOG" 2>&1 || true
+apt-get clean >/dev/null 2>&1 || true
+rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
+ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | tail -n +2 | xargs -r rm -rf 2>/dev/null || true
+fstrim -a >/dev/null 2>&1 || true
+STATE_KB="$(du -sk "\${STATE_DU_EXCLUDES[@]}" "$STATE_DIR" 2>/dev/null | cut -f1)"
 FREE_KB="$(df --output=avail -k /var/lib/docker | tail -1 | tr -d ' ')"
 NEED_KB=$(( MIN_FREE_GB * 1024 * 1024 + STATE_KB * 2 ))
 if ! docker image inspect "$OVERLAY_IMAGE" >/dev/null 2>&1; then
@@ -518,7 +633,7 @@ if ! docker image inspect "$UPSTREAM_IMAGE" >/dev/null 2>&1; then
 fi
 docker image inspect "$UPSTREAM_IMAGE" -f '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qF "\${UPSTREAM_IMAGE#*@}" || refuse "the downloaded version does not match its pinned digest"
 FREE_KB="$(df --output=avail -k /var/lib/docker | tail -1 | tr -d ' ')"
-[ "$FREE_KB" -ge $(( 3 * 1024 * 1024 + STATE_KB * 2 )) ] || refuse "not enough free disk to take a backup safely"
+[ "$FREE_KB" -ge $(( 2 * 1024 * 1024 + STATE_KB * 2 )) ] || refuse "not enough free disk to take a backup safely"
 TO_VERSION="$(image_version "$UPSTREAM_IMAGE")"
 FROM_VERSION="$(docker exec "$G" sh -c 'hermes --version 2>/dev/null | head -1' | tr -d '\r' | cut -c1-60)"
 ENABLED_PLUGINS="$(python3 - "$STATE_DIR/config.yaml" <<'PYP'
@@ -550,7 +665,11 @@ PYC
 # Quiesce: the old timers must not fire in the middle, and the agent must not write while we copy.
 for u in roll refresh; do systemctl stop "hermes-$u-$INST.timer" 2>/dev/null || true; done
 PAUSED_BY_US=0
-[ -e "$PAUSE" ] || { echo "paused by the upstream migration $(ts)" > "$PAUSE"; PAUSED_BY_US=1; }
+if [ ! -e "$PAUSE" ]; then
+  echo "paused by the upstream migration $(ts)" > "$PAUSE"; PAUSED_BY_US=1
+elif grep -q '^paused by the upstream migration ' "$PAUSE" 2>/dev/null; then
+  PAUSED_BY_US=1
+fi
 docker tag "$RUNNING_ID" "$LKG_TAG" || refuse "cannot keep a copy of the current image"
 docker compose stop official-dashboard gateway >> "$LOG" 2>&1 || { docker compose up -d official-dashboard gateway >> "$LOG" 2>&1; refuse "could not stop the agent cleanly"; }
 STOPPED=1
@@ -571,19 +690,24 @@ except Exception:
     print(-1)
 PYS2
 )"
-cp -a docker-compose.yml .env hermes.env config.yaml Caddyfile "$SNAP/" 2>/dev/null
+cp -a docker-compose.yml docker-compose.override.yml .env hermes.env config.yaml Caddyfile "$SNAP/" 2>/dev/null
 [ -d webchat ] && tar -C "$DIR" -czf "$SNAP/webchat.tgz" webchat 2>/dev/null
 [ -d dash ] && tar -C "$DIR" -czf "$SNAP/dash.tgz" dash 2>/dev/null
 mkdir -p "$SNAP/units"
 cp -a "/usr/local/bin/hermes-roll-$INST" "/usr/local/bin/hermes-refresh-$INST" "/usr/local/bin/hermes-idle-sampler-$INST" "$SNAP/units/" 2>/dev/null
 cp -a /etc/systemd/system/hermes-roll-"$INST"* /etc/systemd/system/hermes-refresh-"$INST"* "$SNAP/units/" 2>/dev/null
 [ -e "$GOVERNED" ] && echo governed > "$SNAP/was-governed"
-if ! tar -C "$STATE_DIR" --exclude=./cache --exclude=./.cache --exclude=./hermes-agent -cf - . | gzip -1 > "$SNAP/state.tgz.tmp"; then
+tar -C "$STATE_DIR" "\${STATE_TAR_EXCLUDES[@]}" --warning=no-file-changed --warning=no-file-removed -cf - . 2>> "$LOG" | gzip -1 > "$SNAP/state.tgz.tmp"
+TAR_PIPES=("\${PIPESTATUS[@]}")
+TAR_RC="\${TAR_PIPES[0]:-1}"
+GZIP_RC="\${TAR_PIPES[1]:-1}"
+if { [ "$TAR_RC" -ne 0 ] && [ "$TAR_RC" -ne 1 ]; } || [ "$GZIP_RC" -ne 0 ] || ! gzip -t "$SNAP/state.tgz.tmp" 2>> "$LOG"; then
+  log "state backup failed: tar_rc=$TAR_RC gzip_rc=$GZIP_RC"
   rm -f "$SNAP/state.tgz.tmp"
   STOPPED=0; docker compose up -d official-dashboard gateway >> "$LOG" 2>&1
   [ "$PAUSED_BY_US" = 1 ] && rm -f "$PAUSE"
   for u in roll refresh; do systemctl start "hermes-$u-$INST.timer" 2>/dev/null || true; done
-  refuse "the backup could not be written"
+  refuse "the backup could not be written (tar_rc=$TAR_RC gzip_rc=$GZIP_RC)"
 fi
 mv "$SNAP/state.tgz.tmp" "$SNAP/state.tgz"
 printf '%s\n' "$RUNNING_ID" > "$SNAP/old-image-id"; printf '%s\n' "$OLD_ALIAS" > "$SNAP/old-alias"
@@ -664,7 +788,11 @@ wait_healthy || rollback "the new version did not become healthy"
 note_check "containers healthy"
 NEW_ID="$(docker image inspect "$ALIAS" -f '{{.Id}}')"
 [ "$(docker inspect "$G" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || rollback "the agent is not running the new image"
-[ "$(docker inspect "$D" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || rollback "the dashboard container is not running the new image"
+D_CHECK="$(docker compose ps -q official-dashboard 2>/dev/null | head -1)"
+[ -n "$D_CHECK" ] || { docker inspect "$D" >/dev/null 2>&1 && D_CHECK="$D"; }
+if [ -n "$D_CHECK" ]; then
+  [ "$(docker inspect "$D_CHECK" -f '{{.Image}}' 2>/dev/null)" = "$NEW_ID" ] || { log "dashboard image mismatch: $(docker inspect "$D_CHECK" -f '{{.Config.Image}} {{.Image}}' 2>/dev/null) expected=$NEW_ID"; rollback "the dashboard container is not running the new image"; }
+fi
 code=0
 for _ in 1 2 3 4 5 6; do code="$(gw_api_code /api/sessions)"; [ "$code" = 200 ] && break; sleep 5; done
 [ "$code" = 200 ] || rollback "the agent's API did not answer with its key (got $code)"
@@ -699,6 +827,7 @@ echo "nousresearch/hermes-agent:stable" > "$DIR/upstream.ref"
 systemctl daemon-reload
 if [ "$PAUSED_BY_US" = 1 ]; then rm -f "$PAUSE"; fi
 for u in roll refresh; do systemctl start "hermes-$u-$INST.timer" 2>/dev/null || true; done
+fstrim -a >/dev/null 2>&1 || true
 printf '{"from":"%s","to":"%s","at":"%s","snapshot":"%s","oldImage":"%s"}\n' "$FROM_VERSION" "$TO_VERSION" "$(ts)" "$SNAP" "$LKG_TAG" > "$DONE_MARK"
 note_check "self-update on"
 status done finishing "Your agent now runs the latest Hermes ($TO_VERSION). Backup kept at $SNAP"

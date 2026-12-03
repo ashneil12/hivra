@@ -1,0 +1,136 @@
+{
+  "slug": "jellyfin-vue",
+  "checkedAt": "2026-12-02T20:50:26.641Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jellyfin/jellyfin-vue is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "jellyfin/jellyfin-vue",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jellyfin/jellyfin-vue:unstable.2024-10-14.a47a7d5 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jellyfin/jellyfin-vue:unstable.2024-10-14.a47a7d5",
+        "digest": "sha256:38ce867d81b588a95ea7e95ec0c48c5aa635cf2e05a3533b1ebe28dd6534921d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-jellyfin-vue-xsc0h2",
+        "hostPort": 3652,
+        "image": "ghcr.io/jellyfin/jellyfin-vue:unstable.2024-10-14.a47a7d5",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-jellyfin-vue-xsc0h2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3652:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-jellyfin-vue-xsc0h2-data:/data",
+          "ghcr.io/jellyfin/jellyfin-vue:unstable.2024-10-14.a47a7d5"
+        ],
+        "pullStdout": "ing Checksum\na6c79a61c6da: Download complete\na996b223bf7c: Pull complete\n8ea55393a485: Pull complete\n2368c025a01b: Pull complete\nf0e7a42e2b19: Pull complete\n2d50de4c2421: Pull complete\n9b10c4f60792: Pull complete\na6c79a61c6da: Pull complete\n835ee93df8ba: Pull complete\nDigest: sha256:38ce867d81b588a95ea7e95ec0c48c5aa635cf2e05a3533b1ebe28dd6534921d\nStatus: Downloaded newer image for ghcr.io/jellyfin/jellyfin-vue:unstable.2024-10-14.a47a7d5\nghcr.io/jellyfin/jellyfin-vue:unstable.2024-10-14.a47a7d5\n",
+        "runStdout": "8a540bc9dfedb81104ffc8393868db541727520a4794efc06c850ad13c2bd806",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "12.68MiB / 7.747GiB",
+        "memBytes": 13295944
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-jellyfin-vue-xsc0h2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58588,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"no-forced-scrollbar\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"./favicon.ico\">\n    <link rel=\"prefetch\" href=\"./icon.svg\">\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\">\n    <meta name=\"mobile-web-app-capable\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/vendor/destr-CVtkxrq9.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.26.2</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13295944,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

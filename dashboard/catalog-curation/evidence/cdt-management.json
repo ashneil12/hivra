@@ -1,0 +1,136 @@
+{
+  "slug": "cdt-management",
+  "checkedAt": "2026-12-01T05:29:16.503Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "BeacherZ/cdt-management is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "BeacherZ/cdt-management",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/beacherz/cdt-management:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/beacherz/cdt-management:latest",
+        "digest": "sha256:b06d2ceaaff8e1357c9d5acd773e74867e321ffaf982d9f03376224093423c38",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-cdt-management-2kpkig",
+        "hostPort": 3468,
+        "image": "ghcr.io/beacherz/cdt-management:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cdt-management-2kpkig",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3468:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cdt-management-2kpkig-data:/data",
+          "ghcr.io/beacherz/cdt-management:latest"
+        ],
+        "pullStdout": "ksum\n79d088ac7051: Download complete\n7bc8772b2cea: Verifying Checksum\n7bc8772b2cea: Download complete\n6fff6ed2bce0: Verifying Checksum\n6fff6ed2bce0: Download complete\n79d088ac7051: Pull complete\n3061a966d6dd: Pull complete\nd8a66695b357: Pull complete\n7bc8772b2cea: Pull complete\n6fff6ed2bce0: Pull complete\nDigest: sha256:b06d2ceaaff8e1357c9d5acd773e74867e321ffaf982d9f03376224093423c38\nStatus: Downloaded newer image for ghcr.io/beacherz/cdt-management:latest\nghcr.io/beacherz/cdt-management:latest\n",
+        "runStdout": "ae3f4f4b461b314624ba0abb41dc193ec5218f97ecf058b0d5d5b3eccf893114",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "52.43MiB / 7.652GiB",
+        "memBytes": 54976840
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cdt-management-2kpkig",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54574,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head><script>window.__BOOT_THEME__=\"system\";window.__BOOT_SKIN__=\"classic\";</script>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <!-- 默认浅色：主题由后端设置决定，由 theme.ts 在运行时改写这两个 meta -->\n    <meta name=\"color-scheme\" content=\"light\" />\n    <meta name=\"theme-color\" content=\"#eceff3\" />\n    <!-- 首屏防主题闪变：",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-65IqAncL.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 52.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 54976840,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

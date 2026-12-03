@@ -9,6 +9,7 @@ on:
       - 'docker-compose.yml'
       - 'scripts/release/test-canary-qa-writer-fence.sh'
       - 'scripts/release/fixtures/canary-qa-writer-fence-*'
+      - 'formal/**'
       # Workflow-only changes still report the same public verification check.
       - '.github/**'
   # Also verify the merged result. Two PRs that each pass can break canary
@@ -20,6 +21,7 @@ on:
       - 'docker-compose.yml'
       - 'scripts/release/test-canary-qa-writer-fence.sh'
       - 'scripts/release/fixtures/canary-qa-writer-fence-*'
+      - 'formal/**'
       - '.github/**'
   # Lets "Verify Dashboard" gate a merge queue if the owner turns one on.
   merge_group:
@@ -67,6 +69,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
+
+      - name: Verify formal concurrency and state-machine models
+        working-directory: .
+        run: node --test formal/verify.test.mjs && node formal/verify.mjs
 
       - name: Check dashboard path casing
         run: |
@@ -157,7 +163,7 @@ jobs:
           /usr/bin/python3 -B dashboard/provisioner/gvisor/test_hivra_gvisor_tier_handoff.py
 
       - name: Catalog certification runner tests
-        run: node --test scripts/__tests__/catalog-certification.test.mjs scripts/__tests__/catalog-intake.test.mjs
+        run: node --test scripts/__tests__/catalog-certification.test.mjs scripts/__tests__/catalog-intake.test.mjs scripts/__tests__/catalog-curator-pipeline.test.mjs
 
       - name: Verify read-only workspace measurements
         working-directory: .

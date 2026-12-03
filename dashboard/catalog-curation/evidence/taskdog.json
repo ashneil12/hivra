@@ -1,0 +1,132 @@
+{
+  "slug": "taskdog",
+  "checkedAt": "2026-12-02T22:19:06.419Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kohei-Wada/taskdog is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kohei-Wada/taskdog",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kohei-wada/taskdog:demo linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/kohei-wada/taskdog:demo",
+        "digest": "sha256:b73210d50461ca905b12f40619b495c67252dab1062ea65bdcf173782ee15f54",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 17.7s",
+      "evidence": {
+        "container": "hivra-verify-taskdog-xeh5l6",
+        "hostPort": 3934,
+        "image": "ghcr.io/kohei-wada/taskdog:demo",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-taskdog-xeh5l6",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3934:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-taskdog-xeh5l6-data:/data",
+          "ghcr.io/kohei-wada/taskdog:demo"
+        ],
+        "pullStdout": "ete\n8bba2c2cd7ba: Verifying Checksum\n8bba2c2cd7ba: Download complete\nb1dd3d113aab: Pull complete\n7fcbe89daf33: Pull complete\nec575e739f90: Pull complete\n8b82bf5a48c9: Pull complete\n8ca96be92cb1: Pull complete\n8bba2c2cd7ba: Pull complete\n7e1c23c41e30: Pull complete\nf505913699e0: Pull complete\nfc20d1ba2303: Pull complete\nDigest: sha256:b73210d50461ca905b12f40619b495c67252dab1062ea65bdcf173782ee15f54\nStatus: Downloaded newer image for ghcr.io/kohei-wada/taskdog:demo\nghcr.io/kohei-wada/taskdog:demo\n",
+        "runStdout": "0d56cb3726abf0347daec00267ab43f5c55ebd51e2c7f396365634c2b33180b3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 17.7,
+          "attempts": 9
+        },
+        "memUsage": "161.7MiB / 7.747GiB",
+        "memBytes": 169554739
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-taskdog-xeh5l6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53744,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"message\":\"Taskdog API\",\"version\":\"0.30.0\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 161.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 169554739,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

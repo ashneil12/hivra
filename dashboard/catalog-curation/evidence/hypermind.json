@@ -1,0 +1,138 @@
+{
+  "slug": "hypermind",
+  "checkedAt": "2026-12-01T08:40:46.289Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lklynet/hypermind is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lklynet/hypermind",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lklynet/hypermind:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lklynet/hypermind:latest",
+        "digest": "sha256:010051d507c6171b967bf4e0792173ddbe4f540f3e3766bfb8e1de884a2d48b7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6s",
+      "evidence": {
+        "container": "hivra-verify-hypermind-l44g32",
+        "hostPort": 3791,
+        "image": "ghcr.io/lklynet/hypermind:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-hypermind-l44g32",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3791:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-hypermind-l44g32-data:/data",
+          "ghcr.io/lklynet/hypermind:latest"
+        ],
+        "pullStdout": "e\nd3a9213c3486: Verifying Checksum\nd3a9213c3486: Download complete\nb007268d7e62: Pull complete\n791fd1b17847: Pull complete\ned7f19ee07f9: Pull complete\n68b2dc462d66: Pull complete\na11dd1b8b045: Pull complete\n05c3460f333c: Pull complete\n3ac2e10987ec: Pull complete\n2ff402a6adf1: Pull complete\nd3a9213c3486: Pull complete\nDigest: sha256:010051d507c6171b967bf4e0792173ddbe4f540f3e3766bfb8e1de884a2d48b7\nStatus: Downloaded newer image for ghcr.io/lklynet/hypermind:latest\nghcr.io/lklynet/hypermind:latest\n",
+        "runStdout": "6179f2397b67cd2ec62d5ef0cf5dbd215e0b267588bbc53b5670d7776597b7e0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6,
+          "attempts": 4
+        },
+        "memUsage": "68.54MiB / 7.652GiB",
+        "memBytes": 71869399
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-hypermind-l44g32",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49868,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n  <head>\n    <title>Hypermind</title>\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" href=\"/hypernode.svg\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link\n      href=\"https://fonts.googleapis.com/css2?family=Google+Sans+Co",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/lists.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 68.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 71869399,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

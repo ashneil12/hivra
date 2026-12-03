@@ -7,6 +7,8 @@
  * the largest hibernated agent could still come back.
  */
 
+import { isKvmDensityBundleActive } from "@/lib/hivra/capacity/density-rollout";
+
 type EnvLike = Record<string, string | undefined>;
 
 export type CapacityLevel = "ok" | "warn" | "critical";
@@ -64,9 +66,11 @@ export function hostCapacityHostFilter(env: EnvLike = process.env): Set<string> 
   return ids.length ? new Set(ids) : null;
 }
 
-/** `on` only when the switch says exactly that. Anything else is off. */
+/** `on` when explicitly set, or active via `HIVRA_KVM_DENSITY_ENABLED` / Canonical Git Canary when unset. */
 export function hostCapacityAlertsEnabled(env: EnvLike = process.env): boolean {
-  return env.HIVRA_HOST_CAPACITY_ALERTS?.trim().toLowerCase() === "on";
+  const raw = env.HIVRA_HOST_CAPACITY_ALERTS?.trim().toLowerCase();
+  if (raw) return raw === "on";
+  return isKvmDensityBundleActive(env);
 }
 
 function envNumber(env: EnvLike, key: string, fallback: number, min: number, max: number): number {

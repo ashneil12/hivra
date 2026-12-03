@@ -109,6 +109,7 @@ function ruleFor(route: readonly string[]): Rule {
         { name: "profile", value: oneOfOrMatching(NATIVE_LAUNCH_PROFILES, CATALOG_SLUG, NON_PROFILE_SLUGS) },
         { name: "template", value: TEMPLATE_REFERENCE },
         { name: "templateToken", value: TEMPLATE_REFERENCE }, { name: "targetId", value: UUID },
+        { name: "fromLite", value: UUID },
         { name: "draft", value: LAUNCH_DRAFT }, { name: "upgraded", value: oneOf("1", ...NATIVE_UPGRADE_PLANS) },
         { name: "stage", value: LAUNCH_STAGE },
       ],

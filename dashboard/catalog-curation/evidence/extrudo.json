@@ -1,0 +1,136 @@
+{
+  "slug": "extrudo",
+  "checkedAt": "2026-12-03T00:24:07.963Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "zoltanf/extrudo is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "zoltanf/extrudo",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zoltanf/extrudo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zoltanf/extrudo:latest",
+        "digest": "sha256:69923af17f03aec949f060fe2595ec9a42c43e8b093bf56203d2c4ab084f3422",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-extrudo-k4pda1",
+        "hostPort": 4106,
+        "image": "ghcr.io/zoltanf/extrudo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-extrudo-k4pda1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4106:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-extrudo-k4pda1-data:/data",
+          "ghcr.io/zoltanf/extrudo:latest"
+        ],
+        "pullStdout": "m\n3d8e91db70d4: Download complete\n1421fa9283e8: Pull complete\n455d214616e7: Pull complete\nfa29fac87d1c: Pull complete\nd8c49bc111f6: Verifying Checksum\nd8c49bc111f6: Download complete\n3d8e91db70d4: Pull complete\na09b65662af2: Pull complete\nc23469aee70d: Pull complete\n9da76bed9ee7: Pull complete\nd8c49bc111f6: Pull complete\nDigest: sha256:69923af17f03aec949f060fe2595ec9a42c43e8b093bf56203d2c4ab084f3422\nStatus: Downloaded newer image for ghcr.io/zoltanf/extrudo:latest\nghcr.io/zoltanf/extrudo:latest\n",
+        "runStdout": "d00d9c2f19e98494f966c14840cc1aefc5e9bf67209e4834360fdea5819a4658",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "14.09MiB / 7.747GiB",
+        "memBytes": 14774436
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-extrudo-k4pda1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62350,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"description\" content=\"Extrudo: open-source parametric CAD for 3D printing, in your browser.\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n  ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CRJRGQ0f.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.30.6</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14774436,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

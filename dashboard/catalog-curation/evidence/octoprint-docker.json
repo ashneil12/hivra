@@ -1,0 +1,138 @@
+{
+  "slug": "octoprint-docker",
+  "checkedAt": "2026-12-01T08:08:38.234Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "OctoPrint/octoprint-docker is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "OctoPrint/octoprint-docker",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/octoprint/octoprint:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/octoprint/octoprint:latest",
+        "digest": "sha256:769eed251dd4617e7b307888690f67f7e0354c6aa3960e5f471c2f3e7a3c19e2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 5.5s",
+      "evidence": {
+        "container": "hivra-verify-octoprint-docker-1g4qlv",
+        "hostPort": 3619,
+        "image": "ghcr.io/octoprint/octoprint:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-octoprint-docker-1g4qlv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3619:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-octoprint-docker-1g4qlv-octoprint:/octoprint",
+          "ghcr.io/octoprint/octoprint:latest"
+        ],
+        "pullStdout": "ownload complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nf36f56ce0576: Verifying Checksum\nf36f56ce0576: Download complete\nf6216b75a21e: Pull complete\n11408b01ecef: Pull complete\nf36f56ce0576: Pull complete\n0a8478ad36da: Pull complete\nb09d3dc7b1d3: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:769eed251dd4617e7b307888690f67f7e0354c6aa3960e5f471c2f3e7a3c19e2\nStatus: Downloaded newer image for ghcr.io/octoprint/octoprint:latest\nghcr.io/octoprint/octoprint:latest\n",
+        "runStdout": "46552c86ad57f496a8679897e24432bc0fee977e9c42a9dd87895bded91e23ff",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 5.5,
+          "attempts": 2
+        },
+        "memUsage": "157.1MiB / 7.652GiB",
+        "memBytes": 164731290
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-octoprint-docker-1g4qlv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59067,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html data-octoprint-version=\"2.0.2\">\n    <head>\n        <title data-bind=\"text: title\">OctoPrint</title>\n\n        <link rel=\"manifest\"\n              href=\"/static/manifest.json\">\n        <link rel=\"shortcut icon\"\n              href=\"/static/img/tentacle-32x32.png\">\n        <link rel=\"mask-icon\"\n              href=\"/static/img/mask.svg\"\n              color=\"#56BE37\">\n        <link ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/webassets/packed_libs.js?e7d00a04",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>405 Method Not Allowed</title>\n<h1>Method Not Allowed</h1>\n<p>The method is not allowed for the requested URL.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 157.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 164731290,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

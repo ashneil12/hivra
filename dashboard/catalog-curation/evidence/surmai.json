@@ -1,0 +1,136 @@
+{
+  "slug": "surmai",
+  "checkedAt": "2026-12-01T04:42:33.414Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rohitkumbhar/surmai is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "rohitkumbhar/surmai",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rohitkumbhar/surmai:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rohitkumbhar/surmai:main",
+        "digest": "sha256:5ee11b090bfc9fb259e74db1e7d8b0e8a760e13963ec6e7090935f88d263a598",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-surmai-j3ve7j",
+        "hostPort": 3423,
+        "image": "ghcr.io/rohitkumbhar/surmai:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-surmai-j3ve7j",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3423:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-surmai-j3ve7j-surmai-data:/pb_data",
+          "ghcr.io/rohitkumbhar/surmai:main"
+        ],
+        "pullStdout": "ing Checksum\n38c2f2fba5f7: Download complete\n38c2f2fba5f7: Pull complete\nea93f09bc7aa: Verifying Checksum\nea93f09bc7aa: Download complete\n90a2ba85f79f: Download complete\nb20eb0082824: Verifying Checksum\nb20eb0082824: Download complete\nb20eb0082824: Pull complete\nea93f09bc7aa: Pull complete\n90a2ba85f79f: Pull complete\nDigest: sha256:5ee11b090bfc9fb259e74db1e7d8b0e8a760e13963ec6e7090935f88d263a598\nStatus: Downloaded newer image for ghcr.io/rohitkumbhar/surmai:main\nghcr.io/rohitkumbhar/surmai:main\n",
+        "runStdout": "5bb592c65395eb11d6f1d2c790a18487779f99b5ef007bd3715874b6fc124e0f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "127.1MiB / 7.652GiB",
+        "memBytes": 133274010
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-surmai-j3ve7j",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58020,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/icons/logo.svg\" sizes=\"any\" />\n  <link rel=\"icon\" href=\"/icons/favicon.ico\" sizes=\"48x48\">\n  <link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon-180x180.png\">\n\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>Surmai</title>\n  <style>body,html{w",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BObAxbfW.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"data\":{},\"message\":\"The requested resource wasn't found.\",\"status\":404}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 127.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 133274010,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

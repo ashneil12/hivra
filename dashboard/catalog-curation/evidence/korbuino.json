@@ -1,0 +1,139 @@
+{
+  "slug": "korbuino",
+  "checkedAt": "2026-12-01T05:48:38.117Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lesecuritae/Korbuino is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "lesecuritae/Korbuino",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lesecuritae/korbunio:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lesecuritae/korbunio:latest",
+        "digest": "sha256:79d8503ec1fcb8df99ef4efb37fcc1f0a063e4102f46873422f149a147070fc8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-korbuino-agppyo",
+        "hostPort": 3495,
+        "image": "ghcr.io/lesecuritae/korbunio:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-korbuino-agppyo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3495:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-korbuino-agppyo-korbunio-data:/data",
+          "ghcr.io/lesecuritae/korbunio:latest"
+        ],
+        "pullStdout": "latest: Pulling from lesecuritae/korbunio\n88bd9321901e: Pulling fs layer\n4f4fb700ef54: Pulling fs layer\n4f4fb700ef54: Download complete\n88bd9321901e: Verifying Checksum\n88bd9321901e: Download complete\n88bd9321901e: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:79d8503ec1fcb8df99ef4efb37fcc1f0a063e4102f46873422f149a147070fc8\nStatus: Downloaded newer image for ghcr.io/lesecuritae/korbunio:latest\nghcr.io/lesecuritae/korbunio:latest\n",
+        "runStdout": "2be4987abc24e77b26c8ad696838234f846dc80641b21dad6f70bf19d6f7a448",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "67.23MiB / 7.652GiB",
+        "memBytes": 70495764
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-korbuino-agppyo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64023,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n<link rel=\"alternate icon\" href=\"/favicon.ico\">\n<meta name=\"description\" content=\"Korbuino vergleicht aktuelle regionale Supermarktangebote.\">\n<meta name=\"theme-c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/search",
+          "status": 400,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"de\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n<link rel=\"alternate icon\" href=\"/favicon.ico\">\n<meta name=\"description\" content=\"Korbuino vergleicht aktuelle regionale Supermarktangebote.\">\n<meta name=\"theme-c"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 67.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 70495764,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

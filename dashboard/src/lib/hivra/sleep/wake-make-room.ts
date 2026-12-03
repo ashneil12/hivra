@@ -3,6 +3,7 @@ import "server-only";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 import { resolveHivraProxmoxHost } from "../proxmox-target";
+import { isKvmDensityBundleActive } from "../capacity/density-rollout";
 
 /**
  * Making room for a wake on a server short of memory.
@@ -25,7 +26,8 @@ const CANDIDATE_SCAN = 200;
 
 export function isWakeMakesRoomEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const raw = env.HIVRA_WAKE_MAKES_ROOM?.trim().toLowerCase();
-  return raw === "on" || raw === "1" || raw === "true";
+  if (raw) return raw === "on" || raw === "1" || raw === "true";
+  return isKvmDensityBundleActive(env);
 }
 
 export interface MakeRoomResult {

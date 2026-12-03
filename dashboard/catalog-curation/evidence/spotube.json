@@ -1,0 +1,136 @@
+{
+  "slug": "spotube",
+  "checkedAt": "2026-12-02T21:51:50.977Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "team-spotube/spotube is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "team-spotube/spotube",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/spotube:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/spotube:latest",
+        "digest": "sha256:c57a7cb3165f9b696eb46a44266b559f8db26dbb194ed61ccd5ca4d93f9a74b1",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.5s",
+      "evidence": {
+        "container": "hivra-verify-spotube-epcy16",
+        "hostPort": 3631,
+        "image": "lscr.io/linuxserver/spotube:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-spotube-epcy16",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3631:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-spotube-epcy16-config:/config",
+          "lscr.io/linuxserver/spotube:latest"
+        ],
+        "pullStdout": "b70cfb: Already exists\nd526460233c2: Pulling fs layer\na74a8c1886cb: Pulling fs layer\nd526460233c2: Waiting\na74a8c1886cb: Waiting\nd526460233c2: Verifying Checksum\nd526460233c2: Download complete\na74a8c1886cb: Verifying Checksum\na74a8c1886cb: Download complete\nd526460233c2: Pull complete\na74a8c1886cb: Pull complete\nDigest: sha256:c57a7cb3165f9b696eb46a44266b559f8db26dbb194ed61ccd5ca4d93f9a74b1\nStatus: Downloaded newer image for lscr.io/linuxserver/spotube:latest\nlscr.io/linuxserver/spotube:latest\n",
+        "runStdout": "55087340f73f27c83263ef739769df75d4172fc523eeb7d1c503fe957fbe4d5e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.5,
+          "attempts": 6
+        },
+        "memUsage": "91.77MiB / 7.747GiB",
+        "memBytes": 96227820
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-spotube-epcy16",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52866,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 91.8MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 96227820,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

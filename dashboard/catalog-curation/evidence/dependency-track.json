@@ -1,0 +1,132 @@
+{
+  "slug": "dependency-track",
+  "checkedAt": "2026-12-01T04:06:27.959Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DependencyTrack/dependency-track is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DependencyTrack/dependency-track",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "dependencytrack/apiserver:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "dependencytrack/apiserver:latest",
+        "digest": "sha256:a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 5.3s",
+      "evidence": {
+        "container": "hivra-verify-dependency-track-nunupy",
+        "hostPort": 3318,
+        "image": "dependencytrack/apiserver:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dependency-track-nunupy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3318:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dependency-track-nunupy-data:/data",
+          "dependencytrack/apiserver:latest"
+        ],
+        "pullStdout": "mplete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n55da9c092dea: Pull complete\n8898182bc9f9: Pull complete\n4f4fb700ef54: Pull complete\ncda5cfde0d58: Download complete\ncda5cfde0d58: Pull complete\n5565120ad030: Verifying Checksum\n5565120ad030: Download complete\n5565120ad030: Pull complete\nDigest: sha256:a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e\nStatus: Downloaded newer image for dependencytrack/apiserver:latest\ndocker.io/dependencytrack/apiserver:latest\n",
+        "runStdout": "3970ad97530f88919257f4a830b738a777958e503d9eedc5570d8ff7de09d4e2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 5.3,
+          "attempts": 2
+        },
+        "memUsage": "390.1MiB / 7.652GiB",
+        "memBytes": 409049498
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dependency-track-nunupy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59547,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n    <meta charset=\"utf-8\">\n    <title>Dependency-Track</title>\n</head>\n<body>\n  <h3>Dependency-Track API Server</h3>\n  <ul>\n      <li><a href=\"https://docs.dependencytrack.org/\">Documentation</a></li>\n      <li><a href=\"api/openapi.yaml\">OpenAPI definition in Yaml format</a></li>\n      <li><a href=\"api/openapi.json\">OpenAPI definition in Json format</a></li>\n      <li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 390.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 409049498,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

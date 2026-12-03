@@ -59,6 +59,7 @@ import {
 import { stripProxmoxInfrastructure } from "@/lib/services/proxmox-infrastructure";
 export { placementSkipsDeepSleep, resolveHostCpuOvercommitRatio } from "@/lib/proxmox/placement-policy";
 import { HIVRA_AGENT_VM_DISK_GB } from "@/lib/infrastructure/portable-provisioner-contract";
+import { selectAvoidingCriticalHosts } from "@/lib/hivra/capacity/placement";
 import {
   placementSkipsDeepSleep,
   proxmoxPlacementRpcPolicy,
@@ -1932,6 +1933,11 @@ function resolveInfrastructureProviderForUser(userId: string): "hetzner" | "prox
   return "proxmox";
 }
 
+const singleLineSchemaString = () =>
+  z.string().refine((value) => !/[\r\n\0]/.test(value), {
+    message: "Value must not contain newlines or null bytes",
+  });
+
 export const CreateInstanceSchema = z.object({
   name: z
     .string()
@@ -1943,11 +1949,11 @@ export const CreateInstanceSchema = z.object({
     .refine((value) => !/[\n\r\0]/.test(value), {
       message: "Name must not contain newlines or null bytes",
     }),
-  provider: z.string().default("openrouter"),
-  apiKey: z.string().optional().default(""),
-  vaultKeyId: z.string().optional(),
-  honchoVaultKeyId: z.string().optional(),
-  model: z.string().optional().default(""),
+  provider: singleLineSchemaString().default("openrouter"),
+  apiKey: singleLineSchemaString().optional().default(""),
+  vaultKeyId: singleLineSchemaString().optional(),
+  honchoVaultKeyId: singleLineSchemaString().optional(),
+  model: singleLineSchemaString().optional().default(""),
   // Storage object key for a migration archive. Traversal segments and
   // control bytes are rejected here; ownership against the authenticated
   // user is enforced in createInstance via isOwnedMigrationStoragePath (the
@@ -1969,10 +1975,10 @@ export const CreateInstanceSchema = z.object({
   honcho: z
     .object({
       enabled: z.boolean().optional().default(true),
-      apiKey: z.string().optional(),
-      baseUrl: z.string().optional(),
-      peerName: z.string().optional(),
-      aiPeer: z.string().optional(),
+      apiKey: singleLineSchemaString().optional(),
+      baseUrl: singleLineSchemaString().optional(),
+      peerName: singleLineSchemaString().optional(),
+      aiPeer: singleLineSchemaString().optional(),
       memoryMode: z.enum(["hybrid", "honcho"]).optional().default("hybrid"),
       recallMode: z
         .enum(["hybrid", "context", "tools"])
@@ -1993,23 +1999,23 @@ export const CreateInstanceSchema = z.object({
       autoApproveToolCalls: z.boolean().optional().default(false),
       systemPrompt: z.string().optional(),
       browserProvider: z.string().optional().default("local"),
-      browserbaseApiKey: z.string().optional(),
-      browserbaseProjectId: z.string().optional(),
-      browserUseApiKey: z.string().optional(),
-      tavilyApiKey: z.string().optional(),
-      exaApiKey: z.string().optional(),
+      browserbaseApiKey: singleLineSchemaString().optional(),
+      browserbaseProjectId: singleLineSchemaString().optional(),
+      browserUseApiKey: singleLineSchemaString().optional(),
+      tavilyApiKey: singleLineSchemaString().optional(),
+      exaApiKey: singleLineSchemaString().optional(),
       webUseGateway: z.boolean().optional(),
       imageGenUseGateway: z.boolean().optional(),
       ttsUseGateway: z.boolean().optional(),
       browserUseGateway: z.boolean().optional(),
       fallbackModels: z.string().optional(),
-      subagentModel: z.string().optional(),
-      subagentApiKey: z.string().optional(),
+      subagentModel: singleLineSchemaString().optional(),
+      subagentApiKey: singleLineSchemaString().optional(),
       mountPersistentSource: z.boolean().optional().default(false),
       enableRootAccess: z.boolean().optional().default(false),
-      customLlmBaseUrl: z.string().optional(),
+      customLlmBaseUrl: singleLineSchemaString().optional(),
     })
-    .default({}),
+    .prefault({}),
   managedVenice: z
     .object({
       enabled: z.boolean().optional().default(false),
@@ -2734,7 +2740,34 @@ export class InstanceService {
       .not("status", "in", '("deleted")')
       .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
 
-    if ((agentCount || 0) >= sub.instance_limit) {
+    let combinedAgentCount = agentCount || 0;
+    let crossLaneHivraCpu = 0;
+    let crossLaneHivraRamMb = 0;
+    if (productSurface === "hermesos") {
+      const rpcDb = supabaseAdmin as unknown as {
+        rpc?: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
+      };
+      if (typeof rpcDb.rpc === "function") {
+        try {
+          const { data: usageData, error: usageErr } = await rpcDb.rpc("hivra_owner_compute_usage", {
+            p_owner: userId,
+          });
+          if (!usageErr && usageData && typeof usageData === "object") {
+            const u = usageData as { active_slots?: unknown; total_cpu?: unknown; total_ram_mb?: unknown };
+            if (typeof u.active_slots === "number" && Number.isFinite(u.active_slots)) {
+              combinedAgentCount = Math.max(combinedAgentCount, u.active_slots);
+            }
+            const rpcCpu = Number(u.total_cpu ?? 0);
+            const rpcRamMb = Number(u.total_ram_mb ?? 0);
+            if (Number.isFinite(rpcCpu)) crossLaneHivraCpu = rpcCpu;
+            if (Number.isFinite(rpcRamMb)) crossLaneHivraRamMb = rpcRamMb;
+          }
+        } catch {
+          // Best-effort cross-lane RPC in unit tests without the RPC mocked.
+        }
+      }
+    }
+    if (combinedAgentCount >= sub.instance_limit) {
       return {
         success: false,
         status: 403,
@@ -2843,6 +2876,7 @@ export class InstanceService {
         .select("cpu_limit, ram_limit")
         .eq("host_id", resolvedHost.id)
         .not("status", "in", '("deleted")')
+        .is("deleted_at", null)
         .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
       const usedCpu = (siblings || []).reduce(
         (acc, row) => acc + (row.cpu_limit || 0),
@@ -2905,8 +2939,14 @@ export class InstanceService {
     const existingInstanceCount = (existingInstances || []).length;
     const boostCpuPerInstance = veniceBoost ? VENICE_BOOST_CPU : 0;
     const boostRamPerInstance = veniceBoost ? VENICE_BOOST_RAM_MB : 0;
-    const usedCpuBase = usedCpuTotal - boostCpuPerInstance * existingInstanceCount;
-    const usedRamBase = usedRamTotal - boostRamPerInstance * existingInstanceCount;
+    const usedCpuBase = Math.max(
+      usedCpuTotal - boostCpuPerInstance * existingInstanceCount,
+      crossLaneHivraCpu - boostCpuPerInstance * existingInstanceCount,
+    );
+    const usedRamBase = Math.max(
+      usedRamTotal - boostRamPerInstance * existingInstanceCount,
+      crossLaneHivraRamMb - boostRamPerInstance * existingInstanceCount,
+    );
     const requestedCpuBase = cpuLimit - boostCpuPerInstance;
     const requestedRamBase = ramLimit - boostRamPerInstance;
 
@@ -2934,17 +2974,30 @@ export class InstanceService {
       // exact size that provisionProxmoxInstance will apply. Keeping those two
       // values coupled prevents a large runtime override from bypassing the
       // thin-pool admission check.
-      const targetSelection = await selectAvailableProxmoxProvisionTarget({
-        supabase: supabaseAdmin,
-        env: proxmoxProvisionEnv,
-        hostConfig: proxmoxHostConfig,
-        userId,
-        neededCpu: cpuLimit,
-        neededRamMb: ramLimit,
-        neededDiskGb: proxmoxRequestedDiskGb,
-        forceTargetId: forceProxmoxTargetId,
-        seatFunding,
-      });
+      const targetSelection = await selectAvoidingCriticalHosts(
+        (excludeTargetIds) =>
+          selectAvailableProxmoxProvisionTarget({
+            supabase: supabaseAdmin,
+            env: proxmoxProvisionEnv,
+            hostConfig: proxmoxHostConfig,
+            userId,
+            neededCpu: cpuLimit,
+            neededRamMb: ramLimit,
+            neededDiskGb: proxmoxRequestedDiskGb,
+            forceTargetId: forceProxmoxTargetId,
+            seatFunding,
+            ...(excludeTargetIds ? { excludeTargetIds } : {}),
+          }),
+        {
+          forced: Boolean(forceProxmoxTargetId),
+          env: proxmoxProvisionEnv,
+          densityRequest: {
+            ramMib: ramLimit,
+            vcpus: cpuLimit,
+            diskGib: proxmoxRequestedDiskGb,
+          },
+        }
+      );
       if (!targetSelection.ok) {
         return {
           success: false,
@@ -3665,18 +3718,32 @@ export class InstanceService {
           );
         }
 
-        const nextTargetSelection = await selectAvailableProxmoxProvisionTarget({
-          supabase: supabaseAdmin,
-          env: process.env,
-          hostConfig: proxmoxHostConfig,
-          userId,
-          neededCpu: cpuLimit,
-          neededRamMb: ramLimit,
-          neededDiskGb: proxmoxRequestedDiskGb,
-          forceTargetId: forceProxmoxTargetId,
-          seatFunding,
-          excludeTargetIds: [...exhaustedTargetIds, ...hostLocalFailedTargetIds],
-        });
+        const baseExcludedTargetIds = [...exhaustedTargetIds, ...hostLocalFailedTargetIds];
+        const nextTargetSelection = await selectAvoidingCriticalHosts(
+          (capacityExcluded) =>
+            selectAvailableProxmoxProvisionTarget({
+              supabase: supabaseAdmin,
+              env: process.env,
+              hostConfig: proxmoxHostConfig,
+              userId,
+              neededCpu: cpuLimit,
+              neededRamMb: ramLimit,
+              neededDiskGb: proxmoxRequestedDiskGb,
+              forceTargetId: forceProxmoxTargetId,
+              seatFunding,
+              excludeTargetIds: capacityExcluded
+                ? [...baseExcludedTargetIds, ...capacityExcluded]
+                : baseExcludedTargetIds,
+            }),
+          {
+            forced: Boolean(forceProxmoxTargetId),
+            densityRequest: {
+              ramMib: ramLimit,
+              vcpus: cpuLimit,
+              diskGib: proxmoxRequestedDiskGb,
+            },
+          }
+        );
         if (!nextTargetSelection.ok) {
           log.error(
             isVmidExhaustion
@@ -3809,6 +3876,18 @@ export class InstanceService {
           }
         );
       }
+      // Revoke freshly minted managed Venice proxy key on failed provision so keys do not leak.
+      if (managedVeniceConfig?.proxyKeyId) {
+        try {
+          await supabaseAdmin
+            .from("managed_venice_proxy_keys")
+            .update({ status: "revoked", revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+            .eq("id", managedVeniceConfig.proxyKeyId)
+            .eq("user_id", userId);
+        } catch {
+          // Best-effort proxy key cleanup on rollback.
+        }
+      }
       // Rollback DB record
       const { error: rollbackError } = await supabaseAdmin.from("hermes_instances").delete().eq("id", instance.id);
       if (isVmidExhaustion) {
@@ -3895,8 +3974,8 @@ export class InstanceService {
     const infrastructure =
       "infrastructure" in result ? result.infrastructure : undefined;
     const finalConfig = infrastructure
-      ? { ...storedConfig, infrastructure }
-      : storedConfig;
+      ? { ...effectiveStoredConfig, infrastructure }
+      : effectiveStoredConfig;
 
     // Update DB with details. We capture the Supabase error response so a
     // silent constraint/RLS rejection doesn't masquerade as a 200 with an
@@ -4119,7 +4198,7 @@ export class InstanceService {
         // lifecycle + no infra columns — still lets the user self-clear.
         if (rollbackOutcome === "deleted") {
           const releasedConfig = stripProxmoxInfrastructure(
-            storedConfig,
+            effectiveStoredConfig,
             "post_provision_rollback",
           );
           const { error: markerError } = await supabaseAdmin

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { agentSleepUiEnabled } from "@/lib/hivra/agent-sleep-ui";
+import { agentSleepUiEnabled, isCanaryClientBuild } from "@/lib/hivra/agent-sleep-ui";
 import { manageMuted, manageSpin } from "./manage-styles";
 
 /**
@@ -17,9 +17,12 @@ export interface ChannelWakeSetting {
   enabled: boolean;
 }
 
-/** Written out in full so the build can inline it. */
+/** Written out in full so the build can inline it. Defaults ON on Canary builds when unset. */
 export function channelWakeUiEnabled(): boolean {
-  return agentSleepUiEnabled() && process.env.NEXT_PUBLIC_HIVRA_CHANNEL_WAKE === "1";
+  if (!agentSleepUiEnabled()) return false;
+  const raw = process.env.NEXT_PUBLIC_HIVRA_CHANNEL_WAKE?.trim().toLowerCase();
+  if (raw) return raw === "1" || raw === "true";
+  return isCanaryClientBuild();
 }
 
 function settingOf(data: unknown): ChannelWakeSetting {

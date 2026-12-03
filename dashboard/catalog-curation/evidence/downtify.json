@@ -1,0 +1,138 @@
+{
+  "slug": "downtify",
+  "checkedAt": "2026-12-01T04:13:30.798Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "henriquesebastiao/downtify is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "henriquesebastiao/downtify",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/henriquesebastiao/downtify:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/henriquesebastiao/downtify:latest",
+        "digest": "sha256:5f288efa615440aaa441798015de640da037e85e42d9ed790eb0138b5992eabd",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-downtify-p8z68h",
+        "hostPort": 3349,
+        "image": "ghcr.io/henriquesebastiao/downtify:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-downtify-p8z68h",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3349:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-downtify-p8z68h-music:/downloads",
+          "-v",
+          "hivra-verify-downtify-p8z68h-downtify-data:/data",
+          "ghcr.io/henriquesebastiao/downtify:latest"
+        ],
+        "pullStdout": "ad complete\n17d1519df10e: Verifying Checksum\n17d1519df10e: Download complete\n17d1519df10e: Pull complete\n22d4d40ca10d: Pull complete\n081309d74e54: Pull complete\ndfe99ccdf379: Pull complete\nbfd9d9b8c107: Pull complete\nd29fa839918c: Pull complete\n9ad7ff44a1e5: Pull complete\n2fd8d9295f5d: Pull complete\nDigest: sha256:5f288efa615440aaa441798015de640da037e85e42d9ed790eb0138b5992eabd\nStatus: Downloaded newer image for ghcr.io/henriquesebastiao/downtify:latest\nghcr.io/henriquesebastiao/downtify:latest\n",
+        "runStdout": "309bb4728e9e5c0922e5bfe38dfd3f275d32fcd9ad2f5b392ace89db6ee95186",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "198.3MiB / 7.652GiB",
+        "memBytes": 207932621
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-downtify-p8z68h",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52469,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32x32.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/favicon-16x16.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <link rel=\"manifest\" href=\"/manifest.json\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/main-6T2dpKXu.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 198.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 207932621,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

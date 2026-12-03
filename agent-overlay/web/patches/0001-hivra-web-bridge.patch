@@ -301,15 +301,15 @@ diff --git a/apps/desktop/src/app/settings/providers-settings.tsx b/apps/desktop
 index c31e047137..f9a7212786 100644
 --- a/apps/desktop/src/app/settings/providers-settings.tsx
 +++ b/apps/desktop/src/app/settings/providers-settings.tsx
-@@ -13,6 +13,7 @@ import {
-   providerTitle,
+@@ -14,6 +14,7 @@ import {
    sortProviders
  } from '@/components/onboarding'
+ import { connectedAccountEmail } from '@/components/onboarding/providers'
 +import { VeniceRecommendedCard } from '@/components/onboarding/venice-recommended-card' // hermes-fork: venice-card
  import { Button } from '@/components/ui/button'
  import { RowButton } from '@/components/ui/row-button'
  import { SearchField } from '@/components/ui/search-field'
-@@ -188,7 +189,9 @@ function OAuthPicker({
+@@ -191,7 +192,9 @@ function OAuthPicker({
        <p className="-mt-2 mb-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
          {p.intro}
        </p>
@@ -3735,13 +3735,14 @@ diff --git a/apps/desktop/src/main.tsx b/apps/desktop/src/main.tsx
 index 0e9b8cc250..1cc2e60557 100644
 --- a/apps/desktop/src/main.tsx
 +++ b/apps/desktop/src/main.tsx
-@@ -1,3 +1,6 @@
+@@ -1,4 +1,7 @@
+ // Loaded by src/entry.ts once the machine's shared UI preferences hydrated.
 +// hermes-fork: web-shim — install the hosted-web `window.hermesDesktop` bridge
 +// before anything reads it. No-op under Electron (preload already defined it).
 +import './lib/web-shim'
  import './styles.css'
- // Side-effect: reports in-flight turns to the main process for the quit guard.
- import './store/active-work'
+ // Install the loopback browser host before any store/App modules evaluate.
+ // Electron preload remains authoritative when its bridge already exists.
 diff --git a/apps/desktop/src/plugins/hivra/dashboard-bridge.ts b/apps/desktop/src/plugins/hivra/dashboard-bridge.ts
 new file mode 100644
 index 0000000000..729110330e

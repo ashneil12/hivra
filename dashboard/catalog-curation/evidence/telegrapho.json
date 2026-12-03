@@ -1,0 +1,136 @@
+{
+  "slug": "telegrapho",
+  "checkedAt": "2026-12-02T21:01:16.128Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "egzola/telegrapho is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "egzola/telegrapho",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/egzola/telegrapho:1.0.1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/egzola/telegrapho:1.0.1",
+        "digest": "sha256:9486b185b993398cc651158a9292c2fa54eb83254c83d610759988fb20b413b8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-telegrapho-70t93c",
+        "hostPort": 3824,
+        "image": "ghcr.io/egzola/telegrapho:1.0.1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-telegrapho-70t93c",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3824:3712",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-telegrapho-70t93c-data:/data",
+          "ghcr.io/egzola/telegrapho:1.0.1"
+        ],
+        "pullStdout": "5defb388340f: Verifying Checksum\n5defb388340f: Download complete\nbda5d7ef971f: Download complete\nbda5d7ef971f: Pull complete\n13e45b12880f: Pull complete\ncd322d0ddd02: Pull complete\ncf67ec4ffadb: Pull complete\nc0c42ae08796: Pull complete\n5defb388340f: Pull complete\nac0f62059e87: Pull complete\ncb99e56a1f78: Pull complete\nDigest: sha256:9486b185b993398cc651158a9292c2fa54eb83254c83d610759988fb20b413b8\nStatus: Downloaded newer image for ghcr.io/egzola/telegrapho:1.0.1\nghcr.io/egzola/telegrapho:1.0.1\n",
+        "runStdout": "ccfe03fa5d0df33e1e3028428f54a7e8e101af1ea2fa9bdc81742980637d85f5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "19.64MiB / 7.747GiB",
+        "memBytes": 20594033
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-telegrapho-70t93c",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51457,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"description\"\n        content=\"Telegrapho is a private realtime text sharing tool. Create your own channels and share text between your devices without relying on third-party services.\">\n    <meta name=\"application-name\" content=\"Telegrapho\">\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/sweetalert2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 19.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 20594033,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

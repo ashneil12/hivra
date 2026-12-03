@@ -42,6 +42,7 @@ import { archiveInstance, type ColdArchiveResult } from "@/lib/services/cold-sto
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
+import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 800;
@@ -249,6 +250,12 @@ async function handle(req: NextRequest) {
       return apiError(`subscription guard query failed: ${paidErr.message}`, 500);
     }
     payingOwners = new Set((paidRows ?? []).map((r) => r.user_id as string));
+    for (const ownerId of ownerIds) {
+      if (payingOwners.has(ownerId)) continue;
+      if (await hasAnyPaidEntitlement(ownerId)) {
+        payingOwners.add(ownerId);
+      }
+    }
   }
   const matched = rawMatched.filter((c) => !c.user_id || !payingOwners.has(c.user_id));
   if (rawMatched.length !== matched.length) {

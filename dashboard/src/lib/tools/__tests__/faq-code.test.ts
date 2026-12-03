@@ -39,8 +39,20 @@ describe("the catalog's faqCode lists", () => {
   // The agent tools (flag on) may quote codes of their own; the original two are pinned here.
   const ORIGINAL = withCode.filter((entry) => ["keep-mac-awake", "tmux-cheat-sheet"].includes(entry.slug) || !entry.slug.match(/^(hermes-vs-openclaw|ai-agent-security-checklist|telegram-discord-bot-setup|soul-md-generator|ai-agent-use-cases|best-free-models-for-ai-agents|ai-agent-running-cost-calculator)$/));
 
-  it("exist for the two pages that quote commands", () => {
-    expect(ORIGINAL.map((entry) => entry.slug).sort()).toEqual(["keep-mac-awake", "tmux-cheat-sheet"]);
+  it("exist for the eleven base pages that quote commands or terms", () => {
+    expect(ORIGINAL.map((entry) => entry.slug).sort()).toEqual([
+      "agent-preflight",
+      "agent-webhook-debugger",
+      "agents-md-generator",
+      "claude-code-permissions-check",
+      "codex-pricing-calculator",
+      "headless-agent-daemon-builder",
+      "keep-mac-awake",
+      "mac-mini-vs-cloud-cost",
+      "prompt-cache-auditor",
+      "subagent-cost-simulator",
+      "tmux-cheat-sheet",
+    ]);
   });
 
   it.each(withCode.map((entry) => [entry.slug, entry] as const))("%s: every listed phrase is found in an answer", (_slug, entry) => {

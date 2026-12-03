@@ -1,0 +1,138 @@
+{
+  "slug": "fredy",
+  "checkedAt": "2026-12-01T04:15:40.197Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "orangecoding/fredy is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "orangecoding/fredy",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/orangecoding/fredy:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/orangecoding/fredy:latest",
+        "digest": "sha256:1272f8b2e6430ac0ff3f60246d8ed33d4cf15425e9f468218a3f8a64049cd2f9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-fredy-2vfxx2",
+        "hostPort": 3345,
+        "image": "ghcr.io/orangecoding/fredy:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fredy-2vfxx2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3345:9998",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fredy-2vfxx2-conf:/conf",
+          "-v",
+          "hivra-verify-fredy-2vfxx2-db:/db",
+          "ghcr.io/orangecoding/fredy:latest"
+        ],
+        "pullStdout": "2b17e8001e2e: Pull complete\n06aba7b7efa7: Verifying Checksum\n06aba7b7efa7: Download complete\n06aba7b7efa7: Pull complete\n9bef72bac726: Pull complete\n555729d6936d: Pull complete\n30d00025bfad: Pull complete\n70a86681e6e2: Pull complete\n8ae8565d2485: Pull complete\n5d81efcd5910: Pull complete\n13e08c56cb63: Pull complete\nDigest: sha256:1272f8b2e6430ac0ff3f60246d8ed33d4cf15425e9f468218a3f8a64049cd2f9\nStatus: Downloaded newer image for ghcr.io/orangecoding/fredy:latest\nghcr.io/orangecoding/fredy:latest\n",
+        "runStdout": "175134e23b9056c2c9385eee97bfbc3ea32d7e71dd2b0b02276994ecb0d15b9d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "272MiB / 7.652GiB",
+        "memBytes": 285212672
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fredy-2vfxx2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55404,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"user-scalable=no, width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover\"\n    />\n    <meta name=\"google\" content=\"notranslate\" />\n    <meta name=\"mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <meta name",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index--It0QuIv.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"user-scalable=no, width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover\"\n    />\n    <meta name=\"google\" content=\"notranslate\" />\n    <meta name=\"mobile-web-app-cap"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 272.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 285212672,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

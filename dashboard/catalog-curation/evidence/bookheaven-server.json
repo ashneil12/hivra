@@ -1,0 +1,144 @@
+{
+  "slug": "bookheaven-server",
+  "checkedAt": "2026-12-01T03:14:51.218Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "BookHeaven/BookHeaven.Server is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "BookHeaven/BookHeaven.Server",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bookheaven/bookheaven-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bookheaven/bookheaven-server:latest",
+        "digest": "sha256:b05f5258dfe49581b8633ba7cc21bd52e6b4910cff54fea63878fdfb06259b32",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-bookheaven-server-ieqa69",
+        "hostPort": 3348,
+        "image": "ghcr.io/bookheaven/bookheaven-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bookheaven-server-ieqa69",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3348:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bookheaven-server-ieqa69-data:/app/data",
+          "-v",
+          "hivra-verify-bookheaven-server-ieqa69-import:/app/import",
+          "ghcr.io/bookheaven/bookheaven-server:latest"
+        ],
+        "pullStdout": "a10af5a4e0e: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n330ae9d67b91: Pull complete\na8074abe961e: Pull complete\n11449122ff78: Pull complete\n4f4fb700ef54: Pull complete\n36422232485b: Verifying Checksum\n36422232485b: Download complete\n36422232485b: Pull complete\nDigest: sha256:b05f5258dfe49581b8633ba7cc21bd52e6b4910cff54fea63878fdfb06259b32\nStatus: Downloaded newer image for ghcr.io/bookheaven/bookheaven-server:latest\nghcr.io/bookheaven/bookheaven-server:latest\n",
+        "runStdout": "b86bc8d96b8572e87e8288271be0a37ab89c9a755f5c0ca4126129594e5d07fe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "196.3MiB / 7.652GiB",
+        "memBytes": 205835469
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bookheaven-server-ieqa69",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /shelf",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61977,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/shelf"
+          },
+          {
+            "hop": 2,
+            "path": "/shelf",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/shelf",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <base href=\"/\">\n    \n    <link href=\"_content/MudBlazor/MudBlazor.min.002nf0s2a2.css\" rel=\"stylesheet\" />\n    <link rel=\"stylesheet\" href=\"css/app.min.g93t6csnvk.css\" />\n    <link rel=\"stylesheet\" href=\"BookHeaven.Server.fzdqt5t5n7.styles.css\" />\n    <link rel",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/Components/Layout/ReconnectModal.4ltiz0nc4e.razor.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 196.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 205835469,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

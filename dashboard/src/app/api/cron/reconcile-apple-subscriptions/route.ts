@@ -24,6 +24,7 @@ import {
 } from "@/lib/billing/apple-subscription-reconciler";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;

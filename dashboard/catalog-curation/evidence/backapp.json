@@ -1,0 +1,139 @@
+{
+  "slug": "backapp",
+  "checkedAt": "2026-12-03T00:21:09.455Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Dennis960/BackApp is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Dennis960/BackApp",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dennis960/backapp:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dennis960/backapp:latest",
+        "digest": "sha256:a1638e29f42295d8514eeaf8256f11e184b43a4ab1355a27d64b9545278807e7",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.5s",
+      "evidence": {
+        "container": "hivra-verify-backapp-80j1qt",
+        "hostPort": 4101,
+        "image": "ghcr.io/dennis960/backapp:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-backapp-80j1qt",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4101:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-backapp-80j1qt-app-data:/data",
+          "-v",
+          "hivra-verify-backapp-80j1qt-app:/var/backups/app",
+          "-v",
+          "hivra-verify-backapp-80j1qt-archive:/var/backups/archive",
+          "ghcr.io/dennis960/backapp:latest"
+        ],
+        "pullStdout": "ing Checksum\nce1864178a10: Download complete\n67b2b9e1d11f: Verifying Checksum\n67b2b9e1d11f: Download complete\n17a39c0ba978: Download complete\n5350fcdbe398: Verifying Checksum\n5350fcdbe398: Download complete\n17a39c0ba978: Pull complete\nce1864178a10: Pull complete\n67b2b9e1d11f: Pull complete\n5350fcdbe398: Pull complete\nDigest: sha256:a1638e29f42295d8514eeaf8256f11e184b43a4ab1355a27d64b9545278807e7\nStatus: Downloaded newer image for ghcr.io/dennis960/backapp:latest\nghcr.io/dennis960/backapp:latest\n",
+        "runStdout": "10a570422392fc7d2473d904de8ab66f144b3aba006c3aa2798a095a4be56e8d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.5,
+          "attempts": 2
+        },
+        "memUsage": "14.11MiB / 7.747GiB",
+        "memBytes": 14795407
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-backapp-80j1qt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59935,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>BackApp - Backup Management</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-wFqdpUOI.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-GDum",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-wFqdpUOI.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>BackApp - Backup Management</title>\n    <script type=\"module\" crossorigin src=\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14795407,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

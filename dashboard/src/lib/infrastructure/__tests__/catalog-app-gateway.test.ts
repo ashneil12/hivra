@@ -21,7 +21,7 @@ const SERVER_SOURCE = fs.readFileSync(SERVER_PATH, "utf8");
 type Hit = { method: string; url: string; body: string };
 
 async function freeCatalogPort(): Promise<number> {
-  for (let port = 3999; port >= 3200; port--) {
+  for (let port = 4999; port >= 3200; port--) {
     const free = await new Promise<boolean>((resolve) => {
       const probe = http.createServer();
       probe.once("error", () => resolve(false));
@@ -29,7 +29,7 @@ async function freeCatalogPort(): Promise<number> {
     });
     if (free) return port;
   }
-  throw new Error("no free catalog host port in 3200-3999");
+  throw new Error("no free catalog host port in 3200-4999");
 }
 
 describe("catalog-app gateway /login routing", () => {
@@ -165,6 +165,43 @@ describe("catalog-app gateway /login routing", () => {
     expect(hits).toEqual([
       { method: "GET", url: "/", body: "" },
       { method: "GET", url: "/", body: "" },
+    ]);
+  });
+
+  it("proxies catalog app /api/login/* endpoints while keeping /api/login/status and /api/login/complete on the gateway", async () => {
+    const port = await boot();
+    hits = [];
+
+    const loginStatus = await request(port, "GET", "/api/login/status");
+    expect(loginStatus.status).toBe(200);
+    expect(loginStatus.json).toEqual({ loggedIn: true, email: null, sub: null });
+
+    const loginComplete = await request(port, "POST", "/api/login/complete", {});
+    expect(loginComplete.status).toBe(200);
+    expect(loginComplete.json).toEqual({ ok: true });
+    expect(hits).toEqual([]);
+
+    const loginStart = await request(port, "POST", "/api/login/start", "email=owner%40example.com");
+    expect(loginStart.status).toBe(200);
+    expect(loginStart.json.upstream).toBe(true);
+
+    const loginVerify = await request(port, "POST", "/api/login/verify", "code=123456");
+    expect(loginVerify.status).toBe(200);
+    expect(loginVerify.json.upstream).toBe(true);
+
+    const appStatus = await request(port, "GET", "/api/status");
+    expect(appStatus.status).toBe(200);
+    expect(appStatus.json.upstream).toBe(true);
+
+    const appRetry = await request(port, "POST", "/api/retry", "");
+    expect(appRetry.status).toBe(200);
+    expect(appRetry.json.upstream).toBe(true);
+
+    expect(hits.map((h) => ({ method: h.method, url: h.url }))).toEqual([
+      { method: "POST", url: "/api/login/start" },
+      { method: "POST", url: "/api/login/verify" },
+      { method: "GET", url: "/api/status" },
+      { method: "POST", url: "/api/retry" },
     ]);
   });
 });

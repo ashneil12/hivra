@@ -221,12 +221,12 @@ export const PortableHivraRuntimeCompatibilitySchema = z
   })
   .strict();
 
-const ProvisionerDirectorySchema = z
+export const ProvisionerDirectorySchema = z
   .string()
   .trim()
   .min(2)
   .max(256)
-  .regex(/^\/(?:[A-Za-z0-9._-]+\/?)+$/, "Use an absolute directory without spaces")
+  .regex(/^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?$/, "Use an absolute directory without spaces")
   .refine(
     (value) => value.split("/").every((segment) => segment !== "." && segment !== ".."),
     "Provisioner directory cannot traverse parent directories",
@@ -334,7 +334,7 @@ function validateVmidRange(
 ): void {
     if (range.end < range.start) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["end"],
         message: "VMID range end must be greater than or equal to its start",
       });
@@ -342,7 +342,7 @@ function validateVmidRange(
     }
     if (range.end - range.start + 1 > MAX_PROXMOX_VMID_RANGE_SIZE) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["end"],
         message: `VMID range cannot contain more than ${MAX_PROXMOX_VMID_RANGE_SIZE} IDs`,
       });
@@ -433,7 +433,7 @@ export const ProxmoxConnectionCreateSchema = ProxmoxConnectionCreateObjectSchema
   (value, context) => {
     if (value.endpoint.sshPrivilege === "sudo") {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["endpoint", "sshPrivilege"],
         message: "Proxmox servers need a root login for now",
       });
@@ -443,7 +443,7 @@ export const ProxmoxConnectionCreateSchema = ProxmoxConnectionCreateObjectSchema
       : [];
     if (value.setupMode === "simple" && simplePlacementOverrides.length > 0) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["configuration"],
         message: "Simple mode detects placement settings automatically",
       });
@@ -560,7 +560,7 @@ export const ProxmoxConnectionUpdateSchema = ProxmoxConnectionUpdateObjectSchema
   (value, context) => {
     if (!Object.values(value).some((entry) => entry !== undefined)) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "At least one connection field must be updated",
       });
     }
@@ -569,7 +569,7 @@ export const ProxmoxConnectionUpdateSchema = ProxmoxConnectionUpdateObjectSchema
       : [];
     if (value.setupMode === "simple" && simplePlacementOverrides.length > 0) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["configuration"],
         message: "Simple mode detects placement settings automatically; use null to clear overrides",
       });
@@ -715,7 +715,7 @@ export const HetznerCloudServerInventoryDtoSchema = z
       .strict(),
     publicNetwork: z
       .object({
-        ipv4: z.string().ip({ version: "v4" }).nullable(),
+        ipv4: z.ipv4().nullable(),
         ipv6: HetznerIpv6NetworkSchema.nullable(),
       })
       .strict(),
@@ -1018,7 +1018,7 @@ export const HetznerCloudCapacityOperationDtoSchema = z
   .strict()
   .superRefine((operation, context) => {
     if (operation.externalCleanupResolutionId && (operation.status !== "ambiguous" || operation.canarySlotHeld)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "External cleanup preserves ambiguity and releases only its original claim" });
+      context.addIssue({ code: "custom", message: "External cleanup preserves ambiguity and releases only its original claim" });
     }
     const completed = operation.status === "created_off";
     if (
@@ -1035,7 +1035,7 @@ export const HetznerCloudCapacityOperationDtoSchema = z
       )
     ) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "Created capacity requires a successful action and observed powered-off server",
       });
     }
@@ -1124,7 +1124,7 @@ const ProxmoxPreflightCapabilitiesSchema = z
         const rangeSize = range.end - range.start + 1;
         if (rangeSize >= 0 && range.freeCount > rangeSize) {
           context.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             path: ["freeCount"],
             message: "Free VMID count cannot exceed the configured range",
           });
@@ -1149,7 +1149,7 @@ const NullableAvailableCapacitySchema = z
   .superRefine((value, context) => {
     if (value.total !== null && value.available !== null && value.available > value.total) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["available"],
         message: "Available capacity cannot exceed total capacity",
       });
@@ -1214,7 +1214,7 @@ const DeploymentTargetEvidenceFields = {
           const rangeSize = range.end - range.start + 1;
           if (range.freeCount !== null && range.freeCount > rangeSize) {
             context.addIssue({
-              code: z.ZodIssueCode.custom,
+              code: "custom",
               path: ["freeCount"],
               message: "Free VMID count cannot exceed the configured range",
             });
@@ -1257,28 +1257,28 @@ function validateDeploymentTargetClaim(
 ): void {
   if (value.isolationClass === null && value.supportedIsolationDrivers.length > 0) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["supportedIsolationDrivers"],
       message: "Isolation drivers require a proven isolation class",
     });
   }
   if (!value.capabilities.directRootAccess && value.isolationClass !== null) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["isolationClass"],
       message: "This direct-command adapter requires root proof before claiming isolation",
     });
   }
   if (value.status === "ready" && !value.capabilities.launchReady) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["status"],
       message: "A ready target must be launch-ready",
     });
   }
   if (value.status === "ready" && value.lastErrorCode !== null) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["lastErrorCode"],
       message: "A ready target cannot retain an error code",
     });
@@ -1360,7 +1360,7 @@ export const ProviderVmDeploymentTargetDtoSchema = z.object({
   updatedAt: IsoDateTimeSchema,
 }).strict().superRefine((target, context) => {
   if ((target.supportedIsolationDrivers.length > 0) !== (target.isolationClass === "provider-vm")) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["isolationClass"], message: "Provider VM isolation requires matching driver evidence" });
+    context.addIssue({ code: "custom", path: ["isolationClass"], message: "Provider VM isolation requires matching driver evidence" });
   }
   // A provider VM uses the exact reviewed guest bundle, not the Proxmox host
   // runtime ABI. Preparation alone does not admit it: the separate, lease-bound
@@ -1373,7 +1373,7 @@ export const ProviderVmDeploymentTargetDtoSchema = z.object({
       || target.isolationClass !== "provider-vm" || !target.lastPreflightAt
       || !target.capacity.cpu.totalCores || !target.capacity.memoryBytes.total
       || !target.capacity.memoryBytes.available || !target.capacity.storageBytes?.available))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["status"], message: "Provider VM launch authority is incomplete" });
+    context.addIssue({ code: "custom", path: ["status"], message: "Provider VM launch authority is incomplete" });
   }
 });
 
@@ -1428,7 +1428,7 @@ export const GvisorDeploymentTargetDtoSchema = z.object({
     || ready !== (target.lastErrorCode === null)
     || (ready && (target.isolationClass !== "application-kernel" || !target.lastPreflightAt))) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["status"],
       message: "gVisor launch authority is incomplete",
     });
@@ -1481,7 +1481,7 @@ export const DigitalOceanDeploymentTargetDtoSchema = z.object({
     || (ready && (!target.lastPreflightAt || target.capabilities.harnesses.length === 0
       || target.capabilities.sizes.length === 0))) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["status"],
       message: "DigitalOcean launch authority is incomplete",
     });

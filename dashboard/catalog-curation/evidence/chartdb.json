@@ -1,0 +1,136 @@
+{
+  "slug": "chartdb",
+  "checkedAt": "2026-12-01T04:11:57.119Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "chartdb/chartdb is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "chartdb/chartdb",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/chartdb/chartdb:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/chartdb/chartdb:latest",
+        "digest": "sha256:88664866464034f3fb3f6840f149e5beb6cc40d1b1665dbd787ab54b876d751c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-chartdb-ul0rih",
+        "hostPort": 3329,
+        "image": "ghcr.io/chartdb/chartdb:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chartdb-ul0rih",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3329:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chartdb-ul0rih-data:/data",
+          "ghcr.io/chartdb/chartdb:latest"
+        ],
+        "pullStdout": ": Verifying Checksum\nf7720201ac1c: Download complete\nc6ccb9233b49: Verifying Checksum\nc6ccb9233b49: Download complete\n0ecf77f7365c: Pull complete\n214f42d57cb9: Verifying Checksum\n214f42d57cb9: Download complete\n214f42d57cb9: Pull complete\n90dafc683483: Pull complete\nf7720201ac1c: Pull complete\nc6ccb9233b49: Pull complete\nDigest: sha256:88664866464034f3fb3f6840f149e5beb6cc40d1b1665dbd787ab54b876d751c\nStatus: Downloaded newer image for ghcr.io/chartdb/chartdb:latest\nghcr.io/chartdb/chartdb:latest\n",
+        "runStdout": "c3dc0e8ca7e548dc4e63c4e0897fdffca2d35a18277f5c696aec8e6c3e364a85",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "12.09MiB / 7.652GiB",
+        "memBytes": 12677284
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chartdb-ul0rih",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50229,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n      <link rel=\"preload\" href=\"/assets/logo-dark-BhPWCNAk.png\" type=\"image/png\" as=\"image\">\n      <link rel=\"preload\" href=\"/assets/logo-light-Bks3id4h.png\" type=\"image/png\" as=\"image\">\n\n        <meta charset=\"UTF-8\" />\n        <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.ico\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/config.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.30.6</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12677284,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

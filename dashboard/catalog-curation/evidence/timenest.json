@@ -1,0 +1,145 @@
+{
+  "slug": "timenest",
+  "checkedAt": "2026-12-01T06:40:58.638Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "momenbasel/timenest is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "momenbasel/timenest",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/momenbasel/timenest-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/momenbasel/timenest-web:latest",
+        "digest": "sha256:b3aff07e7156aace2b694eaee8736288017a73eb45f9cdb509b35f37583987a9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-timenest-uv3lxz",
+        "hostPort": 3582,
+        "image": "ghcr.io/momenbasel/timenest-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-timenest-uv3lxz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3582:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-timenest-uv3lxz-web:/data",
+          "-v",
+          "hivra-verify-timenest-uv3lxz-samba:/samba",
+          "-v",
+          "hivra-verify-timenest-uv3lxz-config:/config",
+          "ghcr.io/momenbasel/timenest-web:latest"
+        ],
+        "pullStdout": "dc: Pull complete\n0ba3a3e89cd9: Pull complete\n70b4f81c82dc: Pull complete\n0dfb93d52e15: Pull complete\nd3dfea93b935: Pull complete\n3bc9d9911333: Pull complete\n22b6d6ec6fe7: Verifying Checksum\n22b6d6ec6fe7: Download complete\n22b6d6ec6fe7: Pull complete\n74283ad20799: Pull complete\n66f25bbb9fb1: Pull complete\nDigest: sha256:b3aff07e7156aace2b694eaee8736288017a73eb45f9cdb509b35f37583987a9\nStatus: Downloaded newer image for ghcr.io/momenbasel/timenest-web:latest\nghcr.io/momenbasel/timenest-web:latest\n",
+        "runStdout": "6da4dcde6825189a2809fffa567c910c0eb5d6ee9d2b08405c7346f96244741d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "48.27MiB / 7.652GiB",
+        "memBytes": 50614764
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-timenest-uv3lxz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /login; form POST -> 422",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61922,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <title>TimeNest - Sign in</title>\n    <script src=\"https://cdn.tailwindcss.com\"></script>\n    <link rel=\"icon\" href=\"/static/favicon.svg\" type=\"image/svg+xml\">\n</head>\n<body class=\"min-h-screen bg-gradient-to-br from-[#05070d] via-[#0c0f17] to",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 422,
+          "location": null,
+          "bodyHead": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"username\"],\"msg\":\"Field required\",\"input\":null},{\"type\":\"missing\",\"loc\":[\"body\",\"password\"],\"msg\":\"Field required\",\"input\":null}]}"
+        },
+        "loginProbe": {
+          "status": 422,
+          "bodyHead": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"username\"],\"msg\":\"Field required\",\"input\":null},{\"type\":\"missing\",\"loc\":[\"body\",\"password\"],\"msg\":\"Field required\",\"input\":null}]}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 48.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 50614764,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

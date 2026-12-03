@@ -660,10 +660,11 @@ function streamToBox(
 async function reverseProxyToVercel(
   request: Request,
   env: Env,
-  subpath: string
+  subpath: string,
+  basePrefix = "/api/managed-venice/v1/"
 ): Promise<Response> {
   const url = new URL(request.url);
-  const target = `${env.VERCEL_BASE_URL}/api/managed-venice/v1/${subpath}${url.search}`;
+  const target = `${env.VERCEL_BASE_URL}${basePrefix}${subpath}${url.search}`;
   const headers = new Headers(request.headers);
   headers.delete("host");
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
@@ -686,6 +687,19 @@ export default {
     // Health check.
     if (url.pathname === "/" || url.pathname === "/health") {
       return new Response("ok", { status: 200 });
+    }
+
+    // Route Anthropic-protocol requests to /api/managed-venice/anthropic/v1/*.
+    const anthropicMarker = "/anthropic/v1/";
+    const anthropicIdx = url.pathname.indexOf(anthropicMarker);
+    if (anthropicIdx >= 0) {
+      const anthropicSubpath = url.pathname.slice(anthropicIdx + anthropicMarker.length);
+      return reverseProxyToVercel(
+        request,
+        env,
+        anthropicSubpath,
+        "/api/managed-venice/anthropic/v1/"
+      );
     }
 
     // Extract everything after `/v1/` so we work regardless of the base prefix

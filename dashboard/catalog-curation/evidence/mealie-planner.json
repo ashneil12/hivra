@@ -1,0 +1,140 @@
+{
+  "slug": "mealie-planner",
+  "checkedAt": "2026-12-03T05:34:51.381Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "hawkinslabdev/mealie-planner is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "hawkinslabdev/mealie-planner",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/hawkinslabdev/mealie-planner:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/hawkinslabdev/mealie-planner:latest",
+        "digest": "sha256:eba8779fde4d077586be680058eca6daa926881f28ec35fc1717e50311156672",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-mealie-planner-mzv8ic",
+        "hostPort": 3849,
+        "image": "ghcr.io/hawkinslabdev/mealie-planner:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mealie-planner-mzv8ic",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3849:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mealie-planner-mzv8ic-data:/app/data",
+          "-v",
+          "hivra-verify-mealie-planner-mzv8ic-uploads:/app/uploads",
+          "ghcr.io/hawkinslabdev/mealie-planner:latest"
+        ],
+        "pullStdout": "f: Pull complete\n0a69011ed158: Pull complete\n3b257888febe: Pull complete\nc088b11f575c: Pull complete\nc9f70b6eb49a: Pull complete\n15ec29ee9565: Pull complete\n58f177a4a052: Pull complete\n38734d1210d4: Pull complete\nbdd7f70084a2: Pull complete\n0c2021ca58bf: Pull complete\n7bbf89133c71: Pull complete\nDigest: sha256:eba8779fde4d077586be680058eca6daa926881f28ec35fc1717e50311156672\nStatus: Downloaded newer image for ghcr.io/hawkinslabdev/mealie-planner:latest\nghcr.io/hawkinslabdev/mealie-planner:latest\n",
+        "runStdout": "c35e396048659be85aeb877a1373ddf288904d5f7facf1d67f724f3e50e07caf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "72.55MiB / 7.747GiB",
+        "memBytes": 76074189
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mealie-planner-mzv8ic",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /auth?from=/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58320,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/auth?from=/"
+          },
+          {
+            "hop": 2,
+            "path": "/auth?from=/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/auth?from=/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n  <meta name=\"theme-color\" content=\"#1c1b19\">\n  <link rel=\"preload\" href=\"/assets/fonts/dm-sans-latin.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n  <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">\n  <title>Mealie Planner · Unlock</title>\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 72.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 76074189,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

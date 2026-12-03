@@ -17,6 +17,7 @@ import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 import { readAgentActivityFromBox, type AgentActivityReading } from "./agent-cli-meta";
 import { agentSoftwareSubject } from "./agent-cli-status";
+import { isKvmDensityBundleActive } from "./capacity/density-rollout";
 
 const SOURCE = "cron/sample-agent-activity";
 const PAGE = 1000;
@@ -33,7 +34,9 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
 export function agentActivitySamplingEnabled(env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): boolean {
-  return env.HIVRA_AGENT_ACTIVITY_SAMPLING === "1";
+  const raw = env.HIVRA_AGENT_ACTIVITY_SAMPLING?.trim();
+  if (raw) return raw === "1";
+  return isKvmDensityBundleActive(env);
 }
 
 /** What the previous reading stored, in ms. */

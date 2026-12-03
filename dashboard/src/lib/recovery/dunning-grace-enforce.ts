@@ -16,84 +16,16 @@ import {
 } from "@/lib/billing/instance-entitlement";
 import { paysForHostedCompute } from "@/lib/billing/hosted-compute";
 
-/**
- * Billing-lapse compute enforcer (legacy Hermes lane).
- *
- * Why this exists
- * ---------------
- * A billing suspend (`suspendInstancesForBilling`) only flips DB flags —
- * `status='stopped'`, `lifecycle_state='suspended'` — it never powers the VM
- * off. Nothing else stops a billing-suspended box either: `fleet-status-reconcile`
- * explicitly skips `suspended`, there's no warden, and `stale-suspended-sweep`
- * doesn't touch compute for weeks. So after a failed payment, or a cancelled
- * subscription, the agent's VM keeps running and stays reachable over the direct
- * WS/gateway lane even though the dashboard says "suspended" (leak #3 of the
- * dunning audit).
- *
- * What this does
- * --------------
- * For a user whose subscription is cancelled, or whose past_due grace window has
- * expired, AND who has NO effective entitlement left (no token/yearly tier
- * underneath, so `resolveEffectiveSubscription` returns null), physically
- * `qm shutdown` their still-running Proxmox VMs and pin them to a
- * terminal-for-now `subscription_grace_expired` reason so compute genuinely
- * stops. Recoverable: `resumeBillingSuspendedInstances` (on invoice.paid or a
- * re-subscribe) starts them back up.
- *
- * Policy: 48h keep-alive for past_due (handled by the entitlement resolver's
- * grace cutoff), then hard-stop here. Callers: the existing
- * `reconcile-subscription-grace` cron once per grace-expired past_due row, and
- * `handleSubscriptionDeleted` right after it suspends a cancelled owner's
- * instances, plus `sweepBillingSuspendedCompute` from the same cron for rows
- * already suspended. No new cron (Vercel is near its schedule cap).
- *
- * Safety
- * ------
- *  - DARK BY DEFAULT: the actual shutdown only fires when
- *    `DUNNING_GRACE_ENFORCE_LIVE=true`. Off → dry-run (logs `wouldStop`, touches
- *    no VM and no row). Mirrors FLEET_STATUS_RECONCILE_LIVE.
- *  - ENTITLEMENT-GUARDED: a user who still pays for hosted compute (token
- *    holding, yearly $HERMESOS, a recovered sub; paysForHostedCompute) is
- *    skipped — we never stop a box the user is still entitled to. The Free
- *    account row does not count: it never includes a hosted computer. A token
- *    tier still inside its 24 hour breach grace counts too (the breach email
- *    promises it), as in the Hivra lapse gate.
- *  - SHUTDOWN, NOT DESTROY: `qm shutdown` (graceful, `setOnboot:0` so a host
- *    reboot won't auto-start it). Disks/chats/volumes untouched; the laddered
- *    stale-suspended sweep still owns eventual teardown with its warning emails.
- *  - FAIL OPEN: the entitlement read throws on a database error
- *    (`throwOnQueryError`), and a thrown read stops nothing. A failed read must
- *    never look like "no plan" and power off a paying customer.
- *  - RETRY: `sweepBillingSuspendedCompute` (below) revisits up to 5 users with a
- *    suspended cancelled or unpaid row per reconcile tick, rotating through the
- *    backlog, so a stop that failed once (host unreachable, a read error) is
- *    retried, and so are customers who were suspended before this stopped
- *    computers at all. Rows whose subscription is still `past_due` belong to the
- *    grace reconciler, which checks Stripe first.
- *  - IDEMPOTENT: only rows still at `subscription_past_due` or
- *    `subscription_canceled` are eligible; a stopped row is flipped to
- *    `subscription_grace_expired` and drops out of the next scan.
- *  - Per-instance try/catch: one VM failure never aborts the user's batch.
- */
-
 const DUNNING_ENFORCE_LOG_SOURCE = "dunning-grace-enforce";
 
 /** Terminal-for-now reason set once compute is actually stopped post-grace. */
 export const GRACE_EXPIRED_ENTITLEMENT_REASON = "subscription_grace_expired";
 
-/**
- * The reasons a billing suspend leaves on the row; our eligibility marker.
- * Stripe's "unpaid" status is written as `subscription_past_due` (see
- * `handleSubscriptionChange`), so this one list covers cancelled, unpaid and
- * grace-expired past_due.
- */
 const STOPPABLE_ENTITLEMENT_REASONS = ["subscription_past_due", "subscription_canceled"];
 
-/** A hung host must not hold a cron run: give up on one shutdown after this long. */
 const SHUTDOWN_CALL_TIMEOUT_MS = 90_000;
 
-/** Lifecycle states that mean the slot is gone — never re-touch these. */
-const TERMINAL_LIFECYCLE_STATES = ["deleted", "deleting", "cold_archived"];
+const TERMINAL_LIFECYCLE_STATES = ["deleted", "deleting", "cold_archived", "pending_deletion", "archiving", "restoring"];
 
 export function isDunningGraceEnforceLive(
   env: NodeJS.ProcessEnv = process.env
@@ -125,6 +57,7 @@ interface EnforceCandidate {
   host_id: string | null;
   config: Record<string, unknown> | null;
   infrastructure_provider: string | null;
+  entitlement_reason?: string | null;
 }
 
 function resolveInfra(candidate: EnforceCandidate): ProxmoxInfrastructure | null {
@@ -158,18 +91,12 @@ export async function enforceGraceExpiredComputeStop(
     return { userId, outcome: "error", affected: 0, detail: "db not configured" };
   }
 
-  // Never stop a box the user still pays for. A past_due Stripe row can sit on
-  // top of a token-holding or yearly-$HERMESOS entitlement; the resolver (with
-  // the grace cutoff already applied) returns that entitlement. The Free account
-  // row is not one: it never includes a hosted computer, so a cancelled owner
-  // who then signs up for Free is stopped like any other cancelled owner.
   let effective: Awaited<ReturnType<typeof resolveEffectiveSubscription>>;
   let inTokenGrace = false;
   try {
     effective = await resolveEffectiveSubscription(userId, { throwOnQueryError: true });
     if (!paysForHostedCompute(effective)) inTokenGrace = await hasTokenTierInGrace(userId);
   } catch (err) {
-    // Could not tell whether the user pays: stop nothing.
     log.error("dunning grace enforce could not read the entitlement; stopping nothing", err, {
       source: DUNNING_ENFORCE_LOG_SOURCE,
       failureType: "grace_enforce_entitlement_unreadable",
@@ -196,10 +123,11 @@ export async function enforceGraceExpiredComputeStop(
   const { data: rows, error } = await db
     .from("hermes_instances")
     .select(
-      "id, user_id, proxmox_node, proxmox_vmid, host_id, config, infrastructure_provider"
+      "id, user_id, proxmox_node, proxmox_vmid, host_id, config, infrastructure_provider, entitlement_reason"
     )
     .eq("user_id", userId)
-    .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
+    .eq("product_surface", "hermesos")
+    .or(`entitlement_reason.is.null,entitlement_reason.in.(${STOPPABLE_ENTITLEMENT_REASONS.join(",")})`)
     .not("lifecycle_state", "in", `(${TERMINAL_LIFECYCLE_STATES.join(",")})`)
     .is("deleted_at", null);
 
@@ -233,18 +161,19 @@ export async function enforceGraceExpiredComputeStop(
     try {
       const infra = resolveInfra(candidate);
       if (!infra) {
-        // Non-Proxmox (legacy Hetzner) box — no packing power path here.
         continue;
       }
 
-      // The user may have paid while earlier computers in this batch were going
-      // down (the resume flips the reason and starts the computer). Re-read this
-      // row right before powering it off and leave it alone if it moved on.
-      const { data: stillEligible, error: recheckError } = await db
+      const recheckBase = db
         .from("hermes_instances")
         .select("id")
         .eq("id", candidate.id)
-        .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS);
+        .is("deleted_at", null);
+      const { data: stillEligible, error: recheckError } = await (
+        candidate.entitlement_reason === null
+          ? recheckBase.is("entitlement_reason", null)
+          : recheckBase.in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
+      );
       if (recheckError) throw new Error(recheckError.message || "eligibility re-check failed");
       if (!stillEligible || stillEligible.length === 0) continue;
 
@@ -255,11 +184,7 @@ export async function enforceGraceExpiredComputeStop(
           hostConfig: getProxmoxHostRoutingConfigFromInfrastructure(infra, {
             host_id: candidate.host_id,
           }),
-          // onboot:0 so a host reboot doesn't silently resurrect a lapsed box.
           setOnboot: 0,
-          // This runs inside the webhook and the reconcilers' loops: keep the
-          // graceful window short (the script hard-stops after it), as the
-          // orphan shutdown does.
           shutdownTimeoutSeconds: 30,
         }),
         new Promise<never>((_, reject) => {
@@ -270,16 +195,13 @@ export async function enforceGraceExpiredComputeStop(
         }),
       ]).finally(() => clearTimeout(timer));
 
-      // A missing VM is already "not running" — still pin the reason so it
-      // stops matching. A non-zero shutdown that isn't "missing" is a real
-      // failure: leave the row as-is; the sweep retries it on the next tick.
       if (!result.ok && !isProxmoxVmMissingResult(result)) {
         throw new Error(
           result.error || result.stderr || "qm shutdown returned non-zero"
         );
       }
 
-      const { error: updateError } = await db
+      const baseUpdate = db
         .from("hermes_instances")
         .update({
           status: "stopped",
@@ -291,9 +213,12 @@ export async function enforceGraceExpiredComputeStop(
           updated_at: nowIso,
         })
         .eq("id", candidate.id)
-        // CAS: only flip a row still at the pre-enforce reason, so a concurrent
-        // resume (invoice.paid) that already moved it isn't clobbered.
-        .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS);
+        .is("deleted_at", null);
+      const { error: updateError } = await (
+        candidate.entitlement_reason === null
+          ? baseUpdate.is("entitlement_reason", null)
+          : baseUpdate.in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
+      );
 
       if (updateError) {
         throw new Error(updateError.message || "reason flip failed after stop");
@@ -363,10 +288,10 @@ export async function sweepBillingSuspendedCompute(
   const db = supabaseAdmin;
   if (!db) return result;
 
-  // lifecycle_state = suspended already excludes the terminal states.
   const { data, error } = await db
     .from("hermes_instances")
     .select("user_id")
+    .eq("product_surface", "hermesos")
     .eq("lifecycle_state", "suspended")
     .in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
     .is("deleted_at", null)
@@ -384,7 +309,6 @@ export async function sweepBillingSuspendedCompute(
     .select("user_id")
     .eq("status", "past_due");
   if (pastDueError) {
-    // Cannot tell which owners the reconciler owns: stop nothing this run.
     log.error("billing-suspended compute sweep could not list past_due subscriptions", pastDueError, {
       source: DUNNING_ENFORCE_LOG_SOURCE,
       failureType: "billing_sweep_query_failed",

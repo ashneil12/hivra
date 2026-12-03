@@ -31,8 +31,15 @@ jest.mock("../agent-lifecycle-host", () => ({
 }));
 
 const mockRunScript = jest.fn();
+const mockCreateSession = jest.fn();
 jest.mock("@/lib/services/proxmox-instance-service", () => ({
   runProxmoxHostScript: (...a: unknown[]) => mockRunScript(...a),
+  createManagedProxmoxHostScriptSession: (...a: unknown[]) => mockCreateSession(...a),
+}));
+
+const mockScheduleAutoEnroll = jest.fn();
+jest.mock("../ingress/auto-enroll", () => ({
+  scheduleAutoHostIngressEnrollment: (...a: unknown[]) => mockScheduleAutoEnroll(...a),
 }));
 
 const mockAcquire = jest.fn();
@@ -120,6 +127,10 @@ describe("ensureHivraAgentAwake", () => {
     mockResolveTarget.mockResolvedValue({ ok: true, target });
     mockRunScript.mockReset();
     mockRunScript.mockResolvedValue({ ok: true, stdout: wakeReceipt(), stderr: "" });
+    mockCreateSession.mockReset();
+    mockCreateSession.mockReturnValue(null);
+    mockScheduleAutoEnroll.mockReset();
+    mockScheduleAutoEnroll.mockReturnValue(false);
     mockAcquire.mockReset();
     mockMakeRoom.mockReset();
     mockRoomEnabled.mockReset();
@@ -168,7 +179,7 @@ describe("ensureHivraAgentAwake", () => {
 
   it("returns at once for an awake agent, with no claim", async () => {
     mockReadRow.mockResolvedValue({ data: row({ sleep_state: "awake" }), error: null });
-    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open" })).resolves.toEqual({ state: "awake" });
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open" })).resolves.toEqual({ state: "awake", sleepGeneration: 4 });
     expect(mockClaim).not.toHaveBeenCalled();
   });
 
@@ -830,6 +841,255 @@ describe("ensureHivraAgentAwake with the fast wake switches", () => {
     // Only the wake itself was handed on; its event was written inside it.
     expect(background).toHaveBeenCalledTimes(1);
     expect(mockLogEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses managed SSH session on Canary for holder hibernated restores", async () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      VERCEL: "1",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12",
+      VERCEL_GIT_REPO_SLUG: "hivra",
+    });
+    const canaryTarget = {
+      ...target,
+      executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
+    };
+    const fakeSession = {
+      run: jest.fn(async () => ({ ok: true, stdout: wakeReceipt({ from: "hibernated", reason: "restored" }), stderr: "", sshSessionReused: true })),
+      close: jest.fn(async () => undefined),
+    };
+    mockResolveTarget.mockResolvedValue({ ok: true, target: canaryTarget });
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockCreateSession.mockReturnValue(fakeSession);
+    try {
+      for (const [seat_funding, sleep_state] of [["holder", "hibernated"], ["paid", "hibernated"]] as const) {
+        mockCreateSession.mockClear();
+        mockReadRow.mockReset();
+        mockReadRow.mockResolvedValue({
+          data: row({ seat_funding, sleep_state, computer_substrate: "proxmox-kvm" }),
+          error: null,
+        });
+        await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", ...fast })).resolves.toMatchObject({ state: "awake" });
+        expect(mockCreateSession).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("uses single-SSH inline slot admission, fast admission, and async onboot on Git Canary when no channels are armed", async () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      VERCEL: "1",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12",
+      VERCEL_GIT_REPO_SLUG: "hivra",
+    });
+    const canaryTarget = {
+      ...target,
+      executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
+    };
+    const fakeSession = {
+      run: jest.fn(async (_script: string) => ({
+        ok: true,
+        stdout: wakeReceipt({ from: "hibernated", reason: "restored", steps: { slot_admission: 18, hard_admission: 32, slot_release: 4 } }),
+        stderr: "",
+        sshSessionReused: false,
+      })),
+      close: jest.fn(async () => undefined),
+    };
+    mockResolveTarget.mockResolvedValue({ ok: true, target: canaryTarget });
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockCreateSession.mockReturnValue(fakeSession);
+    mockReadRow.mockReset();
+    mockReadRow.mockResolvedValue({
+      data: row({ seat_funding: "paid", sleep_state: "hibernated", computer_substrate: "proxmox-kvm", proxmox_host: "fixture-node-a" }),
+      error: null,
+    });
+    try {
+      const result = await ensureHivraAgentAwake(AGENT_ID, {
+        trigger: "open",
+        knownAsleepRow: {
+          user_id: "user-1",
+          deployment_mode: undefined,
+          computer_substrate: "proxmox-kvm",
+          deployment_target_id: undefined,
+          infrastructure_connection_id: undefined,
+          canary_qa_holder_expires_at: undefined,
+        },
+        workDeadlineMs: Date.now() + MANAGED_WAKE_WORK_BUDGET_MS,
+        ...fast,
+      });
+      expect(result).toMatchObject({ state: "awake", reason: "restored" });
+      expect(mockAcquire).not.toHaveBeenCalled();
+      expect(mockRelease).not.toHaveBeenCalled();
+      expect(fakeSession.run).toHaveBeenCalledTimes(1);
+      const sentScript = String(fakeSession.run.mock.calls[0][0]);
+      expect(sentScript).toContain("acquire_inline_slot()");
+      expect(sentScript).toContain("FAST_ADMISSION_PROGRAM=");
+      expect(sentScript).toContain("hivra-onboot-");
+      expect(mockLogEvent).toHaveBeenCalledWith(expect.objectContaining({
+        detail: expect.objectContaining({
+          inline_slot_admission: true,
+          slot_admission_ms: 18,
+          hard_admission_ms: 32,
+          host_slot_release_confirmed: true,
+        }),
+      }));
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("handles inline capacity_host_ram with makeRoomForWake and defers cleanly when still full", async () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      VERCEL: "1",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12",
+      VERCEL_GIT_REPO_SLUG: "hivra",
+    });
+    const canaryTarget = {
+      ...target,
+      executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
+    };
+    const fakeSession = {
+      run: jest.fn(async () => ({
+        ok: true,
+        stdout: wakeReceipt({ ok: false, from: "hibernated", to: "hibernated", reason: "capacity_host_ram", steps: { slot_admission: 12 } }),
+        stderr: "",
+      })),
+      close: jest.fn(async () => undefined),
+    };
+    mockResolveTarget.mockResolvedValue({ ok: true, target: canaryTarget });
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockCreateSession.mockReturnValue(fakeSession);
+    mockRoomEnabled.mockReturnValue(true);
+    mockMakeRoom.mockImplementationOnce(async ({ fits }: { fits: () => Promise<boolean> }) => {
+      await fits();
+      return { deepened: 1, ms: 400 };
+    });
+    mockReadRow.mockReset();
+    mockReadRow.mockResolvedValue({
+      data: row({ seat_funding: "paid", sleep_state: "hibernated", computer_substrate: "proxmox-kvm", proxmox_host: "fixture-node-a" }),
+      error: null,
+    });
+    try {
+      const result = await ensureHivraAgentAwake(AGENT_ID, {
+        trigger: "open", workDeadlineMs: Date.now() + MANAGED_WAKE_WORK_BUDGET_MS, ...fast,
+      });
+      expect(result).toEqual({ state: "failed", reason: "capacity_host_ram" });
+      expect(mockAcquire).not.toHaveBeenCalled();
+      expect(mockMakeRoom).toHaveBeenCalledTimes(1);
+      expect(mockRelease).not.toHaveBeenCalled();
+      expect(mockLogEvent).toHaveBeenCalledWith(expect.objectContaining({
+        detail: expect.objectContaining({
+          inline_slot_admission: true,
+          deferred: "host_ram",
+          slot_admission_ms: 12,
+          room_deepened: 1,
+        }),
+      }));
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("re-checks lapse against the full DB row when knownAsleepRow fields do not match", async () => {
+    mockReadRow.mockReset();
+    mockReadRow.mockResolvedValue({
+      data: row({ sleep_state: "hibernated", deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm" }),
+      error: null,
+    });
+    mockLapsed.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const result = await ensureHivraAgentAwake(AGENT_ID, {
+      trigger: "open",
+      knownAsleepRow: { user_id: "user-1", deployment_mode: null, computer_substrate: null },
+      ...fast,
+    });
+    expect(result).toEqual({ state: "failed", reason: "lapsed" });
+    expect(mockLapsed).toHaveBeenCalledTimes(2);
+    expect(mockClaim).not.toHaveBeenCalled();
+  });
+
+  it("falls back to two-step slot admission when HIVRA_FAST_WAKE_ADVANCED=0", async () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_FAST_WAKE_ADVANCED: "0",
+      VERCEL: "1",
+      VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12",
+      VERCEL_GIT_REPO_SLUG: "hivra",
+    });
+    const canaryTarget = {
+      ...target,
+      executionContext: { ...target.executionContext, kind: "managed", host: "fixture-node-a", provisionerChannel: "canary" },
+    };
+    const fakeSession = {
+      run: jest.fn(async (_script: string) => ({
+        ok: true,
+        stdout: wakeReceipt({ from: "hibernated", reason: "restored", steps: { slot_release: 3 } }),
+        stderr: "",
+      })),
+      close: jest.fn(async () => undefined),
+    };
+    mockResolveTarget.mockResolvedValue({ ok: true, target: canaryTarget });
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockCreateSession.mockReturnValue(fakeSession);
+    mockReadRow.mockReset();
+    mockReadRow.mockResolvedValue({
+      data: row({ seat_funding: "paid", sleep_state: "hibernated", computer_substrate: "proxmox-kvm", proxmox_host: "fixture-node-a" }),
+      error: null,
+    });
+    try {
+      await expect(ensureHivraAgentAwake(AGENT_ID, {
+        trigger: "open", workDeadlineMs: Date.now() + MANAGED_WAKE_WORK_BUDGET_MS, ...fast,
+      })).resolves.toMatchObject({ state: "awake" });
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+      const sentScript = String(fakeSession.run.mock.calls[0][0]);
+      expect(sentScript).not.toContain("acquire_inline_slot()");
+      expect(sentScript).not.toContain("FAST_ADMISSION_PROGRAM=");
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("schedules non-blocking host-ingress backfill after a successful guest-ingress wake", async () => {
+    mockAcquire.mockResolvedValue({ admitted: true, freeMb: 9000, activeWakes: 0 });
+    mockRelease.mockResolvedValue(undefined);
+    mockReadRow.mockReset();
+    mockReadRow.mockResolvedValue({
+      data: row({
+        sleep_state: "hibernated",
+        deployment_mode: "hivra-managed",
+        computer_substrate: "proxmox-kvm",
+        seat_funding: "paid",
+        cf_tunnel_id: "tunnel-123",
+        ip: "192.0.2.15",
+      }),
+      error: null,
+    });
+    mockRunScript.mockResolvedValue({
+      ok: true,
+      stdout: wakeReceipt({ from: "hibernated", reason: "restored" }),
+      stderr: "",
+    });
+    await expect(ensureHivraAgentAwake(AGENT_ID, { trigger: "open", ...fast })).resolves.toMatchObject({ state: "awake" });
+    expect(mockScheduleAutoEnroll).toHaveBeenCalledTimes(1);
+    expect(mockScheduleAutoEnroll.mock.calls[0][1]).toMatchObject({ trigger: "recovery" });
   });
 });
 

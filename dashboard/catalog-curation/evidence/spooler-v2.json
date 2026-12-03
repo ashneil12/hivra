@@ -1,0 +1,138 @@
+{
+  "slug": "spooler-v2",
+  "checkedAt": "2026-12-03T07:37:17.420Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tharje/spooler-v2 is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "tharje/spooler-v2",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tharje/spooler-v2:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tharje/spooler-v2:latest",
+        "digest": "sha256:d1268abdfa525220e21a3c1fbb1e6fb2f2e7780aa6d0799c66aa59dc322e8ccc",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-spooler-v2-n2ydey",
+        "hostPort": 4233,
+        "image": "ghcr.io/tharje/spooler-v2:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-spooler-v2-n2ydey",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4233:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-spooler-v2-n2ydey-spooler-data:/data",
+          "ghcr.io/tharje/spooler-v2:latest"
+        ],
+        "pullStdout": "fee50418f1: Download complete\neac2a21cb51d: Verifying Checksum\neac2a21cb51d: Download complete\ncb82b968e30a: Pull complete\n226fb6b313b1: Pull complete\n70dd22a4b1d3: Pull complete\nbad53b894d04: Pull complete\neac2a21cb51d: Pull complete\n06a4724a2413: Pull complete\ne4b4103d1572: Pull complete\nbefee50418f1: Pull complete\nDigest: sha256:d1268abdfa525220e21a3c1fbb1e6fb2f2e7780aa6d0799c66aa59dc322e8ccc\nStatus: Downloaded newer image for ghcr.io/tharje/spooler-v2:latest\nghcr.io/tharje/spooler-v2:latest\n",
+        "runStdout": "1789c5e581045e59e3d04ac1bb86bc7466dc4e143e0273e229ff0799c02ee7c3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "40.05MiB / 7.747GiB",
+        "memBytes": 41995469
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-spooler-v2-n2ydey",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60558,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>Spooler – Sign in</title>\n  <meta name=\"theme-color\" content=\"#0d0e12\" />\n  <style>\n    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }\n    body {\n      font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 40.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 41995469,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

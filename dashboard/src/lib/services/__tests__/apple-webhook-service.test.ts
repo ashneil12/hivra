@@ -107,13 +107,12 @@ function mockDb(state: DbState = {}) {
         }),
         update: jest.fn((patch: Record<string, unknown>) => {
           updates.push(patch);
-          return {
-            eq: jest.fn().mockReturnValue({
-              select: jest
-                .fn()
-                .mockResolvedValue({ data: [{ user_id: "user_1" }], error: null }),
-            }),
-          };
+          const updateChain: Record<string, unknown> = {};
+          updateChain.eq = jest.fn(() => updateChain);
+          updateChain.select = jest
+            .fn()
+            .mockResolvedValue({ data: [{ user_id: "user_1" }], error: null });
+          return updateChain;
         }),
       };
       return builder;
