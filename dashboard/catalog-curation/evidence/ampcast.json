@@ -1,0 +1,132 @@
+{
+  "slug": "ampcast",
+  "checkedAt": "2026-12-03T09:04:50.200Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rekkyrosso/ampcast is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "rekkyrosso/ampcast",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rekkyrosso/ampcast:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rekkyrosso/ampcast:latest",
+        "digest": "sha256:0c8896ef057326a6557415f95f71027e3a72191e213d21965591ee6650f42373",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ampcast-0rahym",
+        "hostPort": 4326,
+        "image": "ghcr.io/rekkyrosso/ampcast:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ampcast-0rahym",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4326:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ampcast-0rahym-data:/data",
+          "ghcr.io/rekkyrosso/ampcast:latest"
+        ],
+        "pullStdout": "aac4f4bc63a0: Verifying Checksum\naac4f4bc63a0: Download complete\nbaaf468aa51f: Pull complete\na078b3ff0fd0: Pull complete\n70563f461ecc: Pull complete\n70caec560307: Pull complete\n06581da6818c: Pull complete\nacf87e0e910c: Pull complete\nef7ffcd20104: Pull complete\n3814b9f07f65: Pull complete\naac4f4bc63a0: Pull complete\nDigest: sha256:0c8896ef057326a6557415f95f71027e3a72191e213d21965591ee6650f42373\nStatus: Downloaded newer image for ghcr.io/rekkyrosso/ampcast:latest\nghcr.io/rekkyrosso/ampcast:latest\n",
+        "runStdout": "3992c081173dd1e8dd27abfd85b40e318676c65e9854fd2a37862c0480ff0f33",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "58MiB / 7.747GiB",
+        "memBytes": 60817408
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ampcast-0rahym",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62084,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=en><head><title>ampcast</title><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=description content=\"ampcast is a music player for Plex, Jellyfin, Emby, Navidrome and Subsonic.\n  With additional support for Apple Music, Spotify and YouTube.\n  It integrates with last.fm and ListenBrainz and features the Milkdrop visualizer (am",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "Forbidden"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 58.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 60817408,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

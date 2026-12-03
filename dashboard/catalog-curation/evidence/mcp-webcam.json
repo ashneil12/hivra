@@ -1,0 +1,136 @@
+{
+  "slug": "mcp-webcam",
+  "checkedAt": "2026-12-03T09:17:56.565Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "evalstate/mcp-webcam is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "evalstate/mcp-webcam",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/evalstate/mcp-webcam:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/evalstate/mcp-webcam:latest",
+        "digest": "sha256:3c7a49d1464fc302c6e8ac7f6f559360c3bf3606b7ee9c31e96e6102dc89c839",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mcp-webcam-sgtxfv",
+        "hostPort": 4371,
+        "image": "ghcr.io/evalstate/mcp-webcam:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mcp-webcam-sgtxfv",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4371:3333",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mcp-webcam-sgtxfv-data:/data",
+          "ghcr.io/evalstate/mcp-webcam:latest"
+        ],
+        "pullStdout": "ac7de81b: Pull complete\n0506bcbcce86: Pull complete\nc503f507b28a: Pull complete\n80a80fc2de51: Verifying Checksum\n80a80fc2de51: Download complete\n7425c1ab5273: Pull complete\n80a80fc2de51: Pull complete\n74f5025b7e2c: Pull complete\naa4fc8704dc6: Pull complete\n4f4fb700ef54: Pull complete\n9d8a94b82c23: Pull complete\nDigest: sha256:3c7a49d1464fc302c6e8ac7f6f559360c3bf3606b7ee9c31e96e6102dc89c839\nStatus: Downloaded newer image for ghcr.io/evalstate/mcp-webcam:latest\nghcr.io/evalstate/mcp-webcam:latest\n",
+        "runStdout": "c473095c4c91ee7c53407b99dd35f390c747dc50e59a8ce9914709c482d68066",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "50.56MiB / 7.747GiB",
+        "memBytes": 53016003
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mcp-webcam-sgtxfv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53508,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>mcp-webcam</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-PpIDthLf.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-BKsKe2rK.css\">\n  </he",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-PpIDthLf.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 50.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 53016003,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

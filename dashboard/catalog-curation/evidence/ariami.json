@@ -1,0 +1,136 @@
+{
+  "slug": "ariami",
+  "checkedAt": "2026-12-03T09:13:31.656Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "picccassso/Ariami is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "picccassso/Ariami",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/picccassso/ariami-cli:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/picccassso/ariami-cli:latest",
+        "digest": "sha256:38557b828a8b16e3b047d9481215f599bfc2261fff3cf6fb14df9c89dec8751c",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ariami-dp540h",
+        "hostPort": 4355,
+        "image": "ghcr.io/picccassso/ariami-cli:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ariami-dp540h",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4355:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ariami-dp540h-data:/data",
+          "ghcr.io/picccassso/ariami-cli:latest"
+        ],
+        "pullStdout": "te\ne151b9dc2316: Pull complete\n5f0a0bec0cda: Pull complete\n98b07a73575d: Pull complete\ndd210ec7576a: Pull complete\n4db7d4f72f13: Pull complete\nacf4960557b9: Pull complete\n75e529018689: Pull complete\n10b1df84bbfe: Pull complete\n9606ab265d45: Pull complete\n4f4fb700ef54: Pull complete\nd844def6f676: Pull complete\nDigest: sha256:38557b828a8b16e3b047d9481215f599bfc2261fff3cf6fb14df9c89dec8751c\nStatus: Downloaded newer image for ghcr.io/picccassso/ariami-cli:latest\nghcr.io/picccassso/ariami-cli:latest\n",
+        "runStdout": "d9bd1675edc762ca4e41a0cccbbcc83aca6fd244a4d02651632d937e5bf33fc6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.305MiB / 7.747GiB",
+        "memBytes": 9757000
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ariami-dp540h",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50855,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"UTF-8\">\n  <meta content=\"IE=Edge\" http-equiv=\"X-UA-Compatible\">\n  <meta name=\"description\" content=\"Ariami CLI - Music streaming server command line interface\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Ariami CLI</title>\n  <link rel=\"icon\" href=\"favicon.ico\" sizes=\"any\">\n  <link rel=\"icon\" href=\"icon-192.png\" t",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/main.dart.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"UTF-8\">\n  <meta content=\"IE=Edge\" http-equiv=\"X-UA-Compatible\">\n  <meta name=\"description\" content=\"Ariami CLI - Music streaming server command line interface\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Ariami CLI"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 9757000,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

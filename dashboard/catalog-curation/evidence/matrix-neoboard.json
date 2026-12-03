@@ -1,0 +1,138 @@
+{
+  "slug": "matrix-neoboard",
+  "checkedAt": "2026-12-03T08:35:30.119Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nordeck/matrix-neoboard is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nordeck/matrix-neoboard",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nordeck/matrix-neoboard-widget:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nordeck/matrix-neoboard-widget:latest",
+        "digest": "sha256:e56cf699fd8fed3fb113761a164005a44e1dda70dae4963b80b4dacdf712fd84",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/s390x",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-matrix-neoboard-kkbio6",
+        "hostPort": 4173,
+        "image": "ghcr.io/nordeck/matrix-neoboard-widget:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-matrix-neoboard-kkbio6",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4173:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-matrix-neoboard-kkbio6-data:/data",
+          "ghcr.io/nordeck/matrix-neoboard-widget:latest"
+        ],
+        "pullStdout": "ete\nf96eb4abaf6d: Pull complete\n604782181dc2: Pull complete\nbe11b518d283: Verifying Checksum\nbe11b518d283: Download complete\n344334e1e181: Pull complete\n09a815a855e0: Pull complete\n7cc3ac04f252: Pull complete\necca323a8d7b: Pull complete\nbe11b518d283: Pull complete\n01141c4fce5b: Pull complete\nDigest: sha256:e56cf699fd8fed3fb113761a164005a44e1dda70dae4963b80b4dacdf712fd84\nStatus: Downloaded newer image for ghcr.io/nordeck/matrix-neoboard-widget:latest\nghcr.io/nordeck/matrix-neoboard-widget:latest\n",
+        "runStdout": "ac1f3db6a1cc31114d6a9763cedbb587f7c67881a4827a7162fc2f326c4ee64e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.24MiB / 7.747GiB",
+        "memBytes": 17028874
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-matrix-neoboard-kkbio6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59420,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" href=\"/favicon.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"theme-color\" content=\"#000000\" />\n    <meta\n      name=\"description\"\n      content=\"NeoBoard | Visual Collaboration for People\"\n    />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.pn",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CBIAMgCf.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17028874,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

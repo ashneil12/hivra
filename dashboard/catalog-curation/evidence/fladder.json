@@ -1,0 +1,138 @@
+{
+  "slug": "fladder",
+  "checkedAt": "2026-12-03T09:00:17.622Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DonutWare/Fladder is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DonutWare/Fladder",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/donutware/fladder:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/donutware/fladder:latest",
+        "digest": "sha256:624092a2a0a42327b74a5355d96bd5b3ec1a670d33d384f0270620fb7cc4aac8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-fladder-l6q9ir",
+        "hostPort": 4305,
+        "image": "ghcr.io/donutware/fladder:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fladder-l6q9ir",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4305:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fladder-l6q9ir-data:/data",
+          "ghcr.io/donutware/fladder:latest"
+        ],
+        "pullStdout": "ad complete\nbcc584b7437f: Verifying Checksum\nbcc584b7437f: Download complete\n31ef14bd8672: Verifying Checksum\n31ef14bd8672: Download complete\n31ef14bd8672: Pull complete\n17ccaa258295: Pull complete\nbcc584b7437f: Pull complete\n388519222719: Verifying Checksum\n388519222719: Download complete\n388519222719: Pull complete\nDigest: sha256:624092a2a0a42327b74a5355d96bd5b3ec1a670d33d384f0270620fb7cc4aac8\nStatus: Downloaded newer image for ghcr.io/donutware/fladder:latest\nghcr.io/donutware/fladder:latest\n",
+        "runStdout": "5816774611f1a4ce65d42ef3ed3e5435ea863cb886a8f568851e99eed172087f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "13.42MiB / 7.747GiB",
+        "memBytes": 14071890
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fladder-l6q9ir",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59048,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n  <!--\n    If you are serving your web app in a path other than the root, change the\n    href value below to reflect the base path you are serving from.\n\n    The path provided below has to start and end with a slash \"/\" in order for\n    it to work correctly.\n\n    For more details:\n    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base\n\n    This is a plac",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/flutter_bootstrap.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.9</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14071890,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

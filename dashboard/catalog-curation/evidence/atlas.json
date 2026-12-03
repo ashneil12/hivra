@@ -1,0 +1,150 @@
+{
+  "slug": "atlas",
+  "checkedAt": "2026-12-03T08:28:40.681Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dawarich-app/atlas is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "dawarich-app/atlas",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dawarich-app/atlas/app:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/dawarich-app/atlas/app:latest",
+        "digest": "sha256:a58ba0c19d1106665b412a0e655bb328b5b7e8381b4863b12e99dd8c8afb539a",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-atlas-zj75lj",
+        "hostPort": 4123,
+        "image": "ghcr.io/dawarich-app/atlas/app:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-atlas-zj75lj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4123:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-atlas-zj75lj-app:/data",
+          "-v",
+          "hivra-verify-atlas-zj75lj-regions:/work/regions",
+          "-v",
+          "hivra-verify-atlas-zj75lj-compose-yml:/work/compose.yml",
+          "-v",
+          "hivra-verify-atlas-zj75lj-data-4:/work",
+          "-v",
+          "hivra-verify-atlas-zj75lj-osm:/work/data/osm",
+          "-v",
+          "hivra-verify-atlas-zj75lj-gtfs:/work/data/gtfs",
+          "-v",
+          "hivra-verify-atlas-zj75lj-otp:/work/data/otp",
+          "-v",
+          "hivra-verify-atlas-zj75lj-motis:/work/data/motis",
+          "ghcr.io/dawarich-app/atlas/app:latest"
+        ],
+        "pullStdout": "ecksum\nf896390daa48: Download complete\n26b36b3294e9: Verifying Checksum\n26b36b3294e9: Download complete\n3d397ffcba61: Verifying Checksum\n3d397ffcba61: Download complete\nf400d36d7784: Pull complete\n3d397ffcba61: Pull complete\na9f92f2c6d6d: Pull complete\nf896390daa48: Pull complete\n26b36b3294e9: Pull complete\nDigest: sha256:a58ba0c19d1106665b412a0e655bb328b5b7e8381b4863b12e99dd8c8afb539a\nStatus: Downloaded newer image for ghcr.io/dawarich-app/atlas/app:latest\nghcr.io/dawarich-app/atlas/app:latest\n",
+        "runStdout": "90842e309044d3c98d7042bfdcf9af33b5ef827d74a2e73081946797acc201a6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "248.9MiB / 7.747GiB",
+        "memBytes": 260990566
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-atlas-zj75lj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55433,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"forest-patina\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"application-name\" content=\"Dawarich Atlas\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"csrf-token\" content=\"Ji0WTB8uU0pYGgseRj",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"errors\":{\"detail\":\"Not Found\"}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 248.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 260990566,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

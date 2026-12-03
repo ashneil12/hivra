@@ -1,0 +1,134 @@
+{
+  "slug": "mira",
+  "checkedAt": "2026-12-03T09:31:03.223Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Vexillon-ai/MIRA is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Vexillon-ai/MIRA",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/vexillon-ai/mira:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/vexillon-ai/mira:latest",
+        "digest": "sha256:7dd0eb5cf8da32b20d694e1406f02c89a42fbaee42346acca563c7d2d49f8e2d",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-mira-56ofkx",
+        "hostPort": 4406,
+        "image": "ghcr.io/vexillon-ai/mira:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mira-56ofkx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4406:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mira-56ofkx-data:/data",
+          "ghcr.io/vexillon-ai/mira:latest"
+        ],
+        "pullStdout": "68e5ee9e: Download complete\n2ec8db481912: Verifying Checksum\n2ec8db481912: Download complete\n4ecdf9f907ed: Download complete\n4ecdf9f907ed: Pull complete\nd161ec7e1b2a: Pull complete\n38be75cf5f15: Pull complete\n821c395f668f: Pull complete\ne53451963af1: Pull complete\nfa3a68e5ee9e: Pull complete\n2ec8db481912: Pull complete\nDigest: sha256:7dd0eb5cf8da32b20d694e1406f02c89a42fbaee42346acca563c7d2d49f8e2d\nStatus: Downloaded newer image for ghcr.io/vexillon-ai/mira:latest\nghcr.io/vexillon-ai/mira:latest\n",
+        "runStdout": "2e0131df15b1718df9be37057ebc485e205ab2bf3fb23cb490f9779afc66e88a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "270.7MiB / 7.747GiB",
+        "memBytes": 283849523
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mira-56ofkx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61338,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>MIRA</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-C2wXx6p2.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-CDMCWdcH.css\">\n  </head>",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C2wXx6p2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 270.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 283849523,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

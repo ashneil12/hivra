@@ -1,0 +1,136 @@
+{
+  "slug": "ultrafast-ai-gateway",
+  "checkedAt": "2026-12-03T08:06:23.421Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "techgopal/ultrafast-ai-gateway is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "techgopal/ultrafast-ai-gateway",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/techgopal/ufaigw:3.1.0 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/techgopal/ufaigw:3.1.0",
+        "digest": "sha256:702cf40d48f50ed8fe723cee38b8dc70bd11562c9748715f2cf388fdadd8a734",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ultrafast-ai-gateway-4urfxk",
+        "hostPort": 3872,
+        "image": "ghcr.io/techgopal/ufaigw:3.1.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ultrafast-ai-gateway-4urfxk",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3872:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ultrafast-ai-gateway-4urfxk-ufaigw-data:/var/lib/ufaigw",
+          "ghcr.io/techgopal/ufaigw:3.1.0"
+        ],
+        "pullStdout": "ing fs layer\n7fe58159cac4: Pulling fs layer\nfa5502a8d8a5: Verifying Checksum\nfa5502a8d8a5: Download complete\n6b37362b3da7: Verifying Checksum\n6b37362b3da7: Download complete\n7fe58159cac4: Verifying Checksum\n7fe58159cac4: Download complete\n6b37362b3da7: Pull complete\nfa5502a8d8a5: Pull complete\n7fe58159cac4: Pull complete\nDigest: sha256:702cf40d48f50ed8fe723cee38b8dc70bd11562c9748715f2cf388fdadd8a734\nStatus: Downloaded newer image for ghcr.io/techgopal/ufaigw:3.1.0\nghcr.io/techgopal/ufaigw:3.1.0\n",
+        "runStdout": "dccce924c7068c6ba4b22c91a97a14f3dcc6db191ea6f72e9afa4b61bcb127d1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "53.92MiB / 7.747GiB",
+        "memBytes": 56539218
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ultrafast-ai-gateway-4urfxk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59317,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"csp-nonce\" content=\"hgzPdMvgahS0/5UThauYgg\" />\n    <title>Ultrafast Gateway</title>\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <meta name=\"theme-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 53.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 56539218,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

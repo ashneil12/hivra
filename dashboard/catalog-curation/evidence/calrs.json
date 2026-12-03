@@ -1,0 +1,145 @@
+{
+  "slug": "calrs",
+  "checkedAt": "2026-12-03T09:05:00.515Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "olivierlambert/calrs is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "olivierlambert/calrs",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/olivierlambert/calrs:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/olivierlambert/calrs:latest",
+        "digest": "sha256:5af59f405beb500de91449235361602db587787d2d32e3205eecdd32d880384d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-calrs-p6wxlo",
+        "hostPort": 4329,
+        "image": "ghcr.io/olivierlambert/calrs:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-calrs-p6wxlo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4329:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-calrs-p6wxlo-calrs-data:/var/lib/calrs",
+          "ghcr.io/olivierlambert/calrs:latest"
+        ],
+        "pullStdout": "g Checksum\n4f4fb700ef54: Download complete\ndd043305c3c3: Pull complete\n577c909a81d5: Verifying Checksum\n577c909a81d5: Download complete\nd6820bbe1b4d: Pull complete\n533ecc06ca9f: Verifying Checksum\n533ecc06ca9f: Download complete\n533ecc06ca9f: Pull complete\n577c909a81d5: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:5af59f405beb500de91449235361602db587787d2d32e3205eecdd32d880384d\nStatus: Downloaded newer image for ghcr.io/olivierlambert/calrs:latest\nghcr.io/olivierlambert/calrs:latest\n",
+        "runStdout": "c5503e7d566cb2cd9057e9f2ecf8dfeb3eef1795d71e9441355338f0d8d08395",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "25.93MiB / 7.747GiB",
+        "memBytes": 27189576
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-calrs-p6wxlo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /auth/login; form POST -> 422",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62238,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/auth/login"
+          },
+          {
+            "hop": 2,
+            "path": "/auth/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/auth/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"robots\" content=\"noindex, nofollow\">\n  \n  \n  <meta name=\"color-scheme\" content=\"light dark\">\n  \n  <title>Sign in — calrs</title>\n  <link rel=\"icon\" href=\"/favicon\">\n  <script>\n  // Apply theme ASAP to avoid flash. In embed mode the parent controls th",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/accent.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/auth/login",
+          "status": 422,
+          "location": null,
+          "bodyHead": "Failed to deserialize form body: missing field `email`"
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 25.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 27189576,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

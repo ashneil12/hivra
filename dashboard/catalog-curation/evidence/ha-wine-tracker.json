@@ -1,0 +1,145 @@
+{
+  "slug": "ha-wine-tracker",
+  "checkedAt": "2026-12-03T08:05:59.350Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xenofex7/ha-wine-tracker is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "xenofex7/ha-wine-tracker",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xenofex7/wine-tracker:1.11.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/xenofex7/wine-tracker:1.11.0",
+        "digest": "sha256:eee9223c3bd97821327df6a391853da1824c5c5393970610c23f92b24eef1940",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ha-wine-tracker-2ihix9",
+        "hostPort": 3847,
+        "image": "ghcr.io/xenofex7/wine-tracker:1.11.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ha-wine-tracker-2ihix9",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3847:5050",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ha-wine-tracker-2ihix9-wine-data:/data",
+          "ghcr.io/xenofex7/wine-tracker:1.11.0"
+        ],
+        "pullStdout": "9e21f2: Verifying Checksum\n5e50659e21f2: Download complete\n3be819c1c8cf: Pull complete\n7af48765385d: Pull complete\ncffa4384564c: Pull complete\n0f1b58ea93c8: Pull complete\n84664cb838ae: Pull complete\nf8080b79bc7c: Pull complete\n3528e3c8c772: Pull complete\n5e50659e21f2: Pull complete\nffb3d5a3ea97: Pull complete\nDigest: sha256:eee9223c3bd97821327df6a391853da1824c5c5393970610c23f92b24eef1940\nStatus: Downloaded newer image for ghcr.io/xenofex7/wine-tracker:1.11.0\nghcr.io/xenofex7/wine-tracker:1.11.0\n",
+        "runStdout": "99b189931dc41aa68c0b38e90da70e18bcab7e7e6b42b0c918a841c638465692",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "34.01MiB / 7.747GiB",
+        "memBytes": 35662070
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ha-wine-tracker-2ihix9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59093,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<link rel=\"icon\" href=\"/static/favicon.ico\" type=\"image/x-icon\">\n<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/@mdi/font@7/css/materialdesignicons.min.css\">\n<link rel=\"stylesheet\" href=\"/static/style.css\">\n<script>\n(function(){var n=localStorage.getItem(",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/style.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<link rel=\"icon\" href=\"/static/favicon.ico\" type=\"image/x-icon\">\n<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/@mdi/font@7/css/materialdesignicons.min.css\">\n<link rel=\"stylesheet\" href=\"/static/style.css\">\n<script>\n(function(){var n=localStorage.getItem("
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<link rel=\"icon\" href=\"/static/favicon.ico\" type=\"image/x-icon\">\n<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/@mdi/font@7/css/materialdesignicons.min.css"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 34.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 35662070,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
