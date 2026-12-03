@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, Check, ChevronRight, Globe, Lock, MessageSquareText, Rocket, Send, X } from "lucide-react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 import {
   fetchPlan,
@@ -102,7 +102,7 @@ function hasFirstMessageMarker(): boolean {
 // Funnel observability must never break the checklist itself.
 function capture(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort instrumentation only.
   }

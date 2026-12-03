@@ -8,6 +8,7 @@ import {
   CATALOG_APP_PORT_MIN,
   CATALOG_OSI_LICENSES,
   catalogAppHostPort,
+  catalogAppHostingDisclaimer,
   catalogAppToAgentDef,
   CatalogAppManifestSchema,
   getCatalogAppManifest,
@@ -41,6 +42,27 @@ describe("universal catalog feature flag", () => {
 });
 
 describe("universal catalog manifests", () => {
+
+  it("keeps compact client-meta.json in exact parity with full manifests and certification", () => {
+    for (const manifest of UNIVERSAL_CATALOG_MANIFESTS) {
+      const fromCatalog = getAgent(manifest.id);
+      const fromManifest = catalogAppToAgentDef(manifest);
+      expect(fromCatalog).toEqual(fromManifest);
+      expect(hostingDisclaimer(fromCatalog!, "hivra-managed")).toBe(
+        catalogAppHostingDisclaimer(manifest, "hivra-managed"),
+      );
+      expect(hostingDisclaimer(fromCatalog!, "self-managed")).toBe(
+        catalogAppHostingDisclaimer(manifest, "self-managed"),
+      );
+    }
+  });
+
+  it("validates every registered manifest against CatalogAppManifestSchema", () => {
+    for (const manifest of UNIVERSAL_CATALOG_MANIFESTS) {
+      expect(() => CatalogAppManifestSchema.parse(manifest)).not.toThrow();
+    }
+  });
+
   it("matches UNIVERSAL_CATALOG_IDS and has unique slugs and ports in 3200-4999", () => {
     expect(UNIVERSAL_CATALOG_MANIFESTS.map((m) => m.id)).toEqual([...UNIVERSAL_CATALOG_IDS]);
     const ports = UNIVERSAL_CATALOG_MANIFESTS

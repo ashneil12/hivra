@@ -27,10 +27,12 @@ import {
   type CatalogSharedMemoryMode,
 } from "./schema";
 import {
+  CATALOG_APP_GATEWAY_ENTRY,
+  isCatalogAppId,
   UNIVERSAL_CATALOG_IDS,
-  UNIVERSAL_CATALOG_MANIFESTS,
   type UniversalCatalogAppId,
-} from "./manifests/index";
+} from "./ids";
+import { UNIVERSAL_CATALOG_MANIFESTS } from "./manifests/index";
 
 export {
   buildCatalogAppLaunchSpec,
@@ -40,6 +42,8 @@ export {
   CATALOG_OSI_LICENSES,
   CATALOG_SHARED_MEMORY_MODES,
   CatalogAppManifestSchema,
+  CATALOG_APP_GATEWAY_ENTRY,
+  isCatalogAppId,
   UNIVERSAL_CATALOG_IDS,
   UNIVERSAL_CATALOG_MANIFESTS,
 };
@@ -63,10 +67,6 @@ export function getCatalogAppManifest(id: unknown): CatalogAppManifest | undefin
   return typeof id === "string" ? MANIFEST_BY_ID.get(id) : undefined;
 }
 
-export function isCatalogAppId(id: unknown): id is UniversalCatalogAppId {
-  return typeof id === "string" && MANIFEST_BY_ID.has(id);
-}
-
 export function isCatalogAppLaunchable(manifest: CatalogAppManifest, certifier = false): boolean {
   return isUniversalCatalogEnabled() && (certifier || hasCurrentCatalogCertification(manifest));
 }
@@ -82,9 +82,6 @@ export function catalogAppHostPort(manifest: CatalogAppManifest): number | null 
   if (manifest.runtime.kind === "docker-stack") return manifest.runtime.web.hostPort;
   return manifest.runtime.webService?.hostPort ?? null;
 }
-
-/** Default gateway entry path opened in the agent page's DashboardView iframe. */
-export const CATALOG_APP_GATEWAY_ENTRY = "/app/";
 
 /** Project a manifest into the canonical AgentDef shape used across Launch,
  * resource-gate, Manage, and the agent page. */

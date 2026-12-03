@@ -16,7 +16,7 @@
 // generalized. No new endpoint, no new wire — the backend was already complete.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { Loader2, Check, Plug } from "lucide-react";
 
 import {
@@ -34,7 +34,7 @@ import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 // Instrumentation must never make the connect flow throw.
 function captureChannelEvent(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort only.
   }

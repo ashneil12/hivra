@@ -272,7 +272,7 @@ describe("HivraChat", () => {
   }
 
   function firstMessageCaptures() {
-    return (posthog.capture as jest.Mock).mock.calls.filter(
+    return (captureClient as jest.Mock).mock.calls.filter(
       ([event]) => event === "agent_first_message_sent"
     );
   }

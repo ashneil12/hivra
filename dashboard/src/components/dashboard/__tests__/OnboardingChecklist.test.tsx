@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import posthog from "posthog-js";
@@ -80,6 +81,7 @@ function freshInstance(overrides: Record<string, unknown> = {}) {
 
 describe("OnboardingChecklist", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
     window.localStorage.clear();
     (listAgentsResult as jest.Mock).mockResolvedValue({ agents: [RUNNING_BOX], error: null });

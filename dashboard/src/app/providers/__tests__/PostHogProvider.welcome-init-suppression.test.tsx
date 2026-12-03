@@ -102,6 +102,7 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
     setLocation("hermesos.cloud", "/dashboard/welcome");
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     // Recording must be prevented from STARTING, not merely stopped after the
     // recorder is already in flight.
@@ -120,6 +121,7 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
     setLocation("hermesos.cloud", "/dashboard/launch");
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockPosthog.init).toHaveBeenCalledWith(
       expect.any(String),
@@ -134,6 +136,7 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
     setLocation("hermesos.cloud", "/dashboard/welcome/plan");
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockPosthog.init).toHaveBeenCalledWith(
       expect.any(String),
@@ -150,6 +153,7 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
     setLocation("hermesos.cloud", "/welcome");
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockPosthog.init).toHaveBeenCalledWith(
       expect.any(String),
@@ -165,6 +169,7 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
       // Import while on a safe route: module-load-time path is non-sensitive.
       setLocation("hermesos.cloud", "/pricing");
       await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
       expect(deferredInit).toBeDefined();
       // init() has NOT run yet (deferred). Before it fires, the visitor is on a
       // sensitive route — the persisted recorder config would otherwise start
@@ -173,6 +178,7 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
 
       setLocation("hermesos.cloud", "/sign-in");
       deferredInit!();
+      for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
       // The disable flag must be derived from the LIVE pathname at init, not the
       // safe path captured at import — otherwise the recorder starts on /sign-in.
@@ -191,10 +197,12 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
       // leave recording wrongly disabled.
       setLocation("hermesos.cloud", "/sign-in");
       await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
       expect(deferredInit).toBeDefined();
 
       setLocation("hermesos.cloud", "/pricing");
       deferredInit!();
+      for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
       expect(mockPosthog.init).toHaveBeenCalledWith(
         expect.any(String),
@@ -212,7 +220,9 @@ describe("PostHogProvider — /dashboard/welcome sensitive-route suppression (#3
         installDeferredIdleCallback();
         setLocation("hermesos.cloud", "/dashboard/welcome");
         await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
         deferredInit!();
+      for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
         expect(mockPosthog.stopSessionRecording).toHaveBeenCalledTimes(1);
 

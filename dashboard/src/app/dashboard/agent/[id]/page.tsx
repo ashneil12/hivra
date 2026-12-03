@@ -16,7 +16,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { MessageSquareText, TerminalSquare, SquareTerminal, Settings2, ExternalLink, ArrowLeft, FolderTree, Sparkles, Send, Monitor, LayoutDashboard, GitBranch, CalendarClock, Plus, X, Globe, Computer } from "lucide-react";
 
 import { getAgent as catalogAgent } from "@/lib/hivra/agent-catalog";
-import { CATALOG_APP_GATEWAY_ENTRY } from "@/lib/hivra/catalog-manifests";
+import { CATALOG_APP_GATEWAY_ENTRY } from "@/lib/hivra/catalog-manifests/ids";
 import {
   AGENT_SURFACE_IDS,
   agentComputerPair,

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, CalendarClock, ExternalLink, Loader2, PanelRightOpen, Radio, RotateCcw, Send, ServerCog, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ShellTerminalWorkspace } from "@/components/ShellTerminalWorkspace";
@@ -842,7 +842,7 @@ export default function InstanceDetailPage() {
           try {
             const telemetryKey = getAgentStartFailureTelemetryKey(id, startFailure);
             if (shouldCaptureAgentStartFailure(agentStartFailureTelemetryRef.current, telemetryKey)) {
-              posthog.capture("agent_start_failed", {
+              captureClient("agent_start_failed", {
                 instance_id: id,
                 error_code: startFailure.code,
                 error_message: startFailure.rawMessage.slice(0, 200) || "Unknown error",
@@ -889,7 +889,7 @@ export default function InstanceDetailPage() {
         try {
           const telemetryKey = getAgentStartFailureTelemetryKey(id, startFailure);
           if (shouldCaptureAgentStartFailure(agentStartFailureTelemetryRef.current, telemetryKey)) {
-            posthog.capture("agent_start_failed", {
+            captureClient("agent_start_failed", {
               instance_id: id,
               error_code: startFailure.code,
               error_message: startFailure.rawMessage.slice(0, 200) || "Network Error",

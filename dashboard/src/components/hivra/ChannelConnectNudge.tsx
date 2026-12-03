@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Send, X } from "lucide-react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 import { telegramStatus } from "@/lib/hivra/agent-api";
 
@@ -26,7 +26,7 @@ const NUDGE_CSS = `@media (max-width: 767px), (pointer: coarse) {
 // Instrumentation must never break the agent page.
 function capture(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort only.
   }

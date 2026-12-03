@@ -11,7 +11,7 @@
 // permissions, tools and CLI version) is still detected by the page.
 
 import { getAgent as catalogAgent } from "@/lib/hivra/agent-catalog";
-import { isCatalogAppId } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
 import { IMPORTABLE_TYPES } from "@/lib/hivra/agent-import";
 import { isComputerMissingOnHostRow } from "@/lib/hivra/computer-usage-contract";
 import { getComputerTemplate } from "@/lib/hivra/computer-catalog";

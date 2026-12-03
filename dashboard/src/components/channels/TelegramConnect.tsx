@@ -16,7 +16,7 @@
 // against pre-pairing runtimes.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { Loader2, Send, ExternalLink, Check } from "lucide-react";
 
 import {
@@ -68,7 +68,7 @@ export interface TelegramConnectAdapter {
 // Instrumentation must never make the connect flow throw.
 function captureChannelEvent(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort only.
   }

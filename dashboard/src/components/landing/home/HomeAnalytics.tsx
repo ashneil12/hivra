@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { hasAnalyticsConsent } from "@/lib/consent/cookie-consent";
 import { sendGaEvent } from "@/lib/telemetry/ga-client";
 
@@ -18,12 +18,10 @@ export default function HomeAnalytics() {
       const cta = target.dataset.cta;
       const href = target.getAttribute("href");
       if (!cta) return;
-      if ((posthog as unknown as { __loaded?: boolean }).__loaded) {
-        try {
-          posthog.capture("home_cta_clicked", { cta, href });
-        } catch {
-          /* analytics must never break a click */
-        }
+      try {
+        captureClient("home_cta_clicked", { cta, href });
+      } catch {
+        /* analytics must never break a click */
       }
       if (hasAnalyticsConsent()) {
         try {

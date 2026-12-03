@@ -1,7 +1,6 @@
 'use client'
 
 import { useUser } from '@clerk/nextjs'
-import posthog from 'posthog-js'
 import { useEffect } from 'react'
 
 import {
@@ -94,7 +93,7 @@ export function PostHogIdentify() {
   const { isLoaded, isSignedIn, user } = useUser()
 
   useEffect(() => {
-    if (!isLoaded || !posthog) return
+    if (!isLoaded) return
     if (isSignedIn && user) {
       identifyUserClient(user.id, {
         email: user.primaryEmailAddress?.emailAddress,

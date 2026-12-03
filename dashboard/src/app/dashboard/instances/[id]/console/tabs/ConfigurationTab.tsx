@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import posthog from 'posthog-js';
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { AlertTriangle, Cpu, ExternalLink, Layers, Loader2, Monitor, Terminal } from 'lucide-react';
 import type { TailscaleConfig } from '@/lib/private-access/tailscale';
 import { CONTEXT_ENGINES, TERMINAL_BACKENDS, type ContextEngine, type TerminalBackend } from '@/lib/instance-settings';
@@ -197,7 +197,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
     // Client-side churn capture — fire before the request so it lands even if
     // the navigation away races the network. Best-effort: never throws.
     try {
-      posthog.capture('instance_deleted', {
+      captureClient('instance_deleted', {
         source: 'instance-console',
         instance_id: instanceId,
         delete_reason: deleteReason,

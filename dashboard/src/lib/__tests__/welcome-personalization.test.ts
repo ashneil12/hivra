@@ -1,10 +1,10 @@
 import {
-  buildHermesWelcomeSystemPrompt,
   buildWelcomePersonalizationContext,
   hasWelcomePersonalization,
   normalizeWelcomePersonalizationDraft,
   parseWelcomePersonalizationContext,
 } from "@/lib/welcome-personalization";
+import { buildHermesWelcomeSystemPrompt } from "@/lib/welcome-system-prompt";
 
 describe("welcome personalization", () => {
   it("normalizes deploy-time onboarding answers", () => {

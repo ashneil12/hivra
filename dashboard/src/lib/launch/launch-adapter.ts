@@ -12,7 +12,7 @@ import type { AgentDeploymentDestination } from "@/lib/hivra/agent-placement";
 import { launchManagedSession, ManagedSessionApiError } from "@/lib/hivra/managed-session-client";
 import { DIGITALOCEAN_HARNESS_LABELS } from "@/lib/hivra/managed-session-contracts";
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
-import { isCatalogAppId } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
 import { GitHubDeploySpecSchema } from "@/lib/hivra/github-deploy";
 import { buildInfrastructureSetupHref } from "@/lib/hivra/launch-navigation";
 import { getAgent as getCatalogAgent } from "@/lib/hivra/agent-catalog";

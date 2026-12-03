@@ -9,7 +9,7 @@ import {
   type AgentComputerOperation,
   type AgentComputerSurface,
 } from "./contracts";
-import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests";
+import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests/ids";
 import { computerHasDesktop } from "@/lib/hivra/resource-landing";
 
 export interface HermesLegacyComputerRecord {

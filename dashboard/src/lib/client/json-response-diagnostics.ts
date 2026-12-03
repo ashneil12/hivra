@@ -1,4 +1,4 @@
-import posthog from "posthog-js";
+import { captureExceptionClient } from "@/lib/telemetry/posthog-client";
 
 import { clientLog, type ClientLogContext } from "@/lib/client/logger";
 
@@ -18,7 +18,7 @@ function responseUrl(response: Response, fallback?: string): string | undefined 
 
 function reportJsonResponseFailure(error: Error, metadata: ClientLogContext, message: string): void {
   try {
-    posthog.captureException(error, metadata);
+    captureExceptionClient(error, metadata);
   } catch {
     // Diagnostics must not replace the original response handling path.
   }

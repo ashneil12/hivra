@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { matchesMedia, useMediaQuery } from "@/lib/client/media-query";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { PanelLeft, Plus, RotateCcw } from "lucide-react";
 
 import { agentSleepUiEnabled } from "@/lib/hivra/agent-sleep-ui";
@@ -1302,7 +1302,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  if (!window.localStorage.getItem(firstMessageKey)) {
  window.localStorage.setItem(firstMessageKey, "1");
  void stampAgentFirstUsage(skey);
- posthog.capture("agent_first_message_sent", {
+ captureClient("agent_first_message_sent", {
  box_id: skey,
  agent_kind: agentKind,
  lane: "hivra",

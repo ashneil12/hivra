@@ -3,7 +3,7 @@ import type { ManagedVeniceWalletSummary } from "@/components/billing/ManagedVen
 import type { BrowserWalletProvider } from "@/lib/client/wallet-provider-errors";
 import { readJsonWithDiagnostics } from "@/lib/client/json-response-diagnostics";
 import { normalizeManagedVeniceTopUpAmount } from "@/lib/venice/managed-credit-topup";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 /**
  * Pure formatters, validators, payload readers and feature-flag gates for the
@@ -48,7 +48,7 @@ export const CREDIT_TOP_UP_PACKAGES = [
 // analytics must never make billing controls fail closed.
 export function captureBillingEvent(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort instrumentation only.
   }
