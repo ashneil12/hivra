@@ -179,6 +179,7 @@ export function runCli(argv = process.argv.slice(2)) {
           env: { ...process.env, NODE_OPTIONS: nodeOptions },
           stdio: "pipe",
           encoding: "utf8",
+          maxBuffer: 32 * 1024 * 1024,
         }
       );
       report.steps.push({ kind: "jest", files: plan.unitTests, status: "passed" });
@@ -201,6 +202,7 @@ export function runCli(argv = process.argv.slice(2)) {
         env: { ...process.env, E2E_BASE_URL: plan.baseUrl },
         stdio: "pipe",
         encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
       });
       report.steps.push({ kind: "playwright", specs: relSpecs, status: "passed" });
     } catch (err) {

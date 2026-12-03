@@ -12,6 +12,7 @@ import {
   armImmediateReturnRecovery,
   consumeScheduledAttempt,
   evaluateRecoveryStep,
+  type DesktopConnectionStatus,
 } from "./remote-desktop-recovery-machine";
 
 import { HivraDesktopViewport } from "./HivraDesktopViewport";
@@ -31,20 +32,7 @@ import {
   type DesktopStreamingMode,
 } from "@/lib/remote-computers/streaming-mode-preference";
 
-type ConnectionState =
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "reconnecting"
-  | "unavailable"
-  | "blocked"
-  | "preparing"
-  | "prepare-failed"
-  | "prepare-paused"
-  | "prepare-pending"
-  | "upgrade-required"
-  | "desktop-upgrade-required"
-  | "failed";
+type ConnectionState = DesktopConnectionStatus;
 
 type IssuedSession = {
   id: string;

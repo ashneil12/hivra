@@ -1,4 +1,4 @@
-import { RuleTester } from "eslint";
+import { RuleTester, type Rule } from "eslint";
 import * as tsParser from "@typescript-eslint/parser";
 import { hivraRatchetPlugin } from "../eslint-rules/slop-ratchet-guards.cjs";
 import {
@@ -18,7 +18,7 @@ const ruleTester = new RuleTester({
 
 ruleTester.run(
   "no-server-import-in-client",
-  hivraRatchetPlugin.rules["no-server-import-in-client"],
+  hivraRatchetPlugin.rules["no-server-import-in-client"] as unknown as Rule.RuleModule,
   {
     valid: [
       { code: 'import type { Foo } from "@/lib/services/instance-service";' },
@@ -44,7 +44,7 @@ ruleTester.run(
 
 ruleTester.run(
   "no-ui-import-in-services",
-  hivraRatchetPlugin.rules["no-ui-import-in-services"],
+  hivraRatchetPlugin.rules["no-ui-import-in-services"] as unknown as Rule.RuleModule,
   {
     valid: [
       { code: 'import { createAdminClient } from "@/lib/supabase/admin";' },
@@ -65,7 +65,7 @@ ruleTester.run(
 
 ruleTester.run(
   "no-new-use-effect",
-  hivraRatchetPlugin.rules["no-new-use-effect"],
+  hivraRatchetPlugin.rules["no-new-use-effect"] as unknown as Rule.RuleModule,
   {
     valid: [
       {
@@ -94,7 +94,7 @@ ruleTester.run(
 
 ruleTester.run(
   "no-new-raw-timers",
-  hivraRatchetPlugin.rules["no-new-raw-timers"],
+  hivraRatchetPlugin.rules["no-new-raw-timers"] as unknown as Rule.RuleModule,
   {
     valid: [
       {

@@ -519,7 +519,7 @@
     "src/components/hivra/HivraChat.tsx": 1987,
     "src/components/hivra/HivraConsoleDesktop.tsx": 913,
     "src/components/hivra/HivraManage.tsx": 2002,
-    "src/components/hivra/HivraRemoteDesktop.tsx": 1741,
+    "src/components/hivra/HivraRemoteDesktop.tsx": 1729,
     "src/components/hivra/chat/ModelPicker.tsx": 995,
     "src/components/infrastructure/HetznerCloudCapacityDialog.tsx": 1636,
     "src/components/infrastructure/InfrastructureConnectionWizard.tsx": 1330,

@@ -1,10 +1,16 @@
 export type DesktopConnectionStatus =
   | "connecting"
   | "connected"
-  | "preparing"
-  | "reconnecting"
   | "disconnected"
+  | "reconnecting"
   | "unavailable"
+  | "blocked"
+  | "preparing"
+  | "prepare-failed"
+  | "prepare-paused"
+  | "prepare-pending"
+  | "upgrade-required"
+  | "desktop-upgrade-required"
   | "failed";
 
 export interface RecoveryMachineState {
