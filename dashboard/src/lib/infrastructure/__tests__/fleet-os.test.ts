@@ -27,7 +27,13 @@ jest.mock("@/lib/hivra/gvisor-computer-service", () => ({
 import { encryptSecret } from "@/lib/crypto";
 import { DEFAULT_LAN_HOST_SETTINGS, type LanHostNodeSummary } from "@/lib/infrastructure/lan-hosts";
 import {
+  createFleetProject,
   dispatchFleetWorkload,
+  FleetChatCompletionRequestSchema,
+  FleetHttpError,
+  formatSecretPreview,
+  isSafeHttpProxyPath,
+  isValidRemotePeerTarget,
   resolveSecretsForHostExecution,
   routeFleetChatCompletion,
   selectBestFleetHost,
@@ -36,7 +42,7 @@ import {
 function makeChain(result: { data: unknown; error: unknown }) {
   const chain: Record<string, jest.Mock> = {};
   const self = () => chain;
-  for (const m of ["select", "insert", "update", "upsert", "delete", "eq", "in", "order", "limit"]) {
+  for (const m of ["select", "insert", "update", "upsert", "delete", "eq", "neq", "in", "not", "is", "order", "limit"]) {
     chain[m] = jest.fn(self);
   }
   chain.then = jest.fn((resolve: (v: unknown) => void) => Promise.resolve(result).then(resolve));
@@ -200,5 +206,123 @@ describe("Fleet OS service", () => {
       "00000000-0000-4000-8000-000000000401",
       ["/bin/sh", "-lc", "pytest -q"],
     );
+  });
+
+  it("masks short/medium secrets without leaking plaintext and validates remote peer targets & proxy paths", () => {
+    expect(formatSecretPreview("short")).toBe("••••");
+    expect(formatSecretPreview("123456789012345")).toBe("••••");
+    expect(formatSecretPreview("sk-live-secret-value-9876")).toBe("••••9876");
+
+    expect(isValidRemotePeerTarget("~/.ssh")).toBe(false);
+    expect(isValidRemotePeerTarget("/etc/passwd")).toBe(false);
+    expect(isValidRemotePeerTarget("C:\\Users\\dev")).toBe(false);
+    expect(isValidRemotePeerTarget("dev@mac-machine:~/Projects/app")).toBe(true);
+    expect(isValidRemotePeerTarget("ssh://dev@mac-machine/srv/projects/app")).toBe(true);
+    expect(isValidRemotePeerTarget("docker://devbox/workspace")).toBe(true);
+
+    expect(isSafeHttpProxyPath("/health?ok=1")).toBe(true);
+    expect(isSafeHttpProxyPath("/bad path")).toBe(false);
+    expect(isSafeHttpProxyPath("/bad\r\n")).toBe(false);
+  });
+
+  it("blocks cross-tenant host IDOR when creating Fleet OS resources", async () => {
+    mockFrom.mockReturnValueOnce(makeChain({ data: [], error: null }));
+    await expect(
+      createFleetProject("user_1", {
+        name: "IDOR Test",
+        slug: "idor-test",
+        alphaHostId: "00000000-0000-4000-8000-000000000999",
+        alphaPath: "~/app",
+        peerTargets: [],
+        ignorePatterns: [],
+        syncMode: "two-way-safe",
+      }),
+    ).rejects.toThrow(FleetHttpError);
+  });
+
+  it("accepts OpenAI SDK extra fields, rejects stream:true, and does not cool down healthy accounts on caller 400", async () => {
+    const parsed = FleetChatCompletionRequestSchema.parse({
+      model: "gpt-5",
+      messages: [{ role: "user", content: "hi" }],
+      top_p: 0.9,
+      user: "agent-1",
+    });
+    expect(parsed.model).toBe("gpt-5");
+
+    await expect(
+      routeFleetChatCompletion("user_1", {
+        model: "gpt-5",
+        messages: [{ role: "user", content: "hi" }],
+        stream: true,
+      }),
+    ).rejects.toThrow(/Streaming completions/i);
+
+    const updateChain = makeChain({ data: null, error: null });
+    mockFrom
+      .mockReturnValueOnce(
+        makeChain({
+          data: [
+            {
+              id: "acc-openai",
+              label: "OpenAI",
+              provider: "openai",
+              encrypted_api_key: encryptSecret("sk-valid-key-1234567890"),
+              models: ["gpt-5"],
+              priority: 10,
+              enabled: true,
+              cooldown_until: null,
+              total_requests: 0,
+            },
+            {
+              id: "acc-backup",
+              label: "Backup",
+              provider: "openrouter",
+              encrypted_api_key: encryptSecret("sk-or-backup-1234567890"),
+              models: ["*"],
+              priority: 20,
+              enabled: true,
+              cooldown_until: null,
+              total_requests: 0,
+            },
+          ],
+          error: null,
+        }),
+      )
+      .mockReturnValue(updateChain);
+
+    const fetchImpl = jest.fn(async () => new Response("bad request", { status: 400 })) as unknown as typeof fetch;
+    await expect(
+      routeFleetChatCompletion("user_1", { model: "gpt-5", messages: [{ role: "user", content: "hi" }] }, { fetchImpl }),
+    ).rejects.toThrow(/HTTP 400/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(updateChain.update).not.toHaveBeenCalled();
+  });
+
+  it("enforces cross-domain scopes and rejects secretsEnv on cloud overflow in dispatchFleetWorkload", async () => {
+    await expect(
+      dispatchFleetWorkload(
+        "user_1",
+        { command: "echo hi", requireGpu: false, allowCloudOverflow: true, secretsEnv: "prod" },
+        { allowLanHost: true, allowCloudOverflow: true, allowSecrets: false },
+      ),
+    ).rejects.toThrow(/secrets:write/i);
+
+    mockListLanHostNodes.mockResolvedValueOnce([]);
+    await expect(
+      dispatchFleetWorkload(
+        "user_1",
+        { command: "echo hi", requireGpu: false, allowCloudOverflow: true, secretsEnv: "prod" },
+        { allowLanHost: true, allowCloudOverflow: true, allowSecrets: true },
+      ),
+    ).rejects.toThrow(/only supported on paired LAN hosts/i);
+
+    mockListLanHostNodes.mockResolvedValueOnce([]);
+    await expect(
+      dispatchFleetWorkload(
+        "user_1",
+        { command: "echo hi", requireGpu: false, allowCloudOverflow: true },
+        { allowLanHost: true, allowCloudOverflow: false, allowSecrets: false },
+      ),
+    ).rejects.toThrow(/computers:exec/i);
   });
 });

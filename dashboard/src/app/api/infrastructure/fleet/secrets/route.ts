@@ -4,8 +4,10 @@ export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import {
+  FleetHttpError,
   FleetSecretUpsertSchema,
   listFleetSecrets,
   upsertFleetSecret,
@@ -39,6 +41,13 @@ export async function POST(request: NextRequest) {
     const resolved = await resolveHubUserId(request);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "secrets:write")) return noStore(apiError("Token lacks secrets:write scope.", 403));
+    const rateLimit = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "fleet_secrets_post",
+      userId: resolved.userId,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (rateLimit) return noStore(rateLimit);
     if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
@@ -52,6 +61,7 @@ export async function POST(request: NextRequest) {
     const secret = await upsertFleetSecret(resolved.userId, validated.data);
     return noStore(apiSuccess({ secret }, 201));
   } catch (error) {
+    if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
     return noStore(apiError(error instanceof Error ? error.message : "Failed to store fleet secret.", 500));
   }
 }

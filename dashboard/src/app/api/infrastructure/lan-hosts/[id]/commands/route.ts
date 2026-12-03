@@ -6,9 +6,12 @@ import type { NextRequest } from "next/server";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
-import { resolveSecretsForHostExecution } from "@/lib/infrastructure/fleet-os";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { isValidUuid, resolveSecretsForHostExecution } from "@/lib/infrastructure/fleet-os";
 import {
   LanHostCommandCreateSchema,
+  getLanHostCommandById,
+  isLanHostOnline,
   listLanHostCommands,
   queueLanHostCommand,
 } from "@/lib/infrastructure/lan-hosts";
@@ -33,6 +36,14 @@ export async function GET(
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:read")) return noStore(apiError("Token lacks hosts:read scope.", 403));
     const { id } = await context.params;
+    if (!isValidUuid(id)) return noStore(apiError("Invalid host identifier.", 400));
+    const commandId = request.nextUrl.searchParams.get("commandId");
+    if (commandId) {
+      if (!isValidUuid(commandId)) return noStore(apiError("Invalid command identifier.", 400));
+      const command = await getLanHostCommandById(userId, id, commandId);
+      if (!command) return noStore(apiError("Host command not found.", 404));
+      return noStore(apiSuccess({ command, commands: [command] }));
+    }
     const limitParam = Number(request.nextUrl.searchParams.get("limit") || "20");
     const commands = await listLanHostCommands(
       userId,
@@ -62,7 +73,16 @@ export async function POST(
       return noStore(apiError("Content-Type must be application/json.", 415));
     }
 
+    const rateLimit = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "lan_host_commands_post",
+      userId,
+      limit: 120,
+      windowMs: 60_000,
+    });
+    if (rateLimit) return noStore(rateLimit);
+
     const { id } = await context.params;
+    if (!isValidUuid(id)) return noStore(apiError("Invalid host identifier.", 400));
     const parsed = await readBoundedJson(request, 512 * 1024);
     if (!parsed.ok) return noStore(apiError("Invalid command payload.", 400));
 
@@ -80,24 +100,49 @@ export async function POST(
     }
 
     let commandPayload = validated.data.command;
-    if (validated.data.secretsEnv && (kind === "shell" || kind === "job_start")) {
-      const injected = await resolveSecretsForHostExecution(userId, {
-        environment: validated.data.secretsEnv,
-        projectSlug: validated.data.projectSlug || "",
-        hostId: id,
-      });
-      if (Object.keys(injected).length > 0) {
+    if (validated.data.secretsEnv) {
+      if (!hasCliScope(resolved, "secrets:write")) {
+        return noStore(apiError("Token lacks secrets:write scope.", 403));
+      }
+      if (kind === "shell" || kind === "job_start") {
+        let parsedJob: Record<string, unknown> | null = null;
         if (kind === "job_start") {
-          const parsedJob = commandPayload.trim().startsWith("{")
-            ? (JSON.parse(commandPayload) as Record<string, unknown>)
-            : { command: commandPayload };
-          const mergedEnv = {
-            ...(parsedJob.env && typeof parsedJob.env === "object" ? (parsedJob.env as Record<string, string>) : {}),
-            ...injected,
-          };
-          commandPayload = JSON.stringify({ ...parsedJob, env: mergedEnv });
-        } else {
-          commandPayload = JSON.stringify({ __hivraShellEnvelope: 1, command: commandPayload, env: injected });
+          if (commandPayload.trim().startsWith("{")) {
+            try {
+              const rawParsed = JSON.parse(commandPayload);
+              if (!rawParsed || typeof rawParsed !== "object" || Array.isArray(rawParsed)) {
+                return noStore(apiError("Invalid job_start JSON payload.", 400));
+              }
+              parsedJob = rawParsed as Record<string, unknown>;
+            } catch {
+              return noStore(apiError("Invalid job_start JSON payload.", 400));
+            }
+          } else {
+            parsedJob = { command: commandPayload };
+          }
+        }
+        const hostOnlineState = await isLanHostOnline(userId, id);
+        if (!hostOnlineState.exists) {
+          return noStore(apiError("Host node not found.", 404));
+        }
+        if (!hostOnlineState.online) {
+          return noStore(apiError("Cannot inject secrets into an offline host; start the host daemon first.", 409));
+        }
+        const injected = await resolveSecretsForHostExecution(userId, {
+          environment: validated.data.secretsEnv,
+          projectSlug: validated.data.projectSlug || "",
+          hostId: id,
+        });
+        if (Object.keys(injected).length > 0) {
+          if (kind === "job_start" && parsedJob) {
+            const mergedEnv = {
+              ...(parsedJob.env && typeof parsedJob.env === "object" ? (parsedJob.env as Record<string, string>) : {}),
+              ...injected,
+            };
+            commandPayload = JSON.stringify({ ...parsedJob, env: mergedEnv });
+          } else {
+            commandPayload = JSON.stringify({ __hivraShellEnvelope: 1, command: commandPayload, env: injected });
+          }
         }
       }
     }
@@ -106,7 +151,10 @@ export async function POST(
       userId,
       id,
       { ...validated.data, command: commandPayload },
-      { isAgentCaller: resolved?.authMethod === "cli_token" },
+      {
+        isAgentCaller: resolved?.authMethod === "cli_token",
+        requireOnline: Boolean(validated.data.secretsEnv),
+      },
     );
     return noStore(apiSuccess({ command }, 201));
   } catch (error) {
@@ -114,6 +162,7 @@ export async function POST(
     const status =
       message.includes("not found") ? 404 :
       message.includes("paused") ? 403 :
+      message.includes("offline host") ? 409 :
       message.includes("disabled") || message.includes("empty") ? 400 :
       500;
     return noStore(apiError(message, status));

@@ -81,7 +81,9 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<FleetTab>("projects");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
   const [projects, setProjects] = useState<FleetProject[]>([]);
   const [previews, setPreviews] = useState<FleetPreview[]>([]);
@@ -91,6 +93,8 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   // Form states
   const defaultHostId = hosts[0]?.id ?? "";
+  const resolveHostId = (selected: string) =>
+    hosts.some((h) => h.id === selected) ? selected : defaultHostId;
   const [projName, setProjName] = useState("");
   const [projSlug, setProjSlug] = useState("");
   const [projHostId, setProjHostId] = useState("");
@@ -125,9 +129,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
   const [dispatchSecretsEnv, setDispatchSecretsEnv] = useState("");
   const [dispatchOutput, setDispatchOutput] = useState<string | null>(null);
 
-  const loadTab = useCallback(async (targetTab: FleetTab) => {
+  const loadTab = useCallback(async (targetTab: FleetTab, { preserveSuccess = false } = {}) => {
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    if (!preserveSuccess) setSuccessMsg(null);
     try {
       const endpoint =
         targetTab === "projects"
@@ -148,7 +153,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       if (targetTab === "secrets") setSecrets((body.data?.secrets as FleetSecret[]) ?? []);
       if (targetTab === "services") setServices((body.data?.services as FleetService[]) ?? []);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not load Fleet OS tab.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not load Fleet OS tab.");
     } finally {
       setBusy(false);
     }
@@ -162,15 +167,51 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   function handleSelectTab(next: FleetTab) {
     setTab(next);
+    setConfirmDeleteKey(null);
     void loadTab(next);
+  }
+
+  async function deleteResource(targetTab: FleetTab, endpoint: string, label: string) {
+    const key = `${targetTab}:${endpoint}`;
+    if (confirmDeleteKey !== key) {
+      setConfirmDeleteKey(key);
+      return;
+    }
+    setConfirmDeleteKey(null);
+    setBusy(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await fetch(endpoint, { method: "DELETE" });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `Failed to remove ${label}.`);
+      setSuccessMsg(`Removed ${label}.`);
+      await loadTab(targetTab, { preserveSuccess: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `Failed to remove ${label}.`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function createProject(e: React.FormEvent) {
     e.preventDefault();
-    const alphaHostId = projHostId || defaultHostId;
-    if (!alphaHostId || !projName.trim() || !projSlug.trim()) return;
+    const alphaHostId = resolveHostId(projHostId);
+    if (!alphaHostId) {
+      setErrorMsg("Pair at least one host before creating a shared project.");
+      return;
+    }
+    if (!projName.trim() || !projSlug.trim() || !projPath.trim()) {
+      setErrorMsg("Enter a project name, slug, and primary folder path.");
+      return;
+    }
+    if (!projPeer.trim()) {
+      setErrorMsg("Enter a remote Mutagen peer target (e.g. user@mac-machine:~/Projects/app).");
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const res = await fetch("/api/infrastructure/fleet/projects", {
         method: "POST",
@@ -180,7 +221,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
           slug: projSlug.trim().toLowerCase(),
           alphaHostId,
           alphaPath: projPath.trim(),
-          peerTargets: projPeer.trim() ? [{ target: projPeer.trim() }] : [],
+          peerTargets: [{ target: projPeer.trim() }],
         }),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -188,9 +229,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       setProjName("");
       setProjSlug("");
       setProjPeer("");
-      await loadTab("projects");
+      setSuccessMsg("Shared project added.");
+      await loadTab("projects", { preserveSuccess: true });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to create shared project.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to create shared project.");
     } finally {
       setBusy(false);
     }
@@ -198,7 +240,8 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function runProjectAction(projectId: string, action: "sync_now" | "pause" | "resume") {
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const res = await fetch(`/api/infrastructure/fleet/projects/${projectId}`, {
         method: "POST",
@@ -207,10 +250,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(body.error || "Sync action failed.");
-      setNotice(`Queued ${action} on host.`);
-      await loadTab("projects");
+      setSuccessMsg(`Queued ${action} on host.`);
+      await loadTab("projects", { preserveSuccess: true });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Sync action failed.");
+      setErrorMsg(err instanceof Error ? err.message : "Sync action failed.");
     } finally {
       setBusy(false);
     }
@@ -218,10 +261,14 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function createPreview(e: React.FormEvent) {
     e.preventDefault();
-    const hostId = prevHostId || defaultHostId;
-    if (!hostId || !prevLabel.trim() || !prevSlug.trim()) return;
+    const hostId = resolveHostId(prevHostId);
+    if (!hostId || !prevLabel.trim() || !prevSlug.trim()) {
+      setErrorMsg("Enter a preview label, slug, and select a host.");
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const res = await fetch("/api/infrastructure/fleet/previews", {
         method: "POST",
@@ -237,9 +284,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       if (!res.ok) throw new Error(body.error || "Failed to create preview link.");
       setPrevLabel("");
       setPrevSlug("");
-      await loadTab("previews");
+      setSuccessMsg("Private preview link created.");
+      await loadTab("previews", { preserveSuccess: true });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to create preview link.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to create preview link.");
     } finally {
       setBusy(false);
     }
@@ -247,18 +295,31 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function createModelAccount(e: React.FormEvent) {
     e.preventDefault();
-    if (!modLabel.trim()) return;
+    const isLocal = modProvider === "ollama-host" || modProvider === "vllm-host";
+    const resolvedLocalHostId = resolveHostId(modHostId);
+    if (!modLabel.trim()) {
+      setErrorMsg("Enter an account label.");
+      return;
+    }
+    if (isLocal && !resolvedLocalHostId) {
+      setErrorMsg("Select a paired host for local model routing.");
+      return;
+    }
+    if (!isLocal && !modKey.trim()) {
+      setErrorMsg("Enter an API key for this cloud model provider.");
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
-      const isLocal = modProvider === "ollama-host" || modProvider === "vllm-host";
       const res = await fetch("/api/infrastructure/fleet/models", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           label: modLabel.trim(),
           provider: modProvider,
-          ...(isLocal ? { hostId: modHostId || defaultHostId } : { apiKey: modKey.trim() }),
+          ...(isLocal ? { hostId: resolvedLocalHostId } : { apiKey: modKey.trim() }),
           models: modModels.split(",").map((s) => s.trim()).filter(Boolean),
         }),
       });
@@ -267,9 +328,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       setModLabel("");
       setModKey("");
       setModModels("");
-      await loadTab("models");
+      setSuccessMsg("Model account added to gateway pool.");
+      await loadTab("models", { preserveSuccess: true });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to add model account.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to add model account.");
     } finally {
       setBusy(false);
     }
@@ -277,9 +339,13 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function saveSecret(e: React.FormEvent) {
     e.preventDefault();
-    if (!secKeyName.trim() || !secValue.trim()) return;
+    if (!secKeyName.trim() || !secValue.trim()) {
+      setErrorMsg("Enter both a secret key name and value.");
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const res = await fetch("/api/infrastructure/fleet/secrets", {
         method: "POST",
@@ -295,9 +361,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       if (!res.ok) throw new Error(body.error || "Failed to save secret.");
       setSecKeyName("");
       setSecValue("");
-      await loadTab("secrets");
+      setSuccessMsg("Encrypted secret saved.");
+      await loadTab("secrets", { preserveSuccess: true });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to save secret.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save secret.");
     } finally {
       setBusy(false);
     }
@@ -305,10 +372,14 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function pinService(e: React.FormEvent) {
     e.preventDefault();
-    const hostId = svcHostId || defaultHostId;
-    if (!hostId || !svcName.trim()) return;
+    const hostId = resolveHostId(svcHostId);
+    if (!hostId || !svcName.trim()) {
+      setErrorMsg("Enter a service name and select a host.");
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const res = await fetch("/api/infrastructure/fleet/services", {
         method: "POST",
@@ -327,9 +398,28 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       setSvcName("");
       setSvcShareUri("");
       setSvcMountPoint("");
-      await loadTab("services");
+      setSuccessMsg("Service pinned to network board.");
+      await loadTab("services", { preserveSuccess: true });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to pin service.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to pin service.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkServiceHealth(serviceId: string, serviceName: string) {
+    setBusy(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await fetch(`/api/infrastructure/fleet/services/${serviceId}`, { method: "POST" });
+      const body = (await res.json().catch(() => ({}))) as { data?: { service?: FleetService }; error?: string };
+      if (!res.ok) throw new Error(body.error || "Health check failed.");
+      const status = body.data?.service?.status ?? "checked";
+      setSuccessMsg(`${serviceName}: ${status}`);
+      await loadTab("services", { preserveSuccess: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Health check failed.");
     } finally {
       setBusy(false);
     }
@@ -337,9 +427,13 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function runOverflowDispatch(e: React.FormEvent) {
     e.preventDefault();
-    if (!dispatchCmd.trim()) return;
+    if (!dispatchCmd.trim()) {
+      setErrorMsg("Enter a command to dispatch.");
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     setDispatchOutput(null);
     try {
       const res = await fetch("/api/infrastructure/fleet/dispatch", {
@@ -355,9 +449,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       const body = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: string };
       if (!res.ok) throw new Error(body.error || "Dispatch failed.");
       setDispatchOutput(JSON.stringify(body.data, null, 2));
+      setSuccessMsg("Workload dispatched.");
       setDispatchCmd("");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Dispatch failed.");
+      setErrorMsg(err instanceof Error ? err.message : "Dispatch failed.");
     } finally {
       setBusy(false);
     }
@@ -419,14 +514,15 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
             ))}
           </div>
 
-          {notice ? <p style={{ margin: 0, fontSize: 12, color: "#b91c1c" }}>{notice}</p> : null}
+          {errorMsg ? <p style={{ margin: 0, fontSize: 12, color: "#b91c1c" }}>{errorMsg}</p> : null}
+          {successMsg ? <p style={{ margin: 0, fontSize: 12, color: "#15803d" }}>{successMsg}</p> : null}
 
           {tab === "projects" ? (
             <div style={{ display: "grid", gap: 10, fontSize: 12 }}>
               <form onSubmit={createProject} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <input placeholder="Project name (e.g. Pluto)" value={projName} onChange={(e) => setProjName(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }} />
                 <input placeholder="slug (e.g. pluto)" value={projSlug} onChange={(e) => setProjSlug(e.target.value)} style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }} />
-                <select aria-label="Primary sync host" value={projHostId || defaultHostId} onChange={(e) => setProjHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
+                <select aria-label="Primary sync host" value={resolveHostId(projHostId)} onChange={(e) => setProjHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
                   {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
                 </select>
                 <input placeholder="Alpha path (~/Projects/pluto)" value={projPath} onChange={(e) => setProjPath(e.target.value)} style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }} />
@@ -444,8 +540,11 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                       <strong>{p.name}</strong> (<code>{p.slug}</code>) · {p.status} · {hostNameById.get(p.alphaHostId) ?? p.alphaHostId}:<code>{p.alphaPath}</code>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
-                      <button type="button" onClick={() => void runProjectAction(p.id, "sync_now")} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>Sync Now</button>
-                      <button type="button" onClick={() => void runProjectAction(p.id, p.status === "paused" ? "resume" : "pause")} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>{p.status === "paused" ? "Resume" : "Pause"}</button>
+                      <button type="button" disabled={busy} onClick={() => void runProjectAction(p.id, "sync_now")} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>Sync Now</button>
+                      <button type="button" disabled={busy} onClick={() => void runProjectAction(p.id, p.status === "paused" ? "resume" : "pause")} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>{p.status === "paused" ? "Resume" : "Pause"}</button>
+                      <button type="button" disabled={busy} onClick={() => void deleteResource("projects", `/api/infrastructure/fleet/projects/${p.id}`, p.name)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
+                        {confirmDeleteKey === `projects:/api/infrastructure/fleet/projects/${p.id}` ? "Confirm Delete" : "Delete"}
+                      </button>
                     </div>
                   </div>
                 ))
@@ -458,7 +557,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
               <form onSubmit={createPreview} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <input placeholder="Preview label (e.g. Ras Cloud)" value={prevLabel} onChange={(e) => setPrevLabel(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }} />
                 <input placeholder="slug (e.g. ras-cloud)" value={prevSlug} onChange={(e) => setPrevSlug(e.target.value)} style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }} />
-                <select aria-label="Preview host" value={prevHostId || defaultHostId} onChange={(e) => setPrevHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
+                <select aria-label="Preview host" value={resolveHostId(prevHostId)} onChange={(e) => setPrevHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
                   {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
                 </select>
                 <input type="number" aria-label="Preview port" value={prevPort} onChange={(e) => setPrevPort(e.target.value)} style={{ width: 84, padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }} />
@@ -475,9 +574,14 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                       <strong>{pr.label}</strong> (<code>:{pr.targetPort}</code> on {hostNameById.get(pr.hostId) ?? pr.hostId})
                       {pr.tailnetDirectUrl ? <> · Tailnet: <code>{pr.tailnetDirectUrl}</code></> : null}
                     </div>
-                    <a href={pr.proxyPath} target="_blank" rel="noreferrer" style={{ padding: "3px 8px", fontSize: 11, border: "1px solid currentColor", textDecoration: "none" }}>
-                      Open Private Tunnel
-                    </a>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <a href={pr.proxyPath} target="_blank" rel="noreferrer" style={{ padding: "3px 8px", fontSize: 11, border: "1px solid currentColor", textDecoration: "none" }}>
+                        Open Private Tunnel
+                      </a>
+                      <button type="button" disabled={busy} onClick={() => void deleteResource("previews", `/api/infrastructure/fleet/previews/${pr.id}`, pr.label)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
+                        {confirmDeleteKey === `previews:/api/infrastructure/fleet/previews/${pr.id}` ? "Confirm Delete" : "Delete"}
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -499,7 +603,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                   <option value="vllm-host">Local vLLM Host</option>
                 </select>
                 {modProvider === "ollama-host" || modProvider === "vllm-host" ? (
-                  <select aria-label="Local model host" value={modHostId || defaultHostId} onChange={(e) => setModHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
+                  <select aria-label="Local model host" value={resolveHostId(modHostId)} onChange={(e) => setModHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
                     {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
                   </select>
                 ) : (
@@ -518,7 +622,11 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                     <div>
                       <strong>{m.label}</strong> · <code>{m.provider}</code> · priority {m.priority} · {m.inCooldown ? "COOLDOWN" : "READY"} · {m.totalRequests} reqs
                       {m.keyPreview ? <> · <code>{m.keyPreview}</code></> : null}
+                      {m.lastError ? <div style={{ color: "#b91c1c", fontSize: 11, marginTop: 2 }}>Last error: {m.lastError}</div> : null}
                     </div>
+                    <button type="button" disabled={busy} onClick={() => void deleteResource("models", `/api/infrastructure/fleet/models/${m.id}`, m.label)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
+                      {confirmDeleteKey === `models:/api/infrastructure/fleet/models/${m.id}` ? "Confirm Delete" : "Delete"}
+                    </button>
                   </div>
                 ))
               )}
@@ -547,6 +655,9 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                     <div>
                       <code>{s.environment}{s.projectSlug ? `/${s.projectSlug}` : ""}</code> · <strong>{s.keyName}</strong> · <code>{s.valuePreview}</code>
                     </div>
+                    <button type="button" disabled={busy} onClick={() => void deleteResource("secrets", `/api/infrastructure/fleet/secrets/${s.id}`, s.keyName)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
+                      {confirmDeleteKey === `secrets:/api/infrastructure/fleet/secrets/${s.id}` ? "Confirm Delete" : "Delete"}
+                    </button>
                   </div>
                 ))
               )}
@@ -565,7 +676,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                   <option value="database">Database</option>
                   <option value="nas-share">NAS Storage Share</option>
                 </select>
-                <select aria-label="Service host" value={svcHostId || defaultHostId} onChange={(e) => setSvcHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
+                <select aria-label="Service host" value={resolveHostId(svcHostId)} onChange={(e) => setSvcHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
                   {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
                 </select>
                 {svcKind === "nas-share" ? (
@@ -590,6 +701,14 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                       {svc.port ? <> · <code>:{svc.port}</code></> : null}
                       {svc.shareUri ? <> · <code>{svc.shareUri}</code></> : null}
                       {" · "}<strong>{svc.status}</strong>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button type="button" disabled={busy} onClick={() => void checkServiceHealth(svc.id, svc.name)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>
+                        Check Health
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void deleteResource("services", `/api/infrastructure/fleet/services/${svc.id}`, svc.name)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
+                        {confirmDeleteKey === `services:/api/infrastructure/fleet/services/${svc.id}` ? "Confirm Delete" : "Delete"}
+                      </button>
                     </div>
                   </div>
                 ))

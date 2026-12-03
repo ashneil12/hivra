@@ -8,6 +8,7 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 import {
   createFleetProject,
   FleetProjectCreateSchema,
+  FleetHttpError,
   listFleetProjects,
 } from "@/lib/infrastructure/fleet-os";
 import {
@@ -52,6 +53,7 @@ export async function POST(request: NextRequest) {
     const project = await createFleetProject(resolved.userId, validated.data);
     return noStore(apiSuccess({ project }, 201));
   } catch (error) {
+    if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
     return noStore(apiError(error instanceof Error ? error.message : "Failed to create shared project.", 500));
   }
 }

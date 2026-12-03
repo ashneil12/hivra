@@ -26,11 +26,54 @@ import {
   planAgentSubnet,
 } from "./sandbox-network.mjs";
 
+const BOOLEAN_FLAGS = new Set([
+  "json",
+  "help",
+  "dry-run",
+  "no-browser",
+  "no-power",
+  "no-commands",
+  "no-screen",
+  "restore-power",
+  "gpu",
+  "no-overflow",
+  "lid-closed",
+  "lan",
+]);
+
+function remoteCommandStartIndex(positionals, flags) {
+  const cmd = positionals[0];
+  const sub = positionals[1];
+  if (cmd === "exec") {
+    return typeof flags.computer === "string" && flags.computer.trim() ? 1 : 2;
+  }
+  if (cmd === "jobs" && sub === "start") {
+    return 3;
+  }
+  if (cmd === "fleet" && sub === "dispatch") {
+    return 2;
+  }
+  return Infinity;
+}
+
 export function parseFlags(argv) {
   const positionals = [];
   const flags = {};
+  let passthrough = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
+    if (passthrough) {
+      positionals.push(token);
+      continue;
+    }
+    if (token === "--") {
+      passthrough = true;
+      continue;
+    }
+    if (positionals.length > remoteCommandStartIndex(positionals, flags)) {
+      positionals.push(token);
+      continue;
+    }
     if (token.startsWith("--")) {
       const body = token.slice(2);
       const eqIdx = body.indexOf("=");
@@ -40,7 +83,7 @@ export function parseFlags(argv) {
       } else {
         const key = body;
         const next = argv[i + 1];
-        if (!next || next.startsWith("--")) {
+        if (BOOLEAN_FLAGS.has(key) || !next || next.startsWith("--")) {
           flags[key] = true;
         } else {
           flags[key] = next;
@@ -49,6 +92,9 @@ export function parseFlags(argv) {
       }
     } else {
       positionals.push(token);
+      if (positionals.length > remoteCommandStartIndex(positionals, flags)) {
+        passthrough = true;
+      }
     }
   }
   return { positionals, flags };
@@ -84,20 +130,20 @@ function helpText() {
     "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
     "  hivra hosts list [--json]",
     "  hivra hosts pair <lan-ip> --code <CODE> [--port 41235] [--name <name>] [--json]",
-    "  hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]",
-    "  hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]",
+    "  hivra exec <host-name-or-id> [--cwd <dir>] [--secrets-env <env>] [--json] [--] <command...>",
+    "  hivra exec --computer <cloud-computer-name-or-id> [--json] [--] <command...>",
     "  hivra screen <host-name-or-id> [--json]",
     "  hivra files read <host-name-or-id> <remote-path> [--out <local-file>] [--json]",
     "  hivra files write <host-name-or-id> <local-file> <remote-path> [--json]",
-    "  hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2] [--json]",
+    "  hivra jobs start <host-name-or-id> [--cwd <dir>] [--env-from VAR1,VAR2] [--secrets-env <env>] [--] <command...>",
     "  hivra jobs list|logs|kill <host-name-or-id> [job-id] [--tail 200] [--json]",
     "  hivra services [list] <host-name-or-id> [--json]",
-    "  hivra sync <list|create|now|pause|resume|remove> [args...] [--json]",
+    "  hivra sync <list|create|now|status|pause|resume|remove> [args...] [--json]",
     "  hivra tailnet status [--json]",
     "  hivra previews <list|create|remove> [args...] [--json]",
     "  hivra models <list|add|remove|env> [args...] [--json]",
     "  hivra secrets <list|set|remove> [args...] [--json]",
-    "  hivra fleet <services|pin-service|dispatch> [args...] [--json]",
+    "  hivra fleet <services|pin-service|check-service|remove-service|dispatch> [args...] [--json]",
     "  hivra auth keys|revoke <key-id> [--json]",
     "  hivra hosts connect-hetzner --name <name> --token-env <VAR> [--json]",
     "  hivra targets list [--json]",
@@ -606,7 +652,7 @@ export async function runCli(
   }
 
   if (cmd === "doctor") {
-    const report = await runDoctor({ cliDir: stateDir, fetchImpl });
+    const report = await runDoctor({ cliDir: stateDir, homeDir, fetchImpl });
     if (json) {
       emit(report, { json: true, stdout });
     } else {
@@ -688,9 +734,11 @@ export async function runCli(
       return 0;
     }
     if (sub === "remove" || sub === "delete") {
-      const id = positionals[2];
-      if (!id) throw new Error("Usage: hivra sync remove <project-id>");
-      const res = await client.deleteFleetProject(id);
+      const idOrSlug = positionals[2];
+      if (!idOrSlug) throw new Error("Usage: hivra sync remove <project-id-or-slug>");
+      const projects = await client.listFleetProjects();
+      const target = projects.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
+      const res = await client.deleteFleetProject(target ? target.id : idOrSlug);
       emit(res, { json, stdout });
       return 0;
     }
@@ -742,9 +790,9 @@ export async function runCli(
     if (sub === "env") {
       const cfg = loadCliConfig(stateDir);
       if (!cfg.url) throw new Error("Not signed in. Run `hivra login --url https://hivra.cloud` first.");
-      const baseUrl = `${stripTrailingSlashes(cfg.url)}/api/infrastructure/fleet/models`;
+      const baseUrl = `${stripTrailingSlashes(cfg.url)}/api/infrastructure/fleet/models/v1`;
       const payload = {
-        gatewayCompletionsUrl: `${baseUrl}/completions`,
+        gatewayCompletionsUrl: `${baseUrl}/chat/completions`,
         OPENAI_BASE_URL: baseUrl,
         OPENAI_API_KEY: cfg.token || "<run hivra login>",
       };
@@ -845,6 +893,20 @@ export async function runCli(
       emit(pinned, { json, stdout });
       return 0;
     }
+    if (sub === "check-service") {
+      const serviceId = positionals[2];
+      if (!serviceId) throw new Error("Usage: hivra fleet check-service <service-id>");
+      const checked = await client.checkFleetServiceHealth(serviceId);
+      emit(checked, { json, stdout });
+      return 0;
+    }
+    if (sub === "remove-service" || sub === "delete-service") {
+      const serviceId = positionals[2];
+      if (!serviceId) throw new Error("Usage: hivra fleet remove-service <service-id>");
+      const removed = await client.deleteFleetService(serviceId);
+      emit(removed, { json, stdout });
+      return 0;
+    }
     if (sub === "dispatch") {
       const command = positionals.slice(2).join(" ").trim();
       if (!command) {
@@ -863,7 +925,7 @@ export async function runCli(
       emit(res, { json, stdout });
       return 0;
     }
-    throw new Error("Usage: hivra fleet <services|pin-service|dispatch>");
+    throw new Error("Usage: hivra fleet <services|pin-service|check-service|remove-service|dispatch>");
   }
 
   if (cmd === "auth") {

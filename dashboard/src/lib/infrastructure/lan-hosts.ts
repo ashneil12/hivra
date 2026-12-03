@@ -109,6 +109,48 @@ export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
   nasMountPoint: "",
 };
 
+export const FAIL_CLOSED_LAN_HOST_SETTINGS: LanHostSettings = {
+  lidClosedAwake: false,
+  allowRemoteCommands: false,
+  allowScreenStream: false,
+  allowAgents: false,
+  lanDiscoverable: false,
+  agentIsolationMode: "docker-subnet",
+  agentSubnetCidr: "10.240.42.0/24",
+  agentEgressPolicy: "offline",
+  workspaceRoot: "",
+  maxAgentCpu: 2,
+  maxAgentMemoryGb: 4,
+  machineRole: "general",
+  roleTags: [],
+  nasMountPoint: "",
+};
+
+export function parseStoredLanHostSettings(raw: unknown): LanHostSettings {
+  if (raw === null || raw === undefined) {
+    return { ...DEFAULT_LAN_HOST_SETTINGS };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...FAIL_CLOSED_LAN_HOST_SETTINGS };
+  }
+  const direct = LanHostSettingsSchema.safeParse(raw);
+  if (direct.success) {
+    return direct.data;
+  }
+  // Fail closed for corrupted or unrecognized settings payloads while salvaging valid fields.
+  const record = raw as Record<string, unknown>;
+  const salvaged: Record<string, unknown> = { ...FAIL_CLOSED_LAN_HOST_SETTINGS };
+  for (const [key, schema] of Object.entries(LanHostSettingsFields)) {
+    if (Object.prototype.hasOwnProperty.call(record, key)) {
+      const fieldResult = schema.safeParse(record[key]);
+      if (fieldResult.success) {
+        salvaged[key] = fieldResult.data;
+      }
+    }
+  }
+  return salvaged as LanHostSettings;
+}
+
 export const LanHostCommandKindSchema = z.enum([
   "shell",
   "screenshot",
@@ -188,6 +230,7 @@ export const LanHostRegisterSchema = z
     sshPort: z.number().int().min(1).max(65535).default(22),
     sshHostFingerprintSha256: z.string().trim().max(128).nullable().optional(),
     capabilities: LanHostCapabilitiesSchema.default({}),
+    settings: LanHostSettingsPatchSchema.optional(),
   })
   .strict();
 
@@ -298,10 +341,7 @@ function mapRow(row: Record<string, unknown>, nowMs = Date.now()): LanHostNodeSu
       row.capabilities && typeof row.capabilities === "object" && !Array.isArray(row.capabilities)
         ? (row.capabilities as LanHostCapabilities)
         : {},
-    settings: (() => {
-      const parsed = LanHostSettingsSchema.safeParse(row.settings ?? {});
-      return parsed.success ? parsed.data : DEFAULT_LAN_HOST_SETTINGS;
-    })(),
+    settings: parseStoredLanHostSettings(row.settings),
     status: computedStatus,
     lastSeenAt,
     createdAt: typeof row.created_at === "string" ? row.created_at : lastSeenAt,
@@ -327,34 +367,64 @@ export async function listLanHostNodes(userId: string): Promise<LanHostNodeSumma
 export async function registerLanHostNode(
   userId: string,
   input: z.infer<typeof LanHostRegisterSchema>,
+  options: { allowOverwriteExisting?: boolean } = {},
 ): Promise<{ host: LanHostNodeSummary; heartbeatToken: string }> {
   if (!supabaseAdmin) throw new Error("Database not configured.");
+
+  const { data: existing, error: existingError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .select("id, status, settings")
+    .eq("user_id", userId)
+    .eq("node_id", input.nodeId)
+    .maybeSingle();
+
+  if (existingError) {
+    throw new Error(`Failed to check existing home host: ${existingError.message}`);
+  }
+  if (existing) {
+    if (existing.status === "revoked") {
+      throw new Error("Host node is revoked and cannot be re-registered.");
+    }
+    if (options.allowOverwriteExisting === false) {
+      throw new Error("Host node is already registered; remove it from the dashboard before re-registering via CLI token.");
+    }
+  }
+
   const heartbeatToken = issueHostHeartbeatToken();
   const heartbeatTokenHash = hashHostHeartbeatToken(heartbeatToken);
   const nowIso = new Date().toISOString();
 
+  const mergedSettings = input.settings
+    ? {
+        ...(existing ? parseStoredLanHostSettings(existing.settings) : DEFAULT_LAN_HOST_SETTINGS),
+        ...input.settings,
+      }
+    : undefined;
+
+  const upsertRow: Record<string, unknown> = {
+    user_id: userId,
+    node_id: input.nodeId,
+    name: input.name,
+    hostname: input.hostname,
+    platform: input.platform,
+    arch: input.arch,
+    lan_addresses: input.lanAddresses,
+    daemon_port: input.daemonPort,
+    ssh_port: input.sshPort,
+    ssh_host_fingerprint_sha256: input.sshHostFingerprintSha256 ?? null,
+    capabilities: input.capabilities,
+    heartbeat_token_hash: heartbeatTokenHash,
+    status: "online",
+    last_seen_at: nowIso,
+    updated_at: nowIso,
+  };
+  if (mergedSettings) {
+    upsertRow.settings = mergedSettings;
+  }
+
   const { data, error } = await supabaseAdmin
     .from("hivra_host_nodes")
-    .upsert(
-      {
-        user_id: userId,
-        node_id: input.nodeId,
-        name: input.name,
-        hostname: input.hostname,
-        platform: input.platform,
-        arch: input.arch,
-        lan_addresses: input.lanAddresses,
-        daemon_port: input.daemonPort,
-        ssh_port: input.sshPort,
-        ssh_host_fingerprint_sha256: input.sshHostFingerprintSha256 ?? null,
-        capabilities: input.capabilities,
-        heartbeat_token_hash: heartbeatTokenHash,
-        status: "online",
-        last_seen_at: nowIso,
-        updated_at: nowIso,
-      },
-      { onConflict: "user_id,node_id" },
-    )
+    .upsert(upsertRow, { onConflict: "user_id,node_id" })
     .select(
       "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
     )
@@ -501,6 +571,9 @@ export async function pairLanHostFromControlPlane(
   hubUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ host: LanHostNodeSummary }> {
+  if (!isLocalAuthMode()) {
+    throw new Error("LAN pairing is only available in self-hosted local mode.");
+  }
   if (!isAllowedLanPairAddress(input.address)) {
     throw new Error("Only private LAN IPv4 addresses (10.x, 172.16-31.x, 192.168.x) or 127.0.0.1 can be paired.");
   }
@@ -545,6 +618,18 @@ export async function pairLanHostFromControlPlane(
   });
 
   if (!supabaseAdmin) throw new Error("Database not configured.");
+  const { data: existingPairNode, error: existingPairError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .select("id, status")
+    .eq("user_id", userId)
+    .eq("node_id", parsedManifest.nodeId)
+    .maybeSingle();
+  if (existingPairError) {
+    throw new Error(`Host paired, but verifying existing node failed: ${existingPairError.message}`);
+  }
+  if (existingPairNode?.status === "revoked") {
+    throw new Error("Host node is revoked and cannot be re-paired.");
+  }
   const nowIso = new Date().toISOString();
   const { data, error } = await supabaseAdmin
     .from("hivra_host_nodes")
@@ -760,9 +845,9 @@ export async function updateLanHostSettings(
   if (fetchError) throw new Error(`Failed to load host settings: ${fetchError.message}`);
   if (!existing) return null;
 
-  const current = LanHostSettingsSchema.safeParse(existing.settings ?? {});
+  const currentSettings = parseStoredLanHostSettings(existing.settings);
   const nextSettings: LanHostSettings = {
-    ...(current.success ? current.data : DEFAULT_LAN_HOST_SETTINGS),
+    ...currentSettings,
     ...patch,
   };
 
@@ -783,11 +868,26 @@ export async function updateLanHostSettings(
   return mapRow(updated as Record<string, unknown>);
 }
 
+export async function isLanHostOnline(userId: string, hostId: string): Promise<{ exists: boolean; online: boolean }> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+  const { data: hostRow, error: hostError } = await supabaseAdmin
+    .from("hivra_host_nodes")
+    .select("id, status, last_seen_at")
+    .eq("id", hostId)
+    .eq("user_id", userId)
+    .neq("status", "revoked")
+    .maybeSingle();
+  if (hostError) throw new Error(`Failed to verify host node: ${hostError.message}`);
+  if (!hostRow) return { exists: false, online: false };
+  const seenMs = typeof hostRow.last_seen_at === "string" ? Date.parse(hostRow.last_seen_at) : NaN;
+  return { exists: true, online: Number.isFinite(seenMs) && Date.now() - seenMs <= ONLINE_WINDOW_MS };
+}
+
 export async function queueLanHostCommand(
   userId: string,
   hostId: string,
   input: z.infer<typeof LanHostCommandCreateSchema>,
-  options?: { isAgentCaller?: boolean },
+  options?: { isAgentCaller?: boolean; requireOnline?: boolean },
 ): Promise<LanHostCommandSummary> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
 
@@ -797,7 +897,7 @@ export async function queueLanHostCommand(
 
   const { data: hostRow, error: hostError } = await supabaseAdmin
     .from("hivra_host_nodes")
-    .select("id, user_id, status, settings")
+    .select("id, user_id, status, settings, last_seen_at")
     .eq("id", hostId)
     .eq("user_id", userId)
     .neq("status", "revoked")
@@ -806,8 +906,14 @@ export async function queueLanHostCommand(
   if (hostError) throw new Error(`Failed to verify host node: ${hostError.message}`);
   if (!hostRow) throw new Error("Host node not found.");
 
-  const parsedSettings = LanHostSettingsSchema.safeParse(hostRow.settings ?? {});
-  const settings = parsedSettings.success ? parsedSettings.data : DEFAULT_LAN_HOST_SETTINGS;
+  if (options?.requireOnline) {
+    const seenMs = typeof hostRow.last_seen_at === "string" ? Date.parse(hostRow.last_seen_at) : NaN;
+    if (!Number.isFinite(seenMs) || Date.now() - seenMs > ONLINE_WINDOW_MS) {
+      throw new Error("Cannot inject secrets into an offline host; start the host daemon first.");
+    }
+  }
+
+  const settings = parseStoredLanHostSettings(hostRow.settings);
 
   if (options?.isAgentCaller && !settings.allowAgents) {
     throw new Error("Coding-agent access is paused on this host (enable allowAgents in Host Settings).");
@@ -872,6 +978,39 @@ export async function listLanHostCommands(
   return (data ?? []).map((row) => mapCommandRow(row as Record<string, unknown>));
 }
 
+export async function getLanHostCommandById(
+  userId: string,
+  hostId: string,
+  commandId: string,
+): Promise<LanHostCommandSummary | null> {
+  if (!supabaseAdmin) throw new Error("Database unavailable.");
+  const { data, error } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .select("*")
+    .eq("id", commandId)
+    .eq("user_id", userId)
+    .eq("host_node_id", hostId)
+    .maybeSingle();
+
+  if (error) throw new Error(`Failed to load host command: ${error.message}`);
+  return data ? mapCommandRow(data as Record<string, unknown>) : null;
+}
+
+export async function cancelQueuedLanHostCommand(
+  userId: string,
+  hostId: string,
+  commandId: string,
+): Promise<void> {
+  if (!supabaseAdmin) return;
+  await supabaseAdmin
+    .from("hivra_host_commands")
+    .update({ status: "cancelled", completed_at: new Date().toISOString() })
+    .eq("id", commandId)
+    .eq("user_id", userId)
+    .eq("host_node_id", hostId)
+    .eq("status", "queued");
+}
+
 export async function pollLanHostCommand(
   heartbeatToken: string,
   payload: z.infer<typeof LanHostHeartbeatSchema>,
@@ -911,8 +1050,7 @@ export async function pollLanHostCommand(
   if (!hostRow) return { ok: false };
 
   const hostId = String(hostRow.id);
-  const parsedSettings = LanHostSettingsSchema.safeParse(hostRow.settings ?? {});
-  const settings = parsedSettings.success ? parsedSettings.data : DEFAULT_LAN_HOST_SETTINGS;
+  const settings = parseStoredLanHostSettings(hostRow.settings);
 
   const { data: nextRows, error: nextError } = await supabaseAdmin
     .from("hivra_host_commands")
@@ -946,11 +1084,14 @@ export async function pollLanHostCommand(
   const claimedRow = claimed as Record<string, unknown>;
   const scrubbed = redactHostCommandPayload(String(claimedRow.kind ?? ""), String(claimedRow.command ?? ""));
   if (scrubbed.redacted) {
-    void supabaseAdmin
-      .from("hivra_host_commands")
-      .update({ command: scrubbed.command })
-      .eq("id", nextId)
-      .then(() => undefined, () => undefined);
+    try {
+      await supabaseAdmin
+        .from("hivra_host_commands")
+        .update({ command: scrubbed.command })
+        .eq("id", nextId);
+    } catch {
+      // Best-effort scrub; command is still redacted on all read paths.
+    }
   }
 
   return {

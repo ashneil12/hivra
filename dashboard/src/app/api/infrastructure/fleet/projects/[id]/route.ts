@@ -4,6 +4,7 @@ export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import {
   deleteFleetProject,
@@ -28,6 +29,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const resolved = await resolveHubUserId(request);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "fleet:write")) return noStore(apiError("Token lacks fleet:write scope.", 403));
+    const rateLimit = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "fleet_project_action",
+      userId: resolved.userId,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (rateLimit) return noStore(rateLimit);
     if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }

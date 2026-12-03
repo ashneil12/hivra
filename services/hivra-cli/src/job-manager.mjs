@@ -124,6 +124,7 @@ export class HostJobManager {
         tempEnvFile = null;
       }
     };
+    job.cleanupEnvFile = cleanupEnvFile;
 
     const markExited = () => {
       job.exited = true;
@@ -233,9 +234,12 @@ export class HostJobManager {
       job.child.stdout?.destroy();
       job.child.stderr?.destroy();
       job.child.unref?.();
+      job.cleanupEnvFile?.();
       job.status = "killed";
       job.exitCode = 137;
       job.completedAt = new Date().toISOString();
+    } else {
+      job.cleanupEnvFile?.();
     }
     return this.summarize(job);
   }
@@ -244,6 +248,8 @@ export class HostJobManager {
     for (const job of this.jobs.values()) {
       if (job.status === "running") {
         try { this.kill(job.id); } catch {}
+      } else {
+        try { job.cleanupEnvFile?.(); } catch {}
       }
     }
   }

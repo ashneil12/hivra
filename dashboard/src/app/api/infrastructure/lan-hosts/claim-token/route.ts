@@ -3,14 +3,13 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
-import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
   LanHostClaimTokenCreateSchema,
   createLanHostClaimToken,
 } from "@/lib/infrastructure/lan-hosts";
-import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
   isSameOriginMutationRequest,
@@ -37,10 +36,7 @@ export async function POST(request: NextRequest) {
     const userId = resolved?.userId ?? null;
     if (!userId) return noStore(apiError("Unauthorized", 401));
     if (!hasCliScope(resolved, "hosts:write")) return noStore(apiError("Token lacks hosts:write scope.", 403));
-    if (
-      !readBearerToken(request.headers.get("authorization")) &&
-      !isSameOriginMutationRequest(request)
-    ) {
+    if (!isDirectCliTokenRequest(request, resolved) && !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Same-origin request required.", 403));
     }
 

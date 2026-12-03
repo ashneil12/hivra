@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     });
     if (rateLimit) return noStore(rateLimit);
 
-    if (!isSameOriginMutationRequest(request)) {
+    if (resolved.authMethod !== "session" || !isSameOriginMutationRequest(request)) {
       return noStore(apiError("Request coding-agent connect codes from this Hivra dashboard.", 403));
     }
 

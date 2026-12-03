@@ -84,8 +84,11 @@ export const MCP_TOOLS = [
         command: { type: "string", description: "Shell command to execute on the host" },
         cwd: { type: "string", description: "Optional working directory on the host" },
         timeoutSeconds: { type: "number", description: "Timeout in seconds (5-300, default 60)" },
+        secretsEnv: { type: "string", description: "Optional Fleet Secrets environment to inject server-side (zero-disk)" },
+        projectSlug: { type: "string", description: "Optional Fleet project slug for scoped secret overrides" },
       },
       required: ["host", "command"],
+      additionalProperties: false,
     },
   },
   {
@@ -191,6 +194,8 @@ export const MCP_TOOLS = [
           items: { type: "string" },
           description: "Optional local environment variable names to forward safely without putting secrets into prompts.",
         },
+        secretsEnv: { type: "string", description: "Optional Fleet Secrets environment to inject server-side into this background job." },
+        projectSlug: { type: "string", description: "Optional Fleet project slug for scoped secret overrides." },
       },
       additionalProperties: false,
     },
@@ -268,6 +273,9 @@ export const MCP_TOOLS = [
         workspaceRoot: { type: "string", description: "Optional workspace jail directory path (empty string clears)." },
         maxAgentCpu: { type: "number" },
         maxAgentMemoryGb: { type: "number" },
+        machineRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
+        roleTags: { type: "array", items: { type: "string" } },
+        nasMountPoint: { type: "string" },
       },
       additionalProperties: false,
     },
@@ -375,7 +383,7 @@ export const MCP_TOOLS = [
       type: "object",
       required: ["action"],
       properties: {
-        action: { type: "string", enum: ["dispatch", "list_services", "pin_service", "check_service"] },
+        action: { type: "string", enum: ["dispatch", "list_services", "pin_service", "check_service", "delete_service"] },
         command: { type: "string" },
         cwd: { type: "string" },
         preferredRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
@@ -388,6 +396,9 @@ export const MCP_TOOLS = [
         name: { type: "string" },
         kind: { type: "string", enum: ["service", "nas-share", "runner", "dashboard", "database", "model-server"] },
         port: { type: "number" },
+        healthPath: { type: "string" },
+        shareUri: { type: "string" },
+        mountPoint: { type: "string" },
         serviceId: { type: "string" },
       },
       additionalProperties: false,
@@ -496,6 +507,8 @@ export async function callHubTool(
           command: String(args?.command || ""),
           cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
           timeoutSeconds: typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
+          secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
+          projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
         return toolResult(res, res.command?.status === "failed");
       }
@@ -569,6 +582,8 @@ export async function callHubTool(
           command: String(args?.command || ""),
           cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
           env,
+          secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
+          projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
         return toolResult(res, res.command?.status === "failed");
       }
@@ -636,6 +651,9 @@ export async function callHubTool(
           "workspaceRoot",
           "maxAgentCpu",
           "maxAgentMemoryGb",
+          "machineRole",
+          "roleTags",
+          "nasMountPoint",
         ]) {
           if (args && Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined) {
             patch[key] = args[key];
@@ -654,7 +672,7 @@ export async function callHubTool(
         const hostName = String(args?.host || "").trim();
         if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
         const res = await client.listHostServices(hostName);
-        return toolResult(res);
+        return toolResult(res, res.command?.status === "failed");
       }
 
       case "hivra_manage_project_sync": {
@@ -672,8 +690,17 @@ export async function callHubTool(
             syncMode: String(args?.syncMode || "two-way-safe"),
           }));
         }
-        if (action === "delete") return toolResult(await client.deleteFleetProject(String(args?.projectId || "")));
-        return toolResult(await client.triggerFleetProject(String(args?.projectId || ""), action));
+        let targetProjectId = String(args?.projectId || "").trim();
+        const slugHint = String(args?.slug || "").trim();
+        if ((!targetProjectId || !/^[0-9a-f-]{36}$/i.test(targetProjectId)) && (targetProjectId || slugHint)) {
+          const needle = targetProjectId || slugHint;
+          const projects = await client.listFleetProjects();
+          const match = projects.find((p) => p.id === needle || p.slug === needle);
+          if (match) targetProjectId = match.id;
+        }
+        if (!targetProjectId) return toolResult({ error: "Provide projectId or slug." }, true);
+        if (action === "delete") return toolResult(await client.deleteFleetProject(targetProjectId));
+        return toolResult(await client.triggerFleetProject(targetProjectId, action));
       }
 
       case "hivra_manage_preview_links": {
@@ -726,6 +753,7 @@ export async function callHubTool(
         const action = String(args?.action || "dispatch");
         if (action === "list_services") return toolResult({ services: await client.listFleetServices() });
         if (action === "check_service") return toolResult(await client.checkFleetServiceHealth(String(args?.serviceId || "")));
+        if (action === "delete_service") return toolResult(await client.deleteFleetService(String(args?.serviceId || "")));
         if (action === "pin_service") {
           const host = await client.resolveHostId(String(args?.host || ""));
           return toolResult(await client.createFleetService({
@@ -733,6 +761,9 @@ export async function callHubTool(
             name: String(args?.name || "Service"),
             kind: String(args?.kind || "service"),
             ...(args?.port !== undefined ? { port: Number(args.port) } : {}),
+            ...(typeof args?.healthPath === "string" && args.healthPath.trim() ? { healthPath: args.healthPath.trim() } : {}),
+            ...(typeof args?.shareUri === "string" && args.shareUri.trim() ? { shareUri: args.shareUri.trim() } : {}),
+            ...(typeof args?.mountPoint === "string" && args.mountPoint.trim() ? { mountPoint: args.mountPoint.trim() } : {}),
           }));
         }
         return toolResult(await client.dispatchFleetWorkload({

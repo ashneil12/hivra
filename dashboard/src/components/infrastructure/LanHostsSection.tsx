@@ -122,6 +122,27 @@ const DEFAULT_SETTINGS: LanHostSettings = {
 const AGENT_PROMPT =
   "Use Hivra MCP to list my paired home hosts and run my project setup on my spare laptop.";
 
+function formatShellCommandDisplay(raw: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed.startsWith("{")) return raw;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      __hivraShellEnvelope?: number;
+      command?: string;
+      envRedactedKeys?: string[];
+    };
+    if (parsed && parsed.__hivraShellEnvelope === 1 && typeof parsed.command === "string") {
+      const keys = Array.isArray(parsed.envRedactedKeys) && parsed.envRedactedKeys.length > 0
+        ? ` [secrets: ${parsed.envRedactedKeys.join(", ")}]`
+        : "";
+      return `${parsed.command}${keys}`;
+    }
+  } catch {
+    // Plain shell command starting with '{'.
+  }
+  return raw;
+}
+
 function formatPlatform(platform: string): string {
   if (platform === "windows") return "Windows";
   if (platform === "darwin") return "macOS";
@@ -198,6 +219,10 @@ export function LanHostsSection() {
   const [liveScreenAuto, setLiveScreenAuto] = useState(false);
   const [remoteTypeInput, setRemoteTypeInput] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
+  const [removingHostId, setRemovingHostId] = useState<string | null>(null);
+  const [confirmRemoveHostId, setConfirmRemoveHostId] = useState<string | null>(null);
+  const [subnetDrafts, setSubnetDrafts] = useState<Record<string, string>>({});
+  const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<string, string>>({});
 
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -208,8 +233,11 @@ export function LanHostsSection() {
   const loadHosts = useCallback(async () => {
     try {
       const response = await fetch("/api/infrastructure/lan-hosts", { cache: "no-store" });
-      if (!response.ok) return;
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(body?.error || "Could not load paired home hosts.");
+        return;
+      }
       const data = body?.data ?? body;
       if (Array.isArray(data?.hosts)) setHosts(data.hosts);
       setLocalDiscoverySupported(Boolean(data?.localDiscoverySupported));
@@ -298,13 +326,19 @@ export function LanHostsSection() {
     [loadCommands],
   );
 
+  const hasPendingScreenshot = commands.some(
+    (c) => c.kind === "screenshot" && (c.status === "queued" || c.status === "running"),
+  );
+
   useEffect(() => {
     if (!activeHostId || !liveScreenAuto || activeTab !== "screen") return;
+    if (activeHost?.status !== "online") return;
     const interval = setInterval(() => {
+      if (hasPendingScreenshot) return;
       void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
     }, 3000);
     return () => clearInterval(interval);
-  }, [activeHostId, liveScreenAuto, activeTab, queueCommand]);
+  }, [activeHostId, activeHost?.status, liveScreenAuto, activeTab, hasPendingScreenshot, queueCommand]);
 
   async function mintJoinInfo() {
     const response = await fetch("/api/infrastructure/lan-hosts/claim-token", {
@@ -431,14 +465,17 @@ export function LanHostsSection() {
     setLoadingCliKeys(true);
     try {
       const response = await fetch("/api/cli/sessions", { cache: "no-store" });
-      if (!response.ok) return;
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(body?.error || "Could not load connected coding-agent keys.");
+        return;
+      }
       const data = body?.data ?? body;
       if (Array.isArray(data?.sessions)) {
         setCliKeys(data.sessions as ConnectedCliKey[]);
       }
     } catch {
-      // Transient fetch error.
+      setError("Could not reach Hivra to load connected keys.");
     } finally {
       setLoadingCliKeys(false);
     }
@@ -569,6 +606,12 @@ export function LanHostsSection() {
   }
 
   async function removeHost(id: string) {
+    if (confirmRemoveHostId !== id) {
+      setConfirmRemoveHostId(id);
+      return;
+    }
+    setConfirmRemoveHostId(null);
+    setRemovingHostId(id);
     setError(null);
     try {
       const response = await fetch(`/api/infrastructure/lan-hosts/${id}`, {
@@ -585,6 +628,8 @@ export function LanHostsSection() {
       setHosts((prev) => prev.filter((item) => item.id !== id));
     } catch {
       setError("Could not disconnect computer.");
+    } finally {
+      setRemovingHostId(null);
     }
   }
 
@@ -1267,6 +1312,21 @@ export function LanHostsSection() {
                         >
                           {host.status === "online" ? "Online" : "Offline"}
                         </span>
+                        {(host.settings ?? DEFAULT_SETTINGS).machineRole && (host.settings ?? DEFAULT_SETTINGS).machineRole !== "general" ? (
+                          <span style={{ fontSize: 10, padding: "2px 6px", border: "1px solid currentColor", opacity: 0.85, fontFamily: "monospace" }}>
+                            {(host.settings ?? DEFAULT_SETTINGS).machineRole}
+                          </span>
+                        ) : null}
+                        {(host.settings ?? DEFAULT_SETTINGS).agentIsolationMode === "docker-subnet" ? (
+                          <span style={{ fontSize: 10, padding: "2px 6px", border: "1px solid rgba(22,163,74,0.45)", color: "#15803d", fontFamily: "monospace" }}>
+                            Docker Subnet
+                          </span>
+                        ) : null}
+                        {!(host.settings ?? DEFAULT_SETTINGS).allowAgents ? (
+                          <span style={{ fontSize: 10, padding: "2px 6px", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", fontWeight: 600 }}>
+                            Agents Paused
+                          </span>
+                        ) : null}
                       </div>
                       <div style={{ fontSize: 12, opacity: 0.75, marginTop: 3 }}>
                         {formatPlatform(host.platform)}/{host.arch}
@@ -1274,13 +1334,19 @@ export function LanHostsSection() {
                         {host.capabilities.memoryGb ? ` · ${host.capabilities.memoryGb} GB RAM` : ""}
                         {host.capabilities.dockerAvailable ? " · Docker" : ""}
                         {host.capabilities.lidClosedAwake ? " · Lid-closed awake" : ""}
-                      {host.capabilities.gpu ? ` · ${host.capabilities.gpu.name}${host.capabilities.gpu.vramGb ? ` (${host.capabilities.gpu.vramGb} GB)` : ""}` : ""}
-                      {host.capabilities.localLlmRuntimes && host.capabilities.localLlmRuntimes.length > 0
-                        ? ` · Local AI: ${host.capabilities.localLlmRuntimes.map((r) => `${r.name}${r.models.length ? ` (${r.models.length} models)` : ""}`).join(", ")}`
-                        : ""}
-                      {host.capabilities.installedTools && host.capabilities.installedTools.length > 0
-                        ? ` · Tools: ${host.capabilities.installedTools.slice(0, 6).join(", ")}`
-                        : ""}
+                        {host.capabilities.gpu ? ` · ${host.capabilities.gpu.name}${host.capabilities.gpu.vramGb ? ` (${host.capabilities.gpu.vramGb} GB)` : ""}` : ""}
+                        {host.capabilities.localLlmRuntimes && host.capabilities.localLlmRuntimes.length > 0
+                          ? ` · Local AI: ${host.capabilities.localLlmRuntimes.map((r) => `${r.name}${r.models.length ? ` (${r.models.length} models)` : ""}`).join(", ")}`
+                          : ""}
+                        {host.capabilities.tailnet?.active
+                          ? ` · Tailnet: ${host.capabilities.tailnet.dnsName || host.capabilities.tailnet.ipv4 || "active"}`
+                          : ""}
+                        {host.capabilities.nasMounts && host.capabilities.nasMounts.length > 0
+                          ? ` · NAS: ${host.capabilities.nasMounts.map((m) => `${m.mountPoint} (${m.availGb} GB free)`).join(", ")}`
+                          : ""}
+                        {host.capabilities.installedTools && host.capabilities.installedTools.length > 0
+                          ? ` · Tools: ${host.capabilities.installedTools.slice(0, 6).join(", ")}`
+                          : ""}
                         {host.lanAddresses[0] ? ` · ${host.lanAddresses[0]}` : ""}
                       </div>
                     </div>
@@ -1329,17 +1395,22 @@ export function LanHostsSection() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => removeHost(host.id)}
+                        disabled={removingHostId === host.id}
+                        onClick={() => void removeHost(host.id)}
                         style={{
                           padding: "5px 10px",
                           fontSize: 11,
-                          cursor: "pointer",
+                          cursor: removingHostId === host.id ? "wait" : "pointer",
                           border: "1px solid rgba(185,28,28,0.4)",
                           color: "#b91c1c",
                           background: "transparent",
                         }}
                       >
-                        Remove
+                        {removingHostId === host.id
+                          ? "Removing…"
+                          : confirmRemoveHostId === host.id
+                            ? "Confirm Remove"
+                            : "Remove"}
                       </button>
                     </div>
                   </div>
@@ -1434,7 +1505,7 @@ export function LanHostsSection() {
                                 .map((cmd) => (
                                   <div key={cmd.id} style={{ borderBottom: "1px solid rgba(127,127,127,0.2)", paddingBottom: 8 }}>
                                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                                      <strong>$ {cmd.command}</strong>
+                                      <strong>$ {formatShellCommandDisplay(cmd.command)}</strong>
                                       <span style={{ opacity: 0.7 }}>
                                         {cmd.status}
                                         {cmd.exitCode !== null ? ` (exit ${cmd.exitCode})` : ""}
@@ -1756,12 +1827,22 @@ export function LanHostsSection() {
                                 <input
                                   type="text"
                                   aria-label="Agent Subnet CIDR"
-                                  defaultValue={(host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr ?? "10.240.42.0/24"}
+                                  value={subnetDrafts[host.id] ?? (host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr ?? "10.240.42.0/24"}
                                   disabled={savingSettings}
+                                  onChange={(e) =>
+                                    setSubnetDrafts((prev) => ({ ...prev, [host.id]: e.target.value }))
+                                  }
                                   onBlur={(e) => {
                                     const val = e.target.value.trim();
-                                    if (val && val !== (host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr) {
-                                      void saveHostSettings(host.id, { agentSubnetCidr: val });
+                                    const savedVal = (host.settings ?? DEFAULT_SETTINGS).agentSubnetCidr ?? "10.240.42.0/24";
+                                    if (val && val !== savedVal) {
+                                      void saveHostSettings(host.id, { agentSubnetCidr: val }).then(() => {
+                                        setSubnetDrafts((prev) => {
+                                          const next = { ...prev };
+                                          delete next[host.id];
+                                          return next;
+                                        });
+                                      });
                                     }
                                   }}
                                   style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
@@ -1794,12 +1875,22 @@ export function LanHostsSection() {
                                   type="text"
                                   aria-label="Workspace Root Jail"
                                   placeholder="/srv/hivra-workspaces"
-                                  defaultValue={(host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? ""}
+                                  value={workspaceDrafts[host.id] ?? (host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? ""}
                                   disabled={savingSettings}
+                                  onChange={(e) =>
+                                    setWorkspaceDrafts((prev) => ({ ...prev, [host.id]: e.target.value }))
+                                  }
                                   onBlur={(e) => {
                                     const val = e.target.value.trim();
-                                    if (val !== ((host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? "")) {
-                                      void saveHostSettings(host.id, { workspaceRoot: val });
+                                    const savedVal = (host.settings ?? DEFAULT_SETTINGS).workspaceRoot ?? "";
+                                    if (val !== savedVal) {
+                                      void saveHostSettings(host.id, { workspaceRoot: val }).then(() => {
+                                        setWorkspaceDrafts((prev) => {
+                                          const next = { ...prev };
+                                          delete next[host.id];
+                                          return next;
+                                        });
+                                      });
                                     }
                                   }}
                                   style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
