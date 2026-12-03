@@ -7,6 +7,13 @@ import { Loader2, Maximize2, Minimize2, Monitor, RefreshCw, Settings2, ShieldChe
 import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
 import { clientLog } from "@/lib/client/logger";
+import { useDocumentEvent, useWindowEvent } from "@/hooks/primitives";
+import {
+  armImmediateReturnRecovery,
+  consumeScheduledAttempt,
+  evaluateRecoveryStep,
+  type DesktopConnectionStatus,
+} from "./remote-desktop-recovery-machine";
 
 import { HivraDesktopViewport } from "./HivraDesktopViewport";
 import {
@@ -25,20 +32,7 @@ import {
   type DesktopStreamingMode,
 } from "@/lib/remote-computers/streaming-mode-preference";
 
-type ConnectionState =
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "reconnecting"
-  | "unavailable"
-  | "blocked"
-  | "preparing"
-  | "prepare-failed"
-  | "prepare-paused"
-  | "prepare-pending"
-  | "upgrade-required"
-  | "desktop-upgrade-required"
-  | "failed";
+type ConnectionState = DesktopConnectionStatus;
 
 type IssuedSession = {
   id: string;
@@ -403,34 +397,24 @@ export function HivraRemoteDesktop({
     streamModeRef.current = preferred;
     setStreamMode(preferred);
   }, [computerId]);
-  useEffect(() => {
-    const changed = () => setIsFullscreen(document.fullscreenElement === fullscreenRef.current);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
-  // Escape only reaches this window while focus is outside the desktop frame;
-  // the strip's Exit full screen button is the dependable way out.
-  useEffect(() => {
-    if (!immersive) return;
-    const exit = (event: KeyboardEvent) => { if (event.key === "Escape") setImmersive(false); };
-    window.addEventListener("keydown", exit);
-    return () => window.removeEventListener("keydown", exit);
-  }, [immersive]);
-  // Taps on the desktop land in its cross-origin frame and never reach this
-  // document, so the settings panel also closes when the window loses focus.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (event: PointerEvent) => {
+  useDocumentEvent("fullscreenchange", () => {
+    setIsFullscreen(document.fullscreenElement === fullscreenRef.current);
+  });
+  useWindowEvent(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") setImmersive(false);
+    },
+    immersive
+  );
+  useDocumentEvent(
+    "pointerdown",
+    (event) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const blurred = () => setMenuOpen(false);
-    document.addEventListener("pointerdown", outside);
-    window.addEventListener("blur", blurred);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      window.removeEventListener("blur", blurred);
-    };
-  }, [menuOpen]);
+    },
+    menuOpen
+  );
+  useWindowEvent("blur", () => setMenuOpen(false), menuOpen);
   // The panel hangs below the strip, whose height and offset vary (landscape,
   // banner, immersive), so it is bounded by the room actually left above the
   // bottom bar or the visual viewport.
@@ -947,10 +931,7 @@ export function HivraRemoteDesktop({
         // at once, even after a spent budget, and a failure then follows the
         // bounded backoff below.
         const recovery = recoveryRef.current;
-        recovery.armed = true;
-        recovery.immediate = true;
-        recovery.dueAt = null;
-        recovery.attempts = Math.min(recovery.attempts, STREAM_RECONNECT_DELAYS_MS.length - 1);
+        Object.assign(recovery, armImmediateReturnRecovery(recovery, STREAM_RECONNECT_DELAYS_MS.length));
         setRecoveryTick(tick => tick + 1);
       } else if (stateRef.current === "connected" && !episode.refreshed && Date.now() - episode.startedAt >= CAPABILITY_REFRESH_INTERVAL_MS) {
         episode.refreshed = true;
@@ -977,70 +958,52 @@ export function HivraRemoteDesktop({
     };
   }, [active, computerId, state]);
 
-  // Reconnect is gated on the page being seen and the device being online, so
-  // re-evaluate a pending recovery whenever either changes.
-  useEffect(() => {
-    const nudge = () => { if (recoveryRef.current.armed) setRecoveryTick(tick => tick + 1); };
-    document.addEventListener("visibilitychange", nudge);
-    window.addEventListener("online", nudge);
-    window.addEventListener("offline", nudge);
-    window.addEventListener("pageshow", nudge);
-    return () => {
-      document.removeEventListener("visibilitychange", nudge);
-      window.removeEventListener("online", nudge);
-      window.removeEventListener("offline", nudge);
-      window.removeEventListener("pageshow", nudge);
-    };
+  const nudgeRecovery = useCallback(() => {
+    if (recoveryRef.current.armed) setRecoveryTick((tick) => tick + 1);
   }, []);
+  useDocumentEvent("visibilitychange", nudgeRecovery);
+  useWindowEvent("online", nudgeRecovery);
+  useWindowEvent("offline", nudgeRecovery);
+  useWindowEvent("pageshow", nudgeRecovery);
 
   useEffect(() => {
     const recovery = recoveryRef.current;
-    if (!recovery.armed) return;
-    const offline = navigator.onLine === false;
-    const pageLive = active && !document.hidden && !offline;
-    if (state === "reconnecting") {
-      if (!pageLive) {
-        // Never open a stream for a page nobody can see, or with no network.
-        // The nudges above resume the same attempt when that changes.
-        setState("disconnected");
-        if (offline) setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
-        return;
+    const decision = evaluateRecoveryStep({
+      recovery,
+      status: state,
+      active,
+      documentHidden: document.hidden,
+      offline: navigator.onLine === false,
+      controllerConflict,
+      transientProofFailure: transientProofFailureRef.current,
+      now: Date.now(),
+      delaysMs: STREAM_RECONNECT_DELAYS_MS,
+    });
+    if (decision.kind === "noop") return;
+    if (decision.kind === "pause_until_live") {
+      if (decision.fromReconnecting) setState("disconnected");
+      if (decision.offline && (decision.fromReconnecting || state === "disconnected")) {
+        setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
       }
-      // The attempt keeps the time it was first due. A nudge or re-render
-      // (an `online` event mid-wait, say) must not restart its backoff, and a
-      // wait that ran out while the page was hidden or offline is over.
-      recovery.dueAt ??= Date.now() + (recovery.immediate ? 0 : STREAM_RECONNECT_DELAYS_MS[recovery.attempts] ?? 0);
+      return;
+    }
+    if (decision.kind === "schedule_reconnect") {
+      Object.assign(recovery, decision.next);
       const timer = window.setTimeout(() => {
         if (!recovery.armed) return;
-        recovery.immediate = false;
-        recovery.dueAt = null;
-        recovery.attempts += 1;
-        // The same read-only foreground proof as a return from a hidden tab:
-        // it never installs or repairs, and never displaces another controller.
+        Object.assign(recovery, consumeScheduledAttempt(recovery));
         void connect({ allowPrepare: false });
-      }, Math.max(0, recovery.dueAt - Date.now()));
+      }, decision.delayMs);
       return () => window.clearTimeout(timer);
     }
-    // An attempt is in flight until it settles into one of the states below.
-    if (state === "connecting" || state === "preparing" || state === "connected") return;
-    // A proof that failed while the desktop's services restart is retried;
-    // a blocked computer, a required update, a rate limit or another tab's
-    // live controller is not.
-    const retryable = state === "disconnected"
-      || (state === "failed" && !controllerConflict)
-      || (state === "unavailable" && transientProofFailureRef.current);
-    if (!retryable || recovery.attempts >= STREAM_RECONNECT_DELAYS_MS.length) {
-      recovery.armed = false;
-      recovery.immediate = false;
-      recovery.dueAt = null;
+    if (decision.kind === "stop") {
+      Object.assign(recovery, decision.next);
       if (state === "disconnected") setMessage(`${STREAM_DROPPED_MESSAGE} Reconnect when you are ready.`);
-      // Drops themselves are routine and stay in the console. A recovery that
-      // ends without a stream is reported once, with why it ended.
-      clientLog.warn(retryable
+      clientLog.warn(decision.retryable
         ? "remote desktop stream did not reconnect automatically"
         : "remote desktop automatic reconnect stopped", {
         source: "hivra-remote-desktop",
-        failureType: retryable ? "hivra_remote_desktop_reconnect_exhausted" : "hivra_remote_desktop_reconnect_stopped",
+        failureType: decision.retryable ? "hivra_remote_desktop_reconnect_exhausted" : "hivra_remote_desktop_reconnect_stopped",
         computerId,
         attempts: recovery.attempts,
         finalState: state,
@@ -1048,10 +1011,6 @@ export function HivraRemoteDesktop({
         httpStatus: lastFailureRef.current.status,
         dropReason: recovery.dropReason,
       });
-      return;
-    }
-    if (!pageLive) {
-      if (offline && state === "disconnected") setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
       return;
     }
     setState("reconnecting");

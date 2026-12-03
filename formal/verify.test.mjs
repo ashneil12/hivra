@@ -4,11 +4,12 @@ import { runFormalVerification } from "./verify.mjs";
 import { checkModel } from "./lib/model-checker.mjs";
 import { buildWakeSleepModel } from "./models/wake-sleep-lifecycle.mjs";
 import { buildAttachWorkerLeaseModel } from "./models/attach-worker-lease.mjs";
+import { buildBillingCreditLedgerModel } from "./models/billing-credit-ledger.mjs";
 
 test("all fixed formal models pass and every historical bug mutant fails on its expected invariant", () => {
   const res = runFormalVerification({ quiet: true });
   assert.equal(res.ok, true, res.failures.join("\n"));
-  assert.equal(res.summary.length, 2);
+  assert.equal(res.summary.length, 3);
   for (const suite of res.summary) {
     assert.equal(suite.fixedOk, true);
     assert.ok(suite.statesExplored >= 5, `${suite.model} should explore nontrivial state space`);
@@ -31,4 +32,10 @@ test("attach-worker-lease mutant counterexample proves concurrent dual-worker cl
   const last = res.counterexample.at(-1).state;
   assert.equal(last.worker1, "working");
   assert.equal(last.worker2, "working");
+});
+
+test("billing-credit-ledger mutant counterexample proves expired promo credit spend", () => {
+  const res = checkModel(buildBillingCreditLedgerModel({ bug_spend_expired_promo_credit: true }));
+  assert.equal(res.ok, false);
+  assert.equal(res.violatedInvariant, "ExpiredCreditsNeverSpent");
 });

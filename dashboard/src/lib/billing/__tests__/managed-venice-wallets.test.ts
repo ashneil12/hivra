@@ -6,8 +6,10 @@ import {
   ensureManagedVeniceWalletAccount,
   getManagedVeniceWalletSummary,
   grantManagedVeniceCardTopUpCredit,
+  refundManagedVeniceOvercharge,
   releaseManagedVeniceReservation,
 } from "@/lib/billing/managed-venice-wallets";
+import { createSupabaseMemoryDb } from "@/test-utils/supabase-memory-db";
 import { createManagedVeniceSpendWorld } from "@/test-utils/managed-venice-spend-world";
 import { createManagedVeniceWalletRpc } from "@/test-utils/managed-venice-wallet-rpc";
 
@@ -671,5 +673,91 @@ describe("token lot debits under concurrency", () => {
     expect(retry).toMatchObject({ captured: false, capturedMicroUsd: 100_000 });
     expect(world.tables.managed_venice_token_lots[0].remaining_value_micro_usd).toBe(900_000);
     expect(world.reservations()[0]).toMatchObject({ status: "captured", captured_micro_usd: 100_000 });
+  });
+});
+
+describe("dual-token reservation accounting and ledger 23505 idempotency", () => {
+  it("subtracts both hermesos and hivra active reservations from token available balance", async () => {
+    const db = createSupabaseMemoryDb({
+      tables: [
+        "managed_venice_wallet_accounts",
+        "managed_venice_token_lots",
+        "managed_venice_card_ledger_entries",
+        "managed_venice_reservations",
+        "managed_venice_financial_events",
+      ],
+      seed: {
+        managed_venice_wallet_accounts: [{ id: "acc-dual", user_id: "u-dual", default_payment_wallet: "hermesos" }],
+        managed_venice_token_lots: [
+          {
+            id: "lot-1",
+            account_id: "acc-dual",
+            user_id: "u-dual",
+            remaining_value_micro_usd: 10_000_000,
+            remaining_token_amount_raw: "10000000",
+            status: "active",
+          },
+        ],
+        managed_venice_reservations: [
+          {
+            id: "res-1",
+            account_id: "acc-dual",
+            user_id: "u-dual",
+            wallet_type: "hermesos",
+            reference_id: "r1",
+            reserved_micro_usd: 3_000_000,
+            status: "active",
+          },
+          {
+            id: "res-2",
+            account_id: "acc-dual",
+            user_id: "u-dual",
+            wallet_type: "hivra",
+            reference_id: "r2",
+            reserved_micro_usd: 4_000_000,
+            status: "active",
+          },
+        ],
+      },
+    });
+
+    const summary = await getManagedVeniceWalletSummary("u-dual", { from: db.db.from } as never);
+    expect(summary.hermesos.reservedMicroUsd).toBe(7_000_000);
+    expect(summary.hermesos.availableMicroUsd).toBe(3_000_000);
+  });
+
+  it("treats concurrent 23505 on card top-up and reconciliation refund as idempotent", async () => {
+    const db = createSupabaseMemoryDb({
+      tables: [
+        "managed_venice_wallet_accounts",
+        "managed_venice_token_lots",
+        "managed_venice_card_ledger_entries",
+        "managed_venice_reservations",
+        "managed_venice_financial_events",
+      ],
+      seed: {
+        managed_venice_wallet_accounts: [{ id: "acc-dup", user_id: "u-dup", default_payment_wallet: "card" }],
+      },
+    });
+    db.failNext({
+      table: "managed_venice_card_ledger_entries",
+      op: "insert",
+      error: { code: "23505", message: "duplicate key value violates unique constraint" },
+      times: 2,
+    });
+
+    await expect(
+      grantManagedVeniceCardTopUpCredit(
+        { userId: "u-dup", amountMicroUsd: 5_000_000, sessionId: "cs_dup_1" },
+        { from: db.db.from } as never,
+      ),
+    ).resolves.toBeDefined();
+
+    await expect(
+      refundManagedVeniceOvercharge(
+        { userId: "u-dup", amountMicroUsd: 1_000_000, referenceId: "ref_dup_1" },
+        { from: db.db.from } as never,
+      ),
+    ).resolves.toBeDefined();
   });
 });

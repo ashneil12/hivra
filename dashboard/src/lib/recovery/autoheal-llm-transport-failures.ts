@@ -41,6 +41,7 @@
  */
 
 import { log } from "@/lib/logger";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -218,6 +219,7 @@ async function fetchPriorRestartTimesMs(instanceId: string): Promise<number[]> {
 async function probeAndMaybeRestart(
   row: ActiveInstanceRow,
   summary: AutohealLlmSummary,
+  tryReserveRestart: () => boolean,
 ): Promise<"restarted" | "skipped"> {
   const ip = row.ipv4_address;
   if (!ip || !INSTANCE_ID_RE.test(row.id)) return "skipped";
@@ -289,6 +291,10 @@ async function probeAndMaybeRestart(
         proxmox_vmid: row.proxmox_vmid,
       },
     });
+    return "skipped";
+  }
+
+  if (!tryReserveRestart()) {
     return "skipped";
   }
 
@@ -393,30 +399,51 @@ export async function runAutohealLlmTransportFailuresSweep(): Promise<AutohealLl
 
   const rows = (data as ActiveInstanceRow[] | null) ?? [];
   const startedAt = Date.now();
+  let budgetWarned = false;
+  let restartsReserved = 0;
+  const tryReserveRestart = (): boolean => {
+    if (restartsReserved >= MAX_RESTARTS_PER_RUN) return false;
+    restartsReserved += 1;
+    return true;
+  };
 
-  for (const row of rows) {
-    if (summary.restartAttempted >= MAX_RESTARTS_PER_RUN) break;
-    if (Date.now() - startedAt > SOFT_BUDGET_MS) {
-      log.warn("autoheal-llm hit soft time budget; ending scan early", {
-        source: AUTOHEAL_LLM_LOG_SOURCE,
-        scanned: summary.scanned,
-        totalCandidates: rows.length,
-      });
-      break;
-    }
-    summary.scanned += 1;
-    try {
-      await probeAndMaybeRestart(row, summary);
-    } catch (err) {
-      summary.probeErrors += 1;
-      log.error("autoheal-llm row failed", err, {
-        source: AUTOHEAL_LLM_LOG_SOURCE,
-        failureType: "autoheal_llm_row_failed",
-        instanceId: row.id,
-        userId: row.user_id,
-      });
-    }
-  }
+  await runByHostWithConcurrency(
+    rows,
+    (row) => row.proxmox_node ?? row.host_id ?? "__default__",
+    async (row) => {
+      if (restartsReserved >= MAX_RESTARTS_PER_RUN) return;
+      if (Date.now() - startedAt > SOFT_BUDGET_MS) {
+        if (!budgetWarned) {
+          budgetWarned = true;
+          log.warn("autoheal-llm hit soft time budget; ending scan early", {
+            source: AUTOHEAL_LLM_LOG_SOURCE,
+            scanned: summary.scanned,
+            totalCandidates: rows.length,
+          });
+        }
+        return;
+      }
+      summary.scanned += 1;
+      try {
+        await probeAndMaybeRestart(row, summary, tryReserveRestart);
+      } catch (err) {
+        summary.probeErrors += 1;
+        log.error("autoheal-llm row failed", err, {
+          source: AUTOHEAL_LLM_LOG_SOURCE,
+          failureType: "autoheal_llm_row_failed",
+          instanceId: row.id,
+          userId: row.user_id,
+        });
+      }
+    },
+    {
+      perHostConcurrency: 2,
+      maxGlobalConcurrency: 8,
+      shouldStop: () =>
+        restartsReserved >= MAX_RESTARTS_PER_RUN ||
+        Date.now() - startedAt > SOFT_BUDGET_MS,
+    },
+  );
 
   if (
     summary.burstsDetected > 0 ||
