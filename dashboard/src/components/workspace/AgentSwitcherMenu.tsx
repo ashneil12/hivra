@@ -15,6 +15,7 @@ import {
 import { SafePortal } from "@/components/ui/SafePortal";
 import { matchesFleetQuery } from "@/lib/hivra/fleet-sections";
 import type { UnifiedAgent } from "@/lib/hivra/unified-agent";
+import { canPrewakeAgent, prewakeAgent, scheduleHoverPrewake } from "@/lib/hivra/prewake-cache";
 import { unifiedStateLabel } from "@/lib/hivra/unified-agent";
 import { recentShortcutsShown, switcherGroups } from "@/lib/workspace/recent-order";
 import type { RecentVisit } from "@/lib/workspace/recents";
@@ -112,6 +113,8 @@ function AgentSwitcherPanel({
 }: AgentSwitcherMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const cancelHoverPrewakeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelHoverPrewakeRef.current?.(), []);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [query, setQuery] = useState("");
   // The 1–9 keys work only where their hints show (not on a touch screen).
@@ -408,7 +411,22 @@ function AgentSwitcherPanel({
                       aria-selected={selected}
                       aria-keyshortcuts={shortcut}
                       title={`${agent.name} — ${agentMeta(agent)}`}
-                      onMouseEnter={() => setActiveIndex(index)}
+                      onMouseEnter={() => {
+                        setActiveIndex(index);
+                        cancelHoverPrewakeRef.current?.();
+                        cancelHoverPrewakeRef.current = !selected && canPrewakeAgent(agent)
+                          ? scheduleHoverPrewake(agent.id)
+                          : null;
+                      }}
+                      onMouseLeave={() => {
+                        cancelHoverPrewakeRef.current?.();
+                        cancelHoverPrewakeRef.current = null;
+                      }}
+                      onPointerDown={() => {
+                        cancelHoverPrewakeRef.current?.();
+                        cancelHoverPrewakeRef.current = null;
+                        if (!selected && canPrewakeAgent(agent)) prewakeAgent(agent.id);
+                      }}
                       onFocus={() => setActiveIndex(index)}
                       onClick={(event) => onSelect(agent, event.detail === 0)}
                       className={[

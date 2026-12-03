@@ -1,6 +1,10 @@
 /** @jest-environment node */
 
-import { isServerFastWakeEnabled, isServerSleepMemoryTrimEnabled } from "../server-fast-wake";
+import {
+  isCanaryAdvancedWakeEnabled,
+  isServerFastWakeEnabled,
+  isServerSleepMemoryTrimEnabled,
+} from "../server-fast-wake";
 
 const CANARY_ENV = {
   VERCEL: "1",
@@ -18,14 +22,22 @@ const PROD_ENV = {
 };
 
 describe("isServerFastWakeEnabled", () => {
-  it("defaults standard server fast-wake flags ON on canonical Git Canary when HIVRA_FAST_WAKE is unset", () => {
-    for (const feature of ["timing", "fast_healthz", "fast_qm", "early_finish", "deferred_log"] as const) {
+  it("defaults standard server fast-wake flags and ingress_ticket ON on canonical Git Canary when unset", () => {
+    for (const feature of ["timing", "fast_healthz", "fast_qm", "early_finish", "deferred_log", "ingress_ticket"] as const) {
       expect(isServerFastWakeEnabled(feature, CANARY_ENV)).toBe(true);
       expect(isServerFastWakeEnabled(feature, PROD_ENV)).toBe(false);
     }
-    // Named-only opt-ins stay off unless explicitly listed.
-    expect(isServerFastWakeEnabled("ingress_ticket", CANARY_ENV)).toBe(false);
     expect(isServerFastWakeEnabled("ssh_session", CANARY_ENV)).toBe(false);
+  });
+
+  it("enables ingress_ticket on Canary when HIVRA_FAST_WAKE is all or includes fast_qm, and respects kill switches", () => {
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...CANARY_ENV, HIVRA_FAST_WAKE: "all" })).toBe(true);
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...CANARY_ENV, HIVRA_FAST_WAKE: "timing,fast_qm" })).toBe(true);
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...CANARY_ENV, HIVRA_FAST_WAKE: "timing" })).toBe(false);
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...CANARY_ENV, HIVRA_FAST_WAKE: "off" })).toBe(false);
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...CANARY_ENV, HIVRA_FAST_WAKE: "all", HIVRA_INGRESS_TICKET: "0" })).toBe(false);
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...PROD_ENV, HIVRA_FAST_WAKE: "all" })).toBe(false);
+    expect(isServerFastWakeEnabled("ingress_ticket", { ...PROD_ENV, HIVRA_FAST_WAKE: "ingress_ticket" })).toBe(true);
   });
 
   it("honors explicit HIVRA_FAST_WAKE overrides on Canary and non-Canary", () => {
@@ -33,6 +45,19 @@ describe("isServerFastWakeEnabled", () => {
     expect(isServerFastWakeEnabled("timing", { ...CANARY_ENV, HIVRA_FAST_WAKE: "timing" })).toBe(true);
     expect(isServerFastWakeEnabled("fast_qm", { ...PROD_ENV, HIVRA_FAST_WAKE: "fast_qm" })).toBe(true);
     expect(isServerFastWakeEnabled("fast_qm", { ...CANARY_ENV, HIVRA_FAST_WAKE: "off" })).toBe(false);
+  });
+});
+
+describe("isCanaryAdvancedWakeEnabled", () => {
+  it("is active on canonical Git Canary when unset, all, or fast_qm is active, and off elsewhere or kill-switched", () => {
+    expect(isCanaryAdvancedWakeEnabled(CANARY_ENV)).toBe(true);
+    expect(isCanaryAdvancedWakeEnabled({ ...CANARY_ENV, HIVRA_FAST_WAKE: "all" })).toBe(true);
+    expect(isCanaryAdvancedWakeEnabled({ ...CANARY_ENV, HIVRA_FAST_WAKE: "timing,fast_qm" })).toBe(true);
+    expect(isCanaryAdvancedWakeEnabled({ ...CANARY_ENV, HIVRA_FAST_WAKE: "timing" })).toBe(false);
+    expect(isCanaryAdvancedWakeEnabled({ ...CANARY_ENV, HIVRA_FAST_WAKE: "off" })).toBe(false);
+    expect(isCanaryAdvancedWakeEnabled({ ...CANARY_ENV, HIVRA_FAST_WAKE_ADVANCED: "0" })).toBe(false);
+    expect(isCanaryAdvancedWakeEnabled(PROD_ENV)).toBe(false);
+    expect(isCanaryAdvancedWakeEnabled({ ...PROD_ENV, HIVRA_FAST_WAKE: "all" })).toBe(false);
   });
 });
 

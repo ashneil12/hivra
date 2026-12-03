@@ -1283,7 +1283,16 @@ function AuthenticatedAgentPage() {
   })();
   const knownNonChatAgent = cachedType !== null && cachedType !== "claude-code" && cachedType !== "codex";
   const waitForChatEligibility = tab === "chat" && !knownNonChatAgent;
-  const wake = useAgentWake(id, sleepView, agent?.id === id ? agent.sleep_state : undefined, () => setReloadKey((k) => k + 1), agent?.id === id, retainKvmChat && tab === "chat", waitForChatEligibility);
+  const wake = useAgentWake(id, sleepView, agent?.id === id ? agent.sleep_state : undefined, (serverGeneration) => {
+    if (typeof serverGeneration === "number") {
+      setAgent((prev) => {
+        if (!prev || prev.id !== id || prev.sleep_state === "awake") return prev;
+        if (serverGeneration < sleepGenerationOf(prev)) return prev;
+        return { ...prev, sleep_state: "awake", sleep_generation: serverGeneration };
+      });
+    }
+    setReloadKey((k) => k + 1);
+  }, agent?.id === id, retainKvmChat && tab === "chat", waitForChatEligibility);
   const [dashboardSurface, setDashboardSurface] = useState<{ agentId: string; status: SurfaceAccessStatus } | null>(null);
   const handleDashboardStatusChange = useCallback((nextStatus: SurfaceAccessStatus | null) => {
     setDashboardSurface((prev) => {

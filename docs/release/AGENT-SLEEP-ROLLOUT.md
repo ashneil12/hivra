@@ -54,9 +54,13 @@ choose a host with sleep off. An explicit operator host pin overrides the
 preference. Confirm the effective pin and rotation before testing a release;
 this preference does not expand the rotation. On the canonical Git Canary
 deployment with the existing sleep and owner-wake flags acting, new eligible paid
-managed KVMs start with the disk-only policy (`t3`). The sweep can hibernate
-them directly after 12 idle minutes; a live session, job, terminal, unsupported
-channel or an unavailable safety signal still prevents sleep. Existing
+managed KVMs start with the two-tier policy (`full`): fast RAM nap after 5 idle
+minutes (waking in ~200–450 ms via host-ingress ticket), then disk hibernation
+after 45 minutes in nap (or earlier on demand via `makeRoomForWake` under host
+RAM pressure). Set `HIVRA_CANARY_DISK_ONLY_SLEEP=1` to revert new Canary paid
+launches to disk-only `t3` (12 idle minutes). Existing `t3` computers keep their
+direct-hibernate sweep path; a live session, job, terminal, unsupported channel
+or an unavailable safety signal still prevents sleep. Existing
 computers and holder seat terms keep their stored policy. Production launch
 defaults are unchanged.
 

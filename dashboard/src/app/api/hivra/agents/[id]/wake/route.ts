@@ -15,6 +15,7 @@ import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connection
 import { supabaseAdmin } from "@/lib/supabase";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { ensureHivraAgentAwake, MANAGED_WAKE_WORK_BUDGET_MS } from "@/lib/hivra/agent-wake";
+import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
 import { allowsOwnerChatPrewake } from "@/lib/hivra/owner-chat-prewake";
 import { waitForPublicChatGateway } from "@/lib/hivra/public-chat-wake";
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // Owner scope first: ensureHivraAgentAwake reads by id alone.
     const { data: agent, error } = await supabaseAdmin
       .from("hivra_agents")
-      .select("id,status,deployment_mode,computer_substrate,seat_funding,sleep_stored_at,type,chat_url,cf_hostname,api_token")
+      .select("id,status,deployment_mode,computer_substrate,deployment_target_id,infrastructure_connection_id,canary_qa_holder_expires_at,seat_funding,sleep_state,sleep_stored_at,type,chat_url,cf_hostname,api_token")
       .eq("id", id)
       .eq("user_id", userId)
       .maybeSingle();
@@ -60,6 +61,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const result = await ensureHivraAgentAwake(String(agent.id), {
       trigger: chat && !chatOpen ? "action" : "open",
       portableOwnerId: userId,
+      ...(!isAgentAwake(agent) ? {
+        knownAsleepRow: {
+          user_id: userId,
+          deployment_mode: agent.deployment_mode,
+          computer_substrate: agent.computer_substrate,
+          deployment_target_id: agent.deployment_target_id,
+          infrastructure_connection_id: agent.infrastructure_connection_id,
+          canary_qa_holder_expires_at: agent.canary_qa_holder_expires_at,
+        },
+      } : {}),
       waitMs: WAKE_WAIT_MS,
       workDeadlineMs,
       onBackground: (work) => after(() => work),
@@ -103,7 +114,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           });
         }
       }
-      const response = apiSuccess({ state: result.state, ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}) });
+      const response = apiSuccess({
+        state: result.state,
+        ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}),
+        ...(result.sleepGeneration !== undefined ? { sleepGeneration: result.sleepGeneration } : {}),
+      });
       response.headers.set("Cache-Control", "no-store");
       return response;
     }

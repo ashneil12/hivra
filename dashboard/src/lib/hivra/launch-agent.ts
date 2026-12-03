@@ -60,7 +60,7 @@ import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement
 import { decideProvisionSeatFunding } from "@/lib/billing/provision-seat-funding";
 import { CANARY_QA_HOLDER_NAME, readCanaryQaHolderEnrollment } from "@/lib/hivra/canary-qa-holder";
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
-import { canaryIdleHibernateEnabled } from "@/lib/hivra/canary-idle-hibernate";
+import { canaryDefaultPaidSleepPolicy, canaryIdleHibernateEnabled } from "@/lib/hivra/canary-idle-hibernate";
 import { HERMES_STANDBY_CPU_UNITS, HERMES_STANDBY_PROVISIONER_VERSIONS, parseHermesStandbyIdentity, type HermesStandby } from "@/lib/hivra/hermes-standby";
 import { parseSleepMode, supportsIdleNap } from "@/lib/hivra/agent-sleep-policy";
 import type { SeatFunding } from "@/lib/hivra/seat-funding";
@@ -2096,8 +2096,11 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       }
       return apiError(planAgentLimitMessage(slotPlan?.planName ?? "current", Math.max(0, error.limit - slotAllowance)), 403, undefined, { code: "plan_agent_limit" });
     };
-    const diskSleepDefault = managedGitCanary && seatFunding === "paid" && !options?.moveFromInstanceId
-      && supportsIdleNap(type) && canaryIdleHibernateEnabled();
+    const canaryPaidSleepPolicy = managedGitCanary && seatFunding === "paid" && !options?.moveFromInstanceId
+      && supportsIdleNap(type) && canaryIdleHibernateEnabled()
+      ? canaryDefaultPaidSleepPolicy()
+      : null;
+    const diskSleepDefault = canaryPaidSleepPolicy === "t3";
     let reservedLaunch;
     try {
       reservedLaunch = launchAdmission && launchModels ? await launchModels.reserve(launchAdmission, {
@@ -2118,6 +2121,34 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     if (reservedLaunch && !reservedLaunch.created) return apiSuccess({
       agent: sanitizeHivraAgentRow(reservedLaunch.agent), launchRequestId: reservedLaunch.requestId,
     }, 200);
+    if (reservedLaunch?.created && canaryPaidSleepPolicy === "full" && supabaseAdmin && typeof reservedLaunch.agent?.id === "string") {
+      const { data: updatedPolicyRows, error: sleepPolicyError } = await supabaseAdmin
+        .from("hivra_agents")
+        .update({ sleep_policy: "full" })
+        .eq("id", reservedLaunch.agent.id)
+        .eq("user_id", userId)
+        .eq("operation_id", provisionOperationId)
+        .eq("operation_kind", "provision")
+        .eq("status", "provisioning")
+        .eq("deployment_mode", "hivra-managed")
+        .eq("computer_substrate", "proxmox-kvm")
+        .eq("seat_funding", "paid")
+        .eq("type", "codex")
+        .eq("managed_provisioner_channel", "canary")
+        .eq("sleep_policy", "off")
+        .eq("always_on", false)
+        .select("id");
+      if (!sleepPolicyError && Array.isArray(updatedPolicyRows) && updatedPolicyRows.length === 1) {
+        reservedLaunch.agent = { ...reservedLaunch.agent, sleep_policy: "full" };
+      } else {
+        log.warn("Could not apply Canary two-tier sleep policy to reserved codex launch", {
+          source: "hivra/agents",
+          failureType: "canary_reserved_sleep_policy_update_missed",
+          instanceId: reservedLaunch.agent.id,
+          userId,
+        });
+      }
+    }
     if (launchOperations && launchOperationAdmission) {
       // This is the last safe boundary before the owner row mutation. Provider
       // launches reserve at their adapter boundary above.
@@ -2133,7 +2164,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
       deployment_mode: deployment.mode,
       seat_funding: seatFunding,
       computer_substrate: "proxmox-kvm",
-      ...(diskSleepDefault ? { sleep_policy: "t3" } : {}),
+      ...(canaryPaidSleepPolicy ? { sleep_policy: canaryPaidSleepPolicy } : {}),
       managed_provisioner_channel: managedProvisionerChannel,
       desired_state: "running",
       operation_id: provisionOperationId,
