@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useManageSectionVisible } from "./ManageLayout";
 import { Loader2 } from "lucide-react";
 import { getBoxRestorePoints, setBoxRestorePoints } from "@/lib/hivra/agent-api";
 import styles from "./AgentModelSettings.module.css";
@@ -20,6 +21,7 @@ type Load = { state: "loading" } | { state: "stopped" } | { state: "unreachable"
 export function HermesRestorePoints({ chatUrl, apiToken, agentName, running, disabled }: {
   chatUrl: string; apiToken?: string | null; agentName: string; running: boolean; disabled: boolean;
 }) {
+  const visible = useManageSectionVisible();
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [on, setOn] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -28,6 +30,7 @@ export function HermesRestorePoints({ chatUrl, apiToken, agentName, running, dis
   const inFlight = useRef(false);
 
   useEffect(() => {
+    if (!visible) return;
     let alive = true;
     if (!running) { setLoad({ state: "stopped" }); return () => { alive = false; }; }
     setLoad({ state: "loading" });
@@ -38,7 +41,7 @@ export function HermesRestorePoints({ chatUrl, apiToken, agentName, running, dis
       else { setOn(r.enabled); setLoad({ state: "ready" }); }
     });
     return () => { alive = false; };
-  }, [chatUrl, apiToken, running]);
+  }, [chatUrl, apiToken, running, visible]);
 
   const heading = <h4 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "var(--ink-black)" }}>Restore points</h4>;
   if (load.state !== "ready") {

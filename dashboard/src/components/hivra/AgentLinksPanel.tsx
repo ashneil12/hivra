@@ -1,6 +1,7 @@
 "use client";
 
 // Manage: which of the owner's agents may use which of the owner's computers,
+import { useManageSectionVisible } from "./ManageLayout";
 // from either end. On an agent's page it lists that agent's computers and says
 // whether the agent has been told about them; on a computer's page it lists
 // the agents that may use it. Links are many to many and take effect at the
@@ -50,6 +51,7 @@ export function optionLabel(candidate: Candidate, choices: Candidate[]): string 
 }
 
 export function AgentLinksPanel({ subjectId, subjectName }: { subjectId: string; subjectName: string }) {
+  const visible = useManageSectionVisible();
   const [load, setLoad] = useState<LinksLoad | { state: "loading" }>({ state: "loading" });
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,10 +60,11 @@ export function AgentLinksPanel({ subjectId, subjectName }: { subjectId: string;
   const refresh = useCallback(async () => { setLoad(await fetchLinks(subjectId)); }, [subjectId]);
 
   useEffect(() => {
+    if (!visible) return;
     let alive = true;
     void fetchLinks(subjectId).then((result) => { if (alive) setLoad(result); });
     return () => { alive = false; };
-  }, [subjectId]);
+  }, [subjectId, visible]);
 
   const view = load.state === "ready" ? load.view : null;
   const kitPending = view?.kit?.state === "pending";
