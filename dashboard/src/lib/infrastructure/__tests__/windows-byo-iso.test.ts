@@ -2,7 +2,7 @@
 
 jest.mock("server-only", () => ({}));
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -466,7 +466,7 @@ esac
       });
       expect({ status: executed.status, stderr: executed.stderr }).toEqual({ status: 0, stderr: "" });
       expect(executed.stdout.trim()).toBe("HIVRA_WINDOWS_RESULT\t200");
-      const calls = spawnSync("/bin/cat", [logPath], { encoding: "utf8" }).stdout.trim().split("\n");
+      const calls = readFileSync(logPath, "utf8").trim().split("\n");
       expect(calls).toEqual([
         "flock:-x -w 60 9",
         "qm:create:fd9_closed",
