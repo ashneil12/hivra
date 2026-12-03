@@ -343,4 +343,116 @@ describe("runLiteManagedInference", () => {
     expect(workerBody.venice_parameters).toEqual({ include_venice_system_prompt: false });
     expect(workerBody.temperature).toBe(0.45);
   });
+
+  it("bills explicit frontier Venice models strictly to Managed Wallet (never Starter allowance) and rejects unknown models", async () => {
+    const consumeStarterAllowance = jest.fn();
+    const unknown = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        model: "nonexistent-model-xyz",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      makeDeps({ readStarterClaim: async () => makeClaim(), consumeStarterAllowance }),
+    );
+    expect(unknown).toEqual({ ok: false, status: 400, body: { error: "invalid_model" } });
+    expect(consumeStarterAllowance).not.toHaveBeenCalled();
+
+    // Even with $1 Starter allowance intact, frontier model refuses if paid wallet is empty
+    const noWallet = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        model: "claude-sonnet-4-6",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      makeDeps({
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance,
+        getWalletSummary: async () => null,
+      }),
+    );
+    expect(noWallet.ok).toBe(false);
+    if (!noWallet.ok) {
+      expect(noWallet.status).toBe(402);
+      expect(noWallet.body.error).toBe("managed_credits_required");
+    }
+    expect(consumeStarterAllowance).not.toHaveBeenCalled();
+
+    // With Managed Wallet balance, bills the selected frontier model cleanly
+    const fetchFn = jest.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          model: "claude-sonnet-4-6",
+          choices: [{ message: { role: "assistant", content: "Sonnet reply" } }],
+          usage: { prompt_tokens: 100, completion_tokens: 40 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const paidRes = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        model: "claude-sonnet-4-6",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      makeDeps({
+        fetchFn: fetchFn as unknown as typeof fetch,
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance,
+        getWalletSummary: async () => ({
+          card: { totalValueMicroUsd: 5_000_000, reservedMicroUsd: 0, availableMicroUsd: 5_000_000 },
+          hermesos: { totalValueMicroUsd: 0, reservedMicroUsd: 0, availableMicroUsd: 0, remainingTokenAmountRaw: "0" },
+        }),
+        createReservation: jest.fn().mockResolvedValue({ reservationId: "res-frontier-1" }),
+        captureReservation: jest.fn().mockResolvedValue({ capturedMicroUsd: 500 }),
+      }),
+    );
+    expect(paidRes.ok).toBe(true);
+    if (paidRes.ok) {
+      expect(paidRes.body.model).toBe("claude-sonnet-4-6");
+      expect(paidRes.body.billing.source).toBe("managed_venice");
+    }
+    expect(consumeStarterAllowance).not.toHaveBeenCalled();
+  });
+
+  it("routes provider='codex' to ChatGPT Codex inference without touching Starter or Venice credits", async () => {
+    const consumeStarterAllowance = jest.fn();
+    const getWalletSummary = jest.fn();
+    const fetchFn = jest.fn().mockResolvedValueOnce(
+      new Response(
+        'data: {"type":"response.completed","response":{"model":"gpt-6.2-astra","output":[{"type":"message","content":[{"type":"output_text","text":"From GPT-6.2 Astra"}]}]}}\n\n',
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+    );
+    const res = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        provider: "codex",
+        model: "gpt-6.2-astra",
+        messages: [{ role: "user", content: "Hello" }],
+      },
+      makeDeps({
+        fetchFn: fetchFn as unknown as typeof fetch,
+        consumeStarterAllowance,
+        getWalletSummary,
+        codexDeps: {
+          loadBundle: async () => ({
+            bundle: { accessToken: "tok", refreshToken: "rt", lastRefresh: "2026-12-03T12:00:00Z" },
+            encryptedKey: "enc",
+            vaultKeyId: "k1",
+          }),
+        },
+      }),
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.body.model).toBe("gpt-6.2-astra");
+      expect(res.body.billing).toEqual({
+        source: "chatgpt_codex",
+        model: "gpt-6.2-astra",
+        costMicroUsd: 0,
+      });
+    }
+    expect(consumeStarterAllowance).not.toHaveBeenCalled();
+    expect(getWalletSummary).not.toHaveBeenCalled();
+  });
 });

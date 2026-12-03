@@ -228,7 +228,7 @@ export function ComputeSetupModal({
         </div>
 
         <p className={styles.modalBody}>
-          By default {agent.name} chats, remembers, searches the web, and sends check-ins. Connect a sandbox or computer whenever you want it to run real code, files, or shell commands — without switching chats.
+          By default {agent.name} chats, remembers, searches the web, and sends check-ins. Connect a sandbox or computer whenever you want it to run real code, shell commands, or delegate coding tasks to Claude Code or Codex CLI while you keep chatting.
         </p>
 
         {sandboxStatus && (
@@ -298,7 +298,7 @@ export function ComputeSetupModal({
               </span>
             </div>
             <p className={styles.drawerHint}>
-              Let {agent.name} work on your own computer. Every command pauses for your explicit Approve click above the chat before anything runs.
+              Let {agent.name} run commands or delegate coding tasks to Claude Code / Codex CLI installed on your computer. Every run pauses for your explicit Approve click above chat.
             </p>
             {homeMachines.length > 0 && (
               <div className={styles.targetList}>

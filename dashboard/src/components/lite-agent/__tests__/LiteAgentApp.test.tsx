@@ -918,4 +918,148 @@ describe("LiteAgentApp", () => {
       jest.useRealTimers();
     }
   }, 15_000);
+
+  it("supports Custom / Blank vibe, Venice frontier model picker, and Sign in with ChatGPT GPT-6.2 flow", async () => {
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let currentAgent: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      vibe: "sharp_friend",
+      persona: "",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      modelProvider: "managed",
+      preferredModel: null,
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-03T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-03T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: {
+            tier: "paid",
+            maxAgents: 5,
+            dailyCronQuota: 20,
+            veniceBoostActive: false,
+            managedVeniceAvailableMicroUsd: 5_000_000,
+            starterAllowance: { claimed: false, remainingMicroUsd: 0 },
+          },
+        });
+      }
+      if (url === "/api/lite-agents/models") {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [
+            {
+              id: "deepseek-v4-1-flash",
+              label: "DeepSeek V4.1 Flash",
+              group: "starter",
+              starterIncluded: true,
+              inputUsdPerMillion: 0.15,
+              outputUsdPerMillion: 0.6,
+              contextWindow: 131072,
+              privacy: "private",
+            },
+            {
+              id: "claude-sonnet-4-6",
+              label: "Claude Sonnet 4.6",
+              group: "frontier",
+              starterIncluded: false,
+              inputUsdPerMillion: 3.75,
+              outputUsdPerMillion: 18.75,
+              contextWindow: 200000,
+              privacy: "anonymized",
+            },
+          ],
+          codex: {
+            connected: false,
+            defaultModel: "gpt-6.2-sol",
+            models: [
+              { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", badge: "Default" },
+              { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", badge: "Flagship" },
+            ],
+            source: "curated",
+          },
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth/start" && method === "POST") {
+        return jsonResponse({
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "HVR-6200",
+          stateToken: "signed-state-1",
+          intervalSeconds: 3,
+          expiresInSeconds: 900,
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth/poll" && method === "POST") {
+        return jsonResponse({
+          status: "connected",
+          defaultModel: "gpt-6.2-sol",
+          models: [
+            { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", badge: "Default" },
+            { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", badge: "Flagship" },
+          ],
+          source: "live",
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchBodies.push(body);
+        currentAgent = {
+          ...currentAgent,
+          ...(body.vibe ? { vibe: body.vibe } : {}),
+          ...(body.modelProvider ? { modelProvider: body.modelProvider } : {}),
+          ...("preferredModel" in body ? { preferredModel: body.preferredModel } : {}),
+        };
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Settings$/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+
+    // 1. Select Custom / Blank vibe
+    const customVibeRadio = await screen.findByRole("radio", { name: /Custom \/ Blank/i });
+    fireEvent.click(customVibeRadio);
+    await waitFor(() => expect(patchBodies).toContainEqual({ vibe: "custom" }));
+
+    // 2. Open Credits/Model tab and select Claude Sonnet 4.6
+    fireEvent.click(screen.getByRole("tab", { name: /Credits/i }));
+    const cloudSelect = await screen.findByLabelText(/Hivra Cloud model/i);
+    await waitFor(() => expect(cloudSelect).not.toBeDisabled());
+    fireEvent.change(cloudSelect, { target: { value: "claude-sonnet-4-6" } });
+    await waitFor(() =>
+      expect(patchBodies).toContainEqual({
+        ownKey: null,
+        modelProvider: "managed",
+        preferredModel: "claude-sonnet-4-6",
+      }),
+    );
+
+    // 3. Switch to ChatGPT and start Sign in with ChatGPT device flow
+    fireEvent.click(screen.getByRole("tab", { name: /^ChatGPT$/i }));
+    const signInBtn = await screen.findByRole("button", { name: /Sign in with ChatGPT/i });
+    fireEvent.click(signInBtn);
+    await waitFor(() => expect(screen.getByText("HVR-6200")).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: /Open OpenAI sign-in/i })).toHaveAttribute(
+      "href",
+      "https://auth.openai.com/codex/device",
+    );
+  });
 });

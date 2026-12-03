@@ -13,7 +13,6 @@ import {
   Copy,
   Cpu,
   ExternalLink,
-  KeyRound,
   MessageCircle,
   Palette,
   Play,
@@ -28,6 +27,7 @@ import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
 import { normalizeAgentVibe, type AgentVibe } from "@/lib/lite-agents/vibes";
+import { describeActiveAgentModel, LiteAgentModelCard } from "./LiteAgentModelCard";
 import { VibePicker } from "./VibePicker";
 import { prepareAvatarDataUrl } from "./attachments";
 import { avatarInitial, BUBBLE_ACCENTS, type LiteAgentVisualPrefs } from "./bubble-theme";
@@ -146,9 +146,7 @@ export function LiteAgentSettingsDrawer({
   const [name, setName] = useState(agent.name);
   const [vibe, setVibe] = useState<AgentVibe>(() => normalizeAgentVibe(agent.vibe));
   const [persona, setPersona] = useState(agent.persona);
-  const [baseUrl, setBaseUrl] = useState("");
-  const [model, setModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
+
 
   const [tgToken, setTgToken] = useState("");
   const [tgSecret, setTgSecret] = useState("");
@@ -181,6 +179,7 @@ export function LiteAgentSettingsDrawer({
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const scheduleRefs = useRef<Record<string, HTMLLIElement | null>>({});
+  const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const push = useWebPushNotifications();
 
   useEffect(() => {
@@ -345,16 +344,31 @@ export function LiteAgentSettingsDrawer({
             ["checkins", "Check-ins"],
             ["credits", "Credits"],
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label], idx, all) => (
           <button
             key={id}
+            ref={(el) => {
+              tabBtnRefs.current[idx] = el;
+            }}
             id={`lite-tab-${id}`}
             type="button"
             role="tab"
             aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1}
             aria-controls="lite-settings-tabpanel"
             data-active={tab === id ? "true" : "false"}
             className={styles.segmentedTab}
+            onKeyDown={(e) => {
+              let delta = 0;
+              if (e.key === "ArrowRight") delta = 1;
+              else if (e.key === "ArrowLeft") delta = -1;
+              else return;
+              e.preventDefault();
+              const nextIdx = (idx + delta + all.length) % all.length;
+              setMessage(null);
+              onTabChange(all[nextIdx][0]);
+              tabBtnRefs.current[nextIdx]?.focus();
+            }}
             onClick={() => {
               setMessage(null);
               onTabChange(id);
@@ -489,6 +503,25 @@ export function LiteAgentSettingsDrawer({
                   onClick={() => onPrefsChange({ ...prefs, instantReplies: !prefs.instantReplies })}
                 >
                   <span />
+                </button>
+              </div>
+
+              <div className={styles.modelQuickRow}>
+                <div className={styles.modelQuickCopy}>
+                  <span className={styles.modelQuickLabel}>Active model</span>
+                  <strong className={styles.modelQuickValue}>{describeActiveAgentModel(agent)}</strong>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Change active model"
+                  className={styles.taskNeutralBtn}
+                  onClick={() => {
+                    setMessage(null);
+                    onTabChange("credits");
+                    tabBtnRefs.current[3]?.focus();
+                  }}
+                >
+                  Change
                 </button>
               </div>
 
@@ -1236,6 +1269,14 @@ export function LiteAgentSettingsDrawer({
 
         {tab === "credits" && (
           <>
+            <LiteAgentModelCard
+              agent={agent}
+              entitlement={entitlement}
+              busy={busy}
+              onPatch={patch}
+              onStatusMessage={setMessage}
+            />
+
             <section className={styles.detailSection}>
               <div className={styles.detailSectionHead}>
                 <strong className={styles.detailSectionTitle}>Hivra credits</strong>
@@ -1247,12 +1288,12 @@ export function LiteAgentSettingsDrawer({
               </div>
               <p className={styles.detailHint}>
                 {entitlement && entitlement.managedVeniceAvailableMicroUsd > 0
-                  ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use across chat, images, and web search.`
+                  ? `You have ${formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)} in Hivra model credits ready to use across frontier models, chat, images, and web search.`
                   : entitlement && entitlement.starterAllowance.remainingMicroUsd <= 0
                     ? entitlement.starterAllowance.claimed
-                      ? "Your starter credits are used up. Top up Hivra credits below or plug in your own model key."
-                      : "Top up Hivra credits below or plug in your own model key to power cloud replies."
-                    : "Starter credits are included to get you going. Top up Hivra credits anytime or plug in your own model key below."}
+                      ? "Your starter credits are used up. Top up Hivra credits below, sign in with ChatGPT, or plug in your own model key above."
+                      : "Top up Hivra credits below, sign in with ChatGPT, or plug in your own model key above."
+                    : "Starter credits are included for Auto mode. Top up Hivra credits for frontier models, or sign in with ChatGPT above."}
               </p>
               <div className={styles.actionRow}>
                 <Link href="/dashboard/billing?tab=credits#managed-venice" className={styles.primaryPillSmall}>
@@ -1262,40 +1303,6 @@ export function LiteAgentSettingsDrawer({
                   Manage plan
                 </Link>
               </div>
-            </section>
-
-            <section className={styles.detailSection}>
-              <strong className={styles.detailSectionTitle}>
-                <KeyRound size={14} aria-hidden="true" /> Your own model key
-              </strong>
-              <p className={styles.detailHint}>
-                {agent.usesOwnKey
-                  ? `Using your own key with ${agent.ownKeyModel}.`
-                  : "Bring any OpenAI-compatible provider key to chat without daily limits."}
-              </p>
-              {agent.usesOwnKey ? (
-                <button type="button" className={styles.secondaryPill} disabled={busy} onClick={() => patch({ ownKey: null }, "Switched back to Hivra credits.")}>
-                  Remove my key
-                </button>
-              ) : (
-                <>
-                  <input className={styles.input} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.provider.com/v1" />
-                  <input className={styles.input} value={model} onChange={(e) => setModel(e.target.value)} placeholder="Model id" />
-                  <input className={styles.input} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API key" type="password" autoComplete="off" />
-                  <button
-                    type="button"
-                    className={styles.secondaryPill}
-                    disabled={busy || !baseUrl.trim() || !model.trim() || !apiKey.trim()}
-                    onClick={() =>
-                      void patch({ ownKey: { baseUrl: baseUrl.trim(), model: model.trim(), apiKey: apiKey.trim() } }, "Your key is saved.").then((ok) => {
-                        if (ok) setApiKey("");
-                      })
-                    }
-                  >
-                    Use my key
-                  </button>
-                </>
-              )}
             </section>
           </>
         )}

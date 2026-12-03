@@ -38,6 +38,7 @@ import {
   ImageLightboxModal,
 } from "./LiteAgentModals";
 import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
+import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
 import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
 import {
@@ -248,14 +249,36 @@ function BubbleGroup({
 function AllowanceLine({
   allowance,
   ownKey,
+  modelProvider,
+  preferredModel,
   entitlement,
 }: {
   allowance: Allowance | null;
   ownKey: boolean;
+  modelProvider?: "managed" | "codex";
+  preferredModel?: string | null;
   entitlement?: EntitlementSummary;
 }) {
   if (ownKey) return <span>Using your own model key</span>;
+  if (modelProvider === "codex") {
+    return <span>ChatGPT · {formatFriendlyModelLabel(preferredModel || "gpt-6.2-sol")}</span>;
+  }
+  const explicitFrontier =
+    Boolean(preferredModel) &&
+    preferredModel !== "auto" &&
+    preferredModel !== "deepseek-v4-1-flash";
   if (entitlement) {
+    if (explicitFrontier) {
+      const modelLabel = formatFriendlyModelLabel(preferredModel);
+      if (entitlement.managedVeniceAvailableMicroUsd > 0) {
+        return (
+          <span>
+            {modelLabel} · Hivra credits ready ({formatUsdFromMicro(entitlement.managedVeniceAvailableMicroUsd)})
+          </span>
+        );
+      }
+      return <span>{modelLabel} needs Hivra credits. Add credits in Billing or switch to Auto.</span>;
+    }
     const starter = entitlement.starterAllowance;
     const starterDailyReady =
       starter.remainingDailyMicroUsd === undefined || starter.remainingDailyMicroUsd > 0;
@@ -1452,7 +1475,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             }
           }}
         >
-          {!explicitInference && !me.modelsConfigured && !agent.usesOwnKey && (
+          {!explicitInference && !me.modelsConfigured && !agent.usesOwnKey && agent.modelProvider !== "codex" && (
             <div className={styles.noticeBanner}>
               Cloud replies aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.
             </div>
@@ -1718,7 +1741,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 </span>
               ) : (
                 <button type="button" className={styles.footTrigger} onClick={() => openDrawer("credits")}>
-                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} entitlement={me.entitlement} />
+                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} modelProvider={agent.modelProvider} preferredModel={agent.preferredModel} entitlement={me.entitlement} />
                 </button>
               )}
 
