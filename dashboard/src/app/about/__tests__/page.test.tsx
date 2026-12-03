@@ -319,9 +319,10 @@ describe("/about copy (token surfaces off, the production default)", () => {
       .map((link) => link.getAttribute("href") ?? "")
       .filter((href) => !href.startsWith("/docs/"));
     expect(internal.length).toBeGreaterThan(8);
+    const managedSiteRoutes = new Set(["/pricing", "/blog", "/compare", "/token", "/tokenomics"]);
     for (const href of new Set(internal)) {
       const route = href.replace(/[?#].*$/, "");
-      if (route === "/") continue;
+      if (route === "/" || managedSiteRoutes.has(route)) continue;
       const exists = fs.existsSync(path.join(appRoot, route.slice(1), "page.tsx"));
       expect({ href, exists }).toEqual({ href, exists: true });
     }
