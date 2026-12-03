@@ -1,6 +1,6 @@
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 
-import { pollPublicHealthz, waitForWakeReadiness } from "../agent-wake";
+import { pollPublicHealthz, waitForWakeReadiness, WARM_DASHBOARD_APP_POST_HEALTHZ_GRACE_MS } from "../agent-wake";
 
 const HOSTNAME = "paid-fixture.hermesos.cloud";
 const TOKEN = "a".repeat(64);
@@ -362,5 +362,82 @@ describe("pollPublicHealthz cancellation", () => {
     expect(waitDashboardAppImpl).not.toHaveBeenCalled();
     expect(result.appChecked).toBeUndefined();
     expect(result.health.up).toBe(true);
+  });
+
+  it("caps warm-restore dashboard app wait after /healthz is UP so a crash-looping app does not stall for 45 s", async () => {
+    jest.useFakeTimers();
+    try {
+      let appAborted = false;
+      const pollHealthzImpl = jest.fn(async () => ({ up: true, ms: 250, attempts: 1 }));
+      const waitDashboardAppImpl = jest.fn(({ signal }) => new Promise<{ ok: boolean; ms: number; attempts: number }>((resolve) => {
+        signal?.addEventListener("abort", () => {
+          appAborted = true;
+          resolve({ ok: false, ms: WARM_DASHBOARD_APP_POST_HEALTHZ_GRACE_MS + 250, attempts: 8 });
+        }, { once: true });
+      }));
+
+      const pending = waitForWakeReadiness({
+        row: { ...ROW, type: "github-app" },
+        hostIngress: true,
+        coldStarted: false,
+        budgetMs: 30_000,
+        pollHealthzImpl,
+        waitDashboardAppImpl,
+      });
+
+      await jest.advanceTimersByTimeAsync(WARM_DASHBOARD_APP_POST_HEALTHZ_GRACE_MS);
+      const result = await pending;
+
+      expect(appAborted).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(result).toMatchObject({
+        health: { up: true, ms: 250, attempts: 1 },
+        appChecked: true,
+        appReady: false,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("does not apply the warm post-/healthz grace cap during a cold start", async () => {
+    jest.useFakeTimers();
+    try {
+      let appAborted = false;
+      let resolveApp!: (v: { ok: boolean; ms: number; attempts: number }) => void;
+      const pollHealthzImpl = jest.fn(async () => ({ up: true, ms: 300, attempts: 1 }));
+      const waitDashboardAppImpl = jest.fn(({ signal }) => new Promise<{ ok: boolean; ms: number; attempts: number }>((resolve) => {
+        resolveApp = resolve;
+        signal?.addEventListener("abort", () => {
+          appAborted = true;
+          resolve({ ok: false, ms: 90_000, attempts: 90 });
+        }, { once: true });
+      }));
+
+      let settled = false;
+      const pending = waitForWakeReadiness({
+        row: { ...ROW, type: "github-app" },
+        hostIngress: true,
+        coldStarted: true,
+        budgetMs: 120_000,
+        pollHealthzImpl,
+        waitDashboardAppImpl,
+      }).then((r) => { settled = true; return r; });
+
+      await jest.advanceTimersByTimeAsync(WARM_DASHBOARD_APP_POST_HEALTHZ_GRACE_MS + 5_000);
+      expect(appAborted).toBe(false);
+      expect(settled).toBe(false);
+
+      resolveApp({ ok: true, ms: 12_000, attempts: 12 });
+      const result = await pending;
+      expect(result).toMatchObject({
+        health: { up: true, ms: 300, attempts: 1 },
+        appChecked: true,
+        appReady: true,
+        appMs: 12_000,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

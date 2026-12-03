@@ -19,6 +19,7 @@ import os
 import re
 import socket
 import stat
+import subprocess
 import sys
 
 FALLBACK = 75
@@ -30,7 +31,13 @@ BIND_RE = re.compile(r"\Ahivra-bind-[0-9a-f]{32}\Z")
 OP_TAG_RE = re.compile(r"\Ahivra-op-[0-9a-f]{32}\Z")
 STORAGE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-PENDING_RE = re.compile(r"^\[PENDING\]", re.MULTILINE)
+SECTION_RE = re.compile(r"\A\[[A-Za-z0-9:._-]+\]\Z")
+LXC_STATE_RE = re.compile(r"\AState:\s+(RUNNING|STOPPED)\Z")
+QEMU_RELEVANT_KEYS = frozenset((
+    "template", "memory", "balloon", "cpulimit", "cores", "sockets",
+    "tags", "ipconfig0", "scsi0", "delete",
+))
+LXC_CAPACITY_KEYS = frozenset(("memory", "cores", "cpulimit", "delete"))
 VALID_INTENT_KEYS = frozenset((
     "schema_version", "operation_id", "vmid", "ip", "binding_tag",
     "binding_enforced", "floor_memory_mb", "maximum_memory_mb",
@@ -75,26 +82,66 @@ def valid_ipv4(text):
     return True
 
 
-def parse_conf(raw):
+def _parse_pve_conf(raw, pending_block_keys):
     if "\r" in raw or CTRL_RE.search(raw):
         fallback()
-    if PENDING_RE.search(raw):
-        fallback()
     fields = {}
+    section = None
     for line in raw.split("\n"):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
         if stripped.startswith("["):
-            break
+            if not SECTION_RE.match(stripped):
+                fallback()
+            section = stripped.lower()
+            continue
+        in_pending = section in ("[pending]", "[pve:pending]")
         parts = stripped.split(None, 1)
         if not parts or not parts[0].endswith(":"):
+            if section is None or in_pending:
+                fallback()
             continue
         key = parts[0][:-1]
-        if key in fields:
+        if section is None:
+            if key in fields:
+                fallback()
+            fields[key] = parts[1].strip() if len(parts) > 1 else ""
+        elif in_pending and key in pending_block_keys:
             fallback()
-        fields[key] = parts[1].strip() if len(parts) > 1 else ""
     return fields
+
+
+def parse_conf(raw):
+    return _parse_pve_conf(raw, QEMU_RELEVANT_KEYS)
+
+
+def parse_lxc_conf(raw):
+    return _parse_pve_conf(raw, LXC_CAPACITY_KEYS)
+
+
+def check_lxc_status(ctid, lxc_info_bin):
+    try:
+        proc = subprocess.run(
+            [lxc_info_bin, "-n", ctid, "-s"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        fallback()
+    if proc.returncode != 0:
+        fallback()
+    try:
+        out = proc.stdout.decode("utf-8", "strict").strip()
+    except UnicodeDecodeError:
+        fallback()
+    match = LXC_STATE_RE.match(out)
+    if not match:
+        fallback()
+    return "running" if match.group(1) == "RUNNING" else "stopped"
 
 
 def qemu_floor_mb(fields):
@@ -239,12 +286,13 @@ def main(argv):
     intent_dir = "/var/lib/hivra/provision-operations"
     node_override = None
     nproc_override = None
+    lxc_info_bin = "lxc-info"
 
     pos = []
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--pve-dir", "--run-dir", "--proc-dir", "--meminfo", "--intent-dir", "--node", "--nproc") and i + 1 < len(argv):
+        if arg in ("--pve-dir", "--run-dir", "--proc-dir", "--meminfo", "--intent-dir", "--node", "--nproc", "--lxc-info") and i + 1 < len(argv):
             val = argv[i + 1]
             if arg == "--pve-dir":
                 pve_dir = val
@@ -260,6 +308,8 @@ def main(argv):
                 node_override = val
             elif arg == "--nproc":
                 nproc_override = val
+            elif arg == "--lxc-info":
+                lxc_info_bin = val
             i += 2
             continue
         pos.append(arg)
@@ -356,10 +406,17 @@ def main(argv):
         fallback()
     if actual_lxc != expected_lxc:
         fallback()
+    found_lxcs = set()
     try:
         with os.scandir(lxc_link) as entries:
-            if next(entries, None) is not None:
-                fallback()
+            for entry in entries:
+                if entry.name.endswith(".conf"):
+                    stem = entry.name[:-5]
+                    if not VMID_RE.match(stem):
+                        fallback()
+                    found_lxcs.add(stem)
+                else:
+                    fallback()
     except OSError:
         fallback()
 
@@ -374,20 +431,26 @@ def main(argv):
         vmlist = json.loads(vmlist_raw)
     except ValueError:
         fallback()
-    ids = vmlist.get("ids") if isinstance(vmlist, dict) else None
+    if not isinstance(vmlist, dict):
+        fallback()
+    ids = vmlist.get("ids")
     if type(vmlist.get("version")) is not int or vmlist["version"] < 0 or not isinstance(ids, dict):
         fallback()
 
     expected_qemus = set()
+    expected_lxcs = set()
     for vmid, entry in ids.items():
         if not isinstance(entry, dict) or not isinstance(entry.get("node"), str) or entry.get("type") not in ("lxc", "qemu"):
             fallback()
         if entry["node"] == node:
-            if entry["type"] == "lxc":
-                fallback()
             if not isinstance(vmid, str) or not VMID_RE.match(vmid):
                 fallback()
-            expected_qemus.add(vmid)
+            if entry["type"] == "lxc":
+                expected_lxcs.add(vmid)
+            else:
+                expected_qemus.add(vmid)
+    if found_lxcs != expected_lxcs:
+        fallback()
 
     if target_vmid != "-" and target_vmid not in expected_qemus:
         fallback()
@@ -459,6 +522,31 @@ def main(argv):
         active_floor_mb += floor
         active_max_mb += maximum
         active_max_cpu_milli += cpu
+
+    for ctid in sorted(expected_lxcs, key=int):
+        if check_lxc_status(ctid, lxc_info_bin) != "running":
+            continue
+        try:
+            with open(os.path.join(lxc_link, f"{ctid}.conf"), "rb") as handle:
+                raw_lxc_bytes = handle.read(262145)
+        except OSError:
+            fallback()
+        if len(raw_lxc_bytes) > 262144:
+            fallback()
+        try:
+            raw_lxc_conf = raw_lxc_bytes.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            fallback()
+        lxc_fields = parse_lxc_conf(raw_lxc_conf)
+        lxc_mem = parse_pos_int(lxc_fields.get("memory", ""), "invalid container memory")
+        lxc_cpulimit = lxc_fields.get("cpulimit", "")
+        if POS_DEC_RE.match(lxc_cpulimit) and float(lxc_cpulimit) > 0:
+            lxc_cpu = parse_cpu_milli(lxc_cpulimit, "invalid container CPU maximum")
+        else:
+            lxc_cpu = parse_cpu_milli(lxc_fields.get("cores", ""), "invalid container CPU maximum")
+        active_floor_mb += lxc_mem
+        active_max_mb += lxc_mem
+        active_max_cpu_milli += lxc_cpu
 
     request_physical_mb = request_floor_mb
     pending_floor_mb = 0

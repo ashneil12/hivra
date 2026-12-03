@@ -79,6 +79,8 @@ export const COLD_START_HEALTHZ_BUDGET_MS = 120_000;
 /** Bounded budget for a dashboard app behind bux-hivra-chat to answer after wake. */
 export const DASHBOARD_APP_WAKE_BUDGET_MS = 45_000;
 export const COLD_START_DASHBOARD_APP_WAKE_BUDGET_MS = 90_000;
+/** On a warm restore (containers already in restored RAM), cap how long we wait for /app/ after /healthz is already UP so a crash-looping app cannot stall wake for 45 s. */
+export const WARM_DASHBOARD_APP_POST_HEALTHZ_GRACE_MS = 4_000;
 const DEFAULT_POLL_MS = 1_000;
 
 /** States an operation is still moving through. The row settles by itself. */
@@ -511,6 +513,7 @@ export async function waitForWakeReadiness(input: {
   waitChatGatewayImpl?: typeof waitForPublicChatGateway;
   waitDashboardAppImpl?: typeof waitForDashboardAppPublicRuntime;
   appBudgetMs?: number;
+  appPostHealthzGraceMs?: number;
 }): Promise<WakeReadinessResult> {
   const pollHealthz = input.pollHealthzImpl ?? pollPublicHealthz;
   const waitChatGateway = input.waitChatGatewayImpl ?? waitForPublicChatGateway;
@@ -614,7 +617,33 @@ export async function waitForWakeReadiness(input: {
       };
     }
 
-    const app = await appPromise;
+    let app: { ok: boolean; ms: number; attempts: number };
+    if (input.coldStarted) {
+      app = await appPromise;
+    } else {
+      const graceMs = Math.max(0, input.appPostHealthzGraceMs ?? WARM_DASHBOARD_APP_POST_HEALTHZ_GRACE_MS);
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      const graceExpired = new Promise<"grace_expired">((resolve) => {
+        graceTimer = setTimeout(() => resolve("grace_expired"), graceMs);
+      });
+      const settled = await Promise.race([
+        appPromise.then((res) => ({ kind: "app" as const, res })),
+        graceExpired.then(() => ({ kind: "grace_expired" as const })),
+      ]);
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
+      if (settled.kind === "app") {
+        app = settled.res;
+      } else {
+        appAbort.abort();
+        const settleAbort = new AbortController();
+        const abortedApp = await Promise.race([
+          appPromise,
+          delay(250, settleAbort.signal).then(() => ({ ok: false, ms: first.health.ms + graceMs, attempts: 0 })),
+        ]);
+        settleAbort.abort();
+        app = { ok: abortedApp.ok, ms: abortedApp.ms || first.health.ms + graceMs, attempts: abortedApp.attempts };
+      }
+    }
     return {
       health: first.health,
       chatGatewayOverlapped: false,
