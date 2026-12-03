@@ -2961,16 +2961,16 @@ printf 'HIVRA_ALLOCATION_VERIFIED %s\\n' ${vmid}`;
       });
       let terminalPersisted = false;
       if (rollback.ok) {
-        terminalPersisted = await completeHivraAgentDelete({
-          userId,
-          agentId: agent.id,
-          operationId: provisionOperationId,
-        }).catch(() => false);
+        terminalPersisted = await releaseProvisionOperation(
+          redactSensitiveCommandOutput(cpuLimitResult.error || "cpu limit apply failed", 300),
+          true,
+        );
         if (!terminalPersisted) {
-          terminalPersisted = await releaseProvisionOperation(
-            redactSensitiveCommandOutput(cpuLimitResult.error || "cpu limit apply failed", 300),
-            true,
-          );
+          terminalPersisted = await completeHivraAgentDelete({
+            userId,
+            agentId: agent.id,
+            operationId: provisionOperationId,
+          }).catch(() => false);
         }
       } else {
         await retainAmbiguousProvisionOperation(
