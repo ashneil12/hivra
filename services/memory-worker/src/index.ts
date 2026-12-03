@@ -433,7 +433,7 @@ export class MemoryStore extends DurableObject<Env> {
 
       const replaceAbove = Number(this.env.MEMORY_REPLACE_ABOVE) || 0.97;
       const saved: { id: string; replaced?: string[]; duplicate?: boolean; similar?: { n: number; id: string; text: string }[] }[] = [];
-      let merges: { range: string; items: { n: number; text: string }[] }[] = [];
+      let merges: { range: string; a: string; b: string }[] = [];
 
       // Perform the capacity check, seq assignment, inserts, and counter flush
       // synchronously in one transaction so concurrent remember() calls can never
