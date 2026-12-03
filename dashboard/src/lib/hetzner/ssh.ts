@@ -325,7 +325,7 @@ const fingerprintCacheByClient = new WeakMap<
 >();
 
 function getFingerprintCache(): Map<string, { value: ManagedFingerprintLookup; expiresAt: number }> | null {
-    if (!supabaseAdmin || process.env.NODE_ENV === "test") return null;
+    if (!supabaseAdmin) return null;
     let map = fingerprintCacheByClient.get(supabaseAdmin as unknown as object);
     if (!map) {
         map = new Map();
@@ -335,6 +335,11 @@ function getFingerprintCache(): Map<string, { value: ManagedFingerprintLookup; e
 }
 
 export function clearManagedHostFingerprintCache(ip?: string): void {
+    if (ip) {
+        managedFingerprintCache.delete(ip);
+    } else {
+        managedFingerprintCache.clear();
+    }
     const cache = getFingerprintCache();
     if (!cache) return;
     if (ip) cache.delete(ip);
@@ -481,6 +486,7 @@ export async function refreshManagedHostFingerprint(
         return null;
     }
 
+    clearManagedHostFingerprintCache(ip);
     const managedFingerprint = await lookupManaged(ip);
     if (!managedFingerprint.managed) {
         return null;
@@ -966,6 +972,7 @@ export async function sshExec(
                     settled = true;
                     if (timerObj.current !== undefined) clearTimeout(timerObj.current);
                     conn.destroy();
+                    clearManagedHostFingerprintCache(ip);
 
                     void (async () => {
                         try {

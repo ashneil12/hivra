@@ -94,6 +94,8 @@ export function HivraPrivateAccessPanel({ agentId, observedStatus, onFeedbackCha
   const [switching, setSwitching] = useState(false);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const visible = useManageSectionVisible();
+  const [opened, setOpened] = useState(visible);
+  if (visible && !opened) setOpened(true);
   const [error, setError] = useState<string | null>(null);
   // Disconnect logs the computer out of the tailnet; reconnecting needs a new key.
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -117,7 +119,7 @@ export function HivraPrivateAccessPanel({ agentId, observedStatus, onFeedbackCha
     } finally { setLoading(false); }
   }, [agentId, v2]);
 
-  useEffect(() => { if (!visible) return; void load(); }, [load, observedStatus, visible]);
+  useEffect(() => { if (!opened) return; void load(); }, [load, observedStatus, opened]);
 
   async function mutate(kind: "connect" | "refresh" | "disconnect" | "reapply") {
     const submittedKey = authKey;

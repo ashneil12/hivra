@@ -672,17 +672,22 @@ async function moveRowToHivra(
   };
   const filtered = ctx.db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!filtered.eq) throw new Error("Database client cannot compare-and-set a tier move");
-  const { data, error } = await filtered.eq("token_key", "hermesos").select("id");
+  const { data, error } = await filtered.eq("token_key", "hermesos").select("id, updated_at");
   if (error) throw new Error(`Failed to move the tier to $HIVRA for ${row.user_id}/${row.tier}`);
   if (!Array.isArray(data) || data.length === 0) {
     const reloaded = await loadRow(ctx.db, row.user_id, row.tier);
     if (!reloaded) throw new Error(`Tier row vanished while moving ${row.user_id}/${row.tier} to $HIVRA`);
     return reloaded;
   }
+  const updatedAt =
+    typeof (data[0] as { updated_at?: unknown })?.updated_at === "string"
+      ? (data[0] as { updated_at: string }).updated_at
+      : row.updated_at;
   return {
     ...row,
     ...(payload as Partial<TierQualificationRow>),
     token_key: "hivra",
+    updated_at: updatedAt,
   };
 }
 

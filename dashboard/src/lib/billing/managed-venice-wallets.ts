@@ -700,6 +700,7 @@ export async function refundManagedVeniceOvercharge(
     referenceId: params.referenceId,
   });
 
+  let alreadyRefunded = Boolean(existingLedger);
   if (!existingLedger) {
     const { error } = await table(client, "managed_venice_card_ledger_entries").insert({
       account_id: account.id,
@@ -711,10 +712,14 @@ export async function refundManagedVeniceOvercharge(
       reference_id: params.referenceId,
       metadata: refundMetadata,
     });
-    if (error && !isUniqueViolation(error)) {
-      throw new Error(
-        error.message || "Failed to credit managed Venice card wallet for reconciliation refund",
-      );
+    if (error) {
+      if (isUniqueViolation(error)) {
+        alreadyRefunded = true;
+      } else {
+        throw new Error(
+          error.message || "Failed to credit managed Venice card wallet for reconciliation refund",
+        );
+      }
     }
   }
 
@@ -722,7 +727,6 @@ export async function refundManagedVeniceOvercharge(
     {
       userId: params.userId,
       accountId: account.id,
-      // Attribute the refund to the wallet the user actually paid from.
       walletType: originalWalletType,
       eventType: "reconciliation_refund",
       referenceId: params.referenceId,
@@ -733,7 +737,7 @@ export async function refundManagedVeniceOvercharge(
     client,
   );
 
-  return { event, alreadyRefunded: Boolean(existingLedger) };
+  return { event, alreadyRefunded };
 }
 
 export async function captureManagedVeniceReservation(

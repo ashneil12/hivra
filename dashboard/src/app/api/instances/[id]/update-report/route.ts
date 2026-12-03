@@ -164,21 +164,23 @@ async function recordReleaseReport(
     .update(patch)
     .eq("id", instance.id)
     .is("deleted_at", null);
+  const hasOccurredAtBound =
+    !report.attemptStamp &&
+    Boolean(report.occurredAt && !Number.isNaN(Date.parse(report.occurredAt)));
   if (report.attemptStamp) {
     releaseWrite = releaseWrite.eq(
       "last_lifecycle_transition_at",
       report.attemptStamp,
     );
-  }
-  if (report.occurredAt && !Number.isNaN(Date.parse(report.occurredAt))) {
-    // Same bound the failed-state write applies: a report the box says
-    // happened before the current attempt stamped 'redeploying' cannot
-    // describe that attempt's release state.
+  } else if (hasOccurredAtBound && report.occurredAt) {
     releaseWrite = releaseWrite.lte("last_lifecycle_transition_at", report.occurredAt);
   }
   const { data: releaseWrittenRows, error } = await releaseWrite.select("id");
+  // Mark stale_attempt only when an explicit attemptStamp CAS failed (avoids false positives
+  // on legacy reports where last_lifecycle_transition_at is NULL in Postgres).
   const staleAttempt =
     !error &&
+    Boolean(report.attemptStamp) &&
     Array.isArray(releaseWrittenRows) &&
     releaseWrittenRows.length === 0;
   if (error) {

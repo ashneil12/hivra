@@ -36,6 +36,8 @@ const fromLines = (text: string) => text.split(/[\n,]+/).map(s => s.trim()).filt
  * unless the server offers it (NEXT_PUBLIC_HIVRA_ALLOWED_SITES on). */
 export function AgentAllowedSites({ agentId }: { agentId: string }) {
   const visible = useManageSectionVisible();
+  const [opened, setOpened] = useState(visible);
+  if (visible && !opened) setOpened(true);
   const [view, setView] = useState<AllowedSitesView | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [draft, setDraft] = useState("");
@@ -57,11 +59,11 @@ export function AgentAllowedSites({ agentId }: { agentId: string }) {
   }, [agentId]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!opened) return;
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load, visible]);
+  }, [load, opened]);
 
   if (!view && !error) return null;
 

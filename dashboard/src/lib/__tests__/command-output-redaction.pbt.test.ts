@@ -65,6 +65,7 @@ describe("redactSensitiveCommandOutput property-based tests", () => {
             `{"${keyName.toLowerCase()}": "${secret}"}`,
             `Authorization: Basic ${secret}`,
             `postgres://admin:${secret}@db.internal:5432/prod`,
+            `postgres://admin:${secret}@[::1]:5432/prod`,
           ];
           for (const raw of cases) {
             const out = redactSensitiveCommandOutput(raw, raw.length + 100);
@@ -101,6 +102,8 @@ describe("redactSensitiveCommandOutput property-based tests", () => {
       fc.integer({ min: 10, max: 300 }).map((n) => "eyJ-".repeat(n)),
       fc.integer({ min: 10, max: 500 }).map((n) => "token" + " ".repeat(n) + "z"),
       fc.integer({ min: 10, max: 500 }).map((n) => "-----BEGIN PRIVATE KEY-----" + "a".repeat(n)),
+      fc.constant("a".repeat(15_000) + "_key!"),
+      fc.constant("a".repeat(15_000) + "!"),
     );
 
     fc.assert(

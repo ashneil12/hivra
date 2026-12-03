@@ -263,6 +263,7 @@ export async function markCardRejected(params: {
   const { error } = await supabaseAdmin.from("signup_risk_assessments").upsert(
     {
       user_id: params.userId,
+      card_satisfied_at: null,
       card_setup_intent_id: params.setupIntentId,
       card_payment_method_id: params.paymentMethodId,
       card_fingerprint: params.cardFingerprint,
@@ -290,6 +291,7 @@ export async function markCardRejected(params: {
         errorCode: error.code,
       }
     );
+    throw new Error(error.message || "markCardRejected failed");
   }
 }
 

@@ -963,6 +963,15 @@ export class StripeWebhookService {
         return;
       }
     } catch (err) {
+      const stripeErr = err as { code?: string; statusCode?: number } | null;
+      if (stripeErr?.code === "resource_missing" || stripeErr?.statusCode === 404) {
+        log.warn("customer not found in Stripe (resource_missing) — skipping subscription apply", {
+          source: LOG_SOURCE,
+          failureType: "subscription_customer_not_found",
+          subscriptionId: subscription.id,
+        });
+        return;
+      }
       log.error("customer cross-check failed — aborting so Stripe retries webhook", err, {
         source: LOG_SOURCE,
         failureType: "subscription_customer_lookup_failed",
@@ -1110,14 +1119,26 @@ export class StripeWebhookService {
       .eq("user_id", userId)
       .maybeSingle();
 
+    const isNonActiveStatus =
+      subscription.status !== "active" && subscription.status !== "trialing";
     const isNonActiveTransition =
       subscription.status === "past_due" ||
       subscription.status === "canceled" ||
       subscription.status === "unpaid";
 
+    if (isNonActiveStatus && priorSubReadError) {
+      log.error("failed to read prior subscription before non-active transition — aborting for retry", priorSubReadError, {
+        source: LOG_SOURCE,
+        failureType: "prior_subscription_read_failed",
+        subscriptionId: subscription.id,
+        subscriptionStatus: subscription.status,
+        userId,
+      });
+      throw new Error(priorSubReadError.message || "Failed to read prior subscription state");
+    }
+
     if (
-      isNonActiveTransition &&
-      !priorSubReadError &&
+      isNonActiveStatus &&
       priorSubRow?.status === "active" &&
       priorSubRow.stripe_subscription_id &&
       priorSubRow.stripe_subscription_id !== subscription.id

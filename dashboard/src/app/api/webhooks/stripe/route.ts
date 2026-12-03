@@ -118,10 +118,23 @@ export async function POST(req: NextRequest) {
             // Always apply authoritative live state so a delayed snapshot cannot
             // suspend or downgrade an already-upgraded active subscription.
             const stripe = getStripe();
-            const currentSubscription =
-              typeof stripe.subscriptions?.retrieve === "function"
-                ? await stripe.subscriptions.retrieve(subscription.id)
-                : subscription;
+            let currentSubscription = subscription;
+            if (typeof stripe.subscriptions?.retrieve === "function") {
+              try {
+                currentSubscription = await stripe.subscriptions.retrieve(subscription.id);
+              } catch (retrieveErr) {
+                const stripeErr = retrieveErr as { code?: string; statusCode?: number } | null;
+                if (stripeErr?.code === "resource_missing" || stripeErr?.statusCode === 404) {
+                  log.warn("subscription not found in Stripe (resource_missing) — skipping webhook", {
+                    source: "stripe-webhook",
+                    failureType: "subscription_resource_missing",
+                    subscriptionId: subscription.id,
+                  });
+                  break;
+                }
+                throw retrieveErr;
+              }
+            }
             await StripeWebhookService.handleSubscriptionChange(currentSubscription);
           }
           break;

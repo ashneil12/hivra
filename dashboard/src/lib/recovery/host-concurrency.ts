@@ -1,8 +1,8 @@
 /**
  * Runs per-host work queues in parallel across distinct hosts while capping
- * concurrent operations on any single host. Preserves per-item failure isolation
- * and honours an optional cooperative stop predicate (e.g. soft deadline or
- * restart cap).
+ * both per-host concurrency and total global concurrency. Callers handle
+ * per-item errors inside `worker` if they want failures isolated; an uncaught
+ * throw from `worker` rejects the returned promise.
  */
 export async function runByHostWithConcurrency<T>(
   items: readonly T[],
@@ -10,10 +10,12 @@ export async function runByHostWithConcurrency<T>(
   worker: (item: T) => Promise<void>,
   options: {
     perHostConcurrency?: number;
+    maxGlobalConcurrency?: number;
     shouldStop?: () => boolean;
   } = {},
 ): Promise<void> {
   const perHost = Math.max(1, Math.floor(options.perHostConcurrency ?? 2));
+  const maxGlobal = Math.max(1, Math.floor(options.maxGlobalConcurrency ?? 8));
   const shouldStop = options.shouldStop ?? (() => false);
 
   const buckets = new Map<string, T[]>();
@@ -27,6 +29,22 @@ export async function runByHostWithConcurrency<T>(
     list.push(item);
   }
 
+  let activeGlobal = 0;
+  const globalWaiters: Array<() => void> = [];
+  const acquireGlobal = async () => {
+    if (activeGlobal < maxGlobal) {
+      activeGlobal += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => globalWaiters.push(resolve));
+    activeGlobal += 1;
+  };
+  const releaseGlobal = () => {
+    activeGlobal -= 1;
+    const next = globalWaiters.shift();
+    if (next) next();
+  };
+
   await Promise.all(
     [...buckets.values()].map(async (queue) => {
       let cursor = 0;
@@ -36,8 +54,13 @@ export async function runByHostWithConcurrency<T>(
           while (cursor < queue.length && !shouldStop()) {
             const idx = cursor++;
             const item = queue[idx];
-            if (shouldStop()) break;
-            await worker(item);
+            await acquireGlobal();
+            try {
+              if (shouldStop()) break;
+              await worker(item);
+            } finally {
+              releaseGlobal();
+            }
           }
         }),
       );

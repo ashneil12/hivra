@@ -219,6 +219,7 @@ async function fetchPriorRestartTimesMs(instanceId: string): Promise<number[]> {
 async function probeAndMaybeRestart(
   row: ActiveInstanceRow,
   summary: AutohealLlmSummary,
+  tryReserveRestart: () => boolean,
 ): Promise<"restarted" | "skipped"> {
   const ip = row.ipv4_address;
   if (!ip || !INSTANCE_ID_RE.test(row.id)) return "skipped";
@@ -290,6 +291,10 @@ async function probeAndMaybeRestart(
         proxmox_vmid: row.proxmox_vmid,
       },
     });
+    return "skipped";
+  }
+
+  if (!tryReserveRestart()) {
     return "skipped";
   }
 
@@ -395,12 +400,18 @@ export async function runAutohealLlmTransportFailuresSweep(): Promise<AutohealLl
   const rows = (data as ActiveInstanceRow[] | null) ?? [];
   const startedAt = Date.now();
   let budgetWarned = false;
+  let restartsReserved = 0;
+  const tryReserveRestart = (): boolean => {
+    if (restartsReserved >= MAX_RESTARTS_PER_RUN) return false;
+    restartsReserved += 1;
+    return true;
+  };
 
   await runByHostWithConcurrency(
     rows,
     (row) => row.proxmox_node ?? row.host_id ?? "__default__",
     async (row) => {
-      if (summary.restartAttempted >= MAX_RESTARTS_PER_RUN) return;
+      if (restartsReserved >= MAX_RESTARTS_PER_RUN) return;
       if (Date.now() - startedAt > SOFT_BUDGET_MS) {
         if (!budgetWarned) {
           budgetWarned = true;
@@ -414,7 +425,7 @@ export async function runAutohealLlmTransportFailuresSweep(): Promise<AutohealLl
       }
       summary.scanned += 1;
       try {
-        await probeAndMaybeRestart(row, summary);
+        await probeAndMaybeRestart(row, summary, tryReserveRestart);
       } catch (err) {
         summary.probeErrors += 1;
         log.error("autoheal-llm row failed", err, {
@@ -427,8 +438,9 @@ export async function runAutohealLlmTransportFailuresSweep(): Promise<AutohealLl
     },
     {
       perHostConcurrency: 2,
+      maxGlobalConcurrency: 8,
       shouldStop: () =>
-        summary.restartAttempted >= MAX_RESTARTS_PER_RUN ||
+        restartsReserved >= MAX_RESTARTS_PER_RUN ||
         Date.now() - startedAt > SOFT_BUDGET_MS,
     },
   );
