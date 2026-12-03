@@ -639,3 +639,106 @@ describe("POST /api/webhooks/stripe", () => {
     });
   });
 });
+
+describe("out-of-order subscription retrieve and concurrent card collision", () => {
+  beforeEach(() => {
+    jest.resetModules();
+    process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  });
+
+  afterEach(() => {
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+  });
+
+  it("retrieves live Stripe state for non-trial subscription.updated so delayed past_due cannot downgrade an active upgrade", async () => {
+    const stalePastDue = { id: "sub_paid", status: "past_due", metadata: { plan: "operator", user_id: "u1" } };
+    const liveActive = { id: "sub_paid", status: "active", metadata: { plan: "command", user_id: "u1" } };
+    const retrieve = jest.fn().mockResolvedValue(liveActive);
+    const handleSubscriptionChange = jest.fn();
+
+    jest.doMock("@/lib/stripe", () => ({
+      getStripe: () => ({
+        webhooks: {
+          constructEvent: () => ({
+            id: "evt_stale_past_due",
+            type: "customer.subscription.updated",
+            data: { object: stalePastDue },
+          }),
+        },
+        subscriptions: { retrieve },
+      }),
+    }));
+    jest.doMock("@/lib/rate-limit", () => ({ enforceRateLimit: () => ({ success: true }), getIP: () => "127.0.0.1" }));
+    jest.doMock("@/lib/services/stripe-webhook-service", () => ({
+      StripeWebhookService: { handleSubscriptionChange },
+    }));
+    jest.doMock("@/lib/stripe-webhook-events", () => ({
+      beginStripeWebhookEvent: jest.fn().mockResolvedValue("reserved"),
+      markStripeWebhookEventProcessed: jest.fn().mockResolvedValue(undefined),
+      markStripeWebhookEventFailed: jest.fn(),
+    }));
+
+    const { POST } = await import("../route");
+    const res = await POST(
+      new NextRequest("http://localhost/api/webhooks/stripe", {
+        method: "POST",
+        body: "{}",
+        headers: new Headers({ "stripe-signature": "sig_test" }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(retrieve).toHaveBeenCalledWith("sub_paid");
+    expect(handleSubscriptionChange).toHaveBeenCalledWith(liveActive);
+  });
+
+  it("rejects card as card_collision when markCardOnFile hits concurrent unique-index collision", async () => {
+    const markCardOnFile = jest.fn().mockResolvedValue({ collision: true });
+    const markCardRejected = jest.fn().mockResolvedValue(undefined);
+    jest.doMock("@/lib/stripe", () => ({
+      getStripe: () => ({
+        webhooks: {
+          constructEvent: () => ({
+            id: "evt_si_race",
+            type: "setup_intent.succeeded",
+            data: {
+              object: { id: "seti_race", payment_method: "pm_race", metadata: { clerk_user_id: "user_race" } },
+            },
+          }),
+        },
+        paymentMethods: {
+          retrieve: jest.fn().mockResolvedValue({
+            id: "pm_race",
+            card: { fingerprint: "fp_shared", funding: "credit" },
+          }),
+        },
+      }),
+    }));
+    jest.doMock("@/lib/rate-limit", () => ({ enforceRateLimit: () => ({ success: true }), getIP: () => "127.0.0.1" }));
+    jest.doMock("@/lib/services/stripe-webhook-service", () => ({ StripeWebhookService: {} }));
+    jest.doMock("@/lib/stripe-webhook-events", () => ({
+      beginStripeWebhookEvent: jest.fn().mockResolvedValue("reserved"),
+      markStripeWebhookEventProcessed: jest.fn().mockResolvedValue(undefined),
+      markStripeWebhookEventFailed: jest.fn(),
+    }));
+    jest.doMock("@/lib/abuse/repository", () => ({
+      markCardOnFile,
+      markCardRejected,
+      findOtherUserWithSatisfiedFingerprint: jest.fn().mockResolvedValue(null),
+    }));
+
+    const { POST } = await import("../route");
+    const res = await POST(
+      new NextRequest("http://localhost/api/webhooks/stripe", {
+        method: "POST",
+        body: "{}",
+        headers: new Headers({ "stripe-signature": "sig_test" }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(markCardRejected).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user_race", cardFingerprint: "fp_shared", reason: "card_collision" }),
+    );
+  });
+});

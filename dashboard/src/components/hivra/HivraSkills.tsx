@@ -5,8 +5,11 @@
 // action. Talks to the box's token-gated /api/skills (+ DELETE /api/skills/:id).
 // Add new skills from the Terminal.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { hermesMotion } from "@/components/ui/motion";
+import { useGraceCommit } from "@/components/ui/tactile";
+import { useMountedRef } from "@/hooks/primitives";
 import { useParams } from "next/navigation";
 import { Loader2, Sparkles, Boxes, Trash2, Plus } from "lucide-react";
 
@@ -29,31 +32,73 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
   const rawId = params?.id;
   const agentId = Array.isArray(rawId) ? rawId[0] : (rawId as string | undefined);
   const [skills, setSkills] = useState<BoxSkill[] | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const mountedRef = useMountedRef();
+  const removingIdsRef = useRef<Set<string>>(new Set());
 
   const load = useCallback(() => {
-    void listBoxSkills(boxUrl, token).then(setSkills);
-  }, [boxUrl, token]);
+    void listBoxSkills(boxUrl, token).then((loaded) => {
+      if (mountedRef.current) setSkills(loaded);
+    });
+  }, [boxUrl, token, mountedRef]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const remove = useCallback(
+  const commitRemove = useCallback(
     async (s: BoxSkill) => {
-      if (removing) return;
-      if (!window.confirm(`Remove the "${s.name}" skill from this agent? This deletes the skill folder on the box.`)) return;
-      setRemoving(s.id);
-      const res = await deleteBoxSkill(boxUrl, s.id, token);
-      if (!res.ok) {
-        window.alert(res.error || "Failed to remove skill");
-      } else {
-        setSkills((prev) => (prev ? prev.filter((x) => x.id !== s.id) : prev));
+      if (removingIdsRef.current.has(s.id)) return;
+      removingIdsRef.current.add(s.id);
+      if (mountedRef.current) {
+        setRemoveError(null);
+        setRemovingIds(new Set(removingIdsRef.current));
       }
-      setRemoving(null);
+      try {
+        const res = await deleteBoxSkill(boxUrl, s.id, token);
+        if (!mountedRef.current) return;
+        if (!res.ok) {
+          setRemoveError(res.error || `Could not remove "${s.name}" from this computer.`);
+        } else {
+          setSkills((prev) => (prev ? prev.filter((x) => x.id !== s.id) : prev));
+        }
+      } catch (cause) {
+        if (!mountedRef.current) return;
+        setRemoveError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : `Could not remove "${s.name}" from this computer.`,
+        );
+      } finally {
+        removingIdsRef.current.delete(s.id);
+        if (mountedRef.current) {
+          setRemovingIds(new Set(removingIdsRef.current));
+        }
+      }
     },
-    [boxUrl, token, removing],
+    [boxUrl, token, mountedRef],
+  );
+
+  const {
+    pending: pendingRemove,
+    schedule: scheduleRemove,
+    cancel: cancelRemove,
+    commitNow: commitRemoveNow,
+  } = useGraceCommit<BoxSkill>({
+    delayMs: hermesMotion.tactile.coyoteUndoMs,
+    flushOnUnmount: false,
+    onCommit: commitRemove,
+  });
+
+  const remove = useCallback(
+    (s: BoxSkill) => {
+      if (removingIdsRef.current.has(s.id)) return;
+      setRemoveError(null);
+      scheduleRemove(s);
+    },
+    [scheduleRemove],
   );
 
   return (
@@ -80,6 +125,83 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
         Capabilities the agent can invoke. Add skills from the curated catalog above, or remove one below. Skills live on the box (<span className="mono" style={{ ...mono, textTransform: "none", letterSpacing: 0, fontSize: 12 }}>~/.claude/skills</span>).
       </p>
 
+      {pendingRemove ? (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            marginBottom: 14,
+            padding: "10px 14px",
+            border: "1px solid var(--hg-stroke-strong, var(--etched-border))",
+            borderRadius: 10,
+            background: "var(--hg-glass)",
+            fontSize: 13,
+            color: "var(--ink-black)",
+          }}
+        >
+          <span>
+            Removing &quot;{pendingRemove.name}&quot;… This deletes the skill folder on this computer.
+          </span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <button
+              type="button"
+              onClick={cancelRemove}
+              style={{
+                border: "1px solid var(--etched-border)",
+                background: "var(--hg-fill-1)",
+                color: "var(--ink-black)",
+                padding: "6px 12px",
+                minHeight: 34,
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              disabled={removingIds.has(pendingRemove.id)}
+              onClick={commitRemoveNow}
+              style={{
+                border: "1px solid var(--hg-bad)",
+                background: "transparent",
+                color: "var(--hg-bad)",
+                padding: "6px 12px",
+                minHeight: 34,
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: removingIds.has(pendingRemove.id) ? "default" : "pointer",
+              }}
+            >
+              Remove now
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {removeError ? (
+        <div
+          role="alert"
+          style={{
+            marginBottom: 14,
+            padding: "9px 13px",
+            border: "1px solid var(--hg-bad)",
+            background: "color-mix(in srgb, var(--hg-bad) 8%, transparent)",
+            color: "var(--hg-bad)",
+            fontSize: 12.5,
+            lineHeight: 1.5,
+          }}
+        >
+          {removeError}
+        </div>
+      ) : null}
+
       {skills === null ? (
         <div style={{ padding: 40, textAlign: "center" }}><ThinkingOrb size={32} state="searching" label="Loading" /></div>
       ) : skills.length === 0 ? (
@@ -88,28 +210,33 @@ export function HivraSkills({ boxUrl, token }: { boxUrl: string; token?: string 
         </div>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))", gap: 12 }}>
-          {skills.map((s) => (
-            <div key={s.id} style={{ border: "1px solid var(--hg-stroke)", borderRadius: 14, background: "var(--hg-glass)", backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", boxShadow: "var(--hg-glass-edge), var(--hg-shadow-sm)", padding: 16, display: "grid", gap: 8, minWidth: 0 }}>
+          {skills.map((s) => {
+            const isPending = pendingRemove?.id === s.id;
+            const isRemoving = removingIds.has(s.id);
+            return (
+            <div key={s.id} style={{ border: "1px solid var(--hg-stroke)", borderRadius: 14, background: "var(--hg-glass)", backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", boxShadow: "var(--hg-glass-edge), var(--hg-shadow-sm)", padding: 16, display: "grid", gap: 8, minWidth: 0, opacity: isPending ? 0.48 : 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <Sparkles size={14} style={{ color: "var(--gold-leaf)", flexShrink: 0 }} />
                 <strong className="serif" style={{ fontSize: 17, fontWeight: 600, color: "var(--ink-black)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</strong>
                 <button
                   type="button"
-                  onClick={() => void remove(s)}
-                  disabled={removing === s.id}
+                  onClick={() => remove(s)}
+                  disabled={isRemoving || isPending}
+                  aria-busy={isRemoving || undefined}
                   aria-label="Remove skill"
                   title="Remove skill"
                   className="skill-remove"
-                  style={{ border: "1px solid var(--etched-border)", background: "transparent", color: "var(--hg-bad)", padding: "4px 6px", cursor: removing === s.id ? "default" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+                  style={{ border: "1px solid var(--etched-border)", background: "transparent", color: "var(--hg-bad)", padding: "4px 6px", cursor: isRemoving || isPending ? "default" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
                 >
-                  {removing === s.id ? <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} /> : <Trash2 size={12} />}
+                  {isRemoving ? <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} /> : <Trash2 size={12} />}
                 </button>
               </div>
               <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5, display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                 {s.description || "No description."}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {skills && skills.length > 0 ? (

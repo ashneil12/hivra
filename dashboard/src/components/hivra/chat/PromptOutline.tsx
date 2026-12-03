@@ -10,6 +10,8 @@
 // every turn of the open conversation is in the page.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { hermesMotion } from "@/components/ui/motion";
+import { useHoverGrace } from "@/components/ui/tactile";
 import { Popover } from "./Popover";
 import { activePromptId, barLift, barWindow, promptLabel, promptMessages, promptPreview, RIPPLE_SPAN, NEAR_END_PX, type OutlineAnchor } from "./promptOutlineModel";
 import type { ChatMessage } from "./types";
@@ -50,12 +52,15 @@ export function PromptOutline({ messages, scrollRef, onJump }: {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [stackBudget, setStackBudget] = useState(BAR_STACK_MAX_PX);
   const [hover, setHover] = useState<{ id: string; el: HTMLElement } | null>(null);
-  const [open, setOpen] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   const rail = useRef<HTMLDivElement>(null);
   const frame = useRef<number | null>(null);
-  const openTimer = useRef<number | null>(null);
   const pointerInside = useRef(false);
+  const grace = useHoverGrace({
+    openDelayMs: OPEN_DELAY_MS,
+    closeDelayMs: hermesMotion.tactile.coyoteHoverMs,
+    onClose: () => setHover(null),
+  });
   const lastPromptId = useRef<string | null>(null);
   useEffect(() => {
     lastPromptId.current = prompts[prompts.length - 1]?.id ?? null;
@@ -105,37 +110,20 @@ export function PromptOutline({ messages, scrollRef, onJump }: {
   }, [scrollRef, schedule]);
   useEffect(() => schedule(), [schedule, messages]);
 
-  const cancelOpen = () => {
-    if (openTimer.current == null) return;
-    window.clearTimeout(openTimer.current);
-    openTimer.current = null;
-  };
-  useEffect(() => cancelOpen, []);
-
-  /** The ripple follows the pointer at once. The card waits out a pass-through. */
   const hoverBar = (id: string, el: HTMLElement) => {
     setHover({ id, el });
-    if (open || openTimer.current != null) return;
-    openTimer.current = window.setTimeout(() => {
-      openTimer.current = null;
-      setOpen(true);
-    }, OPEN_DELAY_MS);
-  };
-  const close = () => {
-    cancelOpen();
-    setHover(null);
-    setOpen(false);
+    if (grace.open) grace.cancel();
+    else grace.enter();
   };
   const leaveRail = () => {
     pointerInside.current = false;
-    // Keyboard focus holds the card open after the pointer moves away.
     const el = document.activeElement;
     if (el instanceof HTMLElement && rail.current?.contains(el) && el.matches(":focus-visible")) return;
-    close();
+    grace.leave();
   };
   const blurRail = (event: ReactFocusEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget) || pointerInside.current) return;
-    close();
+    grace.closeNow();
   };
 
   const preview = useMemo(() => {
@@ -189,7 +177,10 @@ export function PromptOutline({ messages, scrollRef, onJump }: {
         aria-label="Prompts"
         aria-orientation="vertical"
         style={{ width: BAR_WIDTH_LIFTED_PX }}
-        onMouseEnter={() => { pointerInside.current = true; }}
+        onMouseEnter={() => {
+          pointerInside.current = true;
+          if (grace.open) grace.cancel();
+        }}
         onMouseLeave={leaveRail}
         onBlur={blurRail}
         onKeyDown={onKeyDown}
@@ -213,9 +204,8 @@ export function PromptOutline({ messages, scrollRef, onJump }: {
                 setFocusId(prompt.id);
                 // A click focuses the bar too, and the pointer already opened the card.
                 if (event.currentTarget.matches(":focus-visible")) {
-                  cancelOpen();
                   setHover({ id: prompt.id, el: event.currentTarget });
-                  setOpen(true);
+                  grace.openNow();
                 }
               }}
               onClick={() => jumpTo(prompt.id)}
@@ -236,8 +226,22 @@ export function PromptOutline({ messages, scrollRef, onJump }: {
             </button>
           );
         })}
-        {open && preview && hoverIndex >= 0 ? (
-          <Popover anchor={hover?.el ?? null} side="left" align="center" gap={10} width={288} onDismiss={close} aria-label="Prompt preview" className={styles.outlineCard}>
+        {grace.open && preview && hoverIndex >= 0 ? (
+          <Popover
+            anchor={hover?.el ?? null}
+            side="left"
+            align="center"
+            gap={10}
+            width={288}
+            onDismiss={grace.closeNow}
+            onMouseEnter={() => {
+              pointerInside.current = true;
+              grace.cancel();
+            }}
+            onMouseLeave={leaveRail}
+            aria-label="Prompt preview"
+            className={styles.outlineCard}
+          >
             <p className={styles.outlineTitle}>{preview.title}</p>
             {preview.reply ? <p className={styles.outlineReply}>{preview.reply}</p> : null}
           </Popover>

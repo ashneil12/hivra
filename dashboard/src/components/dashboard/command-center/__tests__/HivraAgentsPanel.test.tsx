@@ -10,8 +10,9 @@ import "@testing-library/jest-dom";
 import { HivraAgentsPanel } from "../HivraAgentsPanel";
 
 const pushMock = jest.fn();
+const prefetchMock = jest.fn();
 const listAgentsResultMock = jest.fn();
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push: pushMock }) }));
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: pushMock, prefetch: prefetchMock }) }));
 jest.mock("@/lib/hivra/agent-api", () => ({
   listAgentsResult: () => listAgentsResultMock(),
 }));
@@ -380,5 +381,22 @@ describe("HivraAgentsPanel", () => {
       "Hermes inventory unavailable",
     );
     expect(screen.queryByText("No agents yet")).not.toBeInTheDocument();
+  });
+
+  it("prefetches row destinations once on hover or focus and shows destination scent", async () => {
+    listAgentsResultMock.mockResolvedValue({
+      agents: [codeAgent],
+      error: null,
+    });
+    render(<HivraAgentsPanel hivraQuery="?hivra=1" />);
+    const rowButton = await screen.findByRole("button", { name: /Open Code Agent/ });
+    expect(rowButton).toHaveAttribute("title", "Open chat");
+    expect(rowButton).toHaveTextContent("Open chat");
+
+    fireEvent.mouseEnter(rowButton);
+    fireEvent.focus(rowButton);
+    fireEvent.mouseEnter(rowButton);
+    expect(prefetchMock).toHaveBeenCalledTimes(1);
+    expect(prefetchMock).toHaveBeenCalledWith("/dashboard/agent/agent-1?hivra=1");
   });
 });

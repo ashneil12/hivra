@@ -1178,10 +1178,10 @@ export async function GET(
             apiServerKey: redeployKey,
           });
           const healthUrl = `${gatewayUrl.replace(/\/$/, "")}${redeployProbe.pathname}`;
-          const ctrl = new AbortController();
-          const t = setTimeout(() => ctrl.abort(), 5_000);
-          const hr = await fetch(healthUrl, { headers: redeployProbe.headers, signal: ctrl.signal }).catch(() => null);
-          clearTimeout(t);
+          const hr = await fetch(healthUrl, {
+            headers: redeployProbe.headers,
+            signal: AbortSignal.timeout(5_000),
+          }).catch(() => null);
           const now = new Date().toISOString();
           if (hr && hr.ok && await persistInstanceLifecyclePatch(
             id,

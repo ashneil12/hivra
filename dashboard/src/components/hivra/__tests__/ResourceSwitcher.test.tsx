@@ -9,8 +9,9 @@ import { recordVisit } from "@/lib/workspace/recents";
 import { ResourceSwitcher } from "../ResourceSwitcher";
 
 const push = jest.fn();
+const prefetch = jest.fn();
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, prefetch }),
 }));
 
 jest.mock("@/components/workspace/useWorkspaceAgents", () => ({
@@ -166,8 +167,20 @@ describe("ResourceSwitcher", () => {
     render(<ResourceSwitcher currentUid="abc" name="My desktop" kind="computer" status="running" />);
     const trigger = screen.getByRole("button", { name: "Switch agent or computer: My desktop" });
     expect(trigger).toHaveTextContent("Computer · running");
+    expect(trigger).toHaveAttribute("title", "Switch from My desktop (⌘K)");
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("dedupes router.prefetch on option hover and keyboard focus", () => {
+    render(<ResourceSwitcher currentUid="abc" />);
+    fireEvent.click(screen.getByRole("button", { name: "Switch agent or computer" }));
+    const hermesOption = screen.getAllByRole("option")[1];
+    fireEvent.mouseEnter(hermesOption);
+    fireEvent.focus(hermesOption);
+    fireEvent.mouseEnter(hermesOption);
+    expect(prefetch).toHaveBeenCalledTimes(1);
+    expect(prefetch).toHaveBeenCalledWith("/dashboard/instances/xyz");
   });
 
   it("closes on Escape and works when the current resource is not listed", async () => {
@@ -316,8 +329,8 @@ describe("ResourceSwitcher recents", () => {
     const groups = within(dialog).getAllByRole("group");
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Recent", "Agents"]);
     expect(within(groups[0]).getAllByRole("option").map((option) => option.textContent)).toEqual([
-      expect.stringContaining("Codex Two"),
-      expect.stringContaining("My Desktop"),
+      expect.stringMatching(/Codex Two.*Computer › Terminal/),
+      expect.stringMatching(/My Desktop.*Desktop/),
     ]);
     // The current one keeps its place and its mark.
     expect(within(groups[1]).getByRole("option", { name: /Codex One/ })).toHaveAttribute("aria-selected", "true");

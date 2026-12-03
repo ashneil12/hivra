@@ -18,6 +18,7 @@ import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { HERMES_DEFAULT_MODEL, ModelKeySelectionSchema } from "@/lib/hivra/model-key-selection";
 import { log } from "@/lib/logger";
 import type { MoveCounts, MoveJobStatus, MovePart } from "@/lib/hermes-move/guest-jobs";
+import { assertLeaseHeld, patchFencedOrThrow, runWithMoveLease } from "@/lib/hermes-move/lease";
 import {
   buildPackCommand,
   buildReadNewStatusGuestScript,
@@ -66,8 +67,6 @@ export const UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const MOVE_NOTICE_MS = 24 * 60 * 60 * 1000;
 export const OLD_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
-const LEASE_MS = 2 * 60_000;
-const LAUNCH_LEASE_MS = 10 * 60_000;
 const LAUNCH_WAIT_MS = 60 * 60_000;
 const PACK_WAIT_MS = 60 * 60_000;
 const UPLOAD_WAIT_MS = 45 * 60_000;
@@ -135,6 +134,8 @@ export interface MoveStore {
   /** Take the advance lease if it is free or expired. Null when someone else holds it. */
   claimLease(id: string, leaseUntil: string, nowIso: string): Promise<MoveRow | null>;
   patchMove(id: string, patch: MovePatch): Promise<void>;
+  /** Update the move only while this worker still holds the exact claimed lease token. */
+  patchMoveIfLease(id: string, expectedLeaseUntil: string, patch: MovePatch): Promise<boolean>;
   /** Compare-and-set on state, for undo. Null when the state had changed. */
   transitionMove(id: string, fromState: MoveState, patch: MovePatch): Promise<MoveRow | null>;
   activeMoveForInstance(instanceId: string): Promise<MoveRow | null>;
@@ -311,22 +312,7 @@ function offerMessage(reason: MoveOfferReason): string {
  * (another call is mid-step) changes nothing and returns the row as it is.
  */
 export async function advanceMove(moveId: string, deps: MoveDeps): Promise<MoveRow | null> {
-  const now = deps.now();
-  const current = await deps.store.getMove(moveId);
-  if (!current || !isActiveMove(current)) return current;
-  const leaseMs = current.state === "queued" || (current.state === "launching" && current.step === "creating") ? LAUNCH_LEASE_MS : LEASE_MS;
-  const claimed = await deps.store.claimLease(moveId, new Date(now.getTime() + leaseMs).toISOString(), now.toISOString());
-  if (!claimed) return current;
-
-  let patch: MovePatch;
-  try {
-    patch = await runStep(claimed, deps);
-  } catch (err) {
-    patch = await handleStepError(claimed, err, deps);
-  }
-  const done = { ...patch, lease_until: null, updated_at: deps.now().toISOString() };
-  await deps.store.patchMove(moveId, done);
-  return { ...claimed, ...done };
+  return runWithMoveLease(moveId, deps, { isActive: isActiveMove, runStep, handleStepError });
 }
 
 async function handleStepError(row: MoveRow, err: unknown, deps: MoveDeps): Promise<MovePatch> {
@@ -346,17 +332,17 @@ async function escalate(row: MoveRow, failureType: string, technical: string, de
   return beginRollback(row, { failureType, reason, technical, fromPack: row.state === "queued" || row.state === "launching", stopNew: row.state === "unpacking" }, deps);
 }
 
-async function runStep(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function runStep(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const key = `${row.state}/${row.step}`;
-  if (row.step.startsWith("rollback-") || row.step.startsWith("undo-")) return runRestoreStep(row, deps);
+  if (row.step.startsWith("rollback-") || row.step.startsWith("undo-")) return runRestoreStep(row, deps, leaseToken);
   switch (key) {
-    case "queued/queued": return stepStartLaunch(row, deps);
-    case "launching/creating": return stepRecoverLaunch(row, deps);
-    case "launching/starting": return stepWaitForComputer(row, deps);
+    case "queued/queued": return stepStartLaunch(row, deps, leaseToken);
+    case "launching/creating": return stepRecoverLaunch(row, deps, leaseToken);
+    case "launching/starting": return stepWaitForComputer(row, deps, leaseToken);
     case "packing/pack-running": return stepWatchPack(row, deps);
     case "uploading/upload-running": return stepWatchUpload(row, deps);
     case "unpacking/unpack-running": return stepWatchUnpack(row, deps);
-    case "finishing/finish": return stepFinish(row, deps);
+    case "finishing/finish": return stepFinish(row, deps, leaseToken);
     default:
       throw new Error(`no step for ${key}`);
   }
@@ -444,7 +430,7 @@ export function redactSetupLog(raw: string): string {
     .slice(-4000);
 }
 
-async function failBeforeChange(row: MoveRow, failureType: string, reason: string, technical: string, deps: MoveDeps, deleteNew: boolean): Promise<MovePatch> {
+async function failBeforeChange(row: MoveRow, failureType: string, reason: string, technical: string, deps: MoveDeps, deleteNew: boolean, leaseToken: string): Promise<MovePatch> {
   let setupLog: string | null = null;
   if (deleteNew && row.agent_id) {
     const agent = await deps.store.getAgent(row.agent_id);
@@ -454,6 +440,7 @@ async function failBeforeChange(row: MoveRow, failureType: string, reason: strin
         log.warn("hermes move could not read the new computer's setup log", { source: "hermes-move", moveId: row.id, errorMessage: String(e).slice(0, 200) });
         return null;
       });
+      await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
       await deps.deleteNewComputer(row.user_id, agent).catch((e) => log.warn("hermes move could not remove the new computer", { source: "hermes-move", moveId: row.id, errorMessage: String(e).slice(0, 200) }));
     }
   }
@@ -468,42 +455,42 @@ async function failBeforeChange(row: MoveRow, failureType: string, reason: strin
   };
 }
 
-async function stepStartLaunch(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function stepStartLaunch(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
   const offer = moveOffer(instance, null);
   if (!offer.available) {
-    return failBeforeChange(row, "move_not_available", offerMessage(offer.reason), `offer ${offer.reason}`, deps, false);
+    return failBeforeChange(row, "move_not_available", offerMessage(offer.reason), `offer ${offer.reason}`, deps, false, leaseToken);
   }
   const startedAt = iso(deps.now());
   // A move an operator queued straight into the table carries no key (only the
   // server can encrypt one), so it gets its key here, before anything is packed.
   const keyPatch: MovePatch = row.key_encrypted ? {} : { key_encrypted: deps.encrypt(deps.randomKeyHex()) };
   // Recorded first: a launch that outlives this call can be found again by its time.
-  await deps.store.patchMove(row.id, { state: "launching", step: "creating", message: "Setting up the new computer.", step_started_at: startedAt, step_attempts: 0, ...keyPatch });
+  await patchFencedOrThrow(deps.store, row.id, leaseToken, { state: "launching", step: "creating", message: "Setting up the new computer.", step_started_at: startedAt, step_attempts: 0, ...keyPatch });
   let response: Response;
   try {
     response = await deps.launch(row.user_id, launchBody(instance), { moveFromInstanceId: instance.id });
   } catch (err) {
     const found = await deps.store.findLaunchedAgent({ userId: row.user_id, name: instance.name, since: startedAt, excludeIds: [] });
     if (found) return { agent_id: found.id, step: "starting", step_attempts: 0, step_started_at: iso(deps.now()) };
-    return failBeforeChange({ ...row, state: "launching" }, "move_launch_failed", "The new computer could not be set up.", err instanceof Error ? err.message : String(err), deps, false);
+    return failBeforeChange({ ...row, state: "launching" }, "move_launch_failed", "The new computer could not be set up.", err instanceof Error ? err.message : String(err), deps, false, leaseToken);
   }
   const json = await response.json().catch(() => null) as { data?: { agent?: { id?: unknown } }; error?: unknown } | null;
   const id = json?.data?.agent?.id;
   if (!response.ok || typeof id !== "string") {
     const technical = typeof json?.error === "string" ? json.error : `launch answered ${response.status}`;
     const found = await deps.store.findLaunchedAgent({ userId: row.user_id, name: instance.name, since: startedAt, excludeIds: [] });
-    if (found) return failBeforeChange({ ...row, state: "launching", agent_id: found.id }, "move_launch_failed", "The new computer could not be set up.", technical, deps, true);
+    if (found) return failBeforeChange({ ...row, state: "launching", agent_id: found.id }, "move_launch_failed", "The new computer could not be set up.", technical, deps, true, leaseToken);
     const reason = response.status === 402 || response.status === 409 || response.status === 400
       ? `The new computer could not be set up: ${technical}`
       : "The new computer could not be set up.";
-    return failBeforeChange({ ...row, state: "launching" }, "move_launch_failed", reason, technical, deps, false);
+    return failBeforeChange({ ...row, state: "launching" }, "move_launch_failed", reason, technical, deps, false, leaseToken);
   }
   return { state: "launching", agent_id: id, step: "starting", message: "Setting up the new computer.", step_attempts: 0, step_started_at: iso(deps.now()) };
 }
 
 /** A launch call that never reported back (its function ran out of time): find what it created. */
-async function stepRecoverLaunch(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function stepRecoverLaunch(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
   const found = await deps.store.findLaunchedAgent({
     userId: row.user_id,
@@ -512,10 +499,10 @@ async function stepRecoverLaunch(row: MoveRow, deps: MoveDeps): Promise<MovePatc
     excludeIds: [],
   });
   if (found) return { agent_id: found.id, step: "starting", step_attempts: 0, step_started_at: iso(deps.now()) };
-  return failBeforeChange(row, "move_launch_lost", "The new computer could not be set up.", "launch did not report back and created nothing", deps, false);
+  return failBeforeChange(row, "move_launch_lost", "The new computer could not be set up.", "launch did not report back and created nothing", deps, false, leaseToken);
 }
 
-async function stepWaitForComputer(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function stepWaitForComputer(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   let agent = await newAgent(row, deps);
   if (agent.status === "provisioning") {
     agent = await deps.observeLaunch(row.user_id, agent).catch((e) => {
@@ -524,31 +511,32 @@ async function stepWaitForComputer(row: MoveRow, deps: MoveDeps): Promise<MovePa
     });
   }
   if (agent.status === "error" || agent.status === "deleted") {
-    return failBeforeChange(row, "move_new_computer_failed", "The new computer could not be set up.", String(agent.error ?? agent.status).slice(0, 300), deps, true);
+    return failBeforeChange(row, "move_new_computer_failed", "The new computer could not be set up.", String(agent.error ?? agent.status).slice(0, 300), deps, true, leaseToken);
   }
   if (agent.status !== "running") {
     if (elapsedMs(row, deps) > LAUNCH_WAIT_MS) {
-      return failBeforeChange(row, "move_new_computer_timeout", "The new computer took too long to set up.", "launch did not finish in time", deps, true);
+      return failBeforeChange(row, "move_new_computer_timeout", "The new computer took too long to set up.", "launch did not finish in time", deps, true, leaseToken);
     }
     return {};
   }
-  return startPack(row, agent, deps);
+  return startPack(row, agent, deps, leaseToken);
 }
 
 // ---------------------------------------------------------------- pack
 
-async function startPack(row: MoveRow, agent: AgentRow, deps: MoveDeps): Promise<MovePatch> {
+async function startPack(row: MoveRow, agent: AgentRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
   if (instance.status !== "running") {
-    return failBeforeChange(row, "move_old_not_running", "Your agent was not running when the move reached it.", `old status ${instance.status}`, deps, true);
+    return failBeforeChange(row, "move_old_not_running", "Your agent was not running when the move reached it.", `old status ${instance.status}`, deps, true, leaseToken);
   }
+  await patchFencedOrThrow(deps.store, row.id, leaseToken, { prev_instance_status: instance.status });
   // Stopped (paused) first so the old lane's restart and health crons leave it alone while it is packed.
   await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch("stopped", { now: deps.now() }));
-  await deps.store.patchMove(row.id, { prev_instance_status: instance.status });
   const res = await deps.sshOld(instance, buildPackCommand({ moveId: row.id, instanceId: instance.id, keyHex: keyHex(row, deps) }), 60_000);
   if (!startedOk(res)) {
+    await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
     await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(instance.status ?? "running", { now: deps.now() }));
-    return failBeforeChange({ ...row, agent_id: agent.id }, "move_pack_not_started", "Your data could not be packed.", (res.error || res.stderr || "pack did not start").slice(0, 300), deps, true);
+    return failBeforeChange({ ...row, agent_id: agent.id }, "move_pack_not_started", "Your data could not be packed.", (res.error || res.stderr || "pack did not start").slice(0, 300), deps, true, leaseToken);
   }
   return { state: "packing", step: "pack-running", message: "Packing your data.", prev_instance_status: instance.status, step_started_at: iso(deps.now()), step_attempts: 0 };
 }
@@ -656,13 +644,14 @@ async function stepWatchUnpack(row: MoveRow, deps: MoveDeps): Promise<MovePatch>
 
 // ---------------------------------------------------------------- finish
 
-async function stepFinish(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function stepFinish(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
   const agent = await newAgent(row, deps);
   const now = deps.now();
   const at = iso(now);
   // 1. The old row: kept a week, hidden from lists, and marked so no payment restores it.
   if (!movedToOf(instance)) {
+    await assertLeaseHeld(deps.store, row.id, leaseToken, now);
     await deps.store.patchInstance(instance.id, {
       status: "scheduled_for_deletion",
       scheduled_deletion_at: iso(new Date(now.getTime() + OLD_KEPT_MS)),
@@ -673,6 +662,7 @@ async function stepFinish(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
   // 2. The old VM goes off (its disk stays). Its containers are already stopped, so a miss is not fatal.
   const off = await deps.shutdownOldVm(instance).catch((e) => ({ ok: false, stdout: "", stderr: String(e), error: String(e) }));
   if (!off.ok) log.warn("hermes move could not shut the old computer down", { source: "hermes-move", moveId: row.id, errorMessage: (off.error || off.stderr).slice(0, 200) });
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   // 3. The Bankr wallet follows the agent.
   await deps.store.relinkWalletToAgent(instance.id, agent.id);
   // 4. The encrypted parts are no longer needed.
@@ -759,7 +749,7 @@ export async function undoMove(input: { userId: string; agentId: string }, deps:
  * hold the same chat channels), start the old containers, put the old row
  * back, remove the new computer.
  */
-async function runRestoreStep(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {
+async function runRestoreStep(row: MoveRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const undo = row.step.startsWith("undo-");
   const prefix = undo ? "undo" : "rollback";
   const suffix = row.step.slice(prefix.length + 1);
@@ -814,7 +804,7 @@ async function runRestoreStep(row: MoveRow, deps: MoveDeps): Promise<MovePatch> 
       return { step: `${prefix}-cleanup`, step_attempts: 0, step_started_at: iso(deps.now()) };
     }
     case "cleanup":
-      return undo ? finishUndo(row, instance, deps) : finishRollback(row, instance, deps);
+      return undo ? finishUndo(row, instance, deps, leaseToken) : finishRollback(row, instance, deps, leaseToken);
     default:
       throw new Error(`no restore step ${row.step}`);
   }
@@ -839,11 +829,13 @@ async function deleteNew(row: MoveRow, deps: MoveDeps): Promise<{ ok: boolean; m
   }
 }
 
-async function finishRollback(row: MoveRow, instance: InstanceRow, deps: MoveDeps): Promise<MovePatch> {
+async function finishRollback(row: MoveRow, instance: InstanceRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   // The old row first: the owner's agent matters more than the cleanup.
   if (row.prev_instance_status) {
     await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(row.prev_instance_status, { now: deps.now() }));
   }
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   const removed = await deleteNew(row, deps);
   if (!removed.ok && row.step_attempts + 1 < 3) return { step_attempts: row.step_attempts + 1 };
   if (!removed.ok) {
@@ -853,6 +845,7 @@ async function finishRollback(row: MoveRow, instance: InstanceRow, deps: MoveDep
       moveId: row.id, userId: row.user_id, instanceId: row.instance_id, failureType: "move_new_computer_not_removed",
     }).catch(() => undefined);
   }
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   await removeParts(row, deps);
   const reason = row.failure?.reason ?? "The move did not complete.";
   return {
@@ -864,7 +857,8 @@ async function finishRollback(row: MoveRow, instance: InstanceRow, deps: MoveDep
   };
 }
 
-async function finishUndo(row: MoveRow, instance: InstanceRow, deps: MoveDeps): Promise<MovePatch> {
+async function finishUndo(row: MoveRow, instance: InstanceRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   // The automatic wave leaves an undone agent alone (an operator looks first), so its date goes too.
   const { movedTo: _movedTo, moveNoticeAt: _notice, ...config } = (instance.config ?? {}) as Record<string, unknown>;
   void _movedTo;
@@ -874,8 +868,10 @@ async function finishUndo(row: MoveRow, instance: InstanceRow, deps: MoveDeps): 
     scheduled_deletion_at: null,
     config,
   });
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   // The wallet goes back before the new computer is deleted: deleting it must find none of the wallet.
   if (row.agent_id) await deps.store.relinkWalletToInstance(row.agent_id, instance.id);
+  await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
   const removed = await deleteNew(row, deps);
   if (!removed.ok && row.step_attempts + 1 < 3) return { step_attempts: row.step_attempts + 1 };
   if (!removed.ok) {

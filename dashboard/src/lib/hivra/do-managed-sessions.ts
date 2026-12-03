@@ -515,10 +515,8 @@ async function validateVendorModelKey(harness: DigitalOceanHarness, model: Launc
   const request: { url: string; headers: Record<string, string> } = harness === "claude-code"
     ? { url: "https://api.anthropic.com/v1/models?limit=1", headers: { "x-api-key": model.apiKey, "anthropic-version": "2023-06-01" } }
     : { url: "https://api.openai.com/v1/models", headers: { Authorization: `Bearer ${model.apiKey}` } };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await deps.fetch(request.url, { headers: request.headers, signal: controller.signal, cache: "no-store" });
+    const response = await deps.fetch(request.url, { headers: request.headers, signal: AbortSignal.timeout(8_000), cache: "no-store" });
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401 || response.status === 403) {
       throw new ManagedSessionError("model_key_rejected", harness === "claude-code"
@@ -528,8 +526,6 @@ async function validateVendorModelKey(harness: DigitalOceanHarness, model: Launc
   } catch (error) {
     if (error instanceof ManagedSessionError) throw error;
     log.warn("vendor model key could not be pre-validated", { source: LOG_SOURCE, failureType: "do_model_key_prevalidation_unreachable", harness });
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -460,7 +460,7 @@ export interface WizardLinkState {
   permissions: PermissionKey[];
 }
 
-export const DEFAULT_LINK_STATE: WizardLinkState = { platform: DEFAULT_PLATFORM, permissions: [...MINIMAL_PERMISSIONS].sort(byCanon) };
+export const DEFAULT_LINK_STATE: WizardLinkState = { platform: DEFAULT_PLATFORM, permissions: MINIMAL_PERMISSIONS.toSorted(byCanon) };
 
 function byCanon(a: PermissionKey, b: PermissionKey): number {
   return PERMISSION_KEYS.indexOf(a) - PERMISSION_KEYS.indexOf(b);

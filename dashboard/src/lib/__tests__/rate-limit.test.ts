@@ -252,19 +252,73 @@ describe("reserveRateLimit", () => {
     expect(reserveRateLimit("reserve_concurrent", config).success).toBe(true);
   });
 
-  test("keeps a run that is still going through the hourly cleanup", () => {
+  test("keeps a run that is still within maxInFlightMs through the hourly cleanup", () => {
     dateNowSpy.mockRestore();
     jest.useFakeTimers({ now: 3_000_000_000 });
     try {
       jest.isolateModules(() => {
         // A fresh module so its cleanup interval runs on the fake clock.
         const { reserveRateLimit: reserve } = jest.requireActual("../rate-limit") as typeof import("../rate-limit");
-        const running = reserve("reserve_cleanup", config);
+        const longConfig = { ...config, maxInFlightMs: 3 * 60 * 60_000 };
+        const running = reserve("reserve_cleanup", longConfig);
         if (!running.success) throw new Error("expected a reservation");
         jest.advanceTimersByTime(2 * 60 * 60_000);
-        expect(reserve("reserve_cleanup", config)).toMatchObject({ success: false, inFlight: true });
+        expect(reserve("reserve_cleanup", longConfig)).toMatchObject({ success: false, inFlight: true });
         running.settle("failed");
-        expect(reserve("reserve_cleanup", config).success).toBe(true);
+        expect(reserve("reserve_cleanup", longConfig).success).toBe(true);
+      });
+    } finally {
+      jest.useRealTimers();
+      dateNowSpy = jest.spyOn(Date, "now").mockImplementation(() => now);
+    }
+  });
+
+  test("expires an abandoned reservation after maxInFlightMs and keeps late settle safe", () => {
+    const bounded = { limit: 1, windowMs: 60_000, maxInFlightMs: 5 * 60_000 };
+    const abandoned = reserveRateLimit("reserve_abandoned", bounded);
+    if (!abandoned.success) throw new Error("expected a reservation");
+
+    now += 4 * 60_000;
+    expect(reserveRateLimit("reserve_abandoned", bounded)).toMatchObject({
+      success: false,
+      inFlight: true,
+      reason: "in_flight",
+    });
+
+    now += 60_001;
+    const replacement = reserveRateLimit("reserve_abandoned", bounded);
+    if (!replacement.success) throw new Error("expected abandoned slot to expire");
+
+    // Late settle from the expired reservation must not release or corrupt the replacement.
+    abandoned.settle("failed");
+    expect(reserveRateLimit("reserve_abandoned", bounded)).toMatchObject({
+      success: false,
+      inFlight: true,
+      reason: "in_flight",
+    });
+
+    replacement.settle("failed");
+    expect(reserveRateLimit("reserve_abandoned", bounded).success).toBe(true);
+  });
+
+  test("evicts abandoned reservations during periodic cleanup once maxInFlightMs elapses", () => {
+    dateNowSpy.mockRestore();
+    jest.useFakeTimers({ now: 3_500_000_000 });
+    try {
+      jest.isolateModules(() => {
+        const { reserveRateLimit: reserve } = jest.requireActual("../rate-limit") as typeof import("../rate-limit");
+        const abandoned = reserve("reserve_cleanup_expired", config);
+        if (!abandoned.success) throw new Error("expected a reservation");
+        // Default maxInFlightMs is 30m for a 15m window; after 2h cleanup evicts the stale entry.
+        jest.advanceTimersByTime(2 * 60 * 60_000);
+        const next = reserve("reserve_cleanup_expired", config);
+        expect(next.success).toBe(true);
+        // Settling the already-expired reservation does not affect the new one.
+        abandoned.settle("succeeded");
+        expect(reserve("reserve_cleanup_expired", config)).toMatchObject({
+          success: false,
+          inFlight: true,
+        });
       });
     } finally {
       jest.useRealTimers();
@@ -281,6 +335,51 @@ describe("reserveRateLimit", () => {
     // Only the first failure gave a slot back, so the second run still counts.
     expect(reserveRateLimit("reserve_once", { limit: 2, windowMs: 60_000 }).success).toBe(true);
     expect(reserveRateLimit("reserve_once", { limit: 2, windowMs: 60_000 }).success).toBe(false);
+  });
+
+  test("records cooldown when a slow run settles succeeded after maxInFlightMs without disturbing inFlightSlots", () => {
+    const bounded = { limit: 1, windowMs: 15 * 60_000, maxInFlightMs: 5 * 60_000 };
+    const slow = reserveRateLimit("reserve_late_success", bounded);
+    if (!slow.success) throw new Error("expected a reservation");
+
+    // Past maxInFlightMs so the in-flight slot expires before settle() runs.
+    now += 6 * 60_000;
+    slow.settle("succeeded");
+    // Double settle must be a no-op and must not push the cooldown further out.
+    now += 30_000;
+    slow.settle("succeeded");
+
+    expect(reserveRateLimit("reserve_late_success", bounded)).toEqual({
+      success: false,
+      retryAfterMs: 15 * 60_000 - 30_000,
+      inFlight: false,
+      reason: "recent_success",
+    });
+
+    now += 15 * 60_000 - 30_000 + 1;
+    expect(reserveRateLimit("reserve_late_success", bounded).success).toBe(true);
+  });
+
+  test("still counts late failed settlements after maxInFlightMs toward failureLimit without double-decrementing count", () => {
+    const bounded = { limit: 1, windowMs: 15 * 60_000, maxInFlightMs: 2 * 60_000, failureLimit: 2 };
+    const first = reserveRateLimit("reserve_late_fail", bounded);
+    if (!first.success) throw new Error("expected first reservation");
+
+    now += 3 * 60_000;
+    first.settle("failed");
+    // Double settle must not increment failures twice.
+    first.settle("failed");
+
+    const second = reserveRateLimit("reserve_late_fail", bounded);
+    if (!second.success) throw new Error("expected second reservation");
+    now += 3 * 60_000;
+    second.settle("failed");
+
+    expect(reserveRateLimit("reserve_late_fail", bounded)).toMatchObject({
+      success: false,
+      inFlight: false,
+      reason: "repeated_failures",
+    });
   });
 });
 

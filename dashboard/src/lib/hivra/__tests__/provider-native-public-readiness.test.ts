@@ -32,6 +32,7 @@ it.each([`hivra_auth=${"b".repeat(64)}`, `dsh-auth-secret=${"b".repeat(64)}`, co
 it("accepts canonical standalone access without changing authority", async () => {
   const fetcher = setup();
   expect(await verifyProviderNativePublicRuntime({ ...input, access: { mode: "direct-https", hostname: "93-184-216-34.sslip.io", tunnelId: null } }, setup(), fetcher)).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(11);
   expect(fetcher.mock.calls.every(([url]) => new URL(url).hostname === "93-184-216-34.sslip.io")).toBe(true);
 });
 it.each(["health", "metadata", "nativeReady", "nativeSurface", "runtime", "oldAuth", "root", "terminal", "box", "vnc", "largeBody", "cookie"])("does not relay session after public %s failure", async fault => {

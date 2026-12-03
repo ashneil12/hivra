@@ -197,6 +197,13 @@ export const DashboardSidebar = React.memo(function DashboardSidebar({
       onClick={closeNavigation}><Icon size={17} aria-hidden />{effectivelyExpanded ? <span>{label}</span> : railLabel(item, label)}</Link>;
   };
   // Each resource reopens on the surface you last left it on.
+  const prefetchedRef = useRef(new Set<string>());
+  const prefetchResource = useCallback((item: DashboardResource) => {
+    const href = recentHref(item.uid, item.href);
+    if (prefetchedRef.current.has(href)) return;
+    prefetchedRef.current.add(href);
+    router.prefetch?.(href);
+  }, [router]);
   const openResource = (item: DashboardResource) => {
     closeSwitcher();
     closeNavigation();
@@ -278,6 +285,6 @@ export const DashboardSidebar = React.memo(function DashboardSidebar({
       </div>
     </aside>
     {switcherOpen && <DashboardResourceSwitcher resources={resources} currentUid={currentResource?.uid ?? null} loading={loading} errors={errors}
-      onSelect={openResource} onClose={closeSwitcher} onBrowse={() => { closeSwitcher(); closeNavigation(); }} onRefresh={refresh} />}
+      onSelect={openResource} onPrefetch={prefetchResource} onClose={closeSwitcher} onBrowse={() => { closeSwitcher(); closeNavigation(); }} onRefresh={refresh} />}
   </>;
 });

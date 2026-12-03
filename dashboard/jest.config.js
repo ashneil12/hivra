@@ -37,13 +37,17 @@ const config = {
     "^.+\\.tsx?$": [
       "ts-jest",
       {
-        // Use the built-in TS compiler, not babel, for Node 25 compatibility
+        // Use the built-in TS compiler, not babel, for Node 25 compatibility.
+        // Typechecking runs in `npm run typecheck` (static-checks); skipping redundant
+        // full-program diagnostics per test file cuts Jest compile overhead dramatically.
         useESM: false,
+        diagnostics: false,
         tsconfig: {
           module: "commonjs",
           esModuleInterop: true,
           jsx: "react-jsx",
           strict: false,
+          isolatedModules: true,
         },
       },
     ],

@@ -281,7 +281,7 @@ function normalizeAdminIdSet(ids: ReadonlySet<string>): ReadonlySet<string> {
 
 /** Newest-first ordering by the box-reported event_at; falls back to first_seen_at. */
 export function sortWatchdogEventsByEventAt(events: WatchdogEventSnapshot[]): WatchdogEventSnapshot[] {
-  return [...events].sort((a, b) => {
+  return events.toSorted((a, b) => {
     const at = parseTimeMs(a.eventAt) ?? parseTimeMs(a.firstSeenAt) ?? 0;
     const bt = parseTimeMs(b.eventAt) ?? parseTimeMs(b.firstSeenAt) ?? 0;
     return bt - at;

@@ -193,7 +193,7 @@ export async function buildAgentExport(agent: ExportableAgent): Promise<AgentExp
   const budget = AbortSignal.timeout(EXPORT_BUDGET_MS);
   const allSessions = await fetchSessions(boxUrl, token, budget);
   // Newest first, then cap so the file size is bounded.
-  const ordered = [...allSessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const ordered = allSessions.toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   const truncated = ordered.length > EXPORT_SESSION_CAP;
   const capped = ordered.slice(0, EXPORT_SESSION_CAP);
 

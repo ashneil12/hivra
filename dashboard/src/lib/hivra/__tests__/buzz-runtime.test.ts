@@ -2,6 +2,10 @@
 
 jest.mock("server-only", () => ({}));
 
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   BUZZ_SPRIG_RELEASE,
   buildBuzzRuntimeHostScript,
@@ -157,5 +161,96 @@ describe("Buzz guest runtime", () => {
     expect(() => buildBuzzRuntimeInstallGuestScript({ ...input, model: "gpt-5\nBAD=1" })).toThrow();
     expect(() => buildBuzzRuntimeInstallGuestScript({ ...input, apiKey: "secret with spaces" })).toThrow();
     expect(() => buildBuzzRuntimeInstallGuestScript({ ...input, relayUrl: "ws://127.0.0.1:3000" })).toThrow();
+  });
+
+  it("bounds guest flock waits to 30s and closes FD 9 before every systemctl invocation", () => {
+    const installScript = buildBuzzRuntimeInstallGuestScript(input);
+    const removeScript = buildBuzzRuntimeRemoveGuestScript({
+      bindingId: input.bindingId,
+      agentId: input.agentId,
+      agentIp: input.agentIp,
+      publicKey: input.publicKey,
+      operationId: input.operationId,
+      requestDigest: input.requestDigest,
+      leaseId: input.leaseId,
+    });
+
+    for (const script of [installScript, removeScript]) {
+      expect(spawnSync("bash", ["-n"], { input: script, encoding: "utf8" })).toMatchObject({ status: 0, stderr: "" });
+      const flockLines = script.split("\n").filter((line) => /\bflock\b/.test(line) && !line.includes("for cmd in"));
+      expect(flockLines).toEqual([
+        "flock -x -w 30 9 || { echo 'buzz runtime lock busy' >&2; exit 40; }",
+      ]);
+      const systemctlCalls = script.match(/\bsystemctl\s+(?:daemon-reload|enable|disable|is-active|status|show|reset-failed)[^;|\n)]*/g) ?? [];
+      expect(systemctlCalls.length).toBeGreaterThanOrEqual(4);
+      for (const call of systemctlCalls) {
+        expect(call).toContain("9>&-");
+      }
+    }
+
+    const host = buildBuzzRuntimeHostScript({
+      agentIp: input.agentIp,
+      vmid: 1112,
+      vmSshKeyPath: "/etc/hivra/keys/vm-orchestrator",
+      infrastructureBindingTag: `hivra-bind-${"a".repeat(32)}`,
+    }, "echo guest");
+    expect(spawnSync("bash", ["-n"], { input: host, encoding: "utf8" })).toMatchObject({ status: 0, stderr: "" });
+    expect(host).toContain("flock -w 60 8");
+    expect(host).toContain('"${GUEST_SSH[@]}" "base64 -d | sudo -n bash" 8>&-');
+  });
+
+  it("actually closes FD 9 inside systemctl during guest removal", () => {
+    const fixture = mkdtempSync(path.join(tmpdir(), "hivra-buzz-fd9-"));
+    try {
+      const bin = path.join(fixture, "bin");
+      const lockPath = path.join(fixture, "buzz.lock");
+      const logPath = path.join(fixture, "calls.log");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "id"), "#!/bin/sh\necho 0\n");
+      writeFileSync(path.join(bin, "flock"), `#!/bin/sh
+printf 'flock:%s\n' "$*" >> '${logPath}'
+exit 0
+`);
+      writeFileSync(path.join(bin, "systemctl"), `#!/usr/bin/env bash
+if (true >&9) 2>/dev/null; then
+  echo "FD9_LEAKED:$*" >&2
+  exit 99
+fi
+printf 'systemctl:%s:fd9_closed\n' "$1" >> '${logPath}'
+if [ "$1" = "is-active" ]; then exit 3; fi
+exit 0
+`);
+      for (const name of ["id", "flock", "systemctl"]) chmodSync(path.join(bin, name), 0o755);
+
+      const script = buildBuzzRuntimeRemoveGuestScript({
+        bindingId: input.bindingId,
+        agentId: input.agentId,
+        agentIp: input.agentIp,
+        publicKey: input.publicKey,
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        leaseId: input.leaseId,
+      })
+        .replace("/run/lock/hivra-buzz-runtime.lock", lockPath)
+        .replaceAll(`/etc/hivra/buzz/${input.bindingId}.env`, path.join(fixture, "unit.env"))
+        .replaceAll(`/etc/systemd/system/hivra-buzz-${input.bindingId}.service`, path.join(fixture, "unit.service"));
+
+      const result = spawnSync("bash", ["-c", script], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+      });
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
+      expect(result.stdout).toContain('"action":"removed"');
+      const calls = readFileSync(logPath, "utf8").trim().split("\n");
+      expect(calls).toEqual([
+        "flock:-x -w 30 9",
+        "systemctl:disable:fd9_closed",
+        "systemctl:daemon-reload:fd9_closed",
+        "systemctl:reset-failed:fd9_closed",
+        "systemctl:is-active:fd9_closed",
+      ]);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 });

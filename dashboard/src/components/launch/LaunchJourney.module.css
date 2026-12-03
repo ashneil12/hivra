@@ -196,6 +196,7 @@
 .tileText strong { font-size: 0.92rem; }
 .tileText small { color: var(--text-secondary); font-size: 0.82rem; line-height: 1.45; }
 .tileText .tileHint { font: 600 0.8rem var(--font-sans); letter-spacing: 0; text-transform: none; }
+.tileText .tileMeta { color: var(--hg-text-3, var(--text-muted)); font: 600 0.72rem/1.35 var(--font-mono), monospace; letter-spacing: 0.03em; }
 
 .tile:hover { border-color: var(--hg-stroke-strong); background: var(--hg-fill-hover); }
 

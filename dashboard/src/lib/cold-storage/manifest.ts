@@ -83,7 +83,8 @@ function readObject(raw: string, manifestPath: string): Record<string, unknown> 
     throw new Error(
       `Invalid cold-storage manifest ${manifestPath}: JSON parse failed (${
         error instanceof Error ? error.message : String(error)
-      })`
+      })`,
+      { cause: error }
     );
   }
 

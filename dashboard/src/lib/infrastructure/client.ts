@@ -487,13 +487,10 @@ export async function listProviderComputerSetups(connectionId: string) {
   return (await listProviderComputerSetupEvidence(connectionId)).computers;
 }
 export async function advanceProviderComputerSetup(connectionId: string, request: ProviderComputerSetupRequest) {
-  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 55_000);
-  try {
-    const result = await requestJson(setupEndpoint(connectionId), { method: "POST", redirect: "error", signal: controller.signal,
-      body: JSON.stringify(ProviderComputerSetupRequestSchema.parse(request)) },
-    z.object({ success: z.literal(true), data: z.object({ computer: ProviderComputerSetupViewSchema }).strict() }).passthrough());
-    return result.data.computer;
-  } finally { clearTimeout(timeout); }
+  const result = await requestJson(setupEndpoint(connectionId), { method: "POST", redirect: "error", signal: AbortSignal.timeout(55_000),
+    body: JSON.stringify(ProviderComputerSetupRequestSchema.parse(request)) },
+  z.object({ success: z.literal(true), data: z.object({ computer: ProviderComputerSetupViewSchema }).strict() }).passthrough());
+  return result.data.computer;
 }
 
 export async function forceForgetHetznerCloudConnection(

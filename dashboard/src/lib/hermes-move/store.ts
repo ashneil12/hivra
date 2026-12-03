@@ -49,6 +49,18 @@ export function createSupabaseMoveStore(): MoveStore {
     async patchMove(id, patch: MovePatch) {
       check(await db().from("hermes_computer_moves").update(patch).eq("id", id).select("id"), "update move");
     },
+    async patchMoveIfLease(id, expectedLeaseUntil, patch: MovePatch) {
+      const rows = check(
+        await db()
+          .from("hermes_computer_moves")
+          .update(patch)
+          .eq("id", id)
+          .eq("lease_until", expectedLeaseUntil)
+          .select("id"),
+        "update move with lease",
+      ) as unknown as Array<{ id: string }>;
+      return Array.isArray(rows) && rows.length > 0;
+    },
     async transitionMove(id, fromState: MoveState, patch: MovePatch) {
       const res = await db().from("hermes_computer_moves").update(patch).eq("id", id).eq("state", fromState).select("*").maybeSingle();
       return check(res, "transition move") as unknown as MoveRow | null;

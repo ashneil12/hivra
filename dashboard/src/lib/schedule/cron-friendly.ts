@@ -66,7 +66,7 @@ export function cronFromFriendly(s: FriendlySchedule): string {
     case "daily":
       return `${m} ${h} * * *`;
     case "weekly": {
-      const days = s.daysOfWeek.length > 0 ? [...s.daysOfWeek].sort((a, b) => a - b) : [1];
+      const days = s.daysOfWeek.length > 0 ? s.daysOfWeek.toSorted((a, b) => a - b) : [1];
       return `${m} ${h} * * ${days.join(",")}`;
     }
     case "monthly":
@@ -161,7 +161,7 @@ export function describeFriendly(s: FriendlySchedule): string {
     case "daily":
       return `Every day at ${formatTime(s.hour, s.minute)}`;
     case "weekly": {
-      const days = [...s.daysOfWeek].sort((a, b) => a - b);
+      const days = s.daysOfWeek.toSorted((a, b) => a - b);
       let label: string;
       if (days.length === 7) label = "every day";
       else if (days.length === 5 && days.join(",") === "1,2,3,4,5") label = "weekdays";

@@ -351,6 +351,49 @@ describe("ModelPicker", () => {
     });
   });
 
+  describe("coyote-time submenu hover grace", () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it("does not switch the open submenu on diagonal hover if pointer enters the submenu within 130ms, and switches after 130ms if it stays", () => {
+      picker();
+      open();
+
+      const effortRow = screen.getByRole("menuitem", { name: /^Effort/ });
+      const modelRow = screen.getByRole("menuitem", { name: /^Model/ });
+
+      fireEvent.mouseEnter(effortRow);
+      const effortSubmenu = screen.getByRole("menu", { name: "Effort" });
+      expect(effortSubmenu).toBeInTheDocument();
+
+      fireEvent.mouseEnter(modelRow);
+      act(() => { jest.advanceTimersByTime(60); });
+      expect(screen.getByRole("menu", { name: "Effort" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Models" })).not.toBeInTheDocument();
+
+      fireEvent.mouseEnter(effortSubmenu);
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(screen.getByRole("menu", { name: "Effort" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Models" })).not.toBeInTheDocument();
+
+      fireEvent.mouseEnter(modelRow);
+      act(() => { jest.advanceTimersByTime(129); });
+      expect(screen.queryByRole("dialog", { name: "Models" })).not.toBeInTheDocument();
+
+      act(() => { jest.advanceTimersByTime(1); });
+      const modelsFlyout = screen.getByRole("dialog", { name: "Models" });
+      expect(modelsFlyout).toBeInTheDocument();
+      expect(screen.queryByRole("menu", { name: "Effort" })).not.toBeInTheDocument();
+
+      fireEvent.mouseEnter(effortRow);
+      act(() => { jest.advanceTimersByTime(60); });
+      fireEvent.mouseEnter(modelsFlyout);
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(screen.getByRole("dialog", { name: "Models" })).toBeInTheDocument();
+      expect(screen.queryByRole("menu", { name: "Effort" })).not.toBeInTheDocument();
+    });
+  });
+
   it("steps to the next model, wrapping round", () => {
     const list = [{ id: "a" }, { id: "b" }, { id: "c" }];
     expect(nextModel(list, "a")).toEqual({ id: "b" });

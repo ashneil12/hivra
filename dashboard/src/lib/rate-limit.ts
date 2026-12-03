@@ -3,15 +3,34 @@ import { NextRequest } from "next/server";
 
 import { trustedClientAddressHeader } from "@/lib/infrastructure/trusted-client-address";
 
+const DEFAULT_MIN_IN_FLIGHT_MS = 10 * 60_000;
+let nextReservationToken = 0;
+
 type RateLimitRecord = {
   count: number;
   lastReset: number;
-  /** Reserved slots whose work has not finished yet. */
-  inFlight?: number;
+  /** Active reserved slots mapped from reservation token to expiry epoch ms. */
+  inFlightSlots?: Map<number, number>;
   /** Failed reserved runs since failureWindowStart. */
   failures?: number;
   failureWindowStart?: number;
 };
+
+function pruneExpiredInFlight(record: RateLimitRecord, now: number): number {
+  const slots = record.inFlightSlots;
+  if (!slots || slots.size === 0) return 0;
+  let pruned = 0;
+  for (const [token, expiresAt] of slots) {
+    if (expiresAt <= now) {
+      slots.delete(token);
+      pruned += 1;
+    }
+  }
+  if (pruned > 0) {
+    record.count = Math.max(0, record.count - pruned);
+  }
+  return pruned;
+}
 
 // In-memory store. Every serverless instance, and every cold start, has its own
 // copy, so a limit here is a brake on a burst that lands on one instance and
@@ -29,6 +48,8 @@ const store = new Map<string, RateLimitRecord>();
 export interface RateLimitConfig {
   limit: number;
   windowMs: number;
+  /** Maximum duration an unsettled reservation remains in-flight before expiring. */
+  maxInFlightMs?: number;
 }
 
 export type RateLimitResult =
@@ -95,21 +116,25 @@ export type RateLimitReservation =
 export function reserveRateLimit(identifier: string, config: ReservationRateLimitConfig): RateLimitReservation {
   const now = Date.now();
   let record = store.get(identifier);
+  if (record) {
+    pruneExpiredInFlight(record, now);
+  }
   if (!record || now - record.lastReset > config.windowMs) {
-    // A run still in flight from the previous window keeps counting, so a
-    // window rollover never admits a concurrent second run. Failures have
-    // their own window and carry over with it.
+    // Runs still within their in-flight lease carry across a window rollover so
+    // a rollover never admits a concurrent second run, while expired leases are
+    // pruned above so an aborted caller cannot deadlock the key.
+    const activeSlots = record?.inFlightSlots && record.inFlightSlots.size > 0 ? record.inFlightSlots : undefined;
     record = {
-      count: record?.inFlight ?? 0,
+      count: activeSlots?.size ?? 0,
       lastReset: now,
-      inFlight: record?.inFlight ?? 0,
+      inFlightSlots: activeSlots,
       failures: record?.failures,
       failureWindowStart: record?.failureWindowStart,
     };
     store.set(identifier, record);
   }
   if (record.count >= config.limit) {
-    const inFlight = (record.inFlight ?? 0) > 0;
+    const inFlight = (record.inFlightSlots?.size ?? 0) > 0;
     return {
       success: false,
       retryAfterMs: retryAfterMs(record, config, now),
@@ -131,8 +156,16 @@ export function reserveRateLimit(identifier: string, config: ReservationRateLimi
     }
   }
 
+  const maxInFlightMs =
+    config.maxInFlightMs !== undefined && Number.isFinite(config.maxInFlightMs) && config.maxInFlightMs > 0
+      ? config.maxInFlightMs
+      : Math.max(config.windowMs * 2, DEFAULT_MIN_IN_FLIGHT_MS);
+  const slotToken = ++nextReservationToken;
+  if (!record.inFlightSlots) {
+    record.inFlightSlots = new Map();
+  }
+  record.inFlightSlots.set(slotToken, now + maxInFlightMs);
   record.count += 1;
-  record.inFlight = (record.inFlight ?? 0) + 1;
   let settled = false;
   return {
     success: true,
@@ -141,20 +174,21 @@ export function reserveRateLimit(identifier: string, config: ReservationRateLimi
       settled = true;
       const current = store.get(identifier);
       if (!current) return;
-      current.inFlight = Math.max(0, (current.inFlight ?? 0) - 1);
       const settledAt = Date.now();
+      pruneExpiredInFlight(current, settledAt);
+      const wasActive = Boolean(current.inFlightSlots?.delete(slotToken));
       if (outcome === "succeeded") {
-        // The limit is "one success per window", so the window runs from the
-        // success, not from whichever earlier attempt opened it. A success
-        // also clears the failure count.
         current.lastReset = settledAt;
         current.failures = 0;
         current.failureWindowStart = undefined;
+        if (!wasActive) {
+          current.count = Math.max(current.count, 1);
+        }
         return;
       }
-      // The run is counted in whichever window now holds it (a rollover
-      // carries in-flight runs forward), so a failure always gives it back.
-      current.count = Math.max(0, current.count - 1);
+      if (wasActive) {
+        current.count = Math.max(0, current.count - 1);
+      }
       if (current.failureWindowStart === undefined || settledAt - current.failureWindowStart > config.windowMs) {
         current.failures = 0;
         current.failureWindowStart = settledAt;
@@ -316,10 +350,10 @@ if (typeof setInterval !== "undefined") {
   const interval = setInterval(() => {
     const now = Date.now();
     for (const [key, record] of Array.from(store.entries())) {
-      // Arbitrary eviction after 1 hour of no updates. A reserved run still
-      // going keeps its record, so eviction never admits a concurrent run.
+      pruneExpiredInFlight(record, now);
+      const activeInFlight = record.inFlightSlots?.size ?? 0;
       const lastUpdate = Math.max(record.lastReset, record.failureWindowStart ?? 0);
-      if (!record.inFlight && now - lastUpdate > 60 * 60 * 1000) {
+      if (activeInFlight === 0 && now - lastUpdate > 60 * 60 * 1000) {
         store.delete(key);
       }
     }

@@ -226,86 +226,79 @@ async function callSmallLlm(
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_SUMMARIZER_TIMEOUT_MS;
   const maxTokens = options.maxTokens ?? 110;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    if (config.provider === "anthropic") {
-      if (!config.apiKey) {
-        throw new Error("Anthropic API key is required.");
-      }
-      const res = await fetchImpl(ANTHROPIC_MESSAGES_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": config.apiKey,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({
-          model: config.model,
-          max_tokens: maxTokens,
-          temperature: 0.1,
-          system: messages.system,
-          messages: [{ role: "user", content: messages.user }],
-        }),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`Anthropic summarizer HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
-      const text = (json.content ?? [])
-        .filter((b) => b?.type === "text" && typeof b.text === "string")
-        .map((b) => b.text)
-        .join(" ");
-      return text.trim();
+  if (config.provider === "anthropic") {
+    if (!config.apiKey) {
+      throw new Error("Anthropic API key is required.");
     }
-
-    const resolvedEndpoint = resolveAllowedChatCompletionsEndpoint(
-      config.provider,
-      config.baseUrl,
-      { allowLoopback: Boolean(config.baseUrl && isLoopbackUrl(config.baseUrl)) }
-    );
-    if (!resolvedEndpoint.ok) {
-      throw new Error(resolvedEndpoint.error);
-    }
-    const endpoint = resolvedEndpoint.completionsUrl;
-
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-    };
-    if (config.apiKey) {
-      headers.authorization = `Bearer ${config.apiKey}`;
-    }
-    if (config.provider === "openrouter") {
-      headers["HTTP-Referer"] = "https://hivra.cloud";
-      headers["X-Title"] = "Hivra Shared Memory";
-    }
-
-    const res = await fetchImpl(endpoint, {
+    const res = await fetchImpl(ANTHROPIC_MESSAGES_URL, {
       method: "POST",
-      headers,
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": config.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
       body: JSON.stringify({
         model: config.model,
         max_tokens: maxTokens,
         temperature: 0.1,
-        messages: [
-          { role: "system", content: messages.system },
-          { role: "user", content: messages.user },
-        ],
+        system: messages.system,
+        messages: [{ role: "user", content: messages.user }],
       }),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
-      throw new Error(`Summarizer HTTP ${res.status}`);
+      throw new Error(`Anthropic summarizer HTTP ${res.status}`);
     }
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return String(json.choices?.[0]?.message?.content ?? "").trim();
-  } finally {
-    clearTimeout(timer);
+    const json = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
+    const text = (json.content ?? [])
+      .filter((b) => b?.type === "text" && typeof b.text === "string")
+      .map((b) => b.text)
+      .join(" ");
+    return text.trim();
   }
+
+  const resolvedEndpoint = resolveAllowedChatCompletionsEndpoint(
+    config.provider,
+    config.baseUrl,
+    { allowLoopback: Boolean(config.baseUrl && isLoopbackUrl(config.baseUrl)) }
+  );
+  if (!resolvedEndpoint.ok) {
+    throw new Error(resolvedEndpoint.error);
+  }
+  const endpoint = resolvedEndpoint.completionsUrl;
+
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (config.apiKey) {
+    headers.authorization = `Bearer ${config.apiKey}`;
+  }
+  if (config.provider === "openrouter") {
+    headers["HTTP-Referer"] = "https://hivra.cloud";
+    headers["X-Title"] = "Hivra Shared Memory";
+  }
+
+  const res = await fetchImpl(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: config.model,
+      max_tokens: maxTokens,
+      temperature: 0.1,
+      messages: [
+        { role: "system", content: messages.system },
+        { role: "user", content: messages.user },
+      ],
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    throw new Error(`Summarizer HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return String(json.choices?.[0]?.message?.content ?? "").trim();
 }
 
 /**

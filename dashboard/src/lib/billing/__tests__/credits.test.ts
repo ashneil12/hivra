@@ -113,36 +113,55 @@ function createMemoryDb() {
 
   function creditReservationsTable() {
     return {
-      upsert: (row: Record<string, unknown>) => {
+      upsert: (
+        row: Record<string, unknown>,
+        options?: { onConflict?: string; ignoreDuplicates?: boolean }
+      ) => {
         const existingIndex = reservations.findIndex((reservation) =>
           reservation.user_id === row.user_id &&
           reservation.reason === row.reason &&
           reservation.reference_id === row.reference_id
         );
-        const stored = {
-          id: existingIndex >= 0 ? reservations[existingIndex].id : `reservation_${reservations.length + 1}`,
-          ...row,
-        };
 
-        if (existingIndex >= 0) {
-          reservations[existingIndex] = { ...reservations[existingIndex], ...stored };
+        let returnedRows: Array<Record<string, unknown>>;
+        if (existingIndex >= 0 && options?.ignoreDuplicates) {
+          returnedRows = [];
         } else {
-          reservations.push(stored);
+          const stored = {
+            id: existingIndex >= 0 ? reservations[existingIndex].id : `reservation_${reservations.length + 1}`,
+            ...row,
+          };
+          if (existingIndex >= 0) {
+            reservations[existingIndex] = { ...reservations[existingIndex], ...stored };
+          } else {
+            reservations.push(stored);
+          }
+          returnedRows = [stored];
         }
 
         return {
           select: () => ({
-            single: async () => ({ data: stored, error: null }),
+            single: async () =>
+              returnedRows.length === 1
+                ? { data: returnedRows[0], error: null }
+                : { data: null, error: { code: "PGRST116", message: "0 rows" } },
+            then: (
+              resolve: (value: { data: Array<Record<string, unknown>>; error: null }) => unknown,
+              reject?: (reason: unknown) => unknown
+            ) => Promise.resolve({ data: returnedRows, error: null }).then(resolve, reject),
           }),
         };
       },
       select: () => {
         const filters: Record<string, unknown> = {};
+        const orPredicates: Array<(reservation: Record<string, unknown>) => boolean> = [];
         const query: {
           eq: jest.Mock;
+          or: jest.Mock;
           then: Promise<{ data: Array<Record<string, unknown>>; error: null }>["then"];
         } = {} as {
           eq: jest.Mock;
+          or: jest.Mock;
           then: Promise<{ data: Array<Record<string, unknown>>; error: null }>["then"];
         };
 
@@ -150,10 +169,31 @@ function createMemoryDb() {
           filters[column] = value;
           return query;
         });
+        query.or = jest.fn((expr: string) => {
+          const clauses = expr.split(",").map((clause) => clause.trim());
+          orPredicates.push((reservation) =>
+            clauses.some((clause) => {
+              const isNull = /^([a-z0-9_]+).is.null$/i.exec(clause);
+              if (isNull) {
+                return reservation[isNull[1]] === null || reservation[isNull[1]] === undefined;
+              }
+              const gt = /^([a-z0-9_]+).gt.(.+)$/i.exec(clause);
+              if (gt) {
+                const raw = reservation[gt[1]];
+                if (typeof raw !== "string") return false;
+                return Date.parse(raw) > Date.parse(gt[2]);
+              }
+              throw new Error(`Unsupported .or() clause in test double: ${clause}`);
+            })
+          );
+          return query;
+        });
         query.then = (resolve, reject) =>
           Promise.resolve({
-            data: reservations.filter((reservation) =>
-              Object.entries(filters).every(([column, value]) => reservation[column] === value)
+            data: reservations.filter(
+              (reservation) =>
+                Object.entries(filters).every(([column, value]) => reservation[column] === value) &&
+                orPredicates.every((predicate) => predicate(reservation))
             ),
             error: null,
           }).then(resolve, reject);
@@ -162,11 +202,14 @@ function createMemoryDb() {
       },
       update: (patch: Record<string, unknown>) => {
         const filters: Record<string, unknown> = {};
+        const lteFilters: Array<[string, string]> = [];
         const query: {
           eq: jest.Mock;
+          lte: jest.Mock;
           then: Promise<{ error: null }>["then"];
         } = {} as {
           eq: jest.Mock;
+          lte: jest.Mock;
           then: Promise<{ error: null }>["then"];
         };
 
@@ -174,9 +217,18 @@ function createMemoryDb() {
           filters[column] = value;
           return query;
         });
+        query.lte = jest.fn((column: string, value: unknown) => {
+          lteFilters.push([column, String(value)]);
+          return query;
+        });
         query.then = (resolve, reject) => {
           for (const reservation of reservations) {
-            if (Object.entries(filters).every(([column, value]) => reservation[column] === value)) {
+            const eqMatch = Object.entries(filters).every(([column, value]) => reservation[column] === value);
+            const lteMatch = lteFilters.every(([column, bound]) => {
+              const raw = reservation[column];
+              return typeof raw === "string" && Date.parse(raw) <= Date.parse(bound);
+            });
+            if (eqMatch && lteMatch) {
               Object.assign(reservation, patch);
             }
           }
@@ -467,6 +519,189 @@ describe("credits billing domain", () => {
     expect(reservations[0]).toEqual(expect.objectContaining({
       status: "released",
     }));
+  });
+
+  it("excludes expired active reservations when deriving reserved credit balance", async () => {
+    const { db } = createMemoryDb();
+
+    await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 100,
+        reason: "compute_hour_buffer",
+        referenceId: "expired_1",
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+      db
+    );
+    await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 250,
+        reason: "compute_hour_buffer",
+        referenceId: "future_1",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+      db
+    );
+    await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 150,
+        reason: "compute_hour_buffer",
+        referenceId: "no_expiry_1",
+        expiresAt: null,
+      },
+      db
+    );
+
+    await expect(deriveReservedCreditBalance("user_1", db)).resolves.toBe(400);
+  });
+
+  it("transitions past-due active reservations to expired before inserting a new reservation", async () => {
+    const { db, reservations } = createMemoryDb();
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+
+    reservations.push(
+      {
+        id: "reservation_past",
+        user_id: "user_1",
+        account_id: "account_1",
+        amount_credits: 500,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "past_1",
+        expires_at: pastIso,
+      },
+      {
+        id: "reservation_future",
+        user_id: "user_1",
+        account_id: "account_1",
+        amount_credits: 100,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "future_1",
+        expires_at: futureIso,
+      },
+      {
+        id: "reservation_no_expiry",
+        user_id: "user_1",
+        account_id: "account_1",
+        amount_credits: 50,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "no_expiry_1",
+        expires_at: null,
+      },
+      {
+        id: "reservation_other_user_past",
+        user_id: "user_2",
+        account_id: "account_2",
+        amount_credits: 300,
+        status: "active",
+        reason: "compute_hour_buffer",
+        reference_id: "other_past_1",
+        expires_at: pastIso,
+      }
+    );
+
+    let activeAtUpsert: number | null = null;
+    const origFrom = db.from;
+    const wrappedDb = {
+      ...db,
+      from: (name: string) => {
+        const tbl = origFrom(name) as Record<string, unknown>;
+        if (name !== "credit_reservations") return tbl;
+        const origUpsert = tbl.upsert as (...args: unknown[]) => unknown;
+        return {
+          ...tbl,
+          upsert: (...args: unknown[]) => {
+            activeAtUpsert = reservations
+              .filter((r) => r.user_id === "user_1" && r.status === "active")
+              .reduce((sum, r) => sum + Number(r.amount_credits), 0);
+            return origUpsert(...args);
+          },
+        };
+      },
+    };
+
+    const created = await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 400,
+        reason: "compute_hour_buffer",
+        referenceId: "fresh_1",
+        expiresAt: futureIso,
+      },
+      wrappedDb
+    );
+
+    expect(created.status).toBe("active");
+    // Mirrors Postgres BEFORE INSERT trigger enforce_credit_reservation_balance():
+    // expired row was transitioned out of status='active' before the upsert ran.
+    expect(activeAtUpsert).toBe(150);
+    expect(reservations.find((r) => r.id === "reservation_past")?.status).toBe("expired");
+    expect(reservations.find((r) => r.id === "reservation_future")?.status).toBe("active");
+    expect(reservations.find((r) => r.id === "reservation_no_expiry")?.status).toBe("active");
+    expect(reservations.find((r) => r.id === "reservation_other_user_past")?.status).toBe("active");
+  });
+
+  it("does not resurrect a released or captured reservation on delayed retry", async () => {
+    const { db, reservations } = createMemoryDb();
+
+    const initial = await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 250,
+        reason: "compute_hour_buffer",
+        referenceId: "retry_ref_1",
+      },
+      db
+    );
+    expect(initial.status).toBe("active");
+
+    await releaseCreditReservation(
+      {
+        userId: "user_1",
+        reason: "compute_hour_buffer",
+        referenceId: "retry_ref_1",
+      },
+      db
+    );
+
+    const retried = await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 250,
+        reason: "compute_hour_buffer",
+        referenceId: "retry_ref_1",
+      },
+      db
+    );
+
+    expect(retried).toEqual({
+      id: initial.id,
+      amountCredits: 250,
+      status: "released",
+    });
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0].status).toBe("released");
+    await expect(deriveReservedCreditBalance("user_1", db)).resolves.toBe(0);
+
+    reservations[0].status = "captured";
+    const retriedCaptured = await createCreditReservation(
+      {
+        userId: "user_1",
+        amountCredits: 250,
+        reason: "compute_hour_buffer",
+        referenceId: "retry_ref_1",
+      },
+      db
+    );
+    expect(retriedCaptured.status).toBe("captured");
+    expect(reservations[0].status).toBe("captured");
+    await expect(deriveReservedCreditBalance("user_1", db)).resolves.toBe(0);
   });
 
   it("records compute usage debits idempotently through usage events and ledger entries", async () => {

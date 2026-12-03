@@ -158,28 +158,22 @@ async function sendTelegram(input: OpsFatalAdminAlertInput): Promise<boolean> {
     `\n${SITE_URL}/dashboard/ops`;
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: true }),
-        signal: controller.signal,
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      warnFatalAdminTransport("ops-fatal admin telegram send failed", {
+        source: "ops-fatal-admin",
+        failureType: "telegram_send_failed",
+        opsSource: input.source,
+        status: res.status,
       });
-      if (!res.ok) {
-        warnFatalAdminTransport("ops-fatal admin telegram send failed", {
-          source: "ops-fatal-admin",
-          failureType: "telegram_send_failed",
-          opsSource: input.source,
-          status: res.status,
-        });
-        return false;
-      }
-      return true;
-    } finally {
-      clearTimeout(timer);
+      return false;
     }
+    return true;
   } catch (err) {
     warnFatalAdminTransport("ops-fatal admin telegram threw", {
       source: "ops-fatal-admin",

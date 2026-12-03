@@ -698,6 +698,7 @@ describe("ensureHivraAgentAwake", () => {
     mockReadRow.mockResolvedValue({ data: row(), error: null });
     await ensureHivraAgentAwake(AGENT_ID, { trigger: "open", ...fast });
     // The only writes are the store's lease functions and the event log.
+    expect(mockFinish.mock.calls.length).toBeGreaterThan(0);
     expect(mockFinish.mock.calls.every((c) => !("status" in c[0]))).toBe(true);
   });
 });

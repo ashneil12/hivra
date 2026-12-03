@@ -83,3 +83,28 @@ it("keeps the connect dialog with a pinned 44px close on wider screens", async (
   expect(screen.getByTestId("channel-tile-Discord")).toHaveFocus();
   await waitFor(() => expect((fetch as jest.Mock).mock.calls.length).toBeGreaterThan(1));
 });
+
+it("preserves connected channel status on transient refresh failure and recovers on Retry", async () => {
+  setNarrow(false);
+  let failNext = false;
+  global.fetch = jest.fn(async () => {
+    if (failNext) throw new Error("network blip");
+    return { ok: true, json: async () => ({ data: { statuses: { Telegram: { configured: true } } } }) };
+  }) as unknown as typeof fetch;
+
+  render(<InstanceChannelsPanel instanceId="inst-1" agentName="Atlas" />);
+  await waitFor(() => expect(screen.getByTestId("channel-tile-Telegram")).toHaveTextContent("Connected"));
+
+  failNext = true;
+  fireEvent.click(screen.getByTestId("channel-tile-Discord"));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  const notice = await screen.findByTestId("channels-status-error");
+  expect(notice).toHaveTextContent(/Couldn't refresh channel status/i);
+  expect(screen.getByTestId("channel-tile-Telegram")).toHaveTextContent("Connected");
+
+  failNext = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByTestId("channels-status-error")).not.toBeInTheDocument());
+  expect(screen.getByTestId("channel-tile-Telegram")).toHaveTextContent("Connected");
+});

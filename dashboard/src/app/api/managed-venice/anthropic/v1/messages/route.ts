@@ -365,8 +365,7 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  let markSettled!: () => void;
-  const settled = new Promise<void>((resolve) => (markSettled = resolve));
+  const { promise: settled, resolve: markSettled } = Promise.withResolvers<void>();
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {

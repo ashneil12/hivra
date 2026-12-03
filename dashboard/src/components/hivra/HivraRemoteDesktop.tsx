@@ -221,7 +221,7 @@ function formatDuration(milliseconds: number): string {
 
 function percentileSample(values: readonly BrowserTimingSample[], quantile: number): BrowserTimingSample | null {
   if (values.length === 0) return null;
-  const sorted = [...values].sort((left, right) => left.durationMs - right.durationMs);
+  const sorted = values.toSorted((left, right) => left.durationMs - right.durationMs);
   const index = Math.max(0, Math.ceil(quantile * sorted.length) - 1);
   return sorted[index] ?? null;
 }

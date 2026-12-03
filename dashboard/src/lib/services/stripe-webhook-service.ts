@@ -1,4 +1,9 @@
 import Stripe from "stripe";
+import {
+  getCheckoutPaymentIntentId,
+  getInvoiceSubscriptionId,
+  getSubscriptionPeriod,
+} from "./stripe-webhook-parsers";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   LEGACY_STRIPE_PRICE_IDS,
@@ -62,35 +67,6 @@ async function runLifecycleStatusWriteWithRetry(
   }
 }
 
-function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
-  const parentSub = invoice.parent?.subscription_details?.subscription;
-  if (typeof parentSub === "string") return parentSub;
-  if (parentSub && typeof parentSub === "object" && "id" in parentSub) {
-    return parentSub.id;
-  }
-  const legacy = (invoice as unknown as { subscription?: unknown }).subscription;
-  if (typeof legacy === "string") return legacy;
-  if (legacy && typeof legacy === "object" && "id" in legacy) {
-    return (legacy as { id: string }).id;
-  }
-  return null;
-}
-
-function getSubscriptionPeriod(subscription: Stripe.Subscription) {
-  const firstItem = subscription.items?.data?.[0];
-  const periodStart =
-    firstItem?.current_period_start ??
-    (subscription as unknown as { current_period_start?: number })
-      .current_period_start ??
-    subscription.start_date;
-  const periodEnd =
-    firstItem?.current_period_end ??
-    (subscription as unknown as { current_period_end?: number })
-      .current_period_end;
-
-  return { periodStart, periodEnd };
-}
-
 function getConfiguredStripePriceIds(planKey: PlanKey): string[] {
   const plan = PLANS[planKey];
   const priceIds = [plan.stripePriceId];
@@ -106,15 +82,6 @@ function getConfiguredStripePriceIds(planKey: PlanKey): string[] {
   // prices (subscriptions never migrate off the price they were created on).
   if (configured.length === 0) return configured;
   return [...configured, ...(LEGACY_STRIPE_PRICE_IDS[planKey] ?? [])];
-}
-
-function getCheckoutPaymentIntentId(session: Stripe.Checkout.Session): string | null {
-  const paymentIntent = session.payment_intent;
-  if (typeof paymentIntent === "string") return paymentIntent;
-  if (paymentIntent && typeof paymentIntent === "object" && "id" in paymentIntent) {
-    return paymentIntent.id;
-  }
-  return null;
 }
 
 export class StripeWebhookService {
@@ -963,15 +930,21 @@ export class StripeWebhookService {
         return;
       }
     } catch (err) {
-      // Stripe customer retrieve failed — log and proceed. We don't want a
-      // transient Stripe API error to lock out a legitimate webhook;
-      // Stripe will retry the webhook on a 5xx so the next delivery has
-      // another chance to confirm.
-      log.warn("customer cross-check failed, proceeding without it", {
+      const stripeErr = err as { code?: string; statusCode?: number } | null;
+      if (stripeErr?.code === "resource_missing" || stripeErr?.statusCode === 404) {
+        log.warn("customer not found in Stripe (resource_missing) — skipping subscription apply", {
+          source: LOG_SOURCE,
+          failureType: "subscription_customer_not_found",
+          subscriptionId: subscription.id,
+        });
+        return;
+      }
+      log.error("customer cross-check failed — aborting so Stripe retries webhook", err, {
         source: LOG_SOURCE,
         failureType: "subscription_customer_lookup_failed",
         subscriptionId: subscription.id,
-      }, err);
+      });
+      throw err;
     }
 
     const { periodStart, periodEnd } = getSubscriptionPeriod(subscription);
@@ -1116,6 +1089,11 @@ export class StripeWebhookService {
             ? "pending"
             : "inactive";
 
+    const isNonActiveTransition =
+      subscription.status === "past_due" ||
+      subscription.status === "canceled" ||
+      subscription.status === "unpaid";
+
     // Read the prior row before suspending or upserting:
     //  1. Guard against an older/abandoned non-active subscription event clobbering
     //     a different active subscription or suspending a paying user's instances.
@@ -1125,6 +1103,17 @@ export class StripeWebhookService {
       .select("stripe_subscription_id, plan, status, upgraded_at")
       .eq("user_id", userId)
       .maybeSingle();
+
+    if (nextStatus !== "active" && priorSubReadError) {
+      log.error("failed to read prior subscription before non-active transition — aborting for retry", priorSubReadError, {
+        source: LOG_SOURCE,
+        failureType: "prior_subscription_read_failed",
+        subscriptionId: subscription.id,
+        subscriptionStatus: subscription.status,
+        userId,
+      });
+      throw new Error(priorSubReadError.message || "Failed to read prior subscription state");
+    }
 
     const boundSubId =
       typeof (priorSubRow as { stripe_subscription_id?: unknown } | null)?.stripe_subscription_id === "string"
@@ -1146,14 +1135,8 @@ export class StripeWebhookService {
       return;
     }
 
-    // Suspend instances when subscription transitions to past_due / canceled /
-    // unpaid via subscription.updated (e.g. trial ended with no payment method,
-    // or manual cancellation from Stripe dashboard). We SUSPEND (laddered,
-    // archivable, recoverable) rather than arm an immediate deletion fuse.
     if (
-      (subscription.status === "past_due" ||
-        subscription.status === "canceled" ||
-        subscription.status === "unpaid") &&
+      isNonActiveTransition &&
       !(await this.findOtherLaneEntitlement(userId, `subscription_${subscription.status}`))
     ) {
       log.info("subscription moved to non-active state — suspending instances", {
@@ -1177,6 +1160,7 @@ export class StripeWebhookService {
     } else if (subscription.status === "active") {
       releasedTrialSleep = await releaseCardTrialSleep(userId);
     }
+
 
     const isPaidActivation = planKey !== "free" && nextStatus === "active";
     const priorWasUnpaid =

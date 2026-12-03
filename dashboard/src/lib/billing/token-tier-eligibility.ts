@@ -74,6 +74,15 @@
  */
 
 import { supabaseAdmin } from "@/lib/supabase";
+import {
+  addDays,
+  addHours,
+  BREACH_HOLDS_KEY,
+  breachHoldEntries,
+  breachHoldOf,
+  meetsRequiredBalance,
+  nowIso,
+} from "./token-tier-eligibility-helpers";
 import { isNewTokenQualificationRefused, type TokenGeoDecision } from "@/lib/compliance/token-geo-gate";
 import {
   REQUALIFICATION_CAP_PER_YEAR,
@@ -216,67 +225,10 @@ interface EvaluateParams {
   now?: Date;
 }
 
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
 // ERC-20 wallets and swaps can leave harmless sub-token dust around a
 // copied whole-token quote. Keep the tolerance far below one token so
 // users cannot meaningfully underpay, but a few raw units do not block
 // eligibility. Both platform tokens have 18 decimals.
-const TOKEN_DUST_TOLERANCE_RAW = 10_000_000_000n; // 0.00000001 token
-const ONE_TOKEN_RAW = 10n ** 18n;
-
-function nowIso(now?: Date): string {
-  return (now ?? new Date()).toISOString();
-}
-
-function addHours(at: Date, hours: number): Date {
-  return new Date(at.getTime() + hours * HOUR_MS);
-}
-
-function addDays(at: Date, days: number): Date {
-  return new Date(at.getTime() + days * DAY_MS);
-}
-
-function meetsRequiredBalance(balance: bigint, required: bigint): boolean {
-  const tolerance = required >= ONE_TOKEN_RAW ? TOKEN_DUST_TOLERANCE_RAW : 0n;
-  return balance >= required || required - balance <= tolerance;
-}
-
-/**
- * metadata.breach_holds: one entry per in-flight lock-wallet move, keyed by
- * its withdrawal claim id, so overlapping attempts neither overwrite nor
- * clear each other's hold.
- */
-const BREACH_HOLDS_KEY = "breach_holds";
-
-interface BreachHoldEntry {
-  until: string;
-  moving_raw: string;
-  reason: string;
-}
-
-function breachHoldEntries(row: TierQualificationRow): Record<string, BreachHoldEntry> {
-  const raw = row.metadata?.[BREACH_HOLDS_KEY];
-  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, BreachHoldEntry>) : {};
-}
-
-/**
- * The live holds on a row at `now`: the latest expiry and the total
- * $HermesOS between wallets. Null when none is live.
- */
-function breachHoldOf(row: TierQualificationRow, now: Date): { until: Date; movingRaw: bigint } | null {
-  let until: Date | null = null;
-  let movingRaw = 0n;
-  for (const entry of Object.values(breachHoldEntries(row))) {
-    const at = typeof entry?.until === "string" ? Date.parse(entry.until) : Number.NaN;
-    if (!Number.isFinite(at) || at <= now.getTime()) continue;
-    if (typeof entry.moving_raw !== "string" || !/^\d+$/.test(entry.moving_raw)) continue;
-    movingRaw += BigInt(entry.moving_raw);
-    if (!until || at > until.getTime()) until = new Date(at);
-  }
-  return until ? { until, movingRaw } : null;
-}
-
 /**
  * Rewrite a user's tier-row metadata, compare-and-set on updated_at so a
  * concurrent write (an evaluation, a $HIVRA move, another hold) is never
@@ -475,7 +427,15 @@ async function updateRow(
 ) {
   const byId = db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!byId.eq) throw new Error("Database client cannot compare-and-set a tier update");
-  const { data, error } = await byId.eq("token_key", rowTokenKey(row)).select("id");
+  type CasQuery = {
+    eq?: (column: string, value: unknown) => CasQuery;
+    select: (columns: string) => PromiseLike<{ data: unknown; error: unknown }>;
+  };
+  let guarded: CasQuery = byId.eq("token_key", rowTokenKey(row));
+  if (row.updated_at && guarded.eq) {
+    guarded = guarded.eq("updated_at", row.updated_at);
+  }
+  const { data, error } = await guarded.select("id");
   if (!error && (!Array.isArray(data) || data.length === 0)) {
     throw new Error("Holder tier changed during evaluation. Refresh the account before retrying.");
   }
@@ -664,17 +624,22 @@ async function moveRowToHivra(
   };
   const filtered = ctx.db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!filtered.eq) throw new Error("Database client cannot compare-and-set a tier move");
-  const { data, error } = await filtered.eq("token_key", "hermesos").select("id");
+  const { data, error } = await filtered.eq("token_key", "hermesos").select("id, updated_at");
   if (error) throw new Error(`Failed to move the tier to $HIVRA for ${row.user_id}/${row.tier}`);
   if (!Array.isArray(data) || data.length === 0) {
     const reloaded = await loadRow(ctx.db, row.user_id, row.tier);
     if (!reloaded) throw new Error(`Tier row vanished while moving ${row.user_id}/${row.tier} to $HIVRA`);
     return reloaded;
   }
+  const updatedAt =
+    typeof (data[0] as { updated_at?: unknown })?.updated_at === "string"
+      ? (data[0] as { updated_at: string }).updated_at
+      : row.updated_at;
   return {
     ...row,
     ...(payload as Partial<TierQualificationRow>),
     token_key: "hivra",
+    updated_at: updatedAt,
   };
 }
 

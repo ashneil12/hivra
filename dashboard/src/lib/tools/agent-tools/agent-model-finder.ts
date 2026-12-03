@@ -267,7 +267,7 @@ function sortValue(row: FinderRow, sort: SortKey, usage: UsageKey): number | str
 /** Sorted copy. Ties fall back to the larger context, then the name, so the order never jumps. */
 export function sortRows(rows: readonly FinderRow[], state: FinderState): FinderRow[] {
   const factor = state.dir === "asc" ? 1 : -1;
-  return [...rows].sort((a, b) => {
+  return rows.toSorted((a, b) => {
     const va = sortValue(a, state.sort, state.usage);
     const vb = sortValue(b, state.sort, state.usage);
     if (va !== vb) {

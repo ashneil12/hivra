@@ -436,3 +436,37 @@ describe("redactSensitiveCommandOutput", () => {
     });
   });
 });
+
+describe("quoted env, JSON *_key, HTTP Basic Auth, and RFC 3986 URL userinfo redaction", () => {
+  it("redacts quoted shell/env secret assignments while preserving public/schema keys", () => {
+    const raw = [
+      'export DATABASE_PASSWORD="mySuperSecretPassword123!"',
+      "HETZNER_API_TOKEN='hcloud_abcXYZ1234567890def'",
+      'PUBLIC_KEY="ssh-ed25519 AAAAC3Nza"',
+    ].join("\n");
+    const out = redactSensitiveCommandOutput(raw, 500);
+    expect(out).not.toContain("mySuperSecretPassword123!");
+    expect(out).not.toContain("hcloud_abcXYZ1234567890def");
+    expect(out).toContain('DATABASE_PASSWORD="[REDACTED]"');
+    expect(out).toContain("HETZNER_API_TOKEN='[REDACTED]'");
+    expect(out).toContain('PUBLIC_KEY="ssh-ed25519 AAAAC3Nza"');
+  });
+
+  it("redacts JSON *_key fields while preserving public_key and primary_key", () => {
+    const raw = '{"gateway_key": "mySuperSecretGatewayKey123", "public_key": "pk_visible", "primary_key": "id"}';
+    const out = redactSensitiveCommandOutput(raw, 500);
+    expect(out).not.toContain("mySuperSecretGatewayKey123");
+    expect(out).toContain('"gateway_key": "[REDACTED]"');
+    expect(out).toContain('"public_key": "pk_visible"');
+    expect(out).toContain('"primary_key": "id"');
+  });
+
+  it("redacts HTTP Basic Auth headers and RFC 3986 URL userinfo passwords", () => {
+    const raw = "Authorization: Basic YWRtaW46c3VwZXJzZWNyZXQ= postgres://admin:myDbPass123@db.internal:5432/prod";
+    const out = redactSensitiveCommandOutput(raw, 500);
+    expect(out).not.toContain("YWRtaW46c3VwZXJzZWNyZXQ=");
+    expect(out).not.toContain("myDbPass123");
+    expect(out).toContain("Authorization: Basic [REDACTED]");
+    expect(out).toContain("postgres://admin:[REDACTED]@db.internal:5432/prod");
+  });
+});
