@@ -3,6 +3,7 @@
 FROM node:22-alpine AS deps
 WORKDIR /app/dashboard
 COPY dashboard/package.json dashboard/package-lock.json ./
+COPY dashboard/scripts/patch-ssh2-pq-kex.cjs ./scripts/patch-ssh2-pq-kex.cjs
 RUN npm ci
 
 FROM node:22-alpine AS builder
