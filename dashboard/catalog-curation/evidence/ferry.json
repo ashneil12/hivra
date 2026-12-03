@@ -1,0 +1,134 @@
+{
+  "slug": "ferry",
+  "checkedAt": "2026-12-03T05:10:56.014Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "max1874/ferry is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "max1874/ferry",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/max1874/ferry:1.0.6 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/max1874/ferry:1.0.6",
+        "digest": "sha256:a22588a68e0cdd8dbf09b9b5cd269060973ab61d111e2b17ccefb2f8a51983a5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 5.3s",
+      "evidence": {
+        "container": "hivra-verify-ferry-r16z9o",
+        "hostPort": 3869,
+        "image": "ghcr.io/max1874/ferry:1.0.6",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ferry-r16z9o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3869:42817",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ferry-r16z9o-ferry-data:/data",
+          "ghcr.io/max1874/ferry:1.0.6"
+        ],
+        "pullStdout": "layer\n038b4712b951: Waiting\n58bb9a7285f9: Waiting\n0ac15ca61ca1: Verifying Checksum\n0ac15ca61ca1: Download complete\n0ac15ca61ca1: Pull complete\n038b4712b951: Verifying Checksum\n038b4712b951: Download complete\n58bb9a7285f9: Verifying Checksum\n58bb9a7285f9: Download complete\n038b4712b951: Pull complete\n58bb9a7285f9: Pull complete\nDigest: sha256:a22588a68e0cdd8dbf09b9b5cd269060973ab61d111e2b17ccefb2f8a51983a5\nStatus: Downloaded newer image for ghcr.io/max1874/ferry:1.0.6\nghcr.io/max1874/ferry:1.0.6\n",
+        "runStdout": "4c8446c26528530bb16920c59b3a7af240e3188b17382b0945fbdeb47d0559b6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 5.3,
+          "attempts": 1
+        },
+        "memUsage": "11.21MiB / 7.747GiB",
+        "memBytes": 11754537
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ferry-r16z9o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50260,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"color-scheme\" content=\"light dark\">\n    <title>Ferry</title>\n    <link rel=\"icon\" type=\"image/png\" sizes=\"64x64\" href=\"/ferry-icon-64.png\">\n    <link rel=\"apple-touch-icon\" sizes=\"256x256\" href=\"/ferry-icon-256.png\">\n    <link rel=\"stylesheet",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/qrcodegen-v1.8.0-es6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11754537,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

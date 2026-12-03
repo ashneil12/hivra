@@ -1,0 +1,138 @@
+{
+  "slug": "matrix-barcamp",
+  "checkedAt": "2026-12-03T07:31:24.249Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nordeck/matrix-barcamp is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nordeck/matrix-barcamp",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nordeck/matrix-barcamp-widget:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nordeck/matrix-barcamp-widget:latest",
+        "digest": "sha256:22436de460392a69c33ceb1f1547449edd2de595bb9b8ec741d093e349add6c2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/s390x",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.1s",
+      "evidence": {
+        "container": "hivra-verify-matrix-barcamp-mi1ca5",
+        "hostPort": 4226,
+        "image": "ghcr.io/nordeck/matrix-barcamp-widget:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-matrix-barcamp-mi1ca5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4226:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-matrix-barcamp-mi1ca5-data:/data",
+          "ghcr.io/nordeck/matrix-barcamp-widget:latest"
+        ],
+        "pullStdout": " Pull complete\n74d66edef838: Pull complete\n9957e3e16d3e: Pull complete\n3366f8464cd3: Pull complete\nf91bffd0ff74: Pull complete\n95db5f398874: Pull complete\n478a11e89c36: Pull complete\n46339434224a: Pull complete\na5fbc348b84b: Pull complete\n64106891706c: Pull complete\nca341af254f4: Pull complete\nDigest: sha256:22436de460392a69c33ceb1f1547449edd2de595bb9b8ec741d093e349add6c2\nStatus: Downloaded newer image for ghcr.io/nordeck/matrix-barcamp-widget:latest\nghcr.io/nordeck/matrix-barcamp-widget:latest\n",
+        "runStdout": "13e7bc107ab49c3d012766713ff8e9c92a242dd40023af0f7039bb4f4767517e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.1,
+          "attempts": 1
+        },
+        "memUsage": "15.13MiB / 7.747GiB",
+        "memBytes": 15864955
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-matrix-barcamp-mi1ca5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58268,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"/favicon.ico\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"A widget for organizing barcamps in matrix chat rooms\"/><link rel=\"apple-touch-icon\" href=\"/logo192.png\"/><link rel=\"manifest\" href=\"/manifest.json\"/><title",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.f8ff6567.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15864955,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

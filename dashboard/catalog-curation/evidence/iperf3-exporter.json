@@ -1,0 +1,130 @@
+{
+  "slug": "iperf3-exporter",
+  "checkedAt": "2026-12-03T06:58:57.917Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "edgard/iperf3_exporter is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "edgard/iperf3_exporter",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/edgard/iperf3_exporter:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/edgard/iperf3_exporter:latest",
+        "digest": "sha256:eb7c18751d3924e98e04e5c6a65f3086d90d45acaa94a2a36c94d3d5f87acdd0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-iperf3-exporter-5fp9sz",
+        "hostPort": 4133,
+        "image": "ghcr.io/edgard/iperf3_exporter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-iperf3-exporter-5fp9sz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4133:9579",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-iperf3-exporter-5fp9sz-data:/data",
+          "ghcr.io/edgard/iperf3_exporter:latest"
+        ],
+        "pullStdout": "ecksum\ne2746817fba2: Download complete\nc2fe130f4aab: Pull complete\n184e70ac55ac: Verifying Checksum\n184e70ac55ac: Download complete\n184e70ac55ac: Pull complete\n35a2c4654afb: Pull complete\ne2746817fba2: Pull complete\n0fea02ab24f9: Verifying Checksum\n0fea02ab24f9: Download complete\n0fea02ab24f9: Pull complete\nDigest: sha256:eb7c18751d3924e98e04e5c6a65f3086d90d45acaa94a2a36c94d3d5f87acdd0\nStatus: Downloaded newer image for ghcr.io/edgard/iperf3_exporter:latest\nghcr.io/edgard/iperf3_exporter:latest\n",
+        "runStdout": "da57cfb2e2188fb367dbd0bfac602563c254c41df798c25e94046dc93ad3eb08",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "7.191MiB / 7.747GiB",
+        "memBytes": 7540310
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-iperf3-exporter-5fp9sz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59764,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>iPerf3 Exporter</title>\n    <style>body {\n  font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,Arial,Noto Sans,Liberation Sans,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;\n  margin: 0;\n}\nheader {\n  back",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7540310,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

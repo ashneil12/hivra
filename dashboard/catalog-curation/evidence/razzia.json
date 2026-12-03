@@ -1,0 +1,136 @@
+{
+  "slug": "razzia",
+  "checkedAt": "2026-12-03T04:29:46.295Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Ralex91/Razzia is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Ralex91/Razzia",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ralex91/razzia:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ralex91/razzia:latest",
+        "digest": "sha256:cb00ddad694222e72d97bddfba3e165e405c75213710117f775120c8a4fb6c0c",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-razzia-w6ejaz",
+        "hostPort": 3835,
+        "image": "ghcr.io/ralex91/razzia:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-razzia-w6ejaz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3835:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-razzia-w6ejaz-data:/data",
+          "ghcr.io/ralex91/razzia:latest"
+        ],
+        "pullStdout": "omplete\nc3a18f1f2008: Pull complete\nb621212b537a: Pull complete\n55518b1fb823: Pull complete\nf279552d4b2b: Pull complete\n263dee04f7e7: Verifying Checksum\n263dee04f7e7: Download complete\n263dee04f7e7: Pull complete\n0c7e01f7e835: Pull complete\ne865b2981f50: Pull complete\na316910235be: Pull complete\nd8a748788a43: Pull complete\nDigest: sha256:cb00ddad694222e72d97bddfba3e165e405c75213710117f775120c8a4fb6c0c\nStatus: Downloaded newer image for ghcr.io/ralex91/razzia:latest\nghcr.io/ralex91/razzia:latest\n",
+        "runStdout": "063656057ff5444a4b5ae0dacebfabe84c5fae36ec30e27e2950adee4f0d2613",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "56.73MiB / 7.747GiB",
+        "memBytes": 59485716
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-razzia-w6ejaz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53512,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link id=\"favicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Razzia</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-D4E1Guyy.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldown-runtim",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D4E1Guyy.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.10</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 56.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 59485716,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

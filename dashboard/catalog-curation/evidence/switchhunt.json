@@ -1,0 +1,134 @@
+{
+  "slug": "switchhunt",
+  "checkedAt": "2026-12-03T07:20:41.468Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "deadarcher/SwitchHunt is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "deadarcher/SwitchHunt",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/deadarcher/switchhunt:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/deadarcher/switchhunt:latest",
+        "digest": "sha256:636a43a1624581c62b77cdd178fe08f6f361c6d3ccb3ae6a3fd0d00e0fb99c95",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-switchhunt-gcz69m",
+        "hostPort": 4206,
+        "image": "ghcr.io/deadarcher/switchhunt:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-switchhunt-gcz69m",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4206:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-switchhunt-gcz69m-data:/data",
+          "ghcr.io/deadarcher/switchhunt:latest"
+        ],
+        "pullStdout": "8e6c73: Verifying Checksum\nd124128e6c73: Download complete\n6d14a3e596f2: Pull complete\nae710004b1ed: Pull complete\ne7bda7a8a837: Pull complete\na92e12d42cfd: Pull complete\ncb328168f337: Pull complete\n1a46f3b7807f: Pull complete\nbbafeec41f96: Pull complete\n9ec7c3bef03d: Pull complete\nd124128e6c73: Pull complete\nDigest: sha256:636a43a1624581c62b77cdd178fe08f6f361c6d3ccb3ae6a3fd0d00e0fb99c95\nStatus: Downloaded newer image for ghcr.io/deadarcher/switchhunt:latest\nghcr.io/deadarcher/switchhunt:latest\n",
+        "runStdout": "8220a5e977c4f66b37966951a29c98985d5ce6ac2ffb97e5c947111bac0ebb23",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "14.12MiB / 7.747GiB",
+        "memBytes": 14805893
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-switchhunt-gcz69m",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53644,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"> <head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"generator\" content=\"Astro v5.18.2\"><title>SwitchHunt - find any Windows installer’s silent-install switch</title><meta name=\"description\" content=\"Drop a Windows installer (MSI/EXE) and get its silent-install command. Detects MSI, Inno Setup, NSIS, WiX Burn, I",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_astro/index.astro_astro_type_script_index_0_lang.CKH3PeVF.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.10</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14805893,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

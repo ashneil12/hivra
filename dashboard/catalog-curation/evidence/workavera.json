@@ -1,0 +1,136 @@
+{
+  "slug": "workavera",
+  "checkedAt": "2026-12-03T03:41:38.168Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xusenlin/workavera is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "xusenlin/workavera",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xusenlin/workavera:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/xusenlin/workavera:latest",
+        "digest": "sha256:fa72459b21d80fdb704165a52d3f6a50e11213299236bcc7d058b206b69cfbce",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 31.6s",
+      "evidence": {
+        "container": "hivra-verify-workavera-hzibad",
+        "hostPort": 3898,
+        "image": "ghcr.io/xusenlin/workavera:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-workavera-hzibad",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3898:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-workavera-hzibad-workavera-data:/app/pb_data",
+          "ghcr.io/xusenlin/workavera:latest"
+        ],
+        "pullStdout": "g Checksum\n4f4fb700ef54: Download complete\n8defc4db6293: Download complete\n710f3da1112f: Verifying Checksum\n710f3da1112f: Download complete\n973862334fe7: Verifying Checksum\n973862334fe7: Download complete\n710f3da1112f: Pull complete\n8defc4db6293: Pull complete\n4f4fb700ef54: Pull complete\n973862334fe7: Pull complete\nDigest: sha256:fa72459b21d80fdb704165a52d3f6a50e11213299236bcc7d058b206b69cfbce\nStatus: Downloaded newer image for ghcr.io/xusenlin/workavera:latest\nghcr.io/xusenlin/workavera:latest\n",
+        "runStdout": "8b3b2d335b9590085d0d59c7f845f385e4f4c93bace6b92008728c6b320a5b4f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 31.6,
+          "attempts": 13
+        },
+        "memUsage": "73.91MiB / 7.747GiB",
+        "memBytes": 77500252
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-workavera-hzibad",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52300,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Workavera</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CO9Ai53Q.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldown-runtime-CNC7AqOf",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CO9Ai53Q.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"data\":{},\"message\":\"The requested resource wasn't found.\",\"status\":404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 73.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 77500252,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

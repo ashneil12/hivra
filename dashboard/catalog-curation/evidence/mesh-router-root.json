@@ -1,0 +1,134 @@
+{
+  "slug": "mesh-router-root",
+  "checkedAt": "2026-12-03T03:45:43.196Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "NSL-SH/mesh-router-root is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "NSL-SH/mesh-router-root",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/yundera/casa-img:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/yundera/casa-img:latest",
+        "digest": "sha256:d9e53d4a7e3a4b31531e11415b12969030cd505bdd4f4e30870de30ffe79aabc",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mesh-router-root-ym067c",
+        "hostPort": 3912,
+        "image": "ghcr.io/yundera/casa-img:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mesh-router-root-ym067c",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3912:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mesh-router-root-ym067c-data:/DATA",
+          "ghcr.io/yundera/casa-img:latest"
+        ],
+        "pullStdout": "ull complete\n2b0b82bbb10f: Pull complete\ndc8e895e22a6: Pull complete\n9abffb6f97cf: Pull complete\n0764676aabc0: Pull complete\n31e5c2736db2: Pull complete\n5d3434bc14b8: Pull complete\nddae16996b1c: Pull complete\n60b02b882f7e: Pull complete\n34f9621d3fce: Pull complete\n861481cfb989: Pull complete\n5fbcfbb65f33: Pull complete\nDigest: sha256:d9e53d4a7e3a4b31531e11415b12969030cd505bdd4f4e30870de30ffe79aabc\nStatus: Downloaded newer image for ghcr.io/yundera/casa-img:latest\nghcr.io/yundera/casa-img:latest\n",
+        "runStdout": "5dd8c68fe363b424e31cbee0a87fd898d8b7ba4dd7f012f0c26f461856bb9204",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "40.99MiB / 7.747GiB",
+        "memBytes": 42981130
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mesh-router-root-ym067c",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54100,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"\">\n\n<head>\n\t<meta charset=\"utf-8\">\n\t<meta content=\"IE=edge\" http-equiv=\"X-UA-Compatible\">\n\t<meta content=\"width=device-width,initial-scale=1\" name=\"viewport\">\n\t<meta content=\"noindex\" name=\"robots\">\n\t<link href=\"/img/icon/apple-touch-icon.png\" rel=\"apple-touch-icon\" sizes=\"180x180\">\n\t<link href=\"/site.webmanifest\" rel=\"manifest\">\n\t<meta content=\"#da532c\" name=\"msapplica",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/vendors-node_modules_pnpm_icewhale_casaos-appmanagement-openapi_0_4_10-alpha2_node_modules_ic-0e239e.3ce50838.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 41.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 42981130,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

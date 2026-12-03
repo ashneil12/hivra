@@ -1,0 +1,132 @@
+{
+  "slug": "xiviewer",
+  "checkedAt": "2026-12-03T05:15:54.699Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "WorkingRobot/XIViewer is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "WorkingRobot/XIViewer",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/workingrobot/xiviewer:main linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/workingrobot/xiviewer:main",
+        "digest": "sha256:65ab20f398a2621a90780e5a61f9d3f2febb5faa6d7ab7a867c9d27d28333669",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-xiviewer-8yfl7x",
+        "hostPort": 3597,
+        "image": "ghcr.io/workingrobot/xiviewer:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-xiviewer-8yfl7x",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3597:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-xiviewer-8yfl7x-data:/data",
+          "ghcr.io/workingrobot/xiviewer:main"
+        ],
+        "pullStdout": "omplete\n7794d898f19d: Verifying Checksum\n7794d898f19d: Download complete\n881fc932939e: Verifying Checksum\n881fc932939e: Download complete\n1a68f51b9129: Verifying Checksum\n1a68f51b9129: Download complete\n881fc932939e: Pull complete\n333f1c4babe9: Pull complete\n7794d898f19d: Pull complete\n1a68f51b9129: Pull complete\nDigest: sha256:65ab20f398a2621a90780e5a61f9d3f2febb5faa6d7ab7a867c9d27d28333669\nStatus: Downloaded newer image for ghcr.io/workingrobot/xiviewer:main\nghcr.io/workingrobot/xiviewer:main\n",
+        "runStdout": "b996ab279ae40f7bbf9b4ca31b6e132039535b846a9fc6696369a68fe7067106",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "31.22MiB / 7.747GiB",
+        "memBytes": 32736543
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-xiviewer-8yfl7x",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52594,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=en><meta charset=utf-8><title>XIViewer</title><meta content=XIViewer property=og:title><meta content=XIViewer property=og:site_name><meta content=https://xiviewer.app property=og:url><meta content=\"Browse and inspect FFXIV internal data directly from your browser\" name=description><meta content=\"Browse and inspect FFXIV internal data directly from your browser\" property=o",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Request did not meet this resource's requirements."
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 31.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 32736543,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

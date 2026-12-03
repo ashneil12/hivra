@@ -1,0 +1,136 @@
+{
+  "slug": "webapt",
+  "checkedAt": "2026-12-03T06:02:07.895Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "HeyMeco/WebAPT is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "HeyMeco/WebAPT",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/heymeco/webapt:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/heymeco/webapt:main",
+        "digest": "sha256:f3d6c34f35d98eab433cd9f4ac17635908edc1b41ed0ddffd02c173cf9c3f915",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.8s",
+      "evidence": {
+        "container": "hivra-verify-webapt-0snask",
+        "hostPort": 3956,
+        "image": "ghcr.io/heymeco/webapt:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webapt-0snask",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3956:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webapt-0snask-data:/data",
+          "ghcr.io/heymeco/webapt:main"
+        ],
+        "pullStdout": "5690e: Pull complete\nf88e0568d87b: Pull complete\n45ccf01a8316: Pull complete\n5f200fdec155: Pull complete\neb6ad30c265a: Pull complete\n68a04da46a05: Pull complete\nc53545bac09d: Pull complete\nd1de682271bd: Pull complete\n50333c97dfd9: Pull complete\nbb6644b56bc2: Pull complete\nfd86de768d72: Pull complete\n159920871ab8: Pull complete\nDigest: sha256:f3d6c34f35d98eab433cd9f4ac17635908edc1b41ed0ddffd02c173cf9c3f915\nStatus: Downloaded newer image for ghcr.io/heymeco/webapt:main\nghcr.io/heymeco/webapt:main\n",
+        "runStdout": "f5625cad9c933c21845c92b96ad2277324ed8fada1f6fdd42666005b5148ee31",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.8,
+          "attempts": 2
+        },
+        "memUsage": "41.67MiB / 7.747GiB",
+        "memBytes": 43694162
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webapt-0snask",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52263,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"description\" content=\"WebAPT - A web-based tool for browsing APT repositories directly from the browser.\">\n    <meta name=\"keywords\" content=\"APT, repository, packages, Debian, Ubuntu, Linux, package manager, web tool\">\n    <meta name=\"author",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/script.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 41.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 43694162,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

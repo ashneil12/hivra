@@ -1,0 +1,136 @@
+{
+  "slug": "quarto-revealjs-live-questions",
+  "checkedAt": "2026-12-03T05:47:56.331Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "seandavi/quarto-revealjs-live-questions is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "seandavi/quarto-revealjs-live-questions",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/seandavi/quarto-revealjs-live-questions:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/seandavi/quarto-revealjs-live-questions:latest",
+        "digest": "sha256:6cb1dc8ee0190d8cb74d7349b6115f9b981f3131e176dfcb388de10572fda881",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.2s",
+      "evidence": {
+        "container": "hivra-verify-quarto-revealjs-live-questions-svdhkv",
+        "hostPort": 3912,
+        "image": "ghcr.io/seandavi/quarto-revealjs-live-questions:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-quarto-revealjs-live-questions-svdhkv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3912:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-quarto-revealjs-live-questions-svdhkv-live-questions-data:/data",
+          "ghcr.io/seandavi/quarto-revealjs-live-questions:latest"
+        ],
+        "pullStdout": "310: Download complete\nc75f989a229d: Pull complete\nf3b7fa076fe6: Pull complete\n0c8476155310: Pull complete\nf8951e871b25: Pull complete\n66095d3064d1: Pull complete\n02496dc861f0: Pull complete\n0fa4d403526e: Pull complete\n1db2e49267ee: Pull complete\n88a8b80a6667: Pull complete\nDigest: sha256:6cb1dc8ee0190d8cb74d7349b6115f9b981f3131e176dfcb388de10572fda881\nStatus: Downloaded newer image for ghcr.io/seandavi/quarto-revealjs-live-questions:latest\nghcr.io/seandavi/quarto-revealjs-live-questions:latest\n",
+        "runStdout": "3aebd2b9ced5e5bf9113340c8a6a5ecb04d1cb928052d0d6edfd162b4d436329",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.2,
+          "attempts": 1
+        },
+        "memUsage": "23.97MiB / 7.747GiB",
+        "memBytes": 25134367
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-quarto-revealjs-live-questions-svdhkv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62927,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <meta name=\"theme-color\" content=\"#f3f5fa\" media=\"(prefers-color-scheme: light)\" />\n    <meta name=\"theme-color\" content=\"#0f1524\" media=\"(prefers-color-scheme: dark)\" />\n    <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/vote.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not found."
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 24.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 25134367,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,152 @@
+{
+  "slug": "backlogia",
+  "checkedAt": "2026-12-03T06:37:31.752Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sam1am/backlogia is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "sam1am/backlogia",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sam1am/backlogia:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/sam1am/backlogia:latest",
+        "digest": "sha256:c9d2f43a99d629fff1371363f941adabf1ea1ea7db8274aedf88cdfcfd161100",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.8s",
+      "evidence": {
+        "container": "hivra-verify-backlogia-l76ove",
+        "hostPort": 4053,
+        "image": "ghcr.io/sam1am/backlogia:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-backlogia-l76ove",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4053:5050",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-backlogia-l76ove-data:/data",
+          "-v",
+          "hivra-verify-backlogia-l76ove-legendary:/root/.config/legendary",
+          "-v",
+          "hivra-verify-backlogia-l76ove-nile:/root/.config/nile",
+          "-v",
+          "hivra-verify-backlogia-l76ove-c:/ProgramData/GOG.com/Galaxy/storage",
+          "-v",
+          "hivra-verify-backlogia-l76ove-empty:/local-games-1",
+          "-v",
+          "hivra-verify-backlogia-l76ove-empty-2:/local-games-2",
+          "-v",
+          "hivra-verify-backlogia-l76ove-empty-3:/local-games-3",
+          "-v",
+          "hivra-verify-backlogia-l76ove-empty-4:/local-games-4",
+          "ghcr.io/sam1am/backlogia:latest"
+        ],
+        "pullStdout": "oad complete\n0c8d55a45c0d: Pull complete\n64faa99400e1: Pull complete\n8cbc47ff628d: Pull complete\nd85099f0969e: Pull complete\n0e74ad4c913b: Pull complete\nc59ff9222ad0: Pull complete\n1dbf7e455725: Pull complete\ne3d60debe9c9: Pull complete\nd5a10a7237e4: Pull complete\n05a1e4ee4b68: Pull complete\n76ed2e0e5c06: Pull complete\nDigest: sha256:c9d2f43a99d629fff1371363f941adabf1ea1ea7db8274aedf88cdfcfd161100\nStatus: Downloaded newer image for ghcr.io/sam1am/backlogia:latest\nghcr.io/sam1am/backlogia:latest\n",
+        "runStdout": "976b25993f4983d45be9082566f804bad33dd629f3f187dd12035808fd3401dd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.8,
+          "attempts": 4
+        },
+        "memUsage": "64.12MiB / 7.747GiB",
+        "memBytes": 67234693
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-backlogia-l76ove",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /discover",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50627,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/discover"
+          },
+          {
+            "hop": 2,
+            "path": "/discover",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/discover",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Discover - Backlogia</title>\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/static/favicons/favicon.ico\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/static/favicons/favicon-32x32.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 64.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 67234693,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

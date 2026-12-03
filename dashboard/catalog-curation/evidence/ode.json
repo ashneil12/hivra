@@ -1,0 +1,136 @@
+{
+  "slug": "ode",
+  "checkedAt": "2026-12-03T07:01:43.329Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DimwitLabs/ode is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "DimwitLabs/ode",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dimwitlabs/ode:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dimwitlabs/ode:latest",
+        "digest": "sha256:cc4edb9397471627979945ad03a407e2eb7edc2e764cce57e9a3e2f079f5cad5",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 43s",
+      "evidence": {
+        "container": "hivra-verify-ode-1hy76v",
+        "hostPort": 4142,
+        "image": "ghcr.io/dimwitlabs/ode:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ode-1hy76v",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4142:4173",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ode-1hy76v-public:/app/public",
+          "ghcr.io/dimwitlabs/ode:latest"
+        ],
+        "pullStdout": "9a2cf0e5c82: Verifying Checksum\n09a2cf0e5c82: Download complete\n6aa706dc4be6: Verifying Checksum\n6aa706dc4be6: Download complete\n4feea04c1543: Pull complete\nb2cbbfe903b0: Pull complete\nfff4e2c1b189: Pull complete\ned8d571de4f5: Pull complete\nbda5291e5e17: Pull complete\n6aa706dc4be6: Pull complete\n09a2cf0e5c82: Pull complete\nDigest: sha256:cc4edb9397471627979945ad03a407e2eb7edc2e764cce57e9a3e2f079f5cad5\nStatus: Downloaded newer image for ghcr.io/dimwitlabs/ode:latest\nghcr.io/dimwitlabs/ode:latest\n",
+        "runStdout": "f800cb8a270ef076a47f485b544ea60a42fa7f00017aa38f0f1c8f3e91e1660f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 43,
+          "attempts": 22
+        },
+        "memUsage": "296.7MiB / 7.747GiB",
+        "memBytes": 311112499
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ode-1hy76v",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61103,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <script>\n      try {\n        var scheme = localStorage.getItem(\"ode-color-scheme\");\n        if (scheme === \"light\" || scheme === \"dark\") {\n          document.querySelector('meta[name=\"color-scheme\"]').content = scheme;\n        }\n      } catch (e) {}\n    </script>\n    <li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CRadQMSJ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 296.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 311112499,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "a2a-editor",
+  "checkedAt": "2026-12-03T07:38:22.075Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "open-resource-discovery/a2a-editor is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "open-resource-discovery/a2a-editor",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/open-resource-discovery/a2a-editor:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/open-resource-discovery/a2a-editor:latest",
+        "digest": "sha256:c11b649a5356ee526942e0fe3906df7e270c3ec7d45ae3bc03fbebc54029ac2f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-a2a-editor-ydxoft",
+        "hostPort": 4237,
+        "image": "ghcr.io/open-resource-discovery/a2a-editor:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-a2a-editor-ydxoft",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4237:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-a2a-editor-ydxoft-data:/data",
+          "ghcr.io/open-resource-discovery/a2a-editor:latest"
+        ],
+        "pullStdout": " Pull complete\ndbb1ef19121a: Pull complete\n567a969e0221: Pull complete\nc2fefbef5314: Pull complete\n487d9ff9a672: Verifying Checksum\n487d9ff9a672: Download complete\ncbe54b031f3e: Verifying Checksum\ncbe54b031f3e: Download complete\ncbe54b031f3e: Pull complete\n487d9ff9a672: Pull complete\nDigest: sha256:c11b649a5356ee526942e0fe3906df7e270c3ec7d45ae3bc03fbebc54029ac2f\nStatus: Downloaded newer image for ghcr.io/open-resource-discovery/a2a-editor:latest\nghcr.io/open-resource-discovery/a2a-editor:latest\n",
+        "runStdout": "306c087dcfc52a596e060e929cff8fc5daa21affad553015720e1d6b63e9d7ee",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "13.62MiB / 7.747GiB",
+        "memBytes": 14281605
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-a2a-editor-ydxoft",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61238,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./images/a2a-icon.svg\" />\n    <title>A2A Playground</title>\n    <link rel=\"stylesheet\" href=\"./a2a-playground.css\" />\n    <style>\n      /* Full height layout */\n      html,\n      body ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/a2a-playground.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14281605,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

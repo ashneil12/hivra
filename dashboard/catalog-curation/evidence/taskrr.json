@@ -1,0 +1,136 @@
+{
+  "slug": "taskrr",
+  "checkedAt": "2026-12-03T03:40:21.326Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "unmaykr-a/taskrr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "unmaykr-a/taskrr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/unmaykr-a/taskrr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/unmaykr-a/taskrr:latest",
+        "digest": "sha256:d5cd40d76fa29090fa4ae0afb658a49098232d9ed22c26fc2c21f1fbb9d51387",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 16.3s",
+      "evidence": {
+        "container": "hivra-verify-taskrr-z0ly4o",
+        "hostPort": 3894,
+        "image": "ghcr.io/unmaykr-a/taskrr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-taskrr-z0ly4o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3894:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-taskrr-z0ly4o-data:/data",
+          "ghcr.io/unmaykr-a/taskrr:latest"
+        ],
+        "pullStdout": "ull complete\nbf7a4185f015: Pull complete\n2780920e5dbf: Pull complete\n7c12895b777b: Pull complete\n3214acf345c0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Pull complete\nb63280cb1075: Pull complete\n2a1268e4dfed: Pull complete\nDigest: sha256:d5cd40d76fa29090fa4ae0afb658a49098232d9ed22c26fc2c21f1fbb9d51387\nStatus: Downloaded newer image for ghcr.io/unmaykr-a/taskrr:latest\nghcr.io/unmaykr-a/taskrr:latest\n",
+        "runStdout": "3158ec9b4cf405d6dd8601d3e5d8f4233ef349f07761c7390a7f7d00cb758f93",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 16.3,
+          "attempts": 6
+        },
+        "memUsage": "8.285MiB / 7.747GiB",
+        "memBytes": 8687452
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-taskrr-z0ly4o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51745,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#ec8a9a\" />\n    <!-- Installable to a phone's home screen. Manifest and icons only: there is\n         no service worker, so this is a la",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-WainMj-U.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#ec8a9a\" />\n    <!-- Installable to "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8687452,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}
