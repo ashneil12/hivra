@@ -331,7 +331,10 @@ async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLi
     (reservation) => reservation.status === "active"
   );
   const hermesosReserved = activeReservations
-    .filter((reservation) => reservation.wallet_type === "hermesos")
+    .filter(
+      (reservation) =>
+        reservation.wallet_type === "hermesos" || reservation.wallet_type === "hivra"
+    )
     .reduce((sum, reservation) => sum + asNumber(reservation.reserved_micro_usd), 0);
   const cardReserved = activeReservations
     .filter((reservation) => reservation.wallet_type === "card")
@@ -350,6 +353,10 @@ async function readManagedVeniceWalletSummary(userId: string, client: SupabaseLi
       availableMicroUsd: Math.max(0, cardTotal - cardReserved),
     },
   };
+}
+
+function isUniqueViolation(error: { code?: string; message?: string } | null | undefined): boolean {
+  return error?.code === "23505" || /duplicate key|unique constraint/i.test(error?.message || "");
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -613,7 +620,7 @@ export async function grantManagedVeniceCardTopUpCredit(
       },
     });
 
-    if (error) {
+    if (error && !isUniqueViolation(error)) {
       throw new Error(error.message || "Failed to credit managed Venice card wallet");
     }
   }
@@ -704,7 +711,7 @@ export async function refundManagedVeniceOvercharge(
       reference_id: params.referenceId,
       metadata: refundMetadata,
     });
-    if (error) {
+    if (error && !isUniqueViolation(error)) {
       throw new Error(
         error.message || "Failed to credit managed Venice card wallet for reconciliation refund",
       );

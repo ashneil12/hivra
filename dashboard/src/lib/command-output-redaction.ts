@@ -1,9 +1,15 @@
 // SCRIPTURE_ANCHOR: secret-watch | Proverbs 4:23 | Verse: Keep your heart with all diligence, for out of it is the wellspring of life.
 
-const JSON_SECRET_PATTERN =
-  /("?(?:access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|api_key|api-key|apiKey|auth_key|authKey|session_token|sessionToken|authorization_code|authorizationCode|partner_key|partnerKey|x_partner_key|xPartnerKey|password|secret|token)"?\s*:\s*")([^"]+)(")/gi;
-const JSON_SINGLE_QUOTE_SECRET_PATTERN =
-  /("?(?:access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|api_key|api-key|apiKey|auth_key|authKey|session_token|sessionToken|authorization_code|authorizationCode|partner_key|partnerKey|x_partner_key|xPartnerKey|password|secret|token)"?\s*:\s*')([^']+)(')/gi;
+const JSON_SECRET_WORDS =
+  "access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|api_key|api-key|apiKey|auth_key|authKey|session_token|sessionToken|authorization_code|authorizationCode|partner_key|partnerKey|x_partner_key|xPartnerKey|password|secret|token|_key";
+const JSON_SECRET_PATTERN = new RegExp(
+  `("?)([A-Za-z0-9_-]*(?:${JSON_SECRET_WORDS}))("?\\s*:\\s*")([^"]+)(")`,
+  "gi",
+);
+const JSON_SINGLE_QUOTE_SECRET_PATTERN = new RegExp(
+  `("?)([A-Za-z0-9_-]*(?:${JSON_SECRET_WORDS}))("?\\s*:\\s*')([^']+)(')`,
+  "gi",
+);
 // Secret words that make a `NAME=value` assignment a secret. A name counts when
 // it ENDS in one of them, so `OPENAI_API_KEY=`, `GITHUB_TOKEN=` and
 // `BANKR_USER_KEY=` are caught as well as a bare `token=`. The old pattern began
@@ -15,6 +21,14 @@ const ASSIGNMENT_SECRET_WORDS =
   "access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|api_key|apiKey|auth_key|authKey|session_token|sessionToken|authorization_code|authorizationCode|partner_key|partnerKey|x_partner_key|xPartnerKey|password|secret|token|_key";
 const ASSIGNMENT_SECRET_PATTERN = new RegExp(
   `(?<![A-Za-z0-9_])([A-Za-z0-9_]*(?:${ASSIGNMENT_SECRET_WORDS}))=([^\\s"'\`]+)`,
+  "gi",
+);
+const DOUBLE_QUOTED_ASSIGNMENT_SECRET_PATTERN = new RegExp(
+  `(?<![A-Za-z0-9_])([A-Za-z0-9_]*(?:${ASSIGNMENT_SECRET_WORDS}))="([^"\\r\\n]+)"`,
+  "gi",
+);
+const SINGLE_QUOTED_ASSIGNMENT_SECRET_PATTERN = new RegExp(
+  `(?<![A-Za-z0-9_])([A-Za-z0-9_]*(?:${ASSIGNMENT_SECRET_WORDS}))='([^'\\r\\n]+)'`,
   "gi",
 );
 // Unquoted `name: value` lines, the form agent CLI configs are written in. Only a key
@@ -38,6 +52,8 @@ const SCHEMA_KEY_NAME_PATTERN =
 const QUERY_PARAM_SECRET_PATTERN =
   /([?&](?:key|api_key|access_token|refresh_token|client_secret|session_token|authorization_code|token)=)([^&#\s]+)/gi;
 const BEARER_SECRET_PATTERN = /(\bBearer\s+)([A-Za-z0-9._-]+)/gi;
+const BASIC_AUTH_SECRET_PATTERN = /(\bAuthorization\s*:\s*Basic\s+)([^\s"',;]+)/gi;
+const URL_USERINFO_SECRET_PATTERN = /([a-z][a-z0-9+.-]{1,15}:\/\/[^/\s:@"'`]+:)([^/\s@"'`]+)(@)/gi;
 // A hex value of 64 or more characters straight after a token-like word (`token: <hex>`,
 // `agent key <hex>`). A bare hex digest is not matched: sha256 digests are ordinary output
 // and ops fingerprints are hex. The separator is one alternation, not two optional runs, so
@@ -123,20 +139,34 @@ const GENERIC_SECRET_LIKE_PATTERN =
   /\b(sk-(?:live|test|proj)-[A-Za-z0-9_-]+|(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-secret(?:-[A-Za-z0-9]+)*|secret(?:-[A-Za-z0-9]+)+))\b/gi;
 
 export function redactSensitiveCommandOutput(raw: string, maxLength = 300): string {
+  const isExemptKeyName = (name: string) =>
+    PUBLIC_KEY_NAME_PATTERN.test(name) || SCHEMA_KEY_NAME_PATTERN.test(name);
   const redacted = raw
-    .replace(JSON_SECRET_PATTERN, '$1[REDACTED]$3')
-    .replace(JSON_SINGLE_QUOTE_SECRET_PATTERN, '$1[REDACTED]$3')
+    .replace(JSON_SECRET_PATTERN, (match, openQ: string, name: string, mid: string, _val: string, closeQ: string) =>
+      isExemptKeyName(name) ? match : `${openQ}${name}${mid}[REDACTED]${closeQ}`,
+    )
+    .replace(JSON_SINGLE_QUOTE_SECRET_PATTERN, (match, openQ: string, name: string, mid: string, _val: string, closeQ: string) =>
+      isExemptKeyName(name) ? match : `${openQ}${name}${mid}[REDACTED]${closeQ}`,
+    )
+    .replace(DOUBLE_QUOTED_ASSIGNMENT_SECRET_PATTERN, (match, name: string) =>
+      isExemptKeyName(name) ? match : `${name}="[REDACTED]"`,
+    )
+    .replace(SINGLE_QUOTED_ASSIGNMENT_SECRET_PATTERN, (match, name: string) =>
+      isExemptKeyName(name) ? match : `${name}='[REDACTED]'`,
+    )
     .replace(ASSIGNMENT_SECRET_PATTERN, (match, name: string) =>
-      PUBLIC_KEY_NAME_PATTERN.test(name) ? match : `${name}=[REDACTED]`,
+      isExemptKeyName(name) ? match : `${name}=[REDACTED]`,
     )
     .replace(YAML_SECRET_PATTERN, (match, lead: string, name: string, sep: string) =>
-      PUBLIC_KEY_NAME_PATTERN.test(name) || SCHEMA_KEY_NAME_PATTERN.test(name)
+      isExemptKeyName(name)
         ? match
         : `${lead}${name}${sep}[REDACTED]`,
     )
     .replace(HEX_AFTER_SECRET_WORD_PATTERN, '$1[REDACTED]')
     .replace(QUERY_PARAM_SECRET_PATTERN, '$1[REDACTED]')
-    .replace(BEARER_SECRET_PATTERN, '$1[REDACTED]');
+    .replace(BEARER_SECRET_PATTERN, '$1[REDACTED]')
+    .replace(BASIC_AUTH_SECRET_PATTERN, '$1[REDACTED]')
+    .replace(URL_USERINFO_SECRET_PATTERN, '$1[REDACTED]$3');
 
   const shaped = SECRET_TOKEN_SHAPE_GLOBAL_PATTERNS.reduce(
     (text, pattern) => text.replace(pattern, '[REDACTED]'),

@@ -475,7 +475,11 @@ async function updateRow(
 ) {
   const byId = db.from("token_tier_qualifications").update(payload).eq("id", row.id);
   if (!byId.eq) throw new Error("Database client cannot compare-and-set a tier update");
-  const { data, error } = await byId.eq("token_key", rowTokenKey(row)).select("id");
+  let guarded = byId.eq("token_key", rowTokenKey(row));
+  if (row.updated_at && guarded.eq) {
+    guarded = guarded.eq("updated_at", row.updated_at);
+  }
+  const { data, error } = await guarded.select("id");
   if (!error && (!Array.isArray(data) || data.length === 0)) {
     throw new Error("Holder tier changed during evaluation. Refresh the account before retrying.");
   }

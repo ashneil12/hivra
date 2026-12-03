@@ -963,15 +963,12 @@ export class StripeWebhookService {
         return;
       }
     } catch (err) {
-      // Stripe customer retrieve failed — log and proceed. We don't want a
-      // transient Stripe API error to lock out a legitimate webhook;
-      // Stripe will retry the webhook on a 5xx so the next delivery has
-      // another chance to confirm.
-      log.warn("customer cross-check failed, proceeding without it", {
+      log.error("customer cross-check failed — aborting so Stripe retries webhook", err, {
         source: LOG_SOURCE,
         failureType: "subscription_customer_lookup_failed",
         subscriptionId: subscription.id,
-      }, err);
+      });
+      throw err;
     }
 
     const { periodStart, periodEnd } = getSubscriptionPeriod(subscription);
@@ -1107,14 +1104,36 @@ export class StripeWebhookService {
       await this.resumeBillingSuspendedInstances(userId);
     }
 
-    // Suspend instances when subscription transitions to past_due / canceled /
-    // unpaid via subscription.updated (e.g. trial ended with no payment method,
-    // or manual cancellation from Stripe dashboard). We SUSPEND (laddered,
-    // archivable, recoverable) rather than arm an immediate deletion fuse.
+    const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
+      .from("hermes_subscriptions")
+      .select("plan, status, upgraded_at, stripe_subscription_id")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    const isNonActiveTransition =
+      subscription.status === "past_due" ||
+      subscription.status === "canceled" ||
+      subscription.status === "unpaid";
+
     if (
-      (subscription.status === "past_due" ||
-        subscription.status === "canceled" ||
-        subscription.status === "unpaid") &&
+      isNonActiveTransition &&
+      !priorSubReadError &&
+      priorSubRow?.status === "active" &&
+      priorSubRow.stripe_subscription_id &&
+      priorSubRow.stripe_subscription_id !== subscription.id
+    ) {
+      log.info("ignoring non-active event for superseded subscription", {
+        source: LOG_SOURCE,
+        subscriptionId: subscription.id,
+        activeSubscriptionId: priorSubRow.stripe_subscription_id,
+        subscriptionStatus: subscription.status,
+        userId,
+      });
+      return;
+    }
+
+    if (
+      isNonActiveTransition &&
       !(await this.findOtherLaneEntitlement(userId, `subscription_${subscription.status}`))
     ) {
       log.info("subscription moved to non-active state — suspending instances", {
@@ -1155,12 +1174,6 @@ export class StripeWebhookService {
     // (and routine paid->paid updates) can never move the timestamp. If the
     // prior-row read fails, skip stamping (fail closed) rather than risk
     // re-stamping an already-converted user.
-    const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
-      .from("hermes_subscriptions")
-      .select("plan, status, upgraded_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-
     const isPaidActivation = planKey !== "free" && nextStatus === "active";
     const priorWasUnpaid =
       !priorSubRow ||

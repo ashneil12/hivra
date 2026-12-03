@@ -116,10 +116,13 @@ export async function POST(req: NextRequest) {
           if (isWorkspaceCloudSubscription(subscription)) {
             await handleWorkspaceCloudSubscriptionChange(subscription);
           } else {
-            // A delayed trial snapshot must not replace already-paid limits.
-            const currentSubscription = isCardTrialSubscription(subscription)
-              ? await getStripe().subscriptions.retrieve(subscription.id)
-              : subscription;
+            // Always apply authoritative live state so a delayed snapshot cannot
+            // suspend or downgrade an already-upgraded active subscription.
+            const stripe = getStripe();
+            const currentSubscription =
+              typeof stripe.subscriptions?.retrieve === "function"
+                ? await stripe.subscriptions.retrieve(subscription.id)
+                : subscription;
             await StripeWebhookService.handleSubscriptionChange(currentSubscription);
           }
           break;
@@ -316,13 +319,33 @@ async function handleSetupIntentSucceeded(intent: Stripe.SetupIntent): Promise<v
     }
   }
 
-  await markCardOnFile({
+  const markResult = await markCardOnFile({
     userId: clerkUserId,
     setupIntentId: intent.id,
     paymentMethodId,
     cardFingerprint,
     cardFunding,
   });
+
+  if (markResult?.collision) {
+    await markCardRejected({
+      userId: clerkUserId,
+      setupIntentId: intent.id,
+      paymentMethodId,
+      cardFingerprint,
+      cardFunding,
+      reason: "card_collision",
+    });
+    log.warn("rejected concurrent card collision on setup_intent.succeeded", {
+      source: "stripe-webhook",
+      failureType: "card_rejected_collision",
+      userId: clerkUserId,
+      setupIntentId: intent.id,
+      paymentMethodId,
+      cardFingerprint,
+    });
+    return;
+  }
 
   log.info("card on file recorded via setup_intent.succeeded", {
     source: "stripe-webhook",

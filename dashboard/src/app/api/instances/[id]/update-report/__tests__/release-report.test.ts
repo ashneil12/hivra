@@ -305,4 +305,26 @@ describe("update-report release fields", () => {
       update_health: "ok",
     });
   });
+
+  it("never auto-halts a healthy release or poisons release health on a delayed stale-attempt failure", async () => {
+    const attemptA = "2026-04-23T06:00:00.000Z";
+    const attemptB = "2026-04-24T09:30:00.000Z";
+    const memory = setup({}, { status: "redeploying", last_lifecycle_transition_at: attemptB });
+
+    // Attempt B succeeds on D1.
+    const okRes = await report(`s=succeeded&t=manual&r=completed&i=${D1}&k=updated&a=${attemptB}`);
+    expect(okRes.status).toBe(200);
+
+    // Delayed failure from superseded attempt A arrives later.
+    const staleRes = await report(`s=failed&t=manual&r=pull_failed&ti=${D1}&a=${attemptA}`);
+    expect(staleRes.status).toBe(200);
+
+    // Release stays unhalted, and audit event is marked stale_attempt so loadReleaseHealth ignores it.
+    expect(memory.tables.hermes_releases.find((r) => r.id === "rel-1")?.halted).toBe(false);
+    expect(memory.tables.hermes_release_events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "failed", release_id: "rel-1", actor: "stale_attempt" }),
+      ]),
+    );
+  });
 });

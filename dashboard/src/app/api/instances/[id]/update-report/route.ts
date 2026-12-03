@@ -176,7 +176,11 @@ async function recordReleaseReport(
     // describe that attempt's release state.
     releaseWrite = releaseWrite.lte("last_lifecycle_transition_at", report.occurredAt);
   }
-  const { error } = await releaseWrite;
+  const { data: releaseWrittenRows, error } = await releaseWrite.select("id");
+  const staleAttempt =
+    !error &&
+    Array.isArray(releaseWrittenRows) &&
+    releaseWrittenRows.length === 0;
   if (error) {
     log.error("release report write failed", new Error("release_report_write_failed"), {
       source: "instance-update-status",
@@ -190,11 +194,9 @@ async function recordReleaseReport(
         instanceId: instance.id,
         userId: instance.user_id,
         kind,
-        // The release to judge. After a success the digest the box runs is the
-        // target. After a failure it is NOT: the box is back on the old image,
-        // so only an explicit target may be blamed.
         targetDigest: kind === "updated" ? (release.targetDigest ?? release.digest ?? null) : (release.targetDigest ?? null),
         detail: report.reason ?? report.detail ?? null,
+        staleAttempt,
       });
     } catch (err) {
       log.error("release outcome record failed", err instanceof Error ? err : new Error(String(err)), {

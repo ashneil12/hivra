@@ -184,8 +184,8 @@ export async function markCardOnFile(params: {
   paymentMethodId: string;
   cardFingerprint: string | null;
   cardFunding: string | null;
-}): Promise<void> {
-  if (!supabaseAdmin) return;
+}): Promise<{ collision: boolean }> {
+  if (!supabaseAdmin) return { collision: false };
 
   const now = new Date().toISOString();
 
@@ -207,6 +207,9 @@ export async function markCardOnFile(params: {
   );
 
   if (error) {
+    if (error.code === "23505") {
+      return { collision: true };
+    }
     log.error(
       "markCardOnFile failed",
       new Error(error.message || "supabase upsert failed"),
@@ -217,7 +220,9 @@ export async function markCardOnFile(params: {
         errorCode: error.code,
       }
     );
+    throw new Error(error.message || "markCardOnFile failed");
   }
+  return { collision: false };
 }
 
 /**
@@ -316,12 +321,16 @@ export async function findOtherUserWithSatisfiedFingerprint(
     .maybeSingle();
 
   if (error) {
-    log.warn("findOtherUserWithSatisfiedFingerprint failed", {
-      source: LOG_SOURCE,
-      failureType: "card_fingerprint_lookup_failed",
-      errorCode: error.code,
-    });
-    return null;
+    log.error(
+      "findOtherUserWithSatisfiedFingerprint failed — failing closed",
+      new Error(error.message || "card fingerprint lookup failed"),
+      {
+        source: LOG_SOURCE,
+        failureType: "card_fingerprint_lookup_failed",
+        errorCode: error.code,
+      }
+    );
+    throw new Error(error.message || "card fingerprint lookup failed");
   }
 
   return (data as { user_id: string } | null)?.user_id ?? null;
