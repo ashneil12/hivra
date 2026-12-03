@@ -10,6 +10,11 @@ import {
   execLiteHomeComputer,
   listLiteComputeTargets,
 } from "@/lib/lite-agents/compute-bridge";
+import {
+  pollLiteDetachedJob,
+  startLiteCloudComputer,
+  startLiteDetachedJob,
+} from "@/lib/lite-agents/compute-jobs";
 import { noStoreJson, verifyLiteInternalRequest } from "@/lib/lite-agents/internal-auth";
 import {
   LITE_COMPUTE_CALLBACK_PATH,
@@ -75,6 +80,34 @@ export async function POST(request: Request) {
         prompt: body.prompt,
         workdir: body.workdir,
         ownerApproved: body.ownerApproved,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "start_cloud_computer") {
+      const computerId = typeof body.computerId === "string" ? body.computerId : undefined;
+      const res = await startLiteCloudComputer(ownerId, computerId);
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "start_detached_job") {
+      const targetId = typeof body.targetId === "string" ? body.targetId : "";
+      const res = await startLiteDetachedJob({
+        ownerId,
+        targetKind: body.targetKind,
+        targetId,
+        argv: body.argv,
+        workdir: body.workdir,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "poll_detached_job") {
+      const targetId = typeof body.targetId === "string" ? body.targetId : "";
+      const res = await pollLiteDetachedJob({
+        ownerId,
+        targetKind: body.targetKind,
+        targetId,
+        jobId: body.jobId,
+        tailLines: body.tailLines,
+        cancel: body.cancel,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
     }

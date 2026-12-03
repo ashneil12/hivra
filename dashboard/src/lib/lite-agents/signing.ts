@@ -20,6 +20,8 @@ export const LITE_SEARCH_SIGNATURE_VERSION = "lite-search|v1";
 export const LITE_SEARCH_CALLBACK_PATH = "/api/internal/lite-search";
 export const LITE_NOTIFY_SIGNATURE_VERSION = "lite-notify|v1";
 export const LITE_NOTIFY_CALLBACK_PATH = "/api/internal/lite-notify";
+export const LITE_APPS_SIGNATURE_VERSION = "lite-apps|v1";
+export const LITE_APPS_CALLBACK_PATH = "/api/internal/lite-apps";
 export const LITE_MANAGED_QA_MAX_PROMPT = 1_000;
 
 export function liteSignedMessage(
