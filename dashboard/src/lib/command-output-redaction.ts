@@ -53,7 +53,7 @@ const QUERY_PARAM_SECRET_PATTERN =
   /([?&](?:key|api_key|access_token|refresh_token|client_secret|session_token|authorization_code|token)=)([^&#\s]+)/gi;
 const BEARER_SECRET_PATTERN = /(\bBearer\s+)([A-Za-z0-9._-]+)/gi;
 const BASIC_AUTH_SECRET_PATTERN = /(\bAuthorization\s*:\s*Basic\s+)([^\s"',;]+)/gi;
-const URL_USERINFO_SECRET_PATTERN = /([a-z][a-z0-9+.-]{1,15}:\/\/[^/\s:@"'`]+:)([^/\s@"'`]+)(@)/gi;
+const URL_USERINFO_SECRET_PATTERN = /([a-z][a-z0-9+.-]{1,15}:\/\/[^/\s:@"'`]+:)([^/\s"'`]+)(@[A-Za-z0-9._-]+(?::\d+)?)/gi;
 // A hex value of 64 or more characters straight after a token-like word (`token: <hex>`,
 // `agent key <hex>`). A bare hex digest is not matched: sha256 digests are ordinary output
 // and ops fingerprints are hex. The separator is one alternation, not two optional runs, so
