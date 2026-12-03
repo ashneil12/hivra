@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import type { NextRequest } from "next/server";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
@@ -29,8 +30,8 @@ const JOIN_NONCE_TTL_SECONDS = 900;
 
 function resolveGatewayUrl(req: NextRequest): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, "");
-  return req.nextUrl.origin.replace(/\/+$/, "");
+  if (configured) return trimTrailingSlashes(configured);
+  return trimTrailingSlashes(req.nextUrl.origin);
 }
 
 async function resolveOptedInPersonalOrg(userId: string): Promise<{ orgId: string } | null> {

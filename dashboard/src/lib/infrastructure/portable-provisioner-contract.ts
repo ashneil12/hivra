@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 /**
  * Versioned contract shared by Simple-mode preparation, read-only preflight,
  * and target-bound lifecycle execution.
@@ -1078,7 +1079,7 @@ export const PORTABLE_HIVRA_SIMPLE_REQUIRED_ASSETS = [
 export function portableHivraRequiredAssetsForProvisionerDirectory(
   provisionerDirectory: string,
 ) {
-  const normalizedDirectory = provisionerDirectory.replace(/\/+$/, "");
+  const normalizedDirectory = trimTrailingSlashes(provisionerDirectory);
   return PORTABLE_HIVRA_SIMPLE_REQUIRED_ASSETS.map((asset) => {
     const relativeProvisionerPath = asset.path.startsWith(
       `${PORTABLE_HIVRA_PROVISIONER_DIRECTORY}/`,

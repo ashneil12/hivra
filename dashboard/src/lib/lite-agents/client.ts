@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { isAllowedLiteRoute, liteSignatureHeaders } from "./signing";
 
@@ -12,10 +13,8 @@ export interface LiteWorkerConfig {
 
 /** The Worker's address and signing secret, or null when this deployment has none. */
 export function liteWorkerConfig(env: NodeJS.ProcessEnv = process.env): LiteWorkerConfig | null {
-  const rawUrl = env.HIVRA_LITE_AGENT_URL?.trim() ?? "";
-  let urlEnd = rawUrl.length;
-  while (urlEnd > 0 && rawUrl.charCodeAt(urlEnd - 1) === 47) urlEnd -= 1;
-  const url = rawUrl.slice(0, urlEnd);
+  const raw = env.HIVRA_LITE_AGENT_URL?.trim();
+  const url = raw ? trimTrailingSlashes(raw) : undefined;
   const secret = env.HIVRA_LITE_AGENT_SECRET?.trim();
   if (!url || !secret || secret.length < MIN_SECRET_LENGTH) return null;
   try {

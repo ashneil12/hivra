@@ -11,6 +11,7 @@
 // because every consumer routes it through isWebfreeBackend().
 
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -94,13 +95,13 @@ export function deriveWebUIBaseUrl(gatewayUrl: string): string {
   // some instances had their `gateway_url` flipped to `http://<ip>.sslip.io`.
   // Once HTTPS is available again, the dashboard should prefer HTTPS even if
   // the stored value lags behind.
-  const normalized = gatewayUrl.replace(/\/+$/, "");
+  const normalized = trimTrailingSlashes(gatewayUrl);
 
   try {
     const parsed = new URL(normalized);
     if (parsed.protocol === "http:" && parsed.hostname.endsWith(".sslip.io")) {
       parsed.protocol = "https:";
-      return parsed.toString().replace(/\/+$/, "");
+      return trimTrailingSlashes(parsed.toString());
     }
   } catch {
     // If gatewayUrl isn't parseable, fall back to the trimmed string.

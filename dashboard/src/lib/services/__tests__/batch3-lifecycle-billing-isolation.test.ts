@@ -16,6 +16,7 @@ jest.mock("@/lib/supabase", () => ({
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 jest.mock("@/lib/billing/instance-entitlement", () => ({
   resolveEffectiveSubscription: jest.fn(),
+  resolveWorkspaceCloudEntitlement: jest.fn().mockResolvedValue(null),
   hasTokenTierInGrace: jest.fn().mockResolvedValue(false),
 }));
 jest.mock("@/lib/services/proxmox-instance-service", () => ({
@@ -47,6 +48,7 @@ describe("Batch 3 lifecycle and billing isolation regressions", () => {
       source: "stripe",
       plan: "operator",
       status: "active",
+      instance_limit: 3,
     });
     const infra = {
       provider: "proxmox" as const,

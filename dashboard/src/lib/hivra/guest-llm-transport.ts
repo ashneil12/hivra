@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
@@ -21,7 +22,7 @@ const Payload = z.object({
         const url = new URL(value);
         return !url.hostname.endsWith(".") && !url.username && !url.password && !url.search && !url.hash;
       } catch { return false; }
-    }).transform(value => value.replace(/\/+$/, "")),
+    }).transform(value => trimTrailingSlashes(value)),
   apiKey: z.string().regex(/^[\x21-\x7e]{8,256}$/),
   model: Model,
 }).strict().nullable();

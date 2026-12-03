@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 // Keeps each agent's kit (key, CLI, skill, list of computers) current on the
 // agent's own computer. It runs after a link changes and on the agent's poll,
@@ -183,7 +184,7 @@ export async function readKitState(userId: string, agent: OwnedRow, endpoint: st
 
 /** The agent API's address as this deployment serves it. */
 export function agentLinkEndpoint(origin: string): string {
-  return `${origin.replace(/\/+$/, "")}/api/agent-link`;
+  return `${trimTrailingSlashes(origin)}/api/agent-link`;
 }
 
 const BRIDGE_SYNC_CONCURRENCY = 4;

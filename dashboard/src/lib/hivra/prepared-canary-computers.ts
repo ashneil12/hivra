@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { z } from "zod";
 import { PreparedDesktopSlotSchema, preparedOmarchyRefreshPending } from "./prepared-omarchy-refresh-contract";
@@ -193,8 +194,9 @@ function deploymentChannel(env: NodeJS.ProcessEnv): "default" | "canary" | null 
  * Hivra console host is accepted, and an unset or foreign origin fails closed.
  */
 export function preparedConsoleOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
-  const raw = (env.HIVRA_PREPARED_CONSOLE_ORIGIN ?? env.HIVRA_CANARY_CONSOLE_ORIGIN ?? "")
-    .trim().replace(/\/+$/, "");
+  const raw = trimTrailingSlashes(
+    (env.HIVRA_PREPARED_CONSOLE_ORIGIN ?? env.HIVRA_CANARY_CONSOLE_ORIGIN ?? "").trim()
+  );
   if (!/^https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.hermesos\.cloud$/i.test(raw)) {
     return null;
   }

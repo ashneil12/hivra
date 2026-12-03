@@ -478,7 +478,7 @@ describe("runInstanceHealthSweep", () => {
       { existingFailureCounts: { i2: 1 } },
     );
     global.fetch = jest.fn(((url: string) => {
-      if (typeof url === "string" && url.includes("healthy.example")) {
+      if (typeof url === "string" && new URL(url).hostname === "healthy.example") {
         return Promise.resolve({ status: 401 });
       }
       return Promise.resolve({ status: 502 });

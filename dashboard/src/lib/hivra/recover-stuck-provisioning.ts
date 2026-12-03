@@ -33,6 +33,7 @@
  */
 
 import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { randomUUID } from "node:crypto";
 
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
@@ -558,7 +559,7 @@ printf 'HIVRA_RECOVERY_INTENT %s %s\\n' "$VMID" "$IP"`,
  */
 async function probeChatHealthz(baseUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/healthz`, {
+    const res = await fetch(`${trimTrailingSlashes(baseUrl)}/healthz`, {
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(HEALTHZ_TIMEOUT_MS),

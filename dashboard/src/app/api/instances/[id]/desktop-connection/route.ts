@@ -18,6 +18,7 @@
 // is the owner's own instance credential — same one the dashboard already
 // hands the official-dashboard browser handoff.
 import { auth } from "@clerk/nextjs/server";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { deriveWebUIBaseUrl } from "@/lib/instance-backend";
@@ -72,7 +73,7 @@ export async function GET(
     );
   }
 
-  const baseUrl = deriveWebUIBaseUrl(instance.gateway_url).replace(/\/+$/, "");
+  const baseUrl = trimTrailingSlashes(deriveWebUIBaseUrl(instance.gateway_url));
   const gatewayUrl = `${baseUrl}${DESKTOP_EDGE_PREFIX}`;
 
   // Readiness probe — mirror EXACTLY what the Desktop app does first: an

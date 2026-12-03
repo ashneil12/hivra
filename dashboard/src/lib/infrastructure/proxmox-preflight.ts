@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { shellQuote } from "@/lib/hivra/proxmox-target";
 
@@ -294,7 +295,7 @@ function vmid(value: unknown, label: string): number {
 function preparedPath(value: unknown, label: string): string {
   if (typeof value !== "string") inputError(`${label} must be a string`);
   const trimmed = value.trim();
-  const normalized = trimmed.length > 1 ? trimmed.replace(/\/+$/g, "") : trimmed;
+  const normalized = trimmed.length > 1 ? trimTrailingSlashes(trimmed) : trimmed;
   if (!ABSOLUTE_ASSET_PATH_PATTERN.test(normalized)) {
     inputError(`${label} must be a simple absolute path`);
   }
