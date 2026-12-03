@@ -9,7 +9,6 @@ import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement
 import { PLAN_LADDER_ID } from "@/lib/subscription/plan-ladder";
 import { testPlanLadder } from "@/test-utils/plan-ladder";
 
-// Mock dependencies
 jest.mock("@clerk/nextjs/server", () => ({
   auth: jest.fn(),
   currentUser: jest.fn(),
@@ -37,9 +36,6 @@ jest.mock("@/lib/billing/free-plan-closure", () => ({
   accountNeedsPlanForFree: (...a: unknown[]) => mockNeedsPlanForFree(...a),
 }));
 
-// The token/yearly entitlement short-circuit consults resolveEffectiveSubscription.
-// Default it to null (no token entitlement) so the existing Stripe-path tests are
-// unaffected; the token-holder cases override it per-test.
 jest.mock("@/lib/billing/instance-entitlement", () => ({
   resolveEffectiveSubscription: jest.fn(),
 }));
@@ -75,19 +71,12 @@ describe("POST /api/billing/subscribe", () => {
     (resolveEffectiveSubscription as jest.Mock).mockResolvedValue(null);
     mockNeedsPlanForFree.mockResolvedValue(false);
 
-    // Mock price IDs
-    // @ts-expect-error Mocking for test
-    if (PLANS.operator) PLANS.operator.stripePriceId = "price_operator_test";
-    // @ts-expect-error Mocking for test
-    if (PLANS.fleet) PLANS.fleet.stripePriceId = "price_fleet_test";
-    // @ts-expect-error Mocking for test
-    if (PLANS.command) PLANS.command.stripePriceId = "price_command_test";
-    // @ts-expect-error Mocking for test
-    if (PLANS.operator) PLANS.operator.stripeYearlyPriceId = "price_operator_yearly_test";
-    // @ts-expect-error Mocking for test
-    if (PLANS.fleet) PLANS.fleet.stripeYearlyPriceId = "price_fleet_yearly_test";
+    process.env.STRIPE_OPERATOR_PRICE_ID = "price_operator_test";
+    process.env.STRIPE_FLEET_PRICE_ID = "price_fleet_test";
+    process.env.STRIPE_COMMAND_PRICE_ID = "price_command_test";
+    process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID = "price_operator_yearly_test";
+    process.env.STRIPE_FLEET_YEARLY_PRICE_ID = "price_fleet_yearly_test";
 
-    // Setup Supabase mocks
     mockSupabaseQuery = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -98,7 +87,6 @@ describe("POST /api/billing/subscribe", () => {
     };
     (supabaseAdmin!.from as jest.Mock).mockReturnValue(mockSupabaseQuery);
 
-    // Setup Stripe mocks
     mockStripeSessionsList = jest.fn().mockResolvedValue({ data: [] });
     mockStripeSessionsCreate = jest.fn().mockResolvedValue({ url: "https://stripe.test/checkout/123" });
     mockStripeSessionsExpire = jest.fn().mockResolvedValue({});
@@ -201,8 +189,6 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("does not downgrade a manually-granted paid subscription when plan=free is posted", async () => {
-    // Manually-granted paid row: plan access but no live Stripe subscription id.
-    // The activate page auto-POSTs plan=free on visit, so this must be a no-op.
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({
       data: {
         plan: "operator",
@@ -226,10 +212,6 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("short-circuits a token-power holder to the dashboard instead of paid checkout", async () => {
-    // Returning $HERMESOS power holder: canceled Stripe row (payment lapsed),
-    // but the token qualification still entitles them to fleet. The get-started
-    // funnel auto-selects `operator` — they must NOT be shown a Stripe bill for
-    // compute they already own.
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({
       data: {
         plan: "command",
@@ -261,8 +243,6 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("lets a token-pro holder still buy a strictly higher (fleet) plan", async () => {
-    // Pro-tier token holder (operator-equivalent) genuinely upgrading to fleet:
-    // the request exceeds their token tier, so real Checkout must proceed.
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({
       data: null,
       error: null,
@@ -371,17 +351,15 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("should gracefully recover an existing open Stripe checkout session on 409", async () => {
-    // Database returns a pending subscription updated within the hour
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({
       data: { 
         status: "pending", 
-        updated_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 mins ago
+        updated_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
         stripe_customer_id: mockCustomerStripeId
       },
       error: null,
     });
 
-    // Stripe has an open session
     mockStripeSessionsList.mockResolvedValueOnce({
       data: [
         {
@@ -405,13 +383,11 @@ describe("POST /api/billing/subscribe", () => {
     expect(body.data.url).toBe("https://stripe.resumed/checkout/999");
     expect(body.data.resumed).toBe(true);
 
-    // Should NOT have created a new session
     expect(mockStripeSessionsCreate).not.toHaveBeenCalled();
     expect(mockStripeSessionsExpire).not.toHaveBeenCalled();
   });
 
   it("should prevent duplication and return 409 if Stripe recovery fails", async () => {
-    // Database returns pending within hour
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({
       data: { 
         status: "pending", 
@@ -421,7 +397,6 @@ describe("POST /api/billing/subscribe", () => {
       error: null,
     });
 
-    // Stripe throws error during lookup
     mockStripeSessionsList.mockRejectedValueOnce(new Error("stripe-recovery-secret"));
 
     const res = await POST(createRequest());
@@ -513,7 +488,6 @@ describe("POST /api/billing/subscribe", () => {
       expect(new URL(params.cancel_url).searchParams.get("returnTo")).toBe(LAUNCH_RETURN);
       expect(new URL(params.cancel_url).pathname).toBe("/checkout/canceled");
       expect(params.metadata).toEqual(expect.objectContaining({ plan: "operator", return_to: LAUNCH_RETURN }));
-      // Subscription metadata stays about the subscription.
       expect(params.subscription_data.metadata).not.toHaveProperty("return_to");
       expect(options.idempotencyKey).toMatch(/^checkout_np_user_123_operator_monthly_r[0-9a-f]{16}_\d+$/);
     });
@@ -571,9 +545,6 @@ describe("POST /api/billing/subscribe", () => {
     });
 
     it("never reuses the idempotency key of a session it just expired", async () => {
-      // Plain checkout, then one from Launch (which expires the plain one),
-      // then plain again: the third must not replay the first, expired
-      // session's saved response.
       pendingCheckout();
       mockStripeSessionsList.mockResolvedValueOnce({
         data: [{ id: "cs_launch", status: "open", url: "https://stripe.test/launch", metadata: { user_id: mockUserId, plan: "operator", return_to: LAUNCH_RETURN } }],
@@ -721,7 +692,6 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("should create new checkout session and upsert pending status", async () => {
-    // No existing sub
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
 
     const res = await POST(createRequest());
@@ -731,7 +701,6 @@ describe("POST /api/billing/subscribe", () => {
     expect(body.success).toBe(true);
     expect(body.data.url).toBe("https://stripe.test/checkout/123");
 
-    // Verify Stripe called with correct idempotency and dedicated cancel route
     expect(mockStripeSessionsCreate).toHaveBeenCalledWith(expect.objectContaining({
       success_url: expect.stringContaining("/dashboard/billing?subscription=success&session_id={CHECKOUT_SESSION_ID}"),
       cancel_url: expect.stringContaining("/checkout/canceled?plan=fleet"),
@@ -746,7 +715,6 @@ describe("POST /api/billing/subscribe", () => {
       idempotencyKey: expect.any(String)
     }));
 
-    // Verify upsert called
     expect(mockSupabaseQuery.upsert).toHaveBeenCalledWith(expect.objectContaining({
       user_id: mockUserId,
       plan: "fleet",
@@ -755,12 +723,6 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("builds Stripe redirect URLs from the runtime apex, not a build-frozen NEXT_PUBLIC_APP_URL", async () => {
-    // Regression guard for the hermesos.cloud→hivra.cloud apex cutover: the
-    // success/cancel URLs resolve NEXT_PUBLIC_APP_URL at RUNTIME (via
-    // getDashboardOrigin), so a bundle built before an apex change still points
-    // post-checkout redirects at the live host instead of the stale value Next
-    // would otherwise build-inline. Mutating process.env here and seeing it
-    // reflected in the Stripe session proves the read is not build-time frozen.
     const original = process.env.NEXT_PUBLIC_APP_URL;
     process.env.NEXT_PUBLIC_APP_URL = "https://runtime-apex.test";
     try {
@@ -918,12 +880,10 @@ describe("POST /api/billing/subscribe", () => {
   it("should extract client IP securely from X-Real-IP", async () => {
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
     
-    // Simulate Vercel passing X-Real-IP
     const req = createRequest({ plan: "fleet" }, { "x-real-ip": "203.0.113.1", "x-forwarded-for": "203.0.113.4, 203.0.113.1" });
     const res = await POST(req);
     
     expect(res.status).toBe(200);
-    // Verify that the checkout session metadata includes the securely extracted IP
     expect(mockStripeSessionsCreate).toHaveBeenCalledWith(expect.anything(), expect.anything());
     const callArgs = mockStripeSessionsCreate.mock.calls[0][0];
     expect(callArgs.metadata.checkout_ip).toBe("203.0.113.1");
@@ -975,8 +935,6 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("fails closed with a retryable 503 when the existing-subscription read errors, before any Stripe or DB write", async () => {
-    // A failed read used to look like "no subscription": a paying user would get
-    // a second Stripe customer and their live row overwritten with a pending one.
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({
       data: null,
       error: { message: "read-secret-leak", code: "08006", details: "x", hint: "y" },
@@ -1063,10 +1021,6 @@ describe("POST /api/billing/subscribe", () => {
     expect(getSpyOutput(consoleErrorSpy)).not.toContain("pending-refresh-hint");
   });
 
-  // ── Yearly cadence — added 2026-05-01 ────────────────────────────────────
-  // Two regression tests guarding the cadence parameter so a future refactor
-  // can't silently fall back to the monthly price when "yearly" is requested.
-
   it("forwards the YEARLY Stripe price to checkout when cadence is 'yearly'", async () => {
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
 
@@ -1104,8 +1058,7 @@ describe("POST /api/billing/subscribe", () => {
   });
 
   it("returns 500 with the missing env-var name when the yearly price isn't configured", async () => {
-    // @ts-expect-error Mocking for test
-    PLANS.fleet.stripeYearlyPriceId = "";
+    process.env.STRIPE_FLEET_YEARLY_PRICE_ID = "";
     mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
 
     const res = await POST(createRequest({ plan: "fleet", cadence: "yearly" }));
@@ -1118,10 +1071,6 @@ describe("POST /api/billing/subscribe", () => {
     const res = await POST(createRequest({ plan: "fleet", cadence: "weekly" }));
     expect(res.status).toBe(400);
   });
-
-  // ── Signup attribution (first-touch, write-once) — added 2026-06-10 ──────
-  // The client forwards the localStorage UTM stash; the route must persist it
-  // on the subscription row exactly once and never clobber an earlier capture.
 
   const sampleAttribution = {
     utm_source: "twitter",
@@ -1193,8 +1142,6 @@ describe("POST /api/billing/subscribe", () => {
     );
     expect(res.status).toBe(200);
 
-    // The pending-refresh upsert must OMIT the key entirely so the
-    // first-touch capture can never be overwritten.
     expect(mockSupabaseQuery.upsert).toHaveBeenCalled();
     for (const call of mockSupabaseQuery.upsert.mock.calls) {
       expect(call[0]).not.toHaveProperty("signup_attribution");
@@ -1347,7 +1294,6 @@ describe("POST /api/billing/subscribe", () => {
     it.each(["operator", "fleet", "command"] as const)(
       "%s checkout never sends trial_period_days, trial_end or trial metadata, with the card trial switch off and the retired trial env set",
       async (plan) => {
-        // The retired experiment env must have no effect any more.
         process.env.TRIAL_EXPERIMENT_ENABLED = "true";
         process.env.TRIAL_EXPERIMENT_PERCENT = "100";
         mockSupabaseQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: null });

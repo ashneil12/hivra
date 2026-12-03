@@ -10,6 +10,7 @@
 // type }) routing to ALL connected apps dynamically — a newly-connected app needs
 // NO regeneration or gateway restart.
 
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { COMPOSIO_MCP_SERVER_NAME } from "@/lib/composio/config";
 
 export { COMPOSIO_MCP_SERVER_NAME };
@@ -28,7 +29,7 @@ function runtimeAppUrl(): string | undefined {
 
 /** Origin (no trailing slash) for building post-connect callback URLs. */
 export function getDashboardOrigin(appUrl: string | undefined = runtimeAppUrl()): string {
-  return (appUrl?.trim() || DEFAULT_APP_URL).replace(/\/+$/, "");
+  return trimTrailingSlashes(appUrl?.trim() || DEFAULT_APP_URL);
 }
 
 /** True for the single entry WE manage in a box's mcp_servers. */

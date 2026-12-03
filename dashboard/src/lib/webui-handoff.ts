@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { appendWebUILocaleSearchParams, type Locale } from "@/lib/i18n-core";
 import {
   appendWebUIAppearanceSearchParams,
@@ -23,7 +24,7 @@ function normalizeBaseUrlForHash(gatewayUrl: string): string {
     parsed.hash = "";
     return parsed.toString();
   } catch {
-    return trimmed.replace(/\/+$/, "") + WEBUI_STATIC_ENTRY_PATH;
+    return trimTrailingSlashes(trimmed) + WEBUI_STATIC_ENTRY_PATH;
   }
 }
 
@@ -169,12 +170,12 @@ function normalizeWebuiBaseUrl(gatewayUrl: string): string {
     parsed.pathname = "";
     parsed.search = "";
     parsed.hash = "";
-    return parsed.toString().replace(/\/+$/, "");
+    return trimTrailingSlashes(parsed.toString());
   } catch {
     // Preserve the old failure mode for malformed URLs
   }
 
-  return trimmed.replace(/\/+$/, "");
+  return trimTrailingSlashes(trimmed);
 }
 
 export function buildWebuiHandoffPayload(

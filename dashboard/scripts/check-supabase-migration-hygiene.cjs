@@ -141,6 +141,37 @@ function validateCurrentMigrations(migrationsDir) {
   }
 }
 
+function validateAddedMigrationApiGrants(filename, sql) {
+  if (/--\s*allow-api-role-grant\s*:\s*\S+/i.test(sql)) {
+    return [];
+  }
+  const stripped = sql
+    .replace(/--[^\n]*/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+
+  const createdTables = [...stripped.matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?"?([a-z0-9_]+)"?/gi)].map((m) => m[1]);
+  const createdFuncs = [...stripped.matchAll(/\bcreate\s+(?:or\s+replace\s+)?function\s+(?:public\.)?"?([a-z0-9_]+)"?/gi)].map((m) => m[1]);
+
+  if (createdTables.length === 0 && createdFuncs.length === 0) {
+    return [];
+  }
+
+  const hasRevokeAnon = /\brevoke\b[^;]*\bfrom\b[^;]*\banon\b/i.test(stripped);
+  const hasRevokeAuth = /\brevoke\b[^;]*\bfrom\b[^;]*\bauthenticated\b/i.test(stripped);
+  if (hasRevokeAnon && hasRevokeAuth) {
+    return [];
+  }
+
+  const targets = [
+    ...createdTables.map((t) => `table public.${t}`),
+    ...createdFuncs.map((f) => `function public.${f}`),
+  ];
+  return [
+    `Added migration ${filename} creates ${targets.join(", ")} without revoking anon/authenticated grants. Add explicit ` +
+      `"revoke all on <object> from public, anon, authenticated; grant ... to service_role;" (or annotate with "-- allow-api-role-grant: <reason>" when public API access is intentional).`,
+  ];
+}
+
 function parseNameStatus(output) {
   if (!output) {
     return [];
@@ -186,6 +217,10 @@ function main() {
         violations.push(
           `Added migration has invalid filename: ${addedName}. Expected format YYYYMMDDHHMMSS_description.sql`,
         );
+      } else {
+        const addedSql = git(repoRoot, ["show", `${head}:${addedPath}`]);
+        const grantViolations = validateAddedMigrationApiGrants(addedName, addedSql);
+        violations.push(...grantViolations);
       }
       continue;
     }

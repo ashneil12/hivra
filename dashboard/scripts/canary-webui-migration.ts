@@ -148,7 +148,8 @@ function dashedIp(value: string): string {
 }
 
 function normalizePublicUrl(value: string): string {
-  const trimmed = value.trim().replace(/\/+$/, "");
+  let trimmed = value.trim();
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
   if (!/^https?:\/\//i.test(trimmed)) {
     throw new Error("--public-url must start with http:// or https://");
   }

@@ -150,7 +150,7 @@ export async function resolveEffectiveSubscription(
   options: ResolveEffectiveSubscriptionOptions = {}
 ): Promise<EffectiveSubscription | null> {
   if (!supabaseAdmin) {
-    if (options.strict) {
+    if (options.strict || options.throwOnQueryError) {
       throw new Error("Supabase admin client unavailable");
     }
     return null;

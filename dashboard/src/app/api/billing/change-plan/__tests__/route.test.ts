@@ -30,8 +30,6 @@ jest.mock("@/lib/billing/card-trial", () => ({
 }));
 
 jest.mock("@/lib/ops-events", () => ({
-  // Preserve the real module (apiError() depends on sanitizeOpsMetadata) and
-  // only stub the feed write.
   ...jest.requireActual("@/lib/ops-events"),
   reportOpsEvent: jest.fn(),
 }));
@@ -49,7 +47,6 @@ describe("POST /api/billing/change-plan", () => {
     jest.resetAllMocks();
     consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 
-    // Default OFF — each downgrade test that needs it sets the flag explicitly.
     delete process.env.HERMES_SELF_SERVE_DOWNGRADE_ENABLED;
 
     mockInCardTrial.mockResolvedValue(false);
@@ -60,8 +57,6 @@ describe("POST /api/billing/change-plan", () => {
       lastName: "User",
     });
 
-    // Idempotent tier-apply + ops-feed are best-effort side effects — default
-    // them to a clean success so the happy paths don't throw.
     (applyTierChange as jest.Mock).mockResolvedValue({
       userId: mockUserId,
       newTier: "operator",
@@ -72,12 +67,9 @@ describe("POST /api/billing/change-plan", () => {
     });
     (reportOpsEvent as jest.Mock).mockResolvedValue(null);
 
-    // @ts-expect-error test override
-    PLANS.operator.stripePriceId = "price_operator_test";
-    // @ts-expect-error test override
-    PLANS.fleet.stripePriceId = "price_fleet_test";
-    // @ts-expect-error test override
-    PLANS.command.stripePriceId = "price_command_test";
+    process.env.STRIPE_OPERATOR_PRICE_ID = "price_operator_test";
+    process.env.STRIPE_FLEET_PRICE_ID = "price_fleet_test";
+    process.env.STRIPE_COMMAND_PRICE_ID = "price_command_test";
   });
 
   afterEach(() => {
@@ -238,9 +230,6 @@ describe("POST /api/billing/change-plan", () => {
   });
 
   it("does NOT stamp upgraded_at on a paid→paid plan change (write-once conversion stamp)", async () => {
-    // upgraded_at marks the FIRST free→paid transition only. A paid→paid
-    // upgrade must omit the stamp keys entirely so the original conversion
-    // timestamp can never move.
     const selectBuilder = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -323,7 +312,6 @@ describe("POST /api/billing/change-plan", () => {
         update: jest.fn().mockReturnThis(),
         eq: jest.fn().mockResolvedValue(result),
       }));
-      // Hand the builders out in call order; keep planWriteBuilders intact for asserts.
       const pendingWrites = [...planWriteBuilders];
 
       (supabaseAdmin!.from as jest.Mock)
@@ -372,8 +360,6 @@ describe("POST /api/billing/change-plan", () => {
       const res = await POST(createRequest({ newPlan: "fleet" }));
       const body = await res.json();
 
-      // Stripe already moved the subscription, so the response is still a
-      // success, but it must not claim the account is in sync.
       expect(res.status).toBe(200);
       expect(body.data.newPlan).toBe("fleet");
       expect(body.data.syncPending).toBe(true);
@@ -432,12 +418,6 @@ describe("POST /api/billing/change-plan", () => {
   });
 
   it("refuses to bump the local plan when the Stripe customer was recreated", async () => {
-    // If validateOrRecreateStripeCustomer returns wasRecreated=true OR a
-    // different customerId, the stored stripe_subscription_id no longer
-    // belongs to the validated customer — calling subscriptions.update
-    // would either fail or silently mutate someone else's subscription
-    // while our local DB optimistically grants the new plan's resources.
-    // Lock that off with a 409.
     const selectBuilder = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -479,8 +459,6 @@ describe("POST /api/billing/change-plan", () => {
 
     expect(res.status).toBe(409);
     expect(body.error).toMatch(/re-link|cancel and re-subscribe/i);
-    // Critical: must NOT have called Stripe.subscriptions.update or the
-    // optimistic local DB update.
     expect(mockUpdateSubscription).not.toHaveBeenCalled();
     expect(updateBuilder.update).not.toHaveBeenCalled();
   });
@@ -548,13 +526,6 @@ describe("POST /api/billing/change-plan", () => {
     expect(updateBuilder.update).toHaveBeenCalledWith(expect.objectContaining({ plan: "fleet", trial_ends_at: null }));
   });
 
-  // ── Self-serve downgrade (Batch 6) ────────────────────────────────────────
-
-  /**
-   * Build the standard select+update supabase builders + a Stripe stub for a
-   * downgrade from `fromPlan` → target. Returns the spies so each test can
-   * assert on the exact Stripe `subscriptions.update` call.
-   */
   function setupDowngradeMocks(fromPlan: string) {
     const selectBuilder = {
       select: jest.fn().mockReturnThis(),
@@ -600,7 +571,6 @@ describe("POST /api/billing/change-plan", () => {
   }
 
   it("returns the verbatim downgrade-unavailable rejection when the flag is OFF", async () => {
-    // Flag defaults OFF in beforeEach.
     const selectBuilder = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -623,12 +593,10 @@ describe("POST /api/billing/change-plan", () => {
     const body = await res.json();
 
     expect(res.status).toBe(403);
-    // The fixed flag-off message.
     expect(body.error).toBe(
       "Moving to a smaller plan isn't available yet. You can upgrade any time, " +
         "or email info@hivra.cloud and we'll help."
     );
-    // Flag off short-circuits before touching Stripe or the tier apply.
     expect(validateOrRecreateStripeCustomer).not.toHaveBeenCalled();
     expect(getStripe).not.toHaveBeenCalled();
     expect(applyTierChange).not.toHaveBeenCalled();
@@ -646,10 +614,8 @@ describe("POST /api/billing/change-plan", () => {
     expect(body.data.direction).toBe("downgraded");
     expect(body.data.previousPlan).toBe("fleet");
     expect(body.data.newPlan).toBe("operator");
-    // Customer-facing proration credit language.
     expect(body.data.message).toMatch(/account credit for the unused time/i);
 
-    // The Stripe subscription is moved to the target price with PRORATION CREDIT.
     expect(mockUpdateSubscription).toHaveBeenCalledWith(
       "sub_123",
       expect.objectContaining({
@@ -662,7 +628,6 @@ describe("POST /api/billing/change-plan", () => {
       })
     );
 
-    // Optimistic DB update lands the lower plan + caps.
     expect(updateBuilder.update).toHaveBeenCalledWith(
       expect.objectContaining({ plan: "operator" })
     );
@@ -711,14 +676,12 @@ describe("POST /api/billing/change-plan", () => {
     const res = await POST(createRequest({ newPlan: "operator" }));
     const body = await res.json();
 
-    // Stripe + DB are the source of truth; a resize hiccup must not 500.
     expect(res.status).toBe(200);
     expect(body.data.direction).toBe("downgraded");
     expect(mockUpdateSubscription).toHaveBeenCalled();
   });
 
   it("does NOT downgrade an upgrade request even when the flag is ON", async () => {
-    // operator → fleet is an upgrade; the downgrade gate must not intercept it.
     process.env.HERMES_SELF_SERVE_DOWNGRADE_ENABLED = "true";
     const { mockUpdateSubscription } = setupDowngradeMocks("operator");
 
@@ -732,7 +695,6 @@ describe("POST /api/billing/change-plan", () => {
       "sub_123",
       expect.objectContaining({ proration_behavior: "create_prorations" })
     );
-    // No downgrade ops event on an upgrade.
     expect(reportOpsEvent).not.toHaveBeenCalled();
   });
 });

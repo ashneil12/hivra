@@ -9,6 +9,7 @@
 // until it is woken.
 
 import { isFastWakeEnabled } from "./fast-wake-flags";
+import { hasHostname } from "@/lib/string-utils";
 
 export type AgentSleepView = "awake" | "asleep" | "waking";
 
@@ -16,8 +17,7 @@ export type AgentSleepView = "awake" | "asleep" | "waking";
 export function isCanaryClientBuild(): boolean {
   const deployEnv = process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV?.trim().toLowerCase();
   if (deployEnv === "canary") return true;
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase() ?? "";
-  return appUrl.includes("canary.hermesos.cloud");
+  return hasHostname(process.env.NEXT_PUBLIC_APP_URL, "canary.hermesos.cloud");
 }
 
 /** The screens' own switch. Written out in full so the build can inline it. */

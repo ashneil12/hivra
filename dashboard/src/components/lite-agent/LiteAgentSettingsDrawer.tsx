@@ -1270,6 +1270,7 @@ export function LiteAgentSettingsDrawer({
         {tab === "credits" && (
           <>
             <LiteAgentModelCard
+              key={agent.id}
               agent={agent}
               entitlement={entitlement}
               busy={busy}
