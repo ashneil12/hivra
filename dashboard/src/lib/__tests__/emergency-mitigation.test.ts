@@ -43,10 +43,53 @@ describe("evaluateEmergencyMitigation", () => {
     expect(
       evaluateEmergencyMitigation(
         makeRequest("POST", { "Next-Action": "deadbeef" }),
+        "/dashboard",
+        {},
+      ),
+    ).toMatchObject({ status: 405, code: "server_actions_disabled" });
+
+    expect(
+      evaluateEmergencyMitigation(
+        makeRequest("POST", { "Next-Action": "deadbeef" }),
+        "/sign-in-evil",
+        {},
+      ),
+    ).toMatchObject({ status: 405, code: "server_actions_disabled" });
+
+    expect(
+      evaluateEmergencyMitigation(
+        makeRequest("POST", { "Next-Action": "deadbeef" }),
         "/",
         { HIVRA_ALLOW_SERVER_ACTIONS: "true" },
       ),
     ).toBeNull();
+  });
+
+  it("allows Clerk auth-transition Next-Action Server Actions unless explicitly hard-disabled", () => {
+    for (const authPath of [
+      "/sign-in",
+      "/sign-in/factor-one",
+      "/sign-up",
+      "/sign-up/verify-email-address",
+      "/desktop/sign-in",
+      "/sso-callback",
+    ]) {
+      expect(
+        evaluateEmergencyMitigation(
+          makeRequest("POST", { "Next-Action": "clerk-invalidate-cache" }),
+          authPath,
+          {},
+        ),
+      ).toBeNull();
+    }
+
+    expect(
+      evaluateEmergencyMitigation(
+        makeRequest("POST", { "Next-Action": "clerk-invalidate-cache" }),
+        "/sign-in",
+        { HIVRA_ALLOW_SERVER_ACTIONS: "false" },
+      ),
+    ).toMatchObject({ status: 405, code: "server_actions_disabled" });
   });
 
   it("blocks configured emergency paths including sub-paths and percent-encoded variants without over-matching siblings", () => {
