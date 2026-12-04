@@ -1149,7 +1149,7 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 34);
+    assert.equal(listRes.result.tools.length, 36);
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_list_host_services"));
 
@@ -1695,5 +1695,140 @@ test("Automatic 10-agent installer cleans legacy hivra-stack, wires hooks safely
     assert.equal(hookExit, 0);
   } finally {
     rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("HubClient, MCP tools, and CLI commands manage Hermes instances and Custom Services", async () => {
+  const cliDir = mkdtempSync(path.join(os.tmpdir(), "hivra-custom-svc-"));
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_" + "a".repeat(64) }, cliDir);
+    const seen = [];
+    const fetchImpl = async (url, init = {}) => {
+      const method = init.method || "GET";
+      const parsed = new URL(String(url));
+      const body = init.body ? JSON.parse(String(init.body)) : null;
+      seen.push({ method, path: parsed.pathname + parsed.search, body });
+
+      if (parsed.pathname === "/api/cli/instances") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              instances: [
+                {
+                  id: "00000000-0000-4000-8000-000000000001",
+                  name: "Pro Hermes",
+                  status: "running",
+                  gatewayUrl: "https://pro.hermesos.cloud",
+                  customServicesCount: 1,
+                },
+              ],
+              eligibleForCustomServices: true,
+              tier: "pro",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.endsWith("/custom-services") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              eligible: true,
+              services: [{ id: "svc-1", slug: "tasks", name: "Task Sync", port: 8100 }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.endsWith("/custom-services") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              service: { id: "svc-2", slug: body.slug, name: body.name, port: body.port },
+              authToken: "hsvc_" + "a".repeat(64),
+              endpointUrl: "https://pro.hermesos.cloud/services/" + body.slug,
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.includes("/custom-services/") && method === "PATCH") {
+        return new Response(
+          JSON.stringify({ success: true, data: { restarted: Boolean(body.restart) } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.includes("/custom-services/") && method === "DELETE") {
+        return new Response(
+          JSON.stringify({ success: true, data: { deletedId: "svc-2", deletedSlug: "tasks" } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    };
+
+    const mcpList = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hivra_list_instances", arguments: {} } },
+      { cliDir, fetchImpl },
+    );
+    const instData = JSON.parse(mcpList.result.content[0].text);
+    assert.equal(instData.instances[0].name, "Pro Hermes");
+
+    const mcpCreate = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "hivra_manage_custom_services",
+          arguments: {
+            action: "create",
+            instance: "Pro Hermes",
+            name: "Task Sync",
+            slug: "tasks",
+            port: 8100,
+            startCommand: "python3 server.py",
+            scaffoldStarter: "python-sqlite",
+          },
+        },
+      },
+      { cliDir, fetchImpl },
+    );
+    const created = JSON.parse(mcpCreate.result.content[0].text);
+    assert.equal(created.endpointUrl, "https://pro.hermesos.cloud/services/tasks");
+
+    let cliOut = "";
+    const exitCode = await runCli(["instances", "--json"], {
+      cliDir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(exitCode, 0);
+    assert.equal(JSON.parse(cliOut).instances[0].id, "00000000-0000-4000-8000-000000000001");
+
+    let restartOut = "";
+    const restartExit = await runCli(
+      ["services", "restart", "tasks", "--instance", "Pro Hermes", "--json"],
+      {
+        cliDir,
+        fetchImpl,
+        stdout: { write: (s) => { restartOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(restartExit, 0);
+    assert.equal(JSON.parse(restartOut).restarted, true);
+    assert.ok(seen.some((s) => s.method === "PATCH" && s.path.endsWith("/custom-services/tasks")));
+
+    await assert.rejects(
+      () => runCli(["services", "create", "--name", "Tasks", "--slug", "tasks", "--port", "8100"], { cliDir, fetchImpl }),
+      /--instance/,
+    );
+  } finally {
+    rmSync(cliDir, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   Check,
   ChevronDown,
@@ -688,6 +689,12 @@ export function ConfigurationCustomServicesPanel({
           dashboard or chat. Store SQLite or app data under <code>/workspace</code> (or{' '}
           <code>$HIVRA_SERVICE_DATA_DIR</code>) and provide a start command so both data and the
           background process survive restarts and updates.
+        </p>
+        <p style={{ fontSize: 12.5, margin: 0, opacity: 0.85, lineHeight: 1.5 }}>
+          Want Claude Code, Cursor, Codex, or another agent on your computer to set this up for you?{' '}
+          <Link href="/dashboard/settings/agents" style={{ textDecoration: 'underline', fontWeight: 600 }}>
+            Connect an external agent →
+          </Link>
         </p>
 
         {loading && (

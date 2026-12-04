@@ -5,7 +5,7 @@ description: Turn any Windows, macOS, or Linux laptop into a lid-closed Hivra Ho
 
 # Hivra — Unified Guide for Humans & Coding Agents
 
-Hivra connects **one** `hivra` MCP server (**34 tools**) and **one** `hivra` CLI automatically when you sign in (`hivra login`), run `hivra setup`, or press **Connect Coding Agents** in the Hivra app.
+Hivra connects via either **Hosted Remote HTTP MCP** (`https://hivra.cloud/api/cli/mcp` with a personal `hvu_` agent key from **Settings → Connect External Agents**) or the local **`hivra` MCP stdio server (36 tools)** & **`hivra` CLI** (`hivra login` / `hivra setup`).
 
 ## 1. Quick Start for Coding Agents
 
@@ -19,7 +19,9 @@ Call `hivra_guide` anytime to see what is connected right now (Hub sign-in, acti
    - `hivra_session_send` — send text or keypresses (`enter`, `ctrl+c`, `tab`, etc.) to an interactive terminal
    - `hivra_attention_inbox` — see every terminal or coding agent currently waiting for human input, done, or failed
    - `hivra_session_manage` — create/rename/zoom/close/acknowledge terminals, manage port forwards, or inspect the self-describing session API
-2. **On-demand cloud sandboxes (isolated subagent workers):**
+2. **Hermes computers & scoped HTTPS Custom Services (Pro+):**
+   - `hivra_list_instances`, `hivra_manage_custom_services` (local stdio MCP) or `hivra_list_custom_services`, `hivra_create_custom_service`, `hivra_update_custom_service`, `hivra_delete_custom_service` (Remote HTTP MCP)
+3. **On-demand cloud sandboxes (isolated subagent workers):**
    - `hivra_launch_computer`, `hivra_computer_lifecycle`, `hivra_exec_on_computer`, `hivra_list_computers`
 3. **Paired home & spare-laptop hosts:**
    - `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_list_host_services`, `hivra_capture_host_screen`

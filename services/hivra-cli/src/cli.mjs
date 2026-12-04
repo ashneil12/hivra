@@ -59,6 +59,9 @@ const BOOLEAN_FLAGS = new Set([
   "no-overflow",
   "lid-closed",
   "lan",
+  "enabled",
+  "disabled",
+  "clear-cmd",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -103,7 +106,7 @@ export function parseFlags(argv) {
       } else {
         const key = body;
         const next = argv[i + 1];
-        if (BOOLEAN_FLAGS.has(key) || !next || next.startsWith("--")) {
+        if (BOOLEAN_FLAGS.has(key) || next === undefined || next.startsWith("--")) {
           flags[key] = true;
         } else {
           flags[key] = next;
@@ -169,7 +172,9 @@ function helpText() {
     "  hivra files write <host-name-or-id> <local-file> <remote-path> [--json]",
     "  hivra jobs start <host-name-or-id> [--cwd <dir>] [--env-from VAR1,VAR2] [--secrets-env <env>] [--] <command...>",
     "  hivra jobs list|logs|kill <host-name-or-id> [job-id] [--tail 200] [--json]",
+    "  hivra instances [list] [--json]",
     "  hivra services [list] <host-name-or-id> [--json]",
+    "  hivra services <list|probe|create|update|restart|rotate|delete> --instance <name-or-id> [flags] [--json]",
     "  hivra sync <list|create|now|status|pause|resume|remove> [args...] [--json]",
     "  hivra tailnet status [--json]",
     "  hivra previews <list|create|remove> [args...] [--json]",
@@ -750,6 +755,94 @@ export async function runCli(
       }
     }
     return report.ok ? 0 : 1;
+  }
+
+  if (cmd === "instances") {
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const listing = await client.listInstances();
+    const instances = Array.isArray(listing?.instances) ? listing.instances : [];
+    emit(
+      listing,
+      {
+        json,
+        lines: instances.length
+          ? instances.map((i) => `${i.name}  [${i.status}]  id=${i.id}  services=${i.customServicesCount}${i.gatewayUrl ? `  ${i.gatewayUrl}` : ""}`)
+          : ["No Hermes instances found."],
+        stdout,
+      },
+    );
+    return 0;
+  }
+
+  const CUSTOM_SERVICE_SUBS = new Set(["create", "probe", "update", "restart", "rotate", "delete"]);
+  if (
+    cmd === "custom-services" ||
+    (cmd === "services" &&
+      (flags.instance !== undefined || (typeof sub === "string" && CUSTOM_SERVICE_SUBS.has(sub))))
+  ) {
+    const instance = typeof flags.instance === "string" ? flags.instance.trim() : "";
+    if (!instance) {
+      throw new Error("Usage: hivra services <list|probe|create|update|restart|rotate|delete> --instance <name-or-id>");
+    }
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const action = sub || "list";
+    if (action === "list" || action === "probe") {
+      const res = await client.listCustomServices(instance, { probe: action === "probe" });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (action === "create") {
+      const name = typeof flags.name === "string" ? flags.name.trim() : "";
+      const slug = typeof flags.slug === "string" ? flags.slug.trim() : "";
+      const port = flags.port !== undefined ? Number(flags.port) : 0;
+      if (!name || !slug || !port) {
+        throw new Error("Usage: hivra services create --instance <name-or-id> --name <name> --slug <slug> --port <port> [--cmd <command>] [--dir <workingDir>] [--starter python-sqlite|node-http]");
+      }
+      const res = await client.createCustomService(instance, {
+        name,
+        slug,
+        port,
+        ...(typeof flags.cmd === "string" ? { startCommand: flags.cmd } : {}),
+        ...(typeof flags.dir === "string" ? { workingDir: flags.dir } : {}),
+        ...(typeof flags.starter === "string" ? { scaffoldStarter: flags.starter } : {}),
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    const serviceIdOrSlug = positionals[2] || (typeof flags.service === "string" ? flags.service.trim() : "") || (typeof flags.slug === "string" ? flags.slug.trim() : "");
+    if (!serviceIdOrSlug) {
+      throw new Error(`Usage: hivra services ${action} <service-id-or-slug> --instance <name-or-id>`);
+    }
+    if (action === "restart") {
+      const res = await client.updateCustomService(instance, serviceIdOrSlug, { restart: true });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (action === "rotate") {
+      const res = await client.updateCustomService(instance, serviceIdOrSlug, { rotateToken: true });
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (action === "update") {
+      const patch = {};
+      if (typeof flags.name === "string") patch.name = flags.name;
+      if (typeof flags["new-slug"] === "string") patch.slug = flags["new-slug"];
+      if (flags.port !== undefined) patch.port = Number(flags.port);
+      if (flags["clear-cmd"]) patch.startCommand = null;
+      else if (typeof flags.cmd === "string") patch.startCommand = flags.cmd === "" ? null : flags.cmd;
+      if (typeof flags.dir === "string") patch.workingDir = flags.dir;
+      if (flags.disabled === true) patch.enabled = false;
+      else if (flags.enabled !== undefined) patch.enabled = flags.enabled !== "false" && flags.enabled !== false;
+      const res = await client.updateCustomService(instance, serviceIdOrSlug, patch);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    if (action === "delete") {
+      const res = await client.deleteCustomService(instance, serviceIdOrSlug);
+      emit(res, { json, stdout });
+      return 0;
+    }
+    throw new Error("Usage: hivra services <list|probe|create|update|restart|rotate|delete> --instance <name-or-id>");
   }
 
   if (cmd === "services") {

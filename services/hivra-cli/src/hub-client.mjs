@@ -675,4 +675,66 @@ export class HubClient {
     const res = await this.request("/api/infrastructure/fleet/dispatch", { method: "POST", body });
     return res?.data ?? res;
   }
+
+  async listInstances() {
+    const res = await this.request("/api/cli/instances");
+    return res?.data ?? res;
+  }
+
+  async resolveInstance(nameOrId) {
+    const key = String(nameOrId || "").trim();
+    if (!key) throw new Error("Hermes instance name or ID is required.");
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) {
+      return { id: key };
+    }
+    const listing = await this.listInstances();
+    const instances = Array.isArray(listing?.instances) ? listing.instances : [];
+    const exact = instances.find((inst) => inst.id === key);
+    if (exact) return exact;
+    const byName = instances.filter(
+      (inst) => String(inst.name || "").trim().toLowerCase() === key.toLowerCase(),
+    );
+    if (byName.length === 1) return byName[0];
+    if (byName.length > 1) {
+      throw new Error(`Multiple Hermes instances are named "${key}". Pass the instance ID instead.`);
+    }
+    throw new Error(`Hermes instance "${key}" not found.`);
+  }
+
+  async listCustomServices(nameOrId, { probe = false } = {}) {
+    const inst = await this.resolveInstance(nameOrId);
+    const suffix = probe ? "?probe=1" : "";
+    const res = await this.request(
+      `/api/cli/instances/${encodeURIComponent(inst.id)}/custom-services${suffix}`,
+      { timeoutMs: probe ? 45_000 : DEFAULT_TIMEOUT_MS },
+    );
+    return res?.data ?? res;
+  }
+
+  async createCustomService(nameOrId, payload) {
+    const inst = await this.resolveInstance(nameOrId);
+    const res = await this.request(
+      `/api/cli/instances/${encodeURIComponent(inst.id)}/custom-services`,
+      { method: "POST", body: payload, timeoutMs: 180_000 },
+    );
+    return res?.data ?? res;
+  }
+
+  async updateCustomService(nameOrId, serviceIdOrSlug, payload) {
+    const inst = await this.resolveInstance(nameOrId);
+    const res = await this.request(
+      `/api/cli/instances/${encodeURIComponent(inst.id)}/custom-services/${encodeURIComponent(String(serviceIdOrSlug))}`,
+      { method: "PATCH", body: payload, timeoutMs: 180_000 },
+    );
+    return res?.data ?? res;
+  }
+
+  async deleteCustomService(nameOrId, serviceIdOrSlug) {
+    const inst = await this.resolveInstance(nameOrId);
+    const res = await this.request(
+      `/api/cli/instances/${encodeURIComponent(inst.id)}/custom-services/${encodeURIComponent(String(serviceIdOrSlug))}`,
+      { method: "DELETE", timeoutMs: 120_000 },
+    );
+    return res?.data ?? res;
+  }
 }
