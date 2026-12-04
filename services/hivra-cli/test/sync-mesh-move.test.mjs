@@ -19,6 +19,7 @@ import { startMeshDaemon } from "../src/mesh-daemon.mjs";
 import {
   applyCloudBundleLocally,
   buildMoveBundle,
+  buildRemotePackNodeScript,
   moveToCloud,
   moveToLocal,
   rollbackLocalMove,
@@ -125,13 +126,14 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
       },
       { socketPath },
     );
+    // Pass exact camelCase wire JSON returned by /api/agent-network/mesh/presence (Fix 4 regression)
     daemon.store.replaceCloudPeers([
       {
-        peer_id: "cloud:hermes:research",
-        principal_id: "00000000-0000-4000-8000-000000000099",
+        peerId: "cloud:hermes:research",
+        principalId: "00000000-0000-4000-8000-000000000099",
         runtime: "hermes",
         location: "cloud",
-        host_label: "hivra-cloud",
+        hostLabel: "hivra-cloud",
         state: "working",
         summary: "Analyzing customer logs",
       },
@@ -438,6 +440,27 @@ test("moveToCloud auto-resolves running cloud box, runs remote restore, purges b
     });
     assert.equal(pulled.ok, true);
     assert.ok(fs.readFileSync(path.join(repoDir, "hello.txt"), "utf8").includes("from-cloud"));
+
+    // Fix 5 regression: run buildRemotePackNodeScript in real Node against cloud repo + Claude session + .env
+    fs.writeFileSync(path.join(repoDir, ".env"), "SECRET=never_upload\n", "utf8");
+    const cloudClaudeDir = path.join(homeDir, ".claude", "projects", encodeClaudeProjectDir(repoDir));
+    fs.mkdirSync(cloudClaudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cloudClaudeDir, "cloud-sess-9.jsonl"),
+      JSON.stringify({ cwd: repoDir, msg: "finished with sk-ant-api03-secretsecretsecret1234" }) + "\n",
+      "utf8",
+    );
+    const packScript = buildRemotePackNodeScript(repoDir, "claude-code");
+    const packedOut = execFileSync(process.execPath, ["-e", packScript], {
+      env: { ...process.env, HOME: homeDir },
+      encoding: "utf8",
+    }).trim();
+    const packedJson = JSON.parse(packedOut);
+    const unpackedRemote = unpackMoveBundle(packedJson.bundleBase64);
+    assert.equal(unpackedRemote.workspace.untrackedFiles.some((f) => f.path === ".env"), false);
+    assert.equal(unpackedRemote.session?.sessionId, "cloud-sess-9");
+    assert.equal(unpackedRemote.session?.jsonl.includes("sk-ant-api03-"), false);
+    assert.ok(unpackedRemote.session?.jsonl.includes("[REDACTED]"));
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

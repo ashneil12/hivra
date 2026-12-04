@@ -182,15 +182,12 @@ export async function authorizeMeshAction(
   const orgKind = String(orgRow?.kind ?? "team");
 
   // Always verify caller principal is joined and org network is enabled via live B1 brain.read check
-  const selfDecision = await authorizeNetworkRequest(
-    {
-      orgId: input.orgId,
-      principalId: input.principalId,
-      action: "brain.read",
-      source: "org",
-    },
-    authzStore,
-  );
+  const selfDecision = await authorizeNetworkRequest(authzStore, {
+    orgId: input.orgId,
+    principalId: input.principalId,
+    action: "brain.read",
+    source: "org",
+  });
   if (!selfDecision.allow) {
     return { allow: false, reason: selfDecision.reason, orgKind };
   }
@@ -219,15 +216,12 @@ export async function authorizeMeshAction(
   }
 
   // Multi-user team org: strict B1 a2a.send edge policy (NET-4 default deny)
-  const edgeDecision = await authorizeNetworkRequest(
-    {
-      orgId: input.orgId,
-      principalId: input.principalId,
-      action: "a2a.send",
-      peerPrincipalId: input.peerPrincipalId,
-    },
-    authzStore,
-  );
+  const edgeDecision = await authorizeNetworkRequest(authzStore, {
+    orgId: input.orgId,
+    principalId: input.principalId,
+    action: "a2a.send",
+    peerPrincipalId: input.peerPrincipalId,
+  });
   return { allow: edgeDecision.allow, reason: edgeDecision.reason, orgKind };
 }
 
@@ -341,7 +335,7 @@ export async function enqueueMeshMessage(
     orgId: input.orgId,
     action: "mesh.message.send",
     actorPrincipalId: input.fromPrincipalId,
-    targetPrincipalId: input.toPrincipalId,
+    subjectPrincipalId: input.toPrincipalId,
     resource: `peer:${input.toPeerId}`.slice(0, 256),
     decision: "allow",
     rule: "mesh:send",

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 jest.mock("@/lib/infrastructure/cli-auth", () => ({
   resolveHubUserId: jest.fn(),
+  isDirectCliTokenRequest: jest.fn((_req, resolved) => resolved?.authMethod === "cli_token"),
 }));
 jest.mock("@/app/api/infrastructure/connections/request-security", () => ({
   isSameOriginMutationRequest: jest.fn(() => true),
@@ -58,7 +59,7 @@ describe("POST /api/account/shared-memory/clients/auto-enroll", () => {
   });
 
   it("returns 409 consent_required before opt-in when acceptConsent is false (SM-M1)", async () => {
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", via: "cli_token" });
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token" });
     mockMaybeSingle.mockResolvedValue({ data: null, error: null });
 
     const req = new NextRequest("https://hivra.cloud/api/account/shared-memory/clients/auto-enroll", {
@@ -73,7 +74,7 @@ describe("POST /api/account/shared-memory/clients/auto-enroll", () => {
   });
 
   it("opts in when acceptConsent is true and registers a new external client", async () => {
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", via: "cli_token" });
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token" });
     mockMaybeSingle.mockResolvedValue({ data: null, error: null });
     (optInPersonalSharedMemory as jest.Mock).mockResolvedValue(ORG_ID);
     (getOrgBrainConfig as jest.Mock).mockResolvedValue({
@@ -104,7 +105,7 @@ describe("POST /api/account/shared-memory/clients/auto-enroll", () => {
   });
 
   it("idempotently reuses an existing active client with matching kind and label", async () => {
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", via: "cli_token" });
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token" });
     mockMaybeSingle
       .mockResolvedValueOnce({ data: { id: ORG_ID }, error: null })
       .mockResolvedValueOnce({ data: { state: "joined" }, error: null });

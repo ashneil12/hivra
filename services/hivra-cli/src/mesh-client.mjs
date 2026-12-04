@@ -19,6 +19,20 @@ const CLI_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
 
 export { resolveMeshSocketPath, formatUntrustedPeerEnvelope };
 
+function readTcpDiscovery(socketPath) {
+  const file = `${socketPath}.json`;
+  if (!fs.existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (parsed?.host && Number.isInteger(parsed?.port) && typeof parsed?.token === "string") {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed discovery file.
+  }
+  return null;
+}
+
 export function meshHttpRequest({
   socketPath = resolveMeshSocketPath(),
   method = "GET",
@@ -33,7 +47,16 @@ export function meshHttpRequest({
       headers["Content-Type"] = "application/json";
       headers["Content-Length"] = Buffer.byteLength(payload);
     }
-    const req = http.request({ socketPath, method, path: reqPath, headers }, (res) => {
+    const tcp = process.platform === "win32" || (!fs.existsSync(socketPath) && fs.existsSync(`${socketPath}.json`))
+      ? readTcpDiscovery(socketPath)
+      : null;
+    if (tcp?.token) {
+      headers.Authorization = `Bearer ${tcp.token}`;
+    }
+    const reqOpts = tcp
+      ? { host: tcp.host, port: tcp.port, method, path: reqPath, headers }
+      : { socketPath, method, path: reqPath, headers };
+    const req = http.request(reqOpts, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
@@ -57,7 +80,7 @@ export function meshHttpRequest({
 }
 
 export async function isMeshDaemonHealthy({ socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {}) {
-  if (!fs.existsSync(socketPath)) return false;
+  if (!fs.existsSync(socketPath) && !fs.existsSync(`${socketPath}.json`)) return false;
   try {
     const res = await meshHttpRequest({ socketPath, reqPath: "/v1/health", timeoutMs });
     return res.status === 200 && Boolean(res.body?.ok);
@@ -288,6 +311,13 @@ export async function runAgentHook({
     typeof stdinPayload?.prompt === "string" && stdinPayload.prompt.trim()
       ? stdinPayload.prompt.trim().slice(0, 120)
       : `${normalizedRuntime} (${event})`;
+
+  // Auto-start local mesh on session-start if laptop rebooted (skip when disabled)
+  if (event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
+    if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
+      await ensureMeshDaemon({ socketPath, env, waitMs: 300 }).catch(() => {});
+    }
+  }
 
   // Best-effort presence update (<15ms timeout, never blocks agent)
   await reportPresence(

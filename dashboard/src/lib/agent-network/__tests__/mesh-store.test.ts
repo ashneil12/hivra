@@ -52,6 +52,10 @@ describe("mesh-store", () => {
     });
     expect(res.allow).toBe(true);
     expect(res.reason).toBe("personal_org_mesh");
+    expect(authorizeNetworkRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ getContext: expect.any(Function) }),
+      expect.objectContaining({ orgId: ORG_ID, principalId: P1, action: "brain.read" }),
+    );
   });
 
   it("enforces NET-4 default-deny a2a.send edge on team orgs", async () => {

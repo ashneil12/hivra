@@ -316,25 +316,103 @@ export function buildRemoteRestoreNodeScript(bundleBase64, remoteCwd = "/workspa
   ].join("");
 }
 
+function _remotePackRunner(rawCwd, rawRuntime) {
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const zlib = require("zlib");
+  const cp = require("child_process");
+  const crypto = require("crypto");
+
+  const cwd = path.resolve(rawCwd);
+  const runtime = rawRuntime;
+  const scrub = (s) =>
+    String(s || "")
+      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED]")
+      .replace(/\bsk-(?:or-v1-|ant-api\d*-|proj-)?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]")
+      .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[REDACTED]")
+      .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
+  const g = (a) => {
+    try {
+      return cp.execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return "";
+    }
+  };
+  const diffPatch = scrub(g(["diff", "HEAD"]));
+  const gitHeadSha = g(["rev-parse", "HEAD"]).trim() || null;
+  const gitBranch = g(["rev-parse", "--abbrev-ref", "HEAD"]).trim() || null;
+  const untrackedFiles = [];
+  for (const rel of g(["ls-files", "--others", "--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0, 30)) {
+    const norm = rel.replace(/\\/g, "/");
+    if (/(^|\/)(node_modules|\.next|target|dist)(\/|$)/.test(norm)) continue;
+    if (/^\.env(\.|$)|\.pem$|\.key$|^id_(rsa|ed25519)/i.test(path.basename(norm))) continue;
+    try {
+      const full = path.join(cwd, rel);
+      if (fs.statSync(full).size <= 131072) {
+        untrackedFiles.push({ path: rel, content: scrub(fs.readFileSync(full, "utf8")) });
+      }
+    } catch {
+      // ignore
+    }
+  }
+  let session = null;
+  try {
+    if (runtime === "codex") {
+      const root = path.join(os.homedir(), ".codex", "sessions");
+      if (fs.existsSync(root)) {
+        const files = fs
+          .readdirSync(root)
+          .filter((f) => f.endsWith(".jsonl") || f.endsWith(".json"))
+          .map((f) => ({ f, full: path.join(root, f), m: fs.statSync(path.join(root, f)).mtimeMs }))
+          .sort((a, b) => b.m - a.m);
+        if (files[0]) {
+          const raw = scrub(fs.readFileSync(files[0].full, "utf8")).split(cwd).join("/workspace").slice(-1048576);
+          session = {
+            runtime: "codex",
+            sessionId: files[0].f.replace(/\.jsonl$|\.json$/, ""),
+            relPath: files[0].f,
+            content: raw,
+          };
+        }
+      }
+    } else {
+      const enc = cwd.replace(/[^A-Za-z0-9]/g, "-").replace(/-+/g, "-");
+      const dir = path.join(os.homedir(), ".claude", "projects", enc);
+      if (fs.existsSync(dir)) {
+        const files = fs
+          .readdirSync(dir)
+          .filter((f) => f.endsWith(".jsonl"))
+          .map((f) => ({ f, full: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs }))
+          .sort((a, b) => b.m - a.m);
+        if (files[0]) {
+          const raw = scrub(fs.readFileSync(files[0].full, "utf8")).split(cwd).join("/workspace").slice(-1048576);
+          session = {
+            runtime: "claude-code",
+            sessionId: files[0].f.replace(/\.jsonl$/, ""),
+            jsonl: raw,
+          };
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const payload = {
+    version: 1,
+    moveId: crypto.randomUUID(),
+    direction: "cloud_to_local",
+    mode: "transfer",
+    runtime,
+    workspace: { gitHeadSha, gitBranch, diffPatch, untrackedFiles },
+    session,
+  };
+  const b64 = zlib.gzipSync(Buffer.from(JSON.stringify(payload), "utf8")).toString("base64");
+  console.log(JSON.stringify({ ok: true, bundleBase64: b64 }));
+}
+
 export function buildRemotePackNodeScript(remoteCwd = "/workspace", runtime = "claude-code") {
-  const cwdLit = JSON.stringify(String(remoteCwd || "/workspace"));
-  const rtLit = JSON.stringify(String(runtime || "claude-code"));
-  return [
-    'const fs=require("fs"),os=require("os"),path=require("path"),zlib=require("zlib"),cp=require("child_process"),crypto=require("crypto");',
-    `const cwd=${cwdLit},runtime=${rtLit};`,
-    'const g=(a)=>{try{return cp.execFileSync("git",a,{cwd,encoding:"utf8",stdio:["ignore","pipe","ignore"]});}catch{return "";}};',
-    'const diffPatch=g(["diff","HEAD"]);',
-    'const gitHeadSha=g(["rev-parse","HEAD"]).trim()||null;',
-    'const gitBranch=g(["rev-parse","--abbrev-ref","HEAD"]).trim()||null;',
-    'const untrackedFiles=[];',
-    'for(const rel of g(["ls-files","--others","--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0,30)){',
-    '  if(/^\.env|\.pem$|\.key$/i.test(path.basename(rel)))continue;',
-    '  try{const full=path.join(cwd,rel);if(fs.statSync(full).size<=131072)untrackedFiles.push({path:rel,content:fs.readFileSync(full,"utf8")});}catch{}',
-    '}',
-    'const payload={version:1,moveId:crypto.randomUUID(),direction:"cloud_to_local",mode:"transfer",runtime,workspace:{gitHeadSha,gitBranch,diffPatch,untrackedFiles},session:null};',
-    'const b64=zlib.gzipSync(Buffer.from(JSON.stringify(payload),"utf8")).toString("base64");',
-    'console.log(JSON.stringify({ok:true,bundleBase64:b64}));',
-  ].join("");
+  return `(${_remotePackRunner.toString()})(${JSON.stringify(String(remoteCwd || "/workspace"))}, ${JSON.stringify(String(runtime || "claude-code"))});`;
 }
 
 async function resolveOrLaunchMoveComputer(hubClient, { computerId = "auto", runtime = "claude-code", autoLaunch = false } = {}) {

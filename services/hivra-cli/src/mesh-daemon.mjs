@@ -169,27 +169,39 @@ export class LocalMeshStore {
 
   upsertPresence(input, { location = "local" } = {}) {
     this.pruneExpired();
-    const peerId = stripControlChars(input?.peer_id || "", 160);
+    const rawPeerId = input?.peer_id ?? input?.peerId ?? "";
+    const peerId = stripControlChars(rawPeerId, 160);
     if (!peerId) throw Object.assign(new Error("peer_id is required"), { status: 400 });
     const state = VALID_STATES.has(input?.state) ? input.state : "idle";
-    const ttlMs = Math.max(15_000, Math.min(Number(input?.ttl_ms) || DEFAULT_PRESENCE_TTL_MS, 300_000));
+    const ttlMs = Math.max(
+      15_000,
+      Math.min(Number(input?.ttl_ms ?? input?.ttlMs) || DEFAULT_PRESENCE_TTL_MS, 300_000),
+    );
     const nowMs = this.now();
+    const rawPrincipalId = input?.principal_id ?? input?.principalId ?? "local";
+    const rawOrgId = input?.org_id ?? input?.orgId ?? null;
+    const rawHostLabel = input?.host_label ?? input?.hostLabel ?? os.hostname();
+    const rawComputerId = input?.computer_id ?? input?.computerId;
+    const rawRepoRoot = input?.repo_root ?? input?.repoRoot;
+    const rawRepoLabel = input?.repo_label ?? input?.repoLabel;
+    const rawGitBranch = input?.git_branch ?? input?.gitBranch;
+    const rawSessionRef = input?.session_ref ?? input?.sessionRef;
     const record = {
       peer_id: peerId,
-      principal_id: stripControlChars(input?.principal_id || "local", 120),
-      org_id: input?.org_id ? stripControlChars(input.org_id, 120) : null,
+      principal_id: stripControlChars(rawPrincipalId, 120),
+      org_id: rawOrgId ? stripControlChars(rawOrgId, 120) : null,
       runtime: stripControlChars(input?.runtime || "custom", 64).toLowerCase(),
       location: location === "cloud" ? "cloud" : "local",
-      host_label: stripControlChars(input?.host_label || os.hostname(), 120),
-      computer_id: input?.computer_id ? stripControlChars(input.computer_id, 120) : undefined,
-      repo_root: input?.repo_root ? String(input.repo_root).slice(0, 512) : undefined,
-      repo_label: input?.repo_label
-        ? stripControlChars(input.repo_label, 160)
-        : input?.repo_root
-          ? path.basename(String(input.repo_root))
+      host_label: stripControlChars(rawHostLabel, 120),
+      computer_id: rawComputerId ? stripControlChars(rawComputerId, 120) : undefined,
+      repo_root: rawRepoRoot ? String(rawRepoRoot).slice(0, 512) : undefined,
+      repo_label: rawRepoLabel
+        ? stripControlChars(rawRepoLabel, 160)
+        : rawRepoRoot
+          ? path.basename(String(rawRepoRoot))
           : undefined,
-      git_branch: input?.git_branch ? stripControlChars(input.git_branch, 120) : undefined,
-      session_ref: input?.session_ref ? stripControlChars(input.session_ref, 120) : undefined,
+      git_branch: rawGitBranch ? stripControlChars(rawGitBranch, 120) : undefined,
+      session_ref: rawSessionRef ? stripControlChars(rawSessionRef, 120) : undefined,
       state,
       summary: stripControlChars(scrubSecretsFromText(input?.summary || ""), 160),
       capabilities: Array.isArray(input?.capabilities)
@@ -207,7 +219,8 @@ export class LocalMeshStore {
   replaceCloudPeers(records = []) {
     this.cloudPeers.clear();
     for (const r of records) {
-      if (r && r.peer_id && r.location === "cloud") {
+      const peerId = r?.peer_id ?? r?.peerId;
+      if (r && peerId && r.location === "cloud") {
         this.upsertPresence(r, { location: "cloud" });
       }
     }
@@ -376,6 +389,8 @@ export async function startMeshDaemon({
 } = {}) {
   const store = new LocalMeshStore();
   const isWindows = process.platform === "win32";
+  const tcpToken = isWindows ? crypto.randomBytes(32).toString("hex") : null;
+  const tcpDiscoveryPath = `${socketPath}.json`;
   const dir = path.dirname(socketPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!isWindows && fs.existsSync(socketPath)) {
@@ -545,6 +560,15 @@ export async function startMeshDaemon({
 
   const server = http.createServer(async (req, res) => {
     try {
+      if (tcpToken) {
+        const authHeader = String(req.headers.authorization || "");
+        const expected = `Bearer ${tcpToken}`;
+        const a = Buffer.from(authHeader, "utf8");
+        const b = Buffer.from(expected, "utf8");
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          return sendJson(res, 401, { error: "Unauthorized" });
+        }
+      }
       const parsedUrl = new URL(req.url || "/", "http://hivra.local");
       const pathname = parsedUrl.pathname;
 
@@ -675,7 +699,16 @@ export async function startMeshDaemon({
     }
   });
 
-  if (!isWindows) {
+  if (isWindows) {
+    const addr = server.address();
+    if (addr && typeof addr === "object") {
+      fs.writeFileSync(
+        tcpDiscoveryPath,
+        JSON.stringify({ host: "127.0.0.1", port: addr.port, token: tcpToken }),
+        { encoding: "utf8", mode: 0o600 },
+      );
+    }
+  } else {
     try {
       fs.chmodSync(socketPath, 0o600);
     } catch {
@@ -699,7 +732,13 @@ export async function startMeshDaemon({
     async stop() {
       if (syncTimer) clearInterval(syncTimer);
       await new Promise((resolve) => server.close(() => resolve()));
-      if (!isWindows && fs.existsSync(socketPath)) {
+      if (isWindows && fs.existsSync(tcpDiscoveryPath)) {
+        try {
+          fs.unlinkSync(tcpDiscoveryPath);
+        } catch {
+          // Ignore cleanup error.
+        }
+      } else if (!isWindows && fs.existsSync(socketPath)) {
         try {
           fs.unlinkSync(socketPath);
         } catch {

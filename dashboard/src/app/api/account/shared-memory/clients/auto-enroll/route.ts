@@ -20,7 +20,7 @@ import {
 import type { ExternalClientKind } from "@/lib/agent-network/brain-types";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const CONSENT_DISCLOSURE =
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
   try {
     const resolved = await resolveHubUserId(req);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
-    if (resolved.via === "session" && !isSameOriginMutationRequest(req)) {
+    if (!isDirectCliTokenRequest(req, resolved) && !isSameOriginMutationRequest(req)) {
       return noStore(apiError("Forbidden", 403));
     }
     if (!supabaseAdmin) return noStore(apiError("Database not configured", 503));
