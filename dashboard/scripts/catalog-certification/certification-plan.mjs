@@ -183,7 +183,7 @@ function dueRowState({ entry, row, nowMs, currentCanarySha, currentProvisionerVe
   }
 
   if (inputsChanged(row, entry, currentProvisionerVersion)) {
-    return { due: true, reason: "inputs-changed-since-pass", group: 1, dueAtMs: finishedMs };
+    return { due: true, reason: "inputs-changed-since-pass", group: 2, dueAtMs: finishedMs };
   }
   const dueAtMs = finishedMs + revalidateDays * 24 * 60 * 60_000;
   return {

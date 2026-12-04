@@ -261,12 +261,16 @@ export async function destroyRunResources(
   runId: string,
   attempts = 30,
   retryDelayMs = 15_000,
+  refreshSession?: () => Promise<unknown>,
 ): Promise<{ destroyed: string[]; survived: DestroyResult[] }> {
   const destroyed = new Set<string>();
   let last: DestroyResult | undefined;
   let ownedId: string | undefined;
 
   for (let attempt = 0; attempt <= attempts; attempt++) {
+    if (attempt > 0 && refreshSession) {
+      await refreshSession().catch(() => undefined);
+    }
     const { agents: [agent], instances: [instance] } = await runInventory(request, baseUrl, runId);
     const id = agent?.id ?? instance?.id;
     if (!id) return { destroyed: [...destroyed], survived: [] };
