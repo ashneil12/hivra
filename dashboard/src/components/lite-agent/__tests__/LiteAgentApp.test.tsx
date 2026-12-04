@@ -113,7 +113,7 @@ describe("LiteAgentApp", () => {
     expect(screen.queryByRole("button", { name: /Give it a computer/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
-    expect(screen.getByText("Connected to GBrain")).toBeInTheDocument();
+    expect(await screen.findByText("Connected to GBrain")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /GBrain & memory settings/i })).toHaveAttribute(
       "href",
       "/dashboard/settings/memory",

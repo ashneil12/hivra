@@ -123,6 +123,7 @@ export const MCP_TOOLS = [
         workingDir: { type: ["string", "null"] },
         enabled: { type: "boolean" },
         scaffoldStarter: { type: "string", enum: ["python-sqlite", "node-http"] },
+        verify: { type: "boolean", description: "Probe live listening status inline after create." },
       },
       additionalProperties: false,
     },
@@ -709,6 +710,7 @@ export async function callHubTool(
               ...(typeof args?.scaffoldStarter === "string"
                 ? { scaffoldStarter: args.scaffoldStarter }
                 : {}),
+              ...(args?.verify === true ? { verify: true } : {}),
             }),
           );
         }

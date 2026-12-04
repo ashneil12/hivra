@@ -1835,6 +1835,19 @@ test("HubClient, MCP tools, and CLI commands manage Hermes instances and Custom 
       () => runCli(["services", "create", "--name", "Tasks", "--slug", "tasks", "--port", "8100"], { cliDir, fetchImpl }),
       /--instance/,
     );
+
+    let createVerifyOut = "";
+    const createVerifyExit = await runCli(
+      ["services", "create", "--instance", "Pro Hermes", "--name", "Tasks", "--slug", "tasks", "--port", "8100", "--verify", "--json"],
+      {
+        cliDir,
+        fetchImpl,
+        stdout: { write: (s) => { createVerifyOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(createVerifyExit, 0);
+    assert.ok(seen.some((s) => s.method === "POST" && s.body?.verify === true));
   } finally {
     rmSync(cliDir, { recursive: true, force: true });
   }

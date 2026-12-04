@@ -63,7 +63,7 @@ import { lastTabFor } from "@/lib/workspace/recents";
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
 import { useRecordVisit } from "@/components/workspace/useRecordVisit";
 import { ChannelConnectNudge } from "@/components/hivra/ChannelConnectNudge";
-import { UpgradePaywallModal } from "@/components/billing/UpgradePaywallModal";
+const UpgradePaywallModal = dynamic(() => import("@/components/billing/UpgradePaywallModal").then((m) => m.UpgradePaywallModal), { ssr: false });
 import { clientLog } from "@/lib/client/logger";
 import { agentActivityPresentation } from "@/lib/hivra/agent-activity";
 import { GOALS } from "@/lib/hivra/agent-identity";

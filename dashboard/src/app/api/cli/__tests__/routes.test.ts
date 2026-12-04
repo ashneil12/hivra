@@ -355,9 +355,14 @@ describe("/api/cli/* routes", () => {
     expect(inspected.status).toBe(200);
     expect((await inspected.json()).data.observation).toEqual({ running: true });
 
-    // Stop via PATCH and delete via DELETE
+    // Stop via PATCH and delete via DELETE — internal columns must be stripped
     mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:manage"] });
-    mockMutateGvisor.mockResolvedValueOnce({ status: "stopped" });
+    mockMutateGvisor.mockResolvedValueOnce({
+      id: "00000000-0000-4000-8000-000000000077",
+      status: "stopped",
+      proxmox_host: "internal-node",
+      llm_api_key_encrypted: "enc-secret",
+    });
     const stopped = await patchComputerById(
       new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077", {
         method: "PATCH",
@@ -367,9 +372,16 @@ describe("/api/cli/* routes", () => {
       { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000077" }) },
     );
     expect(stopped.status).toBe(200);
+    const stoppedBody = await stopped.json();
+    expect(stoppedBody.data.result.proxmox_host).toBeUndefined();
+    expect(stoppedBody.data.result.llm_api_key_encrypted).toBeUndefined();
 
     mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:manage"] });
-    mockMutateGvisor.mockResolvedValueOnce({ status: "deleted" });
+    mockMutateGvisor.mockResolvedValueOnce({
+      id: "00000000-0000-4000-8000-000000000077",
+      status: "deleted",
+      proxmox_host: "internal-node",
+    });
     const deleted = await deleteComputerById(
       new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077", {
         method: "DELETE",

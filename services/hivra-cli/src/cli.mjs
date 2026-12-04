@@ -62,6 +62,7 @@ const BOOLEAN_FLAGS = new Set([
   "enabled",
   "disabled",
   "clear-cmd",
+  "verify",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -805,6 +806,7 @@ export async function runCli(
         ...(typeof flags.cmd === "string" ? { startCommand: flags.cmd } : {}),
         ...(typeof flags.dir === "string" ? { workingDir: flags.dir } : {}),
         ...(typeof flags.starter === "string" ? { scaffoldStarter: flags.starter } : {}),
+        ...(flags.verify === true ? { verify: true } : {}),
       });
       emit(res, { json, stdout });
       return 0;

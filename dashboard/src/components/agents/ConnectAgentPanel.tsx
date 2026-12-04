@@ -34,7 +34,7 @@ interface MintedAgentKey {
 }
 
 type PresetId = 'standard' | 'readonly' | 'full';
-type ClientTab = 'claude' | 'cursor' | 'codex' | 'curl';
+type ClientTab = 'claude' | 'cursor' | 'opencode' | 'codex' | 'curl';
 
 const SCOPE_PRESETS: Record<
   PresetId,
@@ -107,6 +107,23 @@ function buildClientSnippet(
       2,
     );
   }
+  if (tab === 'opencode') {
+    return JSON.stringify(
+      {
+        mcp: {
+          hivra: {
+            type: 'remote',
+            url: mcpUrl,
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
   if (tab === 'codex') {
     return `# Add to ~/.codex/config.toml
 [mcp_servers.hivra]
@@ -136,8 +153,10 @@ function formatShortDate(iso: string | null): string {
 
 export function ConnectAgentPanel({
   initialKeys = [],
+  initialMcpUrl = 'https://hivra.cloud/api/cli/mcp',
 }: {
   initialKeys?: AgentKeySummary[];
+  initialMcpUrl?: string;
 }) {
   const [keys, setKeys] = useState<AgentKeySummary[]>(initialKeys);
   const [loading, setLoading] = useState(false);
@@ -150,6 +169,8 @@ export function ConnectAgentPanel({
   const [activeTab, setActiveTab] = useState<ClientTab>('claude');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [testingMcp, setTestingMcp] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const loadSeqRef = useRef(0);
 
   const loadKeys = useCallback(async () => {
@@ -216,12 +237,51 @@ export function ConnectAgentPanel({
         return;
       }
       setMinted(json.data);
+      setTestResult(null);
       setLabel('');
       await loadKeys();
     } catch {
       setError('Network error while creating agent key.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    if (!minted || testingMcp) return;
+    setTestingMcp(true);
+    setTestResult(null);
+    try {
+      const res = await fetch('/api/cli/mcp', {
+        method: 'POST',
+        credentials: 'omit',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${minted.token}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        result?: { tools?: unknown[] };
+        error?: string | { message?: string };
+      };
+      if (!res.ok) {
+        const msg =
+          typeof json.error === 'string'
+            ? json.error
+            : json.error?.message || `Verification failed (HTTP ${res.status}).`;
+        setTestResult({ ok: false, message: msg });
+        return;
+      }
+      const count = Array.isArray(json.result?.tools) ? json.result.tools.length : 0;
+      setTestResult({
+        ok: true,
+        message: `Connected — ${count} MCP tools verified and ready.`,
+      });
+    } catch {
+      setTestResult({ ok: false, message: 'Network error while testing Remote MCP.' });
+    } finally {
+      setTestingMcp(false);
     }
   };
 
@@ -288,9 +348,46 @@ export function ConnectAgentPanel({
               Create an Agent Key (Remote MCP &amp; REST API)
             </h2>
             <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', opacity: 0.78 }}>
-              Works with Claude Code, Cursor, Codex, Windsurf, Antigravity, OpenCode, Hermes, or any HTTP MCP client on your computer — no extra installs required.
+              Works with Claude Code, Cursor, Codex, OpenCode, Windsurf, Antigravity, Hermes, or any HTTP MCP client on your computer — no extra installs required.
             </p>
           </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.6rem',
+            flexWrap: 'wrap',
+            padding: '0.55rem 0.75rem',
+            borderRadius: '0.6rem',
+            border: '1px solid var(--border-subtle, rgba(128,128,128,0.22))',
+            fontSize: '0.8rem',
+          }}
+        >
+          <span style={{ overflowWrap: 'anywhere' }}>
+            <strong>Remote MCP URL:</strong> <code>{initialMcpUrl}</code>
+          </span>
+          <button
+            type="button"
+            onClick={() => void copyText('mcp-url', initialMcpUrl)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+              padding: '0.25rem 0.55rem',
+              borderRadius: '0.45rem',
+              border: '1px solid var(--border-subtle, rgba(128,128,128,0.28))',
+              background: 'transparent',
+              color: 'inherit',
+              fontSize: '0.74rem',
+              cursor: 'pointer',
+            }}
+          >
+            {copiedId === 'mcp-url' ? <Check size={12} /> : <Copy size={12} />}
+            {copiedId === 'mcp-url' ? 'Copied URL' : 'Copy URL'}
+          </button>
         </div>
 
         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
@@ -401,6 +498,28 @@ export function ConnectAgentPanel({
                 Key ready ({minted.label}) — shown once
               </strong>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              disabled={testingMcp}
+              onClick={() => void handleTestConnection()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.35rem 0.7rem',
+                borderRadius: '0.5rem',
+                border: '1px solid var(--accent-primary, #10b981)',
+                background: 'rgba(16, 185, 129, 0.14)',
+                color: 'inherit',
+                fontSize: '0.78rem',
+                fontWeight: 500,
+                cursor: testingMcp ? 'wait' : 'pointer',
+              }}
+            >
+              {testingMcp ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+              {testingMcp ? 'Testing...' : 'Test MCP Connection'}
+            </button>
             <button
               type="button"
               onClick={() => void copyText('token', minted.token)}
@@ -420,7 +539,27 @@ export function ConnectAgentPanel({
               {copiedId === 'token' ? <Check size={13} /> : <Copy size={13} />}
               {copiedId === 'token' ? 'Copied key' : 'Copy raw key'}
             </button>
+            </div>
           </div>
+
+          {testResult ? (
+            <div
+              role="status"
+              style={{
+                padding: '0.5rem 0.75rem',
+                borderRadius: '0.55rem',
+                fontSize: '0.8rem',
+                border: testResult.ok
+                  ? '1px solid rgba(16, 185, 129, 0.45)'
+                  : '1px solid rgba(239, 68, 68, 0.4)',
+                background: testResult.ok
+                  ? 'rgba(16, 185, 129, 0.1)'
+                  : 'rgba(239, 68, 68, 0.08)',
+              }}
+            >
+              {testResult.message}
+            </div>
+          ) : null}
 
           <p style={{ margin: 0, fontSize: '0.82rem', opacity: 0.85 }}>
             Copy this setup into your agent now. For security, Hivra stores only a SHA-256 hash and cannot display the raw key again.
@@ -431,6 +570,7 @@ export function ConnectAgentPanel({
               [
                 ['claude', 'Claude Code'],
                 ['cursor', 'Cursor / MCP JSON'],
+                ['opencode', 'OpenCode'],
                 ['codex', 'Codex'],
                 ['curl', 'cURL / REST'],
               ] as const

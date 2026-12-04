@@ -36,15 +36,26 @@ import {
   type CustomServicesInstanceRow,
 } from "@/app/api/instances/[id]/custom-services/_shared";
 
-export const CreateCustomServiceInputSchema = z.object({
-  name: z.string().min(1).max(64),
-  slug: z.string().min(1).max(32),
-  port: z.coerce.number().int(),
-  startCommand: z.string().max(1000).optional().nullable(),
-  workingDir: z.string().max(256).optional().nullable(),
-  enabled: z.boolean().optional(),
-  scaffoldStarter: z.enum(CUSTOM_SERVICE_STARTERS).optional(),
-});
+const StrictPortSchema = z.preprocess((val) => {
+  if (typeof val === "number") return val;
+  if (typeof val === "string" && /^\d{1,5}$/.test(val.trim())) {
+    return Number(val.trim());
+  }
+  return val;
+}, z.number().int());
+
+export const CreateCustomServiceInputSchema = z
+  .object({
+    name: z.string().min(1).max(64),
+    slug: z.string().min(1).max(32),
+    port: StrictPortSchema,
+    startCommand: z.string().max(1000).optional().nullable(),
+    workingDir: z.string().max(256).optional().nullable(),
+    enabled: z.boolean().optional(),
+    scaffoldStarter: z.enum(CUSTOM_SERVICE_STARTERS).optional(),
+    verify: z.boolean().optional(),
+  })
+  .strict();
 
 export type CreateCustomServiceInput = z.infer<typeof CreateCustomServiceInputSchema>;
 
@@ -52,13 +63,14 @@ export const UpdateCustomServiceInputSchema = z
   .object({
     name: z.string().min(1).max(64).optional(),
     slug: z.string().min(1).max(32).optional(),
-    port: z.coerce.number().int().optional(),
+    port: StrictPortSchema.optional(),
     startCommand: z.string().max(1000).optional().nullable(),
     workingDir: z.string().max(256).optional().nullable(),
     enabled: z.boolean().optional(),
     rotateToken: z.boolean().optional(),
     restart: z.boolean().optional(),
   })
+  .strict()
   .refine(
     (v) =>
       v.name !== undefined ||
@@ -113,6 +125,10 @@ const PUBLIC_INSTANCE_SELECT = [
 ].join(", ");
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function escapeIlikeExact(raw: string): string {
+  return raw.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
 
 export async function listHermesInstancesForUser(
   userId: string,
@@ -204,16 +220,14 @@ export async function resolveOwnedHermesInstanceForUser(
     .select(CUSTOM_SERVICES_SELECT)
     .eq("user_id", userId)
     .neq("status", "deleted")
-    .limit(100);
+    .ilike("name", escapeIlikeExact(key))
+    .limit(2);
 
   if (error || !Array.isArray(data)) {
     return { ok: false, status: 404, error: "Instance not found" };
   }
 
-  const needle = key.toLowerCase();
-  const matches = (data as unknown as CustomServicesInstanceRow[]).filter(
-    (row) => typeof row.name === "string" && row.name.trim().toLowerCase() === needle,
-  );
+  const matches = data as unknown as CustomServicesInstanceRow[];
 
   if (matches.length === 0) {
     return { ok: false, status: 404, error: "Instance not found" };
@@ -332,14 +346,16 @@ export async function createCustomServiceForUser(
   userId: string,
   instanceIdOrName: string,
   input: CreateCustomServiceInput,
-  options: { allowNameLookup?: boolean } = {},
+  options: { allowNameLookup?: boolean; verifyDelayMs?: number } = {},
 ): Promise<
   ServiceResult<{
     service: CustomServicePublicWithUrl;
     authToken: string;
     endpointUrl: string | null;
+    healthUrl: string | null;
     supervisorUpgraded: boolean;
     starterScaffolded: StarterScaffoldState;
+    liveStatus?: CustomServiceProbeResult;
   }>
 > {
   const tierCheck = await isProTierUser(userId);
@@ -389,6 +405,38 @@ export async function createCustomServiceForUser(
 
   const gatewayBaseUrl = resolveGatewayBaseUrl(instance);
   const endpointUrl = buildCustomServiceEndpointUrl(gatewayBaseUrl, stored.slug);
+  const healthUrl = endpointUrl ? `${endpointUrl}/health` : null;
+
+  let liveStatus: CustomServiceProbeResult | undefined;
+  if (input.verify && stored.enabled && supabaseAdmin) {
+    const delayMs = options.verifyDelayMs ?? 1_500;
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    const ipv4 = await resolveInstanceIpv4(instance, supabaseAdmin);
+    if (ipv4) {
+      const sshOptions = getInstanceSshOptions(instance);
+      const probeResult = await sshExec(
+        ipv4,
+        buildCustomServicesProbeScript({
+          containerName: `agent-${instance.id}`,
+          services: [toPublicCustomService(stored)],
+        }),
+        { timeoutMs: 15_000, ...(sshOptions ?? {}) },
+      ).catch(() => null);
+      if (probeResult?.ok) {
+        const parsedProbe = parseCustomServicesProbeOutput(probeResult.stdout);
+        const entry = parsedProbe[stored.slug];
+        if (entry) {
+          liveStatus = {
+            listening: entry.listening,
+            loopbackOnly: entry.loopbackOnly === true,
+            logTail: redactSensitiveCommandOutput(entry.logTail, 2000),
+          };
+        }
+      }
+    }
+  }
 
   return {
     ok: true,
@@ -399,8 +447,10 @@ export async function createCustomServiceForUser(
       },
       authToken: token,
       endpointUrl,
+      healthUrl,
       supervisorUpgraded: applied.supervisorUpgraded,
       starterScaffolded: applied.starterScaffolded,
+      ...(liveStatus ? { liveStatus } : {}),
     },
   };
 }
@@ -415,6 +465,7 @@ export async function updateCustomServiceForUser(
   ServiceResult<{
     service: CustomServicePublicWithUrl;
     endpointUrl: string | null;
+    healthUrl: string | null;
     authToken?: string;
     restarted?: boolean;
     supervisorUpgraded: boolean;
@@ -515,6 +566,7 @@ export async function updateCustomServiceForUser(
 
   const gatewayBaseUrl = resolveGatewayBaseUrl(instance);
   const endpointUrl = buildCustomServiceEndpointUrl(gatewayBaseUrl, updatedService.slug);
+  const healthUrl = endpointUrl ? `${endpointUrl}/health` : null;
 
   return {
     ok: true,
@@ -524,6 +576,7 @@ export async function updateCustomServiceForUser(
         endpointUrl,
       },
       endpointUrl,
+      healthUrl,
       ...(rotatedToken ? { authToken: rotatedToken } : {}),
       ...(input.restart ? { restarted: true } : {}),
       supervisorUpgraded: applied.supervisorUpgraded,
