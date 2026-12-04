@@ -5,7 +5,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { Loader2, Maximize2, Minimize2, MonitorUp, RefreshCw, ShieldCheck } from "lucide-react";
 import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
-import { useInertOutside } from "./HivraRemoteDesktop";
+import { useInertOutside } from "@/hooks/primitives/use-inert-outside";
 
 import {
   activateNativeOmarchyDesktop,

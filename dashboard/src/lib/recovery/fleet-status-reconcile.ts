@@ -570,23 +570,64 @@ export async function runFleetStatusReconcile(): Promise<FleetStatusReconcileSum
     return { reconciled, errors };
   };
 
-  for (const host of hosts) {
-    // Pull the parked + stuck-archiving rows first: if the host has neither,
-    // there is nothing to reconcile and we can skip the SSH round-trip.
-    let pausedRows: InactivityPausedRow[];
-    let archivingRows: InactivityPausedRow[];
-    try {
-      pausedRows = await loadInactivityPausedRowsForHost(supabase, host.id);
-      archivingRows = await loadStuckArchivingRowsForHost(
-        supabase,
-        host.id,
-        stuckArchivingCutoffIso,
-      );
-    } catch (err) {
+  type HostDiscoveryOutcome =
+    | { kind: "db_error"; hostId: string; reason: string }
+    | { kind: "empty"; hostId: string }
+    | {
+        kind: "discovered";
+        hostId: string;
+        pausedRows: InactivityPausedRow[];
+        archivingRows: InactivityPausedRow[];
+        discovery: Awaited<ReturnType<typeof discoverRunningVmidsForHost>>;
+      };
+
+  const HOST_DISCOVERY_CONCURRENCY = 6;
+  const discoveryOutcomes = new Array<HostDiscoveryOutcome>(hosts.length);
+  let nextHostIndex = 0;
+  const workerCount = Math.min(HOST_DISCOVERY_CONCURRENCY, hosts.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextHostIndex;
+        nextHostIndex += 1;
+        if (idx >= hosts.length) return;
+        const host = hosts[idx];
+        let pausedRows: InactivityPausedRow[];
+        let archivingRows: InactivityPausedRow[];
+        try {
+          [pausedRows, archivingRows] = await Promise.all([
+            loadInactivityPausedRowsForHost(supabase, host.id),
+            loadStuckArchivingRowsForHost(supabase, host.id, stuckArchivingCutoffIso),
+          ]);
+        } catch (err) {
+          discoveryOutcomes[idx] = {
+            kind: "db_error",
+            hostId: host.id,
+            reason: err instanceof Error ? err.message : String(err),
+          };
+          continue;
+        }
+        if (pausedRows.length === 0 && archivingRows.length === 0) {
+          discoveryOutcomes[idx] = { kind: "empty", hostId: host.id };
+          continue;
+        }
+        const discovery = await discoverRunningVmidsForHost(host.id);
+        discoveryOutcomes[idx] = {
+          kind: "discovered",
+          hostId: host.id,
+          pausedRows,
+          archivingRows,
+          discovery,
+        };
+      }
+    }),
+  );
+
+  for (const outcome of discoveryOutcomes) {
+    if (outcome.kind === "db_error") {
       summary.hostsSkipped += 1;
-      const reason = err instanceof Error ? err.message : String(err);
       summary.hosts.push({
-        hostId: host.id,
+        hostId: outcome.hostId,
         pausedRows: 0,
         driftDetected: 0,
         reconciled: 0,
@@ -594,21 +635,21 @@ export async function runFleetStatusReconcile(): Promise<FleetStatusReconcileSum
         archivingReconciled: 0,
         errors: 0,
         skipped: true,
-        skipReason: reason,
+        skipReason: outcome.reason,
       });
       log.warn("fleet-status-reconcile: db lookup failed", {
         source: SOURCE,
         failureType: "fleet_status_reconcile_db_lookup_failed",
-        hostId: host.id,
-        reason,
+        hostId: outcome.hostId,
+        reason: outcome.reason,
       });
       continue;
     }
 
-    if (pausedRows.length === 0 && archivingRows.length === 0) {
+    if (outcome.kind === "empty") {
       summary.hostsScanned += 1;
       summary.hosts.push({
-        hostId: host.id,
+        hostId: outcome.hostId,
         pausedRows: 0,
         driftDetected: 0,
         reconciled: 0,
@@ -620,11 +661,11 @@ export async function runFleetStatusReconcile(): Promise<FleetStatusReconcileSum
       continue;
     }
 
-    const discovery = await discoverRunningVmidsForHost(host.id);
+    const { hostId, pausedRows, archivingRows, discovery } = outcome;
     if (!discovery.ok) {
       summary.hostsSkipped += 1;
       summary.hosts.push({
-        hostId: host.id,
+        hostId,
         pausedRows: pausedRows.length,
         driftDetected: 0,
         reconciled: 0,
@@ -637,16 +678,16 @@ export async function runFleetStatusReconcile(): Promise<FleetStatusReconcileSum
       log.warn("fleet-status-reconcile: host skipped", {
         source: SOURCE,
         failureType: "fleet_status_reconcile_host_skipped",
-        hostId: host.id,
+        hostId,
         reason: discovery.reason,
       });
       continue;
     }
 
     // Both repairs key off the SAME live running set (one qm list per host).
-    const drifts = computeDriftsForHost(host.id, pausedRows, discovery.running);
+    const drifts = computeDriftsForHost(hostId, pausedRows, discovery.running);
     const archivingDrifts = computeDriftsForHost(
-      host.id,
+      hostId,
       archivingRows,
       discovery.running,
     );
@@ -665,7 +706,7 @@ export async function runFleetStatusReconcile(): Promise<FleetStatusReconcileSum
     summary.errors += inactivityOutcome.errors + archivingOutcome.errors;
 
     summary.hosts.push({
-      hostId: host.id,
+      hostId,
       pausedRows: pausedRows.length,
       driftDetected: drifts.length,
       reconciled: inactivityOutcome.reconciled,

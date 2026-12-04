@@ -85,89 +85,101 @@ async function handle(req: NextRequest) {
   const markResults = { free_marked: 0, paid_marked: 0, failed: 0 };
 
   if (enabled) {
-    const { data: freeCandidates, error: freeErr } = await supabaseAdmin
-      .from("hermes_instances")
-      .select("id, archived_at")
-      .eq("lifecycle_state", "cold_archived")
-      .is("lifecycle_substate", null)
-      .eq("resource_tier", "credit_base")
-      .lt("archived_at", freeMarkBefore)
-      .is("scheduled_deletion_at", null)
-      .is("deleted_at", null)
-      .limit(batchSize);
-    if (freeErr) return apiError(`free-tier candidate query failed: ${freeErr.message}`, 500);
-
-    for (const row of (freeCandidates ?? []) as Array<{ id: string; archived_at: string | null }>) {
-      if (!row.archived_at) continue;
-      const scheduled = new Date(new Date(row.archived_at).getTime() + freeDays * day).toISOString();
-      const upd = await supabaseAdmin
+    const [
+      { data: freeCandidates, error: freeErr },
+      { data: paidCandidates, error: paidErr },
+    ] = await Promise.all([
+      supabaseAdmin
         .from("hermes_instances")
-        .update({
-          lifecycle_state: "pending_deletion",
-          scheduled_deletion_at: scheduled,
-          last_lifecycle_transition_at: new Date().toISOString(),
-        })
-        .eq("id", row.id)
+        .select("id, archived_at")
         .eq("lifecycle_state", "cold_archived")
         .is("lifecycle_substate", null)
-        .select("id")
-        .maybeSingle();
-      if (upd.error) {
-        markResults.failed += 1;
-        log.warn("mark for deletion failed", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          failureType: "cold_mark_failed",
-          tier: "free",
-          message: upd.error.message,
-        });
-      } else if (upd.data) {
-        markResults.free_marked += 1;
-      }
-    }
-
-    const { data: paidCandidates, error: paidErr } = await supabaseAdmin
-      .from("hermes_instances")
-      .select("id, user_id, archived_at, resource_tier, entitlement_state")
-      .eq("lifecycle_state", "cold_archived")
-      .is("lifecycle_substate", null)
-      .neq("resource_tier", "credit_base")
-      .eq("entitlement_state", "suspended")
-      .lt("archived_at", paidMarkBefore)
-      .is("scheduled_deletion_at", null)
-      .is("deleted_at", null)
-      .limit(batchSize);
+        .eq("resource_tier", "credit_base")
+        .lt("archived_at", freeMarkBefore)
+        .is("scheduled_deletion_at", null)
+        .is("deleted_at", null)
+        .limit(batchSize),
+      supabaseAdmin
+        .from("hermes_instances")
+        .select("id, user_id, archived_at, resource_tier, entitlement_state")
+        .eq("lifecycle_state", "cold_archived")
+        .is("lifecycle_substate", null)
+        .neq("resource_tier", "credit_base")
+        .eq("entitlement_state", "suspended")
+        .lt("archived_at", paidMarkBefore)
+        .is("scheduled_deletion_at", null)
+        .is("deleted_at", null)
+        .limit(batchSize),
+    ]);
+    if (freeErr) return apiError(`free-tier candidate query failed: ${freeErr.message}`, 500);
     if (paidErr) return apiError(`paid-tier candidate query failed: ${paidErr.message}`, 500);
 
-    for (const row of (paidCandidates ?? []) as Array<{ id: string; user_id?: string | null; archived_at: string | null }>) {
-      if (!row.archived_at) continue;
-      if (row.user_id && (await hasAnyPaidEntitlement(row.user_id))) continue;
-      const scheduled = new Date(new Date(row.archived_at).getTime() + paidDays * day).toISOString();
-      const upd = await supabaseAdmin
-        .from("hermes_instances")
-        .update({
-          lifecycle_state: "pending_deletion",
-          scheduled_deletion_at: scheduled,
-          last_lifecycle_transition_at: new Date().toISOString(),
-        })
-        .eq("id", row.id)
-        .eq("lifecycle_state", "cold_archived")
-        .is("lifecycle_substate", null)
-        .select("id")
-        .maybeSingle();
-      if (upd.error) {
-        markResults.failed += 1;
-        log.warn("mark for deletion failed", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          failureType: "cold_mark_failed",
-          tier: "paid",
-          message: upd.error.message,
-        });
-      } else if (upd.data) {
-        markResults.paid_marked += 1;
+    const MARK_CONCURRENCY = 6;
+    const paidEntitlementByUser = new Map<string, Promise<boolean>>();
+    const checkPaidEntitlement = (userId: string): Promise<boolean> => {
+      let pending = paidEntitlementByUser.get(userId);
+      if (!pending) {
+        pending = hasAnyPaidEntitlement(userId);
+        paidEntitlementByUser.set(userId, pending);
       }
-    }
+      return pending;
+    };
+
+    type MarkTask =
+      | { tier: "free"; row: { id: string; archived_at: string | null } }
+      | { tier: "paid"; row: { id: string; user_id?: string | null; archived_at: string | null } };
+
+    const markTasks: MarkTask[] = [
+      ...((freeCandidates ?? []) as Array<{ id: string; archived_at: string | null }>)
+        .filter((row) => Boolean(row.archived_at))
+        .map((row): MarkTask => ({ tier: "free", row })),
+      ...((paidCandidates ?? []) as Array<{ id: string; user_id?: string | null; archived_at: string | null }>)
+        .filter((row) => Boolean(row.archived_at))
+        .map((row): MarkTask => ({ tier: "paid", row })),
+    ];
+
+    let nextMarkIndex = 0;
+    const markWorkerCount = Math.min(MARK_CONCURRENCY, markTasks.length);
+    await Promise.all(
+      Array.from({ length: markWorkerCount }, async () => {
+        while (true) {
+          const idx = nextMarkIndex;
+          nextMarkIndex += 1;
+          if (idx >= markTasks.length) return;
+          const task = markTasks[idx];
+          if (task.tier === "paid" && task.row.user_id && (await checkPaidEntitlement(task.row.user_id))) {
+            continue;
+          }
+          const retentionDays = task.tier === "free" ? freeDays : paidDays;
+          const scheduled = new Date(new Date(task.row.archived_at!).getTime() + retentionDays * day).toISOString();
+          const upd = await db
+            .from("hermes_instances")
+            .update({
+              lifecycle_state: "pending_deletion",
+              scheduled_deletion_at: scheduled,
+              last_lifecycle_transition_at: new Date().toISOString(),
+            })
+            .eq("id", task.row.id)
+            .eq("lifecycle_state", "cold_archived")
+            .is("lifecycle_substate", null)
+            .select("id")
+            .maybeSingle();
+          if (upd.error) {
+            markResults.failed += 1;
+            log.warn("mark for deletion failed", {
+              source: LOG_SOURCE,
+              instanceId: task.row.id,
+              failureType: "cold_mark_failed",
+              tier: task.tier,
+              message: upd.error.message,
+            });
+          } else if (upd.data) {
+            if (task.tier === "free") markResults.free_marked += 1;
+            else markResults.paid_marked += 1;
+          }
+        }
+      }),
+    );
   }
 
   // Pass B: purge expired rows
