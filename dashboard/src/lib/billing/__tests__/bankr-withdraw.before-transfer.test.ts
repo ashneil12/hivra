@@ -112,8 +112,9 @@ it("keeps the in-flight claim held when the transfer throws after it may have re
   });
   expect(result).toMatchObject({ status: "transfer_failed", transferMayHaveBeenSent: true });
   expect(result.errorMessage).toMatch(/pending verification/);
-  // Nothing may release or finalize the claim: a release lets a retry send twice.
-  expect(mockClaimUpdates).toEqual([]);
+  // Only the pre-broadcast stage stamp may run; nothing may release or finalize the claim.
+  expect(mockClaimUpdates).toEqual([expect.objectContaining({ stage: "broadcast_attempted" })]);
+  expect(mockClaimUpdates[0]).not.toHaveProperty("status");
 });
 
 it("releases the claim only when Bankr refused the transfer with a 4xx answer", async () => {
@@ -130,7 +131,10 @@ it("releases the claim only when Bankr refused the transfer with a 4xx answer", 
   });
   expect(result).toMatchObject({ status: "transfer_failed" });
   expect(result.transferMayHaveBeenSent).toBeUndefined();
-  expect(mockClaimUpdates).toEqual([expect.objectContaining({ status: "failed" })]);
+  expect(mockClaimUpdates).toEqual([
+    expect.objectContaining({ stage: "broadcast_attempted" }),
+    expect.objectContaining({ status: "failed" }),
+  ]);
 });
 
 it("sends nothing and cancels the claim when the hook throws", async () => {

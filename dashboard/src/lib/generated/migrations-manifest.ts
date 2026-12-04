@@ -606,4 +606,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261203190000", name: "lock_down_pool_pref_and_lab_grants" },
   { version: "20261203193000", name: "managed_venice_token_debit_reservation_guard" },
   { version: "20261203193100", name: "signup_risk_unique_card_fingerprint" },
+  { version: "20261204034000", name: "bankr_withdrawals_stage_guard" },
 ];
