@@ -59,9 +59,10 @@ export function collectLocalCapabilities({ lidClosedAwake = false, includeTools 
   const platform = normalizePlatform(process.platform);
   const cpuCores = os.cpus().length;
   const memoryGb = Math.max(1, Math.round(os.totalmem() / (1024 ** 3)));
-  const dockerAvailable = commandSucceeds("docker", ["--version"]);
+  const detectedTools = detectInstalledTools();
+  const dockerAvailable = detectedTools.includes("docker");
   const wslAvailable = platform === "windows" ? commandSucceeds("wsl", ["--status"]) : false;
-  const installedTools = includeTools ? detectInstalledTools() : [];
+  const installedTools = includeTools ? detectedTools : [];
   const gpu = includeTools ? detectGpuInfo() : null;
 
   return {

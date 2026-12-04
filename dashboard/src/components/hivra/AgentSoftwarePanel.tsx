@@ -13,7 +13,9 @@ import { useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import type { HivraAgent } from "@/lib/hivra/agent-api";
-import { agentSoftwareSubject, type AgentAppName, type AgentSoftwareUpdateReport, type AgentSoftwareView } from "@/lib/hivra/agent-cli-status";
+import { agentSoftwareSubject, type AgentAppName, type AgentSoftwareView } from "@/lib/hivra/agent-cli-status";
+import { agentSoftwareUpdateError, type AgentSoftwareUpdateOutcome, type SoftwareRecovery } from "./agent-software-helpers";
+export { agentSoftwareUpdateError, type AgentSoftwareUpdateOutcome, type SoftwareRecovery };
 import { agentSoftwareDisplayName, agentSoftwareVersionName } from "@/lib/hivra/agent-software-names";
 import { useAgentSoftware } from "./useAgentSoftware";
 import { agentSoftwareCovered } from "./AgentSoftwareChip";
@@ -22,11 +24,6 @@ import {
   manageButtonDark, manageButtonGhost, manageCard, manageDisabled, manageError, manageLabel, manageMuted, manageSpin, manageValue,
 } from "./manage/manage-styles";
 
-/** What the update Manage ran came back with (the lifecycle route's answer). */
-export type AgentSoftwareUpdateOutcome =
-  | { ok: true; report: AgentSoftwareUpdateReport | null }
-  | { ok: false; message: string; code: string | null };
-
 /** When Hivra last read the computer, in the viewer's own date and time. */
 function checkedAt(iso: string | null): string {
   const at = iso ? new Date(iso) : null;
@@ -34,31 +31,7 @@ function checkedAt(iso: string | null): string {
   return `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
 }
 
-/**
- * An update's refusal in the owner's words, by the route's code: for this
- * card's Update and for Manage's Update connection service, which runs the
- * same update. Any other code keeps the route's own message.
- */
-export function agentSoftwareUpdateError(code: string | null, message: string, myServer: boolean, subject: "agent" | "computer" = "agent"): string {
-  switch (code) {
-    case "host_not_ready":
-      return myServer
-        ? "Prepare My server with Hivra's current setup, then try again. Nothing was changed."
-        : "Hivra hasn't finished preparing this update yet. Nothing was changed. Try again later.";
-    case "busy": return `Another action is running on this ${subject}. Try again when it finishes.`;
-    case "not_running": return `Start this ${subject} first.`;
-    case "unverified": return "Hivra couldn't confirm the update finished. Check again in a minute.";
-    default: return message;
-  }
-}
-
 type Action = { label: string; primary: boolean } | null;
-
-/**
- * Where Manage already lets the person fix a computer whose update failed and
- * could not be undone: restore points (Recovery) or Force restart (Advanced).
- */
-export type SoftwareRecovery = { kind: "restore" | "force-restart"; open: () => void };
 
 /** The next steps after an update that failed and could not be undone. */
 function brokenUpdateNextStep(recovery: SoftwareRecovery | null): string {

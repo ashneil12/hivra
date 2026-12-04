@@ -161,22 +161,56 @@ const eslintConfig = defineConfig([
 
 eslintConfig.push(
   {
-    files: ["**/src/components/**/*.ts", "**/src/components/**/*.tsx", "**/src/lib/client/**/*.ts", "**/src/lib/client/**/*.tsx"],
-    ignores: ["**/__tests__/**", "**/__mocks__/**", "**/*.test.ts", "**/*.test.tsx"],
+    files: [
+      "**/src/components/**/*.ts",
+      "**/src/components/**/*.tsx",
+      "**/src/hooks/**/*.ts",
+      "**/src/hooks/**/*.tsx",
+      "**/src/lib/client/**/*.ts",
+      "**/src/lib/client/**/*.tsx",
+    ],
+    ignores: ["**/__tests__/**", "**/__mocks__/**", "**/e2e/**", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx"],
     rules: {
       "hivra-ratchet/no-server-import-in-client": "error",
     },
   },
   {
-    files: ["**/src/lib/services/**/*.ts", "**/src/app/api/**/*.ts"],
-    ignores: ["**/__tests__/**", "**/__mocks__/**", "**/*.test.ts", "**/*.test.tsx"],
+    files: [
+      "**/src/lib/services/**/*.ts",
+      "**/src/lib/billing/**/*.ts",
+      "**/src/lib/hetzner/**/*.ts",
+      "**/src/lib/proxmox/**/*.ts",
+      "**/src/lib/recovery/**/*.ts",
+      "**/src/lib/ops/**/*.ts",
+      "**/src/app/api/**/*.ts",
+    ],
+    ignores: ["**/__tests__/**", "**/__mocks__/**", "**/e2e/**", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx"],
     rules: {
       "hivra-ratchet/no-ui-import-in-services": "error",
     },
   },
   {
-    files: ["**/src/components/**/*.ts", "**/src/components/**/*.tsx", "**/src/app/**/*.ts", "**/src/app/**/*.tsx"],
-    ignores: ["**/src/app/api/**", "**/src/hooks/primitives/**", "**/__tests__/**", "**/__mocks__/**", "**/*.test.ts", "**/*.test.tsx"],
+    files: [
+      "**/src/components/**/*.ts",
+      "**/src/components/**/*.tsx",
+      "**/src/app/**/*.ts",
+      "**/src/app/**/*.tsx",
+      "**/src/hooks/**/*.ts",
+      "**/src/hooks/**/*.tsx",
+      "**/src/lib/client/**/*.ts",
+      "**/src/lib/client/**/*.tsx",
+    ],
+    ignores: [
+      "**/src/app/api/**",
+      "**/src/hooks/primitives/**",
+      "**/__tests__/**",
+      "**/__mocks__/**",
+      "**/e2e/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/*.spec.ts",
+      "**/*.spec.tsx",
+    ],
     rules: {
       "hivra-ratchet/no-new-use-effect": "error",
       "hivra-ratchet/no-new-raw-timers": "error",

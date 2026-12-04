@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 import { wakeAgent, type WakeAgentResult } from "@/lib/hivra/agent-api";
 import { consumePrewake } from "@/lib/hivra/prewake-cache";
 import { agentSleepUiEnabled, earlyWakeUiEnabled, type AgentSleepView } from "@/lib/hivra/agent-sleep-ui";
@@ -87,8 +88,7 @@ export function useAgentWake(
   const seenAwakeRef = useRef<string | null>(null);
   // When this agent's sleep was first seen, and how long the server says the wake took.
   const startedRef = useRef<{ agentId: string; at: number; serverMs: number | null } | null>(null);
-  const onWokeRef = useRef(onWoke);
-  useEffect(() => { onWokeRef.current = onWoke; }, [onWoke]);
+  const onWokeRef = useLatestRef(onWoke);
   // With the early_wake switch: a wake request sent while the page reads the agent for the
   // first time, used only if that read finds it asleep.
   const earlyRef = useRef<{ agentId: string; answer: Promise<WakeAgentResult> } | null>(null);
@@ -179,7 +179,7 @@ export function useAgentWake(
         onWokeRef.current(result.sleepGeneration);
       }
     });
-  }, [agentId, view, attempt, resting, loaded, sendOwnsWake]);
+  }, [agentId, view, attempt, resting, loaded, sendOwnsWake, onWokeRef]);
 
   // An agent that napped while the page sat open wakes when its owner comes back.
   useEffect(() => {

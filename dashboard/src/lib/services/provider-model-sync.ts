@@ -184,58 +184,71 @@ export async function syncProviderModelCatalogs(options: {
   const store = options.store ?? new SupabaseProviderModelCatalogStore();
   const providers = options.providers ?? getProvidersForModelSync();
   const checkedAt = (options.now ?? new Date()).toISOString();
-  const results: ProviderModelSyncResult[] = [];
+  const PROVIDER_SYNC_CONCURRENCY = 6;
+  const results = new Array<ProviderModelSyncResult>(providers.length);
+  let nextIdx = 0;
+  const workers = Math.min(PROVIDER_SYNC_CONCURRENCY, providers.length);
 
-  for (const provider of providers) {
-    try {
-      const apiKey = getProviderApiKey(provider);
-      const models = await fetchLiveProviderModels(provider, apiKey);
-      const previous = await store.read(provider);
-      const modelHash = hashProviderModels(models);
-      const changed = previous?.model_hash !== modelHash;
-      const { addedModels, removedModels } = diffModelValues(previous?.models ?? null, models);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (true) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        if (idx >= providers.length) return;
+        const provider = providers[idx];
+        try {
+          const apiKey = getProviderApiKey(provider);
+          const [models, previous] = await Promise.all([
+            fetchLiveProviderModels(provider, apiKey),
+            store.read(provider),
+          ]);
+          const modelHash = hashProviderModels(models);
+          const changed = previous?.model_hash !== modelHash;
+          const { addedModels, removedModels } = diffModelValues(previous?.models ?? null, models);
 
-      await store.write({
-        provider,
-        models,
-        modelHash,
-        addedModels,
-        removedModels,
-        changed,
-        checkedAt,
-        error: null,
-      });
+          await store.write({
+            provider,
+            models,
+            modelHash,
+            addedModels,
+            removedModels,
+            changed,
+            checkedAt,
+            error: null,
+          });
 
-      results.push({
-        provider,
-        checked: true,
-        changed,
-        modelCount: models.length,
-        addedModels,
-        removedModels,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown provider model sync error";
-      // Recording the failure is best effort: if that save fails too, still report
-      // this provider as not checked and keep the rest of the run going.
-      await store.markError(provider, checkedAt, message).catch((markErr: unknown) => {
-        log.warn(
-          "failed to record provider model sync error",
-          { source: "provider-model-sync", failureType: "model_catalog_error_record_failed", provider },
-          markErr
-        );
-      });
-      results.push({
-        provider,
-        checked: false,
-        changed: false,
-        modelCount: 0,
-        addedModels: [],
-        removedModels: [],
-        error: message,
-      });
-    }
-  }
+          results[idx] = {
+            provider,
+            checked: true,
+            changed,
+            modelCount: models.length,
+            addedModels,
+            removedModels,
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Unknown provider model sync error";
+          // Recording the failure is best effort: if that save fails too, still report
+          // this provider as not checked and keep the rest of the run going.
+          await store.markError(provider, checkedAt, message).catch((markErr: unknown) => {
+            log.warn(
+              "failed to record provider model sync error",
+              { source: "provider-model-sync", failureType: "model_catalog_error_record_failed", provider },
+              markErr
+            );
+          });
+          results[idx] = {
+            provider,
+            checked: false,
+            changed: false,
+            modelCount: 0,
+            addedModels: [],
+            removedModels: [],
+            error: message,
+          };
+        }
+      }
+    }),
+  );
 
   return results;
 }

@@ -4,6 +4,7 @@ import { apiError, apiSuccess } from "@/lib/api-response";
 import { verifyBearerHeader } from "@/lib/bearer-auth";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
@@ -12,6 +13,7 @@ import {
 
 const ROUTE = "/api/cron/reconcile-subscription-state";
 const MAX_REVIEW_ENTRIES = 25;
+const OPS_REPORT_CONCURRENCY = 6;
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -67,27 +69,42 @@ export async function GET(req: NextRequest) {
     // branch of the same row instead (occurrence_count bumps; nothing new on
     // the feed), which is the alert-once-per-new-item separation the route's
     // own statelessness cannot provide (the orphaned-instances pattern).
-    for (const entry of allManualReviewEntries) {
-      await reportOpsEvent({
-        source: SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
-        severity: "warn",
-        title: "Paid subscription row needs manual review",
-        message:
-          `A '${entry.plan}' subscription row in status '${entry.status}' cannot be reconciled ` +
-          `against Stripe automatically and keeps its paid access until an operator reviews it` +
-          `${entry.detail ? `: ${entry.detail}` : "."}`,
-        route: ROUTE,
-        userId: entry.userId,
-        metadata: {
-          failureType: "subscription_state_manual_review",
-          plan: entry.plan,
-          status: entry.status,
-          stripeSubscriptionId: entry.stripeSubscriptionId,
-          stripeCustomerId: entry.stripeCustomerId,
-          detail: entry.detail,
-        },
-      });
-    }
+    await runByHostWithConcurrency(
+      allManualReviewEntries,
+      (entry) => entry.userId,
+      async (entry) => {
+        try {
+          await reportOpsEvent({
+            source: SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
+            severity: "warn",
+            title: "Paid subscription row needs manual review",
+            message:
+              `A '${entry.plan}' subscription row in status '${entry.status}' cannot be reconciled ` +
+              `against Stripe automatically and keeps its paid access until an operator reviews it` +
+              `${entry.detail ? `: ${entry.detail}` : "."}`,
+            route: ROUTE,
+            userId: entry.userId,
+            metadata: {
+              failureType: "subscription_state_manual_review",
+              plan: entry.plan,
+              status: entry.status,
+              stripeSubscriptionId: entry.stripeSubscriptionId,
+              stripeCustomerId: entry.stripeCustomerId,
+              detail: entry.detail,
+            },
+          });
+        } catch (reportError) {
+          log.warn("failed to report manual-review ops event", {
+            source: SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
+            route: ROUTE,
+            userId: entry.userId,
+            failureType: "manual_review_ops_event_failed",
+            errorMessage: reportError instanceof Error ? reportError.message : String(reportError),
+          });
+        }
+      },
+      { perHostConcurrency: 1, maxGlobalConcurrency: OPS_REPORT_CONCURRENCY },
+    );
 
     // Warn only when the reconcile actually changed something or errored.
     // manualReview/skippedStaleRow are standing observations (the same

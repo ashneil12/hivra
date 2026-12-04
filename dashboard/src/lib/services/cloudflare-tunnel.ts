@@ -326,16 +326,21 @@ export async function deleteBoxTunnel(
   const cfg = configOverride ?? getTunnelConfig();
   if (!cfg) return;
   try {
-    if (params.hostname) {
-      const search = new URLSearchParams({ type: "CNAME", name: params.hostname });
-      const recs = await cf<Array<{ id: string }>>(cfg, `/zones/${cfg.zoneId}/dns_records?${search.toString()}`).catch(() => []);
-      for (const r of recs) {
-        await cf(cfg, `/zones/${cfg.zoneId}/dns_records/${r.id}`, { method: "DELETE" }).catch((recErr) => {
-          log.warn("cloudflare tunnel teardown: CNAME delete failed", { source: LOG_SOURCE, hostname: params.hostname, dnsRecordId: r.id, error: recErr instanceof Error ? recErr.message : String(recErr) });
-        });
-      }
-    }
-    if (params.tunnelId) await deleteTunnelById(cfg, params.tunnelId);
+    const cnameTask = params.hostname
+      ? (async () => {
+          const search = new URLSearchParams({ type: "CNAME", name: params.hostname! });
+          const recs = await cf<Array<{ id: string }>>(cfg, `/zones/${cfg.zoneId}/dns_records?${search.toString()}`).catch(() => []);
+          await Promise.all(
+            recs.map((r) =>
+              cf(cfg, `/zones/${cfg.zoneId}/dns_records/${r.id}`, { method: "DELETE" }).catch((recErr) => {
+                log.warn("cloudflare tunnel teardown: CNAME delete failed", { source: LOG_SOURCE, hostname: params.hostname, dnsRecordId: r.id, error: recErr instanceof Error ? recErr.message : String(recErr) });
+              }),
+            ),
+          );
+        })()
+      : Promise.resolve();
+    const tunnelTask = params.tunnelId ? deleteTunnelById(cfg, params.tunnelId) : Promise.resolve();
+    await Promise.all([cnameTask, tunnelTask]);
   } catch (err) {
     log.warn("cloudflare tunnel teardown failed; continuing", { source: LOG_SOURCE, error: err instanceof Error ? err.message : String(err) });
   }

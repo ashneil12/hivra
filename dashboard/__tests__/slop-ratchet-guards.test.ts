@@ -24,6 +24,9 @@ ruleTester.run(
       { code: 'import type { Foo } from "@/lib/services/instance-service";' },
       { code: 'import { type Bar } from "@/lib/supabase/admin";' },
       { code: 'import { clientLog } from "@/lib/client/logger";' },
+      { code: 'export type { Foo } from "@/lib/services/instance-service";' },
+      { code: 'export { type Bar } from "@/lib/supabase/admin";' },
+      { code: 'export type * from "@/lib/ops/flags";' },
     ],
     invalid: [
       {
@@ -38,6 +41,18 @@ ruleTester.run(
         code: 'import { sshExec } from "@/lib/hetzner/ssh";',
         errors: [{ message: /Client code must not runtime-import server module/ }],
       },
+      {
+        code: 'export { runSweep } from "@/lib/recovery/dormant-reclaim";',
+        errors: [{ message: /Client code must not runtime-import server module/ }],
+      },
+      {
+        code: 'const mod = import("@/lib/ops/flags");',
+        errors: [{ message: /Client code must not runtime-import server module/ }],
+      },
+      {
+        code: 'export * from "@/lib/ops/flags";',
+        errors: [{ message: /Client code must not runtime-import server module/ }],
+      },
     ],
   }
 );
@@ -49,6 +64,7 @@ ruleTester.run(
     valid: [
       { code: 'import { createAdminClient } from "@/lib/supabase/admin";' },
       { code: 'import type { ReactNode } from "react";' },
+      { code: 'export type * from "@/hooks/useTokenGeoAccess";' },
     ],
     invalid: [
       {
@@ -57,6 +73,18 @@ ruleTester.run(
       },
       {
         code: 'import { HivraChat } from "@/components/hivra/HivraChat";',
+        errors: [{ message: /Server service\/API code must not runtime-import UI module/ }],
+      },
+      {
+        code: 'import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";',
+        errors: [{ message: /Server service\/API code must not runtime-import UI module/ }],
+      },
+      {
+        code: 'export { HivraChat } from "@/components/hivra/HivraChat";',
+        errors: [{ message: /Server service\/API code must not runtime-import UI module/ }],
+      },
+      {
+        code: 'const mod = import("@/components/hivra/HivraChat");',
         errors: [{ message: /Server service\/API code must not runtime-import UI module/ }],
       },
     ],
@@ -117,6 +145,11 @@ ruleTester.run(
         options: [{ baseline: { "*": 1 } }],
         errors: [{ message: /exceeded its ratcheted raw-timer ceiling/ }],
       },
+      {
+        code: "self.setTimeout(fn, 100);",
+        options: [{ baseline: { "*": 0 } }],
+        errors: [{ message: /Avoid raw setTimeout/ }],
+      },
     ],
   }
 );
@@ -147,6 +180,13 @@ describe("check-slop-ratchet scanner and evaluator", () => {
     ].join("\n");
     const m = scanSourceMetrics("src/components/Legacy.tsx", src);
     expect(m.useEffect).toBe(1);
+    const hookM = scanSourceMetrics("src/hooks/useCustom.ts", src);
+    expect(hookM.useEffect).toBe(1);
+    expect(hookM.rawTimers).toBe(1);
+    const primM = scanSourceMetrics("src/hooks/primitives/useTest.ts", src);
+    expect(primM.useEffect).toBe(0);
+    expect(primM.rawTimers).toBe(0);
+    expect(primM.explicitAny).toBe(2);
     expect(m.rawTimers).toBe(1);
     expect(m.eslintDisable).toBe(1);
     expect(m.tsSuppress).toBe(1);

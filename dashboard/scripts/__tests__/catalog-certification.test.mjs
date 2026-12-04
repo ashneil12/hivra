@@ -279,6 +279,21 @@ test("planner recertifies when the manifest or provisioner changes", () => {
   assert.equal(provisionerChanged.id, "it-tools");
 });
 
+test("planner certifies never-certified entries before revalidating already-passing entries on a newer provisioner", () => {
+  const entries = catalogEntries();
+  const alreadyPassed = entries[1];
+  const neverCertified = entries[2];
+  const chosen = chooseCertificationTarget({
+    catalog: [alreadyPassed, neverCertified],
+    ledgerRows: [ledgerRow({ profileId: alreadyPassed.id, passed: true, provisionerVersion: "2026.11.23.1" })],
+    currentCanarySha: SHA,
+    currentProvisionerVersion: PROVISIONER,
+    now: NOW,
+  });
+  assert.equal(chosen.id, neverCertified.id);
+  assert.equal(chosen.reason, "never-certified");
+});
+
 test("planner closes a changed-input remediation loop before new uncertified entries", () => {
   const entries = catalogEntries();
   const failedFixed = entries[0];

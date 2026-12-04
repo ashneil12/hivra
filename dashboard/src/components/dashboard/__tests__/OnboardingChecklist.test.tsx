@@ -156,7 +156,7 @@ describe("OnboardingChecklist", () => {
     render(<OnboardingChecklist instances={[freshInstance()]} />);
 
     fireEvent.click(await screen.findByTestId("onboarding-item-browser"));
-    expect(screen.getByTestId("paywall-modal")).toHaveAttribute("data-feature", "browser");
+    expect(await screen.findByTestId("paywall-modal")).toHaveAttribute("data-feature", "browser");
     expect(posthog.capture).toHaveBeenCalledWith(
       "onboarding_checklist_item_clicked",
       expect.objectContaining({ item: "browser", locked: true }),
@@ -167,7 +167,7 @@ describe("OnboardingChecklist", () => {
     expect(screen.queryByTestId("paywall-modal")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("onboarding-item-cron"));
-    expect(screen.getByTestId("paywall-modal")).toHaveAttribute("data-feature", "cron");
+    expect(await screen.findByTestId("paywall-modal")).toHaveAttribute("data-feature", "cron");
     expect(posthog.capture).toHaveBeenCalledWith(
       "onboarding_checklist_item_clicked",
       expect.objectContaining({ item: "cron", locked: true }),

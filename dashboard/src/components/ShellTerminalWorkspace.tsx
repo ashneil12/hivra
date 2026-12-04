@@ -589,6 +589,14 @@ export function ShellTerminalWorkspace({
                 setProgramStatuses(nextMap);
               }
             }}
+            onClearCompleted={(clearedTabIds) => {
+              const nextMap = { ...programStatusesRef.current };
+              for (const tabId of clearedTabIds) {
+                nextMap[tabId] = null;
+              }
+              programStatusesRef.current = nextMap;
+              setProgramStatuses(nextMap);
+            }}
           />
 
           <button

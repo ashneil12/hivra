@@ -9,39 +9,21 @@
 // Sections stay mounted while hidden, so drafts survive switching.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Power, RefreshCw, Trash2, Check, Copy, ExternalLink, Loader2,
   AlertTriangle, Cpu, MemoryStick, Globe, Server, ShieldCheck, KeyRound, Wrench, LogIn,
 } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import { CookieImportModal } from "@/components/instances/CookieImportModal";
-import { ToolInstallPicker } from "./ToolInstallPicker";
-import { AgentModelSettings } from "./AgentModelSettings";
-import { HermesModelSettings } from "./HermesModelSettings";
-import { HermesRestorePoints, restorePointsEnabled } from "./HermesRestorePoints";
-import { AgentAllowedSites } from "./AgentAllowedSites";
-import { AgentAccessLog } from "./AgentAccessLog";
-import { ProviderResizePanel } from "./ProviderResizePanel";
-import { HivraPrivateAccessPanel } from "./HivraPrivateAccessPanel";
-import { GvisorComputerManage } from "./GvisorComputerManage";
-import { ComputerContractPanel } from "./ComputerContractPanel";
-import { ComputerAgentsPanel } from "./ComputerAgentsPanel";
-import { AgentLinksPanel } from "./AgentLinksPanel";
-import { LocalBridgePanel } from "./LocalBridgePanel";
+import { restorePointsEnabled } from "./hermes-restore-points";
 import { ManageLayout, ManageNotice, ManagePanel, type ManageFeedback } from "./ManageLayout";
 import { useManageSection } from "./useManageSection";
 import { ManageHeader } from "./manage/ManageHeader";
-import { ManageDangerZone } from "./manage/ManageDangerZone";
 import { CopyButton, ManageDetails, ManageFixedSize, ManageHistory, ManageNotAvailable } from "./manage/ManageAdvancedParts";
-import { OffSiteBackupCard } from "./OffSiteBackupCard";
-import { AgentSoftwarePanel, agentSoftwareUpdateError, type AgentSoftwareUpdateOutcome, type SoftwareRecovery } from "./AgentSoftwarePanel";
-import { HivraLogin } from "./HivraLogin";
-import { HivraGitHubConnect } from "./HivraGitHubConnect";
+import { agentSoftwareUpdateError, type AgentSoftwareUpdateOutcome, type SoftwareRecovery } from "./agent-software-helpers";
 import { AgentSoftwareChip } from "./AgentSoftwareChip";
 import { followAgentSoftware } from "./useAgentSoftware";
-import { ManageUsageCard } from "./manage/ManageUsageCard";
-import { HivraImportPanel } from "./manage/HivraImportPanel";
 import { MovedFromNotice } from "@/components/instances/MovedFromNotice";
 import {
   ManageReachabilityNotice, ManageReachabilityProvider, ReportUnreachable,
@@ -61,7 +43,6 @@ import {
 import { BOX_MODEL_OPTIONS } from "@/lib/hivra/agent-models";
 import { resizeFloor, hostingDisclaimer, MAX_CPU, MAX_RAM, type AgentDef } from "@/lib/hivra/agent-catalog";
 import { catalogToolsUnavailableReason } from "@/lib/hivra/catalog-tool-availability";
-import { UpgradePaywallModal } from "@/components/billing/UpgradePaywallModal";
 import { PoolMeter } from "./PoolMeter";
 import { resizeBudget } from "@/lib/hivra/resize-budget";
 import { agentActivityPresentation } from "@/lib/hivra/agent-activity";
@@ -80,30 +61,35 @@ import { hasSafeHttpAccessUrl } from "@/lib/safe-http-url";
 import { agentSleepUiEnabled, agentSleepView } from "@/lib/hivra/agent-sleep-ui";
 import { ManageSleepSettings } from "./manage/ManageSleepSettings";
 import {
-  CHAT_READINESS_LINE,
-  CHAT_RUNS_CHECK_MS,
-  CPU_OPTS,
-  FORCE_POWER,
-  HEADLESS_LIFECYCLE_DETAIL,
-  LIFECYCLE_PROGRESS,
-  PAID_PLAN_DENIAL_RE,
-  POWER_NOTICE_KEEP_WHILE,
-  RAM_OPTS,
-  RUN_ENDING,
-  SLOT_SECTION,
-  STOP_SWITCHES_OFF,
-  computerHostingDisclaimer,
-  errorSlot,
-  fmtDate,
-  fmtNum,
-  repliesInProgress,
-  resourceOptions,
-  switchedOffNotice,
-  type ErrorSlot,
-  type ForcePowerAction,
-  type PowerNotice,
-  type RunEndingAction,
+  CHAT_READINESS_LINE, CHAT_RUNS_CHECK_MS, CPU_OPTS, FORCE_POWER, HEADLESS_LIFECYCLE_DETAIL,
+  LIFECYCLE_PROGRESS, PAID_PLAN_DENIAL_RE, POWER_NOTICE_KEEP_WHILE, RAM_OPTS, RUN_ENDING,
+  SLOT_SECTION, STOP_SWITCHES_OFF, computerHostingDisclaimer, errorSlot, fmtDate, fmtNum,
+  repliesInProgress, resourceOptions, switchedOffNotice,
+  type ErrorSlot, type ForcePowerAction, type PowerNotice, type RunEndingAction,
 } from "./manage/manage-helpers";
+
+const CookieImportModal = dynamic(() => import("@/components/instances/CookieImportModal").then((m) => m.CookieImportModal), { ssr: false });
+const ToolInstallPicker = dynamic(() => import("./ToolInstallPicker").then((m) => m.ToolInstallPicker), { ssr: false });
+const AgentModelSettings = dynamic(() => import("./AgentModelSettings").then((m) => m.AgentModelSettings), { ssr: false });
+const HermesModelSettings = dynamic(() => import("./HermesModelSettings").then((m) => m.HermesModelSettings), { ssr: false });
+const HermesRestorePoints = dynamic(() => import("./HermesRestorePoints").then((m) => m.HermesRestorePoints), { ssr: false });
+const AgentAllowedSites = dynamic(() => import("./AgentAllowedSites").then((m) => m.AgentAllowedSites), { ssr: false });
+const AgentAccessLog = dynamic(() => import("./AgentAccessLog").then((m) => m.AgentAccessLog), { ssr: false });
+const ProviderResizePanel = dynamic(() => import("./ProviderResizePanel").then((m) => m.ProviderResizePanel), { ssr: false });
+const HivraPrivateAccessPanel = dynamic(() => import("./HivraPrivateAccessPanel").then((m) => m.HivraPrivateAccessPanel), { ssr: false });
+const GvisorComputerManage = dynamic(() => import("./GvisorComputerManage").then((m) => m.GvisorComputerManage), { ssr: false });
+const ComputerContractPanel = dynamic(() => import("./ComputerContractPanel").then((m) => m.ComputerContractPanel), { ssr: false });
+const ComputerAgentsPanel = dynamic(() => import("./ComputerAgentsPanel").then((m) => m.ComputerAgentsPanel), { ssr: false });
+const AgentLinksPanel = dynamic(() => import("./AgentLinksPanel").then((m) => m.AgentLinksPanel), { ssr: false });
+const LocalBridgePanel = dynamic(() => import("./LocalBridgePanel").then((m) => m.LocalBridgePanel), { ssr: false });
+const OffSiteBackupCard = dynamic(() => import("./OffSiteBackupCard").then((m) => m.OffSiteBackupCard), { ssr: false });
+const AgentSoftwarePanel = dynamic(() => import("./AgentSoftwarePanel").then((m) => m.AgentSoftwarePanel), { ssr: false });
+const HivraLogin = dynamic(() => import("./HivraLogin").then((m) => m.HivraLogin), { ssr: false });
+const HivraGitHubConnect = dynamic(() => import("./HivraGitHubConnect").then((m) => m.HivraGitHubConnect), { ssr: false });
+const HivraImportPanel = dynamic(() => import("./manage/HivraImportPanel").then((m) => m.HivraImportPanel), { ssr: false });
+const UpgradePaywallModal = dynamic(() => import("@/components/billing/UpgradePaywallModal").then((m) => m.UpgradePaywallModal), { ssr: false });
+const ManageDangerZone = dynamic(() => import("./manage/ManageDangerZone").then((m) => m.ManageDangerZone), { ssr: false });
+const ManageUsageCard = dynamic(() => import("./manage/ManageUsageCard").then((m) => m.ManageUsageCard), { ssr: false });
 
 function SectionError({ message }: { message: string }) {
   const ref = useRef<HTMLDivElement>(null);

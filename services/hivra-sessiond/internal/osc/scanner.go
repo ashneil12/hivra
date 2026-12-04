@@ -1,6 +1,9 @@
 package osc
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 type EventKind int
 
@@ -43,14 +46,26 @@ func NewScanner() *Scanner {
 
 func (s *Scanner) Feed(chunk []byte) []StreamEvent {
 	var events []StreamEvent
-	for _, b := range chunk {
-		switch s.state {
-		case stNormal:
-			if b == 0x1b {
-				s.state = stEsc
-			} else if b == 0x07 {
-				events = append(events, StreamEvent{Kind: EventBell})
+	for i := 0; i < len(chunk); i++ {
+		if s.state == stNormal {
+			rest := chunk[i:]
+			escIdx := bytes.IndexByte(rest, 0x1b)
+			belIdx := bytes.IndexByte(rest, 0x07)
+			if escIdx < 0 && belIdx < 0 {
+				return events
 			}
+			if belIdx >= 0 && (escIdx < 0 || belIdx < escIdx) {
+				i += belIdx
+				events = append(events, StreamEvent{Kind: EventBell})
+				continue
+			}
+			i += escIdx
+			s.state = stEsc
+			continue
+		}
+
+		b := chunk[i]
+		switch s.state {
 		case stEsc:
 			if b == ']' {
 				s.buf.Reset()
