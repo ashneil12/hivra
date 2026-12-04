@@ -742,8 +742,8 @@ export const DEV_TOOL_MANIFESTS: readonly CatalogAppManifest[] = [
       containerPort: 3000,
       hostPort: 3287,
       healthPath: "/",
-      env: { HTTP_ALLOWED: "true" },
       volumes: [{ name: "data", mountPath: "/app/data" }],
+      env: { HTTP_ALLOWED: "true" },
       proxyMode: "standard",
     },
     seo: {
@@ -789,8 +789,8 @@ export const DEV_TOOL_MANIFESTS: readonly CatalogAppManifest[] = [
       containerPort: 8080,
       hostPort: 3291,
       healthPath: "/",
-      env: { PORT: "8080" },
       volumes: [{ name: "data", mountPath: "/app/data" }],
+      env: { PORT: "8080" },
       proxyMode: "standard",
     },
     seo: {

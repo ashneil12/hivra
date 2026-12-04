@@ -6352,15 +6352,15 @@
           "mountPath": "/app/records"
         }
       ],
-      "generatedSecrets": [
-        "CAMKEEP_SESSION_SECRET"
-      ],
       "env": {
         "TZ": "UTC",
         "CAMKEEP_AUTH_USER": "admin",
         "CAMKEEP_AUTH_PASSWORD": "admin",
         "CAMKEEP_SESSION_SECRET": "${CAMKEEP_SESSION_SECRET}"
       },
+      "generatedSecrets": [
+        "CAMKEEP_SESSION_SECRET"
+      ],
       "proxyMode": "standard"
     },
     "seo": {
