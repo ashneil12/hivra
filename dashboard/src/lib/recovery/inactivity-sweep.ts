@@ -14,6 +14,7 @@ import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { reportOpsEvent } from "@/lib/ops-events";
 
 import { NOT_HOLDER_SEAT_FILTER } from "@/lib/hivra/seat-funding";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 
 const LOG_SOURCE = "inactivity-sweep";
 
@@ -722,187 +723,119 @@ export async function runInactivitySweep(
 
   const latestAgentUsage = agentUsage.latestByInstance;
   const channelConnectedIds = channelConnected.ids;
-  let timedOut = false;
-
-  for (const { candidate, cutoffIso, idleDays } of taggedCandidates) {
+  const toPause: typeof taggedCandidates = [];
+  for (const entry of taggedCandidates) {
+    const { candidate, cutoffIso } = entry;
     if (!isConfirmedDormant(candidate, cutoffIso)) {
       skipped += 1;
       log.info("inactivity sweep skipped recently touched instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        lastAgentActivityAt: candidate.last_agent_activity_at,
-        createdAt: candidate.created_at,
-        lastLifecycleTransitionAt: candidate.last_lifecycle_transition_at,
-        cutoffIso,
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, lastAgentActivityAt: candidate.last_agent_activity_at,
+        createdAt: candidate.created_at, lastLifecycleTransitionAt: candidate.last_lifecycle_transition_at, cutoffIso,
       });
       continue;
     }
-
-    // FAIL-SAFE, ahead of every other gate: if we cannot establish what this agent
-    // has been doing, we do not touch it. A missing probe (harvester has never
-    // reached this box) and a stale probe (harvester has been broken) are both
-    // UNKNOWN, and unknown is not idle. This is the invariant that would have
-    // prevented the cold-archiving of agents whose owners were talking to them
-    // over Telegram the whole time.
     if (!hasFreshAgentProbe(candidate.last_agent_probe_at, nowMs, probeMaxAgeMs)) {
       activityUnknown += 1;
       log.info("inactivity sweep spared instance with UNKNOWN agent activity", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        lastAgentProbeAt: candidate.last_agent_probe_at,
-        probeMaxAgeMs,
-        cutoffIso,
-        reason: candidate.last_agent_probe_at ? "probe_stale" : "never_probed",
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, lastAgentProbeAt: candidate.last_agent_probe_at,
+        probeMaxAgeMs, cutoffIso, reason: candidate.last_agent_probe_at ? "probe_stale" : "never_probed",
       });
       continue;
     }
-
-    // stat_date is a UTC calendar day; compare against the cutoff's own day so an
-    // agent that ran any session on the cutoff day still counts as active.
     const latestUsageDay = latestAgentUsage.get(candidate.id);
     if (latestUsageDay && latestUsageDay >= cutoffIso.slice(0, 10)) {
       agentActive += 1;
       log.info("inactivity sweep spared agent-side-active instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        latestUsageDay,
-        cutoffIso,
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, latestUsageDay, cutoffIso,
         signal: "instance_usage_snapshots.sessions",
       });
       continue;
     }
-
-    // The owner wired this agent to a messaging channel but the harvester has never
-    // seen it exchange a non-cron message. We have a fresh probe, so the box is
-    // reachable — but a channel user generates no dashboard activity by definition,
-    // and an empty message watermark means we have no idea whether they are using
-    // it. Spare them. The cost is one idle VM; the cost of being wrong is deleting
-    // a working agent.
     if (channelConnectedIds.has(candidate.id) && !candidate.last_agent_activity_at) {
       channelGuarded += 1;
       log.info("inactivity sweep spared channel-connected instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        cutoffIso,
-        signal: "channel_connections",
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, cutoffIso, signal: "channel_connections",
       });
       continue;
     }
-
-    // Wall-clock budget gate — placed right before the SSH-bound pause so the
-    // cheap, no-I/O filtering above (dormancy + agent-active) still runs for the
-    // whole batch. Once the budget is spent we stop starting NEW pauses: the
-    // remaining confirmed-dormant candidates are left lifecycle_state='active'
-    // (untouched) and re-selected next tick. Same VMs, just spread across runs.
-    if (deadline !== null && clock() >= deadline) {
-      timedOut = true;
-      log.warn("inactivity sweep hit time budget; remaining candidates deferred to next tick", {
-        source: LOG_SOURCE,
-        failureType: "inactivity_sweep_budget_exhausted",
-        swept,
-        failed,
-        skipped,
-        vmMissing,
-      });
-      break;
-    }
-
-    try {
-      const outcome = await pauseInstance(candidate, cutoffIso, {
-        nowMs,
-        maxAgeMs: probeMaxAgeMs,
-      });
-      if (outcome === "paused") {
-        swept += 1;
-        log.info("inactivity sweep paused instance", {
-          source: LOG_SOURCE,
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          proxmoxNode: candidate.proxmox_node,
-          lastActivityAt: candidate.last_activity_at,
-          lastAgentActivityAt: candidate.last_agent_activity_at,
-          idleDays,
-          cutoffIso,
-        });
-      } else if (outcome === "activity_unknown") {
-        // The pre-shutdown re-read found the probe had gone stale since selection.
-        activityUnknown += 1;
-        log.warn(
-          "inactivity sweep aborted pause — agent activity became UNKNOWN since selection",
-          {
-            source: LOG_SOURCE,
-            instanceId: candidate.id,
-            userId: candidate.user_id,
-            resourceTier: candidate.resource_tier,
-            reason: "probe_stale_at_pause_time",
-          }
-        );
-      } else if (outcome === "raced") {
-        skipped += 1;
-        log.info("inactivity sweep skipped instance — state changed since selection", {
-          source: LOG_SOURCE,
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          reason: "resumed_or_active_since_selection",
-        });
-      } else if (outcome === "vm_missing") {
-        vmMissing += 1;
-        log.warn("inactivity sweep found missing VM, marked failed", {
-          source: LOG_SOURCE,
-          failureType: "inactivity_sweep_vm_missing",
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          proxmoxNode: candidate.proxmox_node,
-          proxmoxVmid: candidate.proxmox_vmid,
-        });
-      } else {
-        skipped += 1;
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      failed += 1;
-      log.error("inactivity sweep failed to pause instance", err, {
-        source: LOG_SOURCE,
-        failureType: "inactivity_sweep_pause_failed",
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-      });
-      try {
-        await reportOpsEvent({
-          source: LOG_SOURCE,
-          title: "inactivity_sweep_pause_failed",
-          message: "inactivity sweep failed to pause instance",
-          severity: "error",
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          metadata: { error: message },
-        });
-      } catch {
-        // Ops-event logging is best-effort; never let it derail the sweep.
-      }
-    }
+    toPause.push(entry);
   }
+
+  let timedOut = false;
+  await runByHostWithConcurrency(
+    toPause,
+    ({ candidate }) => candidate.proxmox_node ?? candidate.host_id ?? "__default__",
+    async ({ candidate, cutoffIso, idleDays }) => {
+      if (timedOut) return;
+      if (deadline !== null && clock() >= deadline) {
+        timedOut = true;
+        log.warn("inactivity sweep hit time budget; remaining candidates deferred to next tick", {
+          source: LOG_SOURCE, failureType: "inactivity_sweep_budget_exhausted",
+          swept, failed, skipped, vmMissing,
+        });
+        return;
+      }
+      try {
+        const outcome = await pauseInstance(candidate, cutoffIso, { nowMs, maxAgeMs: probeMaxAgeMs });
+        if (outcome === "paused") {
+          swept += 1;
+          log.info("inactivity sweep paused instance", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+            lastActivityAt: candidate.last_activity_at, lastAgentActivityAt: candidate.last_agent_activity_at,
+            idleDays, cutoffIso,
+          });
+        } else if (outcome === "activity_unknown") {
+          activityUnknown += 1;
+          log.warn("inactivity sweep aborted pause — agent activity became UNKNOWN since selection", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            resourceTier: candidate.resource_tier, reason: "probe_stale_at_pause_time",
+          });
+        } else if (outcome === "raced") {
+          skipped += 1;
+          log.info("inactivity sweep skipped instance — state changed since selection", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            resourceTier: candidate.resource_tier, reason: "resumed_or_active_since_selection",
+          });
+        } else if (outcome === "vm_missing") {
+          vmMissing += 1;
+          log.warn("inactivity sweep found missing VM, marked failed", {
+            source: LOG_SOURCE, failureType: "inactivity_sweep_vm_missing",
+            instanceId: candidate.id, userId: candidate.user_id, resourceTier: candidate.resource_tier,
+            proxmoxNode: candidate.proxmox_node, proxmoxVmid: candidate.proxmox_vmid,
+          });
+        } else {
+          skipped += 1;
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        failed += 1;
+        log.error("inactivity sweep failed to pause instance", err, {
+          source: LOG_SOURCE, failureType: "inactivity_sweep_pause_failed",
+          instanceId: candidate.id, userId: candidate.user_id,
+          resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        });
+        try {
+          await reportOpsEvent({
+            source: LOG_SOURCE, title: "inactivity_sweep_pause_failed",
+            message: "inactivity sweep failed to pause instance", severity: "error",
+            instanceId: candidate.id, userId: candidate.user_id, metadata: { error: message },
+          });
+        } catch {
+          // Ops-event logging is best-effort; never let it derail the sweep.
+        }
+      }
+    },
+    { perHostConcurrency: 2, maxGlobalConcurrency: 8, shouldStop: () => timedOut },
+  );
 
   return {
     scanned: taggedCandidates.length,
