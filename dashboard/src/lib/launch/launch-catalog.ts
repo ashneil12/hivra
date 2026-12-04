@@ -8,10 +8,8 @@
 // records: the job a thing does, the words people search by, how you talk to
 // it, where its maker publishes it, a picture, and a few good first tasks.
 
-import {
-  UNIVERSAL_CATALOG_MANIFESTS,
-  type UniversalCatalogAppId,
-} from "@/lib/hivra/catalog-manifests";
+import type { UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { buildClientLaunchCatalogEntries } from "@/lib/hivra/catalog-manifests/client-launch-index";
 import { LAUNCH_PROFILE_IDS, PROFILE_DETAILS, type LaunchProfileId } from "./contracts";
 
 /** Off by default: the catalog view of Launch is unreleased. Client-safe: the
@@ -293,19 +291,7 @@ export const LAUNCH_CATALOG: Record<LaunchProfileId, CatalogEntry> = {
     firstTasks: [],
     cover: null,
   },
-  ...(Object.fromEntries(
-    UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
-      manifest.id,
-      {
-        jobs: manifest.jobs,
-        keywords: manifest.keywords,
-        talk: manifest.talk,
-        sourceUrl: manifest.sourceUrl,
-        firstTasks: manifest.firstTasks,
-        cover: null,
-      } satisfies CatalogEntry,
-    ]),
-  ) as unknown as Record<UniversalCatalogAppId, CatalogEntry>),
+  ...(buildClientLaunchCatalogEntries() as Record<UniversalCatalogAppId, CatalogEntry>),
 };
 
 export function catalogJob(id: CatalogJobId) {

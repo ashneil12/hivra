@@ -271,22 +271,42 @@ export async function destroyRunResources(
     if (attempt > 0 && refreshSession) {
       await refreshSession().catch(() => undefined);
     }
-    const { agents: [agent], instances: [instance] } = await runInventory(request, baseUrl, runId);
+    let agent: { id: string; name: string } | undefined;
+    let instance: { id: string; name: string } | undefined;
+    try {
+      const inv = await runInventory(request, baseUrl, runId);
+      agent = inv.agents[0];
+      instance = inv.instances[0];
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('ambiguous cleanup') || attempt === attempts) throw err;
+      if (retryDelayMs > 0) await sleep(retryDelayMs);
+      continue;
+    }
     const id = agent?.id ?? instance?.id;
     if (!id) return { destroyed: [...destroyed], survived: [] };
     if (ownedId && ownedId !== id) throw new Error('Audit resource identity changed during cleanup.');
     ownedId = id;
     if (attempt === attempts) {
       return { destroyed: [...destroyed], survived: [{
-        id, deleted: false, httpStatus: last?.httpStatus ?? 0, error: 'Still listed after cleanup',
+        id, deleted: false, httpStatus: last?.httpStatus ?? 0, error: last?.error || 'Still listed after cleanup',
       }] };
     }
 
     if (agent) {
-      const res = await request.delete(`${baseUrl}/api/hivra/agents/${encodeURIComponent(id)}`, {
-        headers: { Origin: baseUrl }, timeout: 2 * 60_000,
-      });
-      last = { id, deleted: res.ok(), httpStatus: res.status() };
+      try {
+        const res = await request.delete(`${baseUrl}/api/hivra/agents/${encodeURIComponent(id)}`, {
+          headers: { Origin: baseUrl }, timeout: 2 * 60_000,
+        });
+        last = { id, deleted: res.ok(), httpStatus: res.status(), error: res.ok() ? undefined : await safeText(res) };
+      } catch (err) {
+        last = {
+          id,
+          deleted: false,
+          httpStatus: 0,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     } else {
       last = await destroyInstance(request, baseUrl, id, `audit run ${runId}`);
     }

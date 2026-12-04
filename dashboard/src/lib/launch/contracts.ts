@@ -1,9 +1,9 @@
 import type { DigitalOceanSandboxSize } from "@/lib/infrastructure/contracts";
 import {
   UNIVERSAL_CATALOG_IDS,
-  UNIVERSAL_CATALOG_MANIFESTS,
   type UniversalCatalogAppId,
-} from "@/lib/hivra/catalog-manifests";
+} from "@/lib/hivra/catalog-manifests/ids";
+import { buildClientProfileDetails } from "@/lib/hivra/catalog-manifests/client-index";
 import type {
   GitHubDeployRuntime,
   GitHubDetectionSource,
@@ -263,31 +263,7 @@ export type ProfileDetailEntry = {
   ramOptions: readonly number[];
 };
 
-const UNIVERSAL_PROFILE_DETAILS = Object.fromEntries(
-  UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
-    manifest.id,
-    {
-      resourceKind: "agent" as const,
-      name: manifest.name,
-      runtimeId: manifest.id as UniversalCatalogAppId,
-      placementRuntimeId: "catalog-app" as const,
-      managedCapacity: "plan" as const,
-      ownServer: true,
-      lane: "hivra-agent" as const,
-      browser: "none" as const,
-      sizing: "pinned" as const,
-      recommended: {
-        cpu: manifest.recommended.cpu,
-        ram: manifest.recommended.ram,
-        maximumCpu: manifest.recommended.cpu,
-        maximumRam: manifest.recommended.ram,
-        source: "recommended" as const,
-      },
-      cpuOptions: manifest.cpuOptions,
-      ramOptions: manifest.ramOptions,
-    } satisfies ProfileDetailEntry,
-  ]),
-) as unknown as Record<UniversalCatalogAppId, ProfileDetailEntry>;
+const UNIVERSAL_PROFILE_DETAILS: Record<UniversalCatalogAppId, ProfileDetailEntry> = buildClientProfileDetails();
 
 export const PROFILE_DETAILS: Record<LaunchProfileId, ProfileDetailEntry> = {
   codex: {
