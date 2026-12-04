@@ -198,3 +198,17 @@ it("clears transient surfaces without signing out the native workspace on pagehi
   expect(refresh).not.toHaveBeenCalled();
   expect(postMessage).toHaveBeenCalledTimes(count);
 });
+
+it("deduplicates identical consecutive workspace IPC snapshots on rerender", () => {
+  const view = render(<Shell />);
+  expect(workspaceMessages()).toHaveLength(1);
+  // New array reference with identical metadata must not spam WebKit IPC.
+  jest.mocked(useDashboardResources).mockReturnValue({
+    resources: [{ ...resource } as never],
+    loading: false,
+    errors: { hermes: "Hermes agents could not be refreshed.", hivra: null },
+    refresh,
+  });
+  view.rerender(<Shell />);
+  expect(workspaceMessages()).toHaveLength(1);
+});
