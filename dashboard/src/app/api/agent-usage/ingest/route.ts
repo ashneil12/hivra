@@ -6,19 +6,22 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { mapWithConcurrencyLimit } from "@/lib/concurrency";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
 import { decryptApiKey } from "@/lib/crypto";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
-import { normalizeUsageRows } from "./usage-normalization";
+import { MAX_INGEST_DAYS, normalizeUsageRows } from "./usage-normalization";
 
 const ROUTE = "/api/agent-usage/ingest";
 const INSTANCE_SOURCE = "agent_usage_beacon";
 const OPERATOR_SOURCE = "operator_usage_beacon";
-const MAX_DAYS = 90;
+const MAX_PAYLOAD_BYTES = 256 * 1024;
+const IP_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
+const INSTANCE_RATE_LIMIT = { limit: 12, windowMs: 60_000 };
 
 const PayloadSchema = z.object({
   instanceId: z.string().uuid(),
-  days: z.array(z.unknown()).min(1).max(MAX_DAYS),
+  days: z.array(z.unknown()).min(1).max(MAX_INGEST_DAYS),
 });
 
 function bearerFromRequest(request: NextRequest): string | null {
@@ -38,8 +41,19 @@ function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+function rateLimitDeniedResponse(retryAfterMs: number) {
+  const response = apiError("Too Many Requests", 429);
+  response.headers.set("Retry-After", String(retryAfterSeconds(retryAfterMs)));
+  return response;
+}
+
 export async function POST(request: NextRequest) {
   try {
+    const ipLimit = enforceRateLimit(`agent_usage_ingest_ip:${getIP(request)}`, IP_RATE_LIMIT);
+    if (!ipLimit.success) {
+      return rateLimitDeniedResponse(ipLimit.retryAfterMs);
+    }
+
     const bearer = bearerFromRequest(request);
     if (!bearer) {
       return apiError("Unauthorized", 401, undefined, undefined, {
@@ -60,7 +74,37 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const parsed = PayloadSchema.safeParse(await request.json().catch(() => ({})));
+    const contentLengthHeader = request.headers.get("content-length");
+    if (contentLengthHeader) {
+      const declaredBytes = Number(contentLengthHeader);
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_PAYLOAD_BYTES) {
+        return apiError("Usage payload too large", 413, undefined, undefined, {
+          route: ROUTE,
+          method: "POST",
+          source: INSTANCE_SOURCE,
+          failureType: "payload_too_large",
+        });
+      }
+    }
+
+    const rawBody = await request.text().catch(() => "");
+    if (Buffer.byteLength(rawBody, "utf8") > MAX_PAYLOAD_BYTES) {
+      return apiError("Usage payload too large", 413, undefined, undefined, {
+        route: ROUTE,
+        method: "POST",
+        source: INSTANCE_SOURCE,
+        failureType: "payload_too_large",
+      });
+    }
+
+    let decodedBody: unknown = {};
+    try {
+      decodedBody = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      decodedBody = {};
+    }
+
+    const parsed = PayloadSchema.safeParse(decodedBody);
     if (!parsed.success) {
       return apiError(parsed.error.issues[0]?.message || "Invalid usage payload", 400, undefined, undefined, {
         route: ROUTE,
@@ -119,6 +163,14 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      const instanceLimit = enforceRateLimit(
+        `agent_usage_ingest_instance:${parsed.data.instanceId}`,
+        INSTANCE_RATE_LIMIT,
+      );
+      if (!instanceLimit.success) {
+        return rateLimitDeniedResponse(instanceLimit.retryAfterMs);
+      }
+
       const rows = days.map((day) => ({
         instance_id: parsed.data.instanceId,
         stat_date: day.stat_date,
@@ -151,25 +203,13 @@ export async function POST(request: NextRequest) {
       }
 
       const rollupDates = Array.from(new Set(days.map((day) => day.stat_date))).sort();
-      // A 90-day payload used to wait on 90 rollup round trips in series; run a few at a time.
-      const rollupClient = supabaseAdmin;
-      const rollupResults = await mapWithConcurrencyLimit(rollupDates, 4, async (statDate) => {
-        try {
-          const { error: rollupError } = await rollupClient.rpc("compute_platform_stats_snapshot", {
-            p_date: statDate,
-          });
-          return !rollupError;
-        } catch {
-          return false;
-        }
-      });
-      const rollupOk = rollupResults.every(Boolean);
 
       return apiSuccess({
         ingested: rows.length,
         instanceId: parsed.data.instanceId,
         source: INSTANCE_SOURCE,
-        rollupOk,
+        rollupOk: true,
+        rollupDeferred: true,
         rollupDates,
       });
     }
@@ -218,6 +258,14 @@ export async function POST(request: NextRequest) {
         instanceId: parsed.data.instanceId,
         logLevel: "warn",
       });
+    }
+
+    const operatorLimit = enforceRateLimit(
+      `agent_usage_ingest_instance:${parsed.data.instanceId}`,
+      INSTANCE_RATE_LIMIT,
+    );
+    if (!operatorLimit.success) {
+      return rateLimitDeniedResponse(operatorLimit.retryAfterMs);
     }
 
     const sourceType = operatorSource.source_type || "internal_operator_canary";

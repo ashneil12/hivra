@@ -12,7 +12,15 @@ import {
 import { LIVE_MUTATION_BLOCKED_LIFECYCLE_IN_LIST } from "@/lib/services/instance-live-mutation";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
+import { getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
+import {
+  clearFailureReportsForInstance,
+  enforceUpdateReportInstanceRateLimit,
+  enforceUpdateReportIpRateLimit,
+  isDuplicateFailureReport,
+  markFailureReportRecorded,
+} from "./update-report-guards";
 
 type UpdateRunType = "manual" | "scheduled";
 type UpdateStatus = "succeeded" | "failed";
@@ -232,6 +240,7 @@ function isUpdateRunType(value: string | undefined): value is UpdateRunType {
 
 async function recordUpdateReport(params: {
   id: string;
+  clientIp: string;
   authHeader: string | null;
   report: {
     status?: string;
@@ -243,6 +252,9 @@ async function recordUpdateReport(params: {
   };
   release?: ReleaseReport;
 }) {
+  const ipRateLimitError = enforceUpdateReportIpRateLimit(params.clientIp);
+  if (ipRateLimitError) return ipRateLimitError;
+
   if (!supabaseAdmin) return apiError("Database not configured", 500);
   // A malformed id cannot name an instance, so it is refused before any query.
   if (!INSTANCE_ID_PATTERN.test(params.id)) return refuseUpdateReport("malformed_instance_id");
@@ -267,6 +279,9 @@ async function recordUpdateReport(params: {
   if (!verifyBearerHeader(params.authHeader ?? null, expectedToken)) {
     return refuseUpdateReport("bearer_mismatch");
   }
+
+  const instanceRateLimitError = enforceUpdateReportInstanceRateLimit(instance.id);
+  if (instanceRateLimitError) return instanceRateLimitError;
 
   const normalized: {
     status?: string;
@@ -341,6 +356,31 @@ async function recordUpdateReport(params: {
   // outcome and ops event therefore land BEFORE any status/lifecycle write
   // that could fail; those writes degrade the response but never the
   // record.
+  const effectiveFailureKind = releaseReport.kind ?? "failed";
+  const effectiveFailureDigest = releaseReport.targetDigest ?? releaseReport.digest ?? null;
+  const hasReleaseMetadata = Boolean(
+    releaseReport.kind || releaseReport.targetDigest || releaseReport.digest,
+  );
+
+  if (report.status === "failed") {
+    const duplicate = await isDuplicateFailureReport(supabaseAdmin, {
+      instanceId: instance.id,
+      targetDigest: effectiveFailureDigest,
+      kind: effectiveFailureKind,
+      checkDurableReleaseEvents: hasReleaseMetadata,
+    });
+    if (duplicate) {
+      return apiSuccess({ recorded: true, deduplicated: true });
+    }
+    markFailureReportRecorded({
+      instanceId: instance.id,
+      targetDigest: effectiveFailureDigest,
+      kind: effectiveFailureKind,
+    });
+  } else {
+    clearFailureReportsForInstance(instance.id);
+  }
+
   await recordReleaseReport(instance, report, releaseReport);
 
   await reportOpsEvent({
@@ -578,6 +618,7 @@ export async function GET(
 
     return await recordUpdateReport({
       id,
+      clientIp: getIP(req),
       authHeader: req.headers.get("authorization"),
       report: {
         status: searchParams.get("s") ?? undefined,
@@ -608,6 +649,7 @@ export async function POST(
 
     return await recordUpdateReport({
       id,
+      clientIp: getIP(req),
       authHeader: req.headers.get("authorization"),
       report: {
         status: body?.status,

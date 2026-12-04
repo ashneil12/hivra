@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { createSupabaseMemoryDb } from "@/test-utils/supabase-memory-db";
 
 import { GET } from "../route";
+import { resetUpdateReportGuardsForTest } from "../update-report-guards";
 
 const mockDb: { current: unknown } = { current: null };
 
@@ -77,7 +78,10 @@ function report(query: string) {
 }
 
 describe("update-report release fields", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetUpdateReportGuardsForTest();
+  });
 
   it("records the digest, version and healthy stack after a successful update", async () => {
     const memory = setup();
@@ -326,5 +330,35 @@ describe("update-report release fields", () => {
         expect.objectContaining({ kind: "failed", release_id: "rel-1", actor: "stale_attempt" }),
       ]),
     );
+  });
+
+  it("deduplicates repeated failure reports for the same (instance, targetDigest, kind)", async () => {
+    const memory = setup();
+
+    const first = await report(`s=failed&t=scheduled&r=unhealthy_after_roll&i=${D1}&ti=${D2}&k=rolled_back&sv=2`);
+    expect(first.status).toBe(200);
+    const eventsAfterFirst = memory.tables.hermes_release_events.length;
+    expect(eventsAfterFirst).toBeGreaterThanOrEqual(1);
+    const opsCountAfterFirst = (reportOpsEvent as jest.Mock).mock.calls.length;
+
+    const duplicate = await report(`s=failed&t=scheduled&r=unhealthy_after_roll&i=${D1}&ti=${D2}&k=rolled_back&sv=2`);
+    const dupJson = await duplicate.json();
+    expect(duplicate.status).toBe(200);
+    expect(dupJson.data).toEqual({ recorded: true, deduplicated: true });
+    expect(memory.tables.hermes_release_events).toHaveLength(eventsAfterFirst);
+    expect((reportOpsEvent as jest.Mock).mock.calls.length).toBe(opsCountAfterFirst);
+  });
+
+  it("enforces per-instance rate limiting on update reports", async () => {
+    setup();
+
+    for (let i = 0; i < 10; i += 1) {
+      const res = await report(`s=succeeded&t=manual&r=completed&i=${D1}&ti=${D1}&k=updated&sv=2`);
+      expect(res.status).toBe(200);
+    }
+
+    const limited = await report(`s=succeeded&t=manual&r=completed&i=${D1}&ti=${D1}&k=updated&sv=2`);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
   });
 });
