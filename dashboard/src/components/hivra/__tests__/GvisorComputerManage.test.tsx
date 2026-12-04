@@ -125,6 +125,7 @@ it("shows a failed command under Run, not in the Resources section", async () =>
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Command timed out.");
   expect(alert.closest("section")).toBe(run.closest("section"));
+  openSection("Resources");
   expect(alert.closest("section")).not.toBe(screen.getByText("Apply limits").closest("section"));
 });
 
