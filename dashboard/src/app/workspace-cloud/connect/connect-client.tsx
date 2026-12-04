@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import {
   AlertTriangle,
   ArrowRight,
@@ -160,9 +161,10 @@ function ConnectInner() {
   const anyPending = useMemo(() => instances.some((i) => PENDING_STATES.has((i.status || "").toLowerCase())), [instances]);
   useEffect(() => {
     if (!paramsValid || !anyPending) return;
-    const t = setInterval(() => {
-      loadInstances().catch(() => {});
-    }, 5000);
+    const t = setInterval(
+      pollWhenVisible(() => loadInstances().catch(() => {})),
+      5000,
+    );
     return () => clearInterval(t);
   }, [paramsValid, anyPending, loadInstances]);
 

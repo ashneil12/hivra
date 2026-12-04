@@ -7,6 +7,7 @@ import { SafePortal } from "@/components/ui/SafePortal";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { readHttpsAuthorizationUrl } from "@/lib/safe-http-url";
 import { verifyNousPortalConnection } from "@/lib/nous-oauth";
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import {
   buildHermesOverlayVariants,
   buildHermesSurfaceSpring,
@@ -167,7 +168,7 @@ export function NousPortalOAuthModal({
     (sessionId: string, intervalSeconds: number) => {
       clearPolling();
       const pollStartedAt = Date.now();
-      pollRef.current = setInterval(async () => {
+      pollRef.current = setInterval(pollWhenVisible(async () => {
         if (pollRequestInFlightRef.current || finalizingRef.current) {
           return;
         }
@@ -275,7 +276,7 @@ export function NousPortalOAuthModal({
         } finally {
           pollRequestInFlightRef.current = false;
         }
-      }, Math.max(3000, intervalSeconds * 1000));
+      }), Math.max(3000, intervalSeconds * 1000));
     },
     [clearExpiry, clearPolling, clearSuccessTimer, instanceId, onClose, onSuccess]
   );

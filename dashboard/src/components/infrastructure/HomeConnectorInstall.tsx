@@ -3,6 +3,8 @@
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { pollWhenVisible } from "@/lib/poll-when-visible";
+
 import {
   getHomeConnectorStatus,
   startHomeConnector,
@@ -42,10 +44,13 @@ export function HomeConnectorInstall({ onContinue }: { onContinue: (hostname: st
   useEffect(() => {
     if (!connectorId || online) return;
     const controller = new AbortController();
-    const timer = window.setInterval(async () => {
-      const status = await getHomeConnectorStatus(connectorId, controller.signal);
-      if (status?.online) setOnline(true);
-    }, POLL_MS);
+    const timer = window.setInterval(
+      pollWhenVisible(async () => {
+        const status = await getHomeConnectorStatus(connectorId, controller.signal);
+        if (status?.online) setOnline(true);
+      }),
+      POLL_MS,
+    );
     return () => {
       controller.abort();
       window.clearInterval(timer);
