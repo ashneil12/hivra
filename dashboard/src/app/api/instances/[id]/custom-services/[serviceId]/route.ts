@@ -29,6 +29,7 @@ const UpdateCustomServiceSchema = z
     workingDir: z.string().max(256).optional().nullable(),
     enabled: z.boolean().optional(),
     rotateToken: z.boolean().optional(),
+    restart: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -38,7 +39,8 @@ const UpdateCustomServiceSchema = z
       v.startCommand !== undefined ||
       v.workingDir !== undefined ||
       v.enabled !== undefined ||
-      v.rotateToken === true,
+      v.rotateToken === true ||
+      v.restart === true,
     { message: "No custom service changes were provided." },
   );
 
@@ -62,7 +64,8 @@ export async function PATCH(
       parsed.data.port === undefined &&
       parsed.data.startCommand === undefined &&
       parsed.data.workingDir === undefined &&
-      parsed.data.rotateToken !== true;
+      parsed.data.rotateToken !== true &&
+      parsed.data.restart !== true;
 
     if (!isDisableOnly) {
       const tierCheck = await isProTierUser(userId);
@@ -110,6 +113,10 @@ export async function PATCH(
       tokenPrefix = minted.tokenPrefix;
     }
 
+    const nextRestartNonce = parsed.data.restart
+      ? Date.now().toString(36)
+      : target.restartNonce;
+
     const updatedService: StoredCustomService = {
       id: target.id,
       slug: validation.value.slug,
@@ -118,6 +125,7 @@ export async function PATCH(
       ...(validation.value.startCommand ? { startCommand: validation.value.startCommand } : {}),
       workingDir: validation.value.workingDir,
       enabled: validation.value.enabled,
+      ...(nextRestartNonce ? { restartNonce: nextRestartNonce } : {}),
       authTokenEncrypted,
       tokenPrefix,
       createdAt: target.createdAt,
@@ -147,6 +155,7 @@ export async function PATCH(
       },
       endpointUrl,
       ...(rotatedToken ? { authToken: rotatedToken } : {}),
+      ...(parsed.data.restart ? { restarted: true } : {}),
       supervisorUpgraded: applied.supervisorUpgraded,
     });
   } catch (error) {
