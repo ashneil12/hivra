@@ -10,6 +10,7 @@ import {
 import { managedHivraProvisionerChannelForServerEnvironment } from "@/lib/hivra/managed-provisioner-channel";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { supabaseAdmin } from "@/lib/supabase";
 
 /**
@@ -34,6 +35,7 @@ export const maxDuration = 300;
 
 const SOURCE = "sync-managed-provisioner-bundles";
 const ROUTE = "/api/cron/sync-managed-provisioner-bundles";
+const OPS_REPORT_CONCURRENCY = 6;
 
 // Hosts a person has to look at. A host that is merely behind and waiting for
 // its turn is not one of them.
@@ -104,47 +106,77 @@ export async function GET(req: NextRequest) {
       })),
     });
 
-    for (const reference of summary.retiredHostReferences) {
-      await reportOpsEvent({
-        source: "cron.sync_managed_provisioner_bundles",
-        severity: "warn",
-        title: `Computer records still reference retired host ${reference.targetId} (${summary.channel})`,
-        message: "Reconcile these records with their archive or replacement computer and verify where each can be restored.",
-        route: ROUTE,
-        metadata: { ...reference, channel: summary.channel },
-      });
-    }
+    await runByHostWithConcurrency(
+      summary.retiredHostReferences,
+      (reference) => reference.targetId,
+      async (reference) => {
+        try {
+          await reportOpsEvent({
+            source: "cron.sync_managed_provisioner_bundles",
+            severity: "warn",
+            title: `Computer records still reference retired host ${reference.targetId} (${summary.channel})`,
+            message: "Reconcile these records with their archive or replacement computer and verify where each can be restored.",
+            route: ROUTE,
+            metadata: { ...reference, channel: summary.channel },
+          });
+        } catch (reportError) {
+          log.warn("failed to report retired-host ops event", {
+            source: SOURCE,
+            route: ROUTE,
+            targetId: reference.targetId,
+            failureType: "retired_host_ops_event_failed",
+            errorMessage: reportError instanceof Error ? reportError.message : String(reportError),
+          });
+        }
+      },
+      { perHostConcurrency: 1, maxGlobalConcurrency: OPS_REPORT_CONCURRENCY },
+    );
 
-    for (const host of summary.hosts) {
-      if (host.status === "synced") {
-        await reportOpsEvent({
-          source: "cron.sync_managed_provisioner_bundles",
-          severity: "info",
-          title: `Provisioner bundle ${summary.requestedVersion} synced on ${host.targetId} (${summary.channel})`,
-          message:
-            `Brought ${host.targetId}'s ${summary.channel} provisioner bundle up to ${summary.requestedVersion} ` +
-            `so owner runtime updates there no longer need an operator. VM inventory and Caddy state were unchanged.`,
-          route: ROUTE,
-          metadata: { ...host, channel: summary.channel, requestedVersion: summary.requestedVersion },
-        });
-        continue;
-      }
-      const attention = attentionFor(host);
-      if (!attention) continue;
-      // Stable text (no counts or timestamps) so repeated runs fold into one
-      // ops_events row per host and condition.
-      await reportOpsEvent({
-        source: "cron.sync_managed_provisioner_bundles",
-        severity: attention.severity,
-        title: `Provisioner bundle on ${host.targetId} (${summary.channel}) needs attention: ${host.status}`,
-        message:
-          `Automatic bundle sync cannot bring ${host.targetId} to ${summary.requestedVersion} because ${attention.why}. ` +
-          `Owner runtime updates on this host keep failing until it is fixed; ` +
-          `the operator route is /api/ops/hivra/provisioner-bundle.`,
-        route: ROUTE,
-        metadata: { ...host, channel: summary.channel, requestedVersion: summary.requestedVersion },
-      });
-    }
+    await runByHostWithConcurrency(
+      summary.hosts,
+      (host) => host.targetId,
+      async (host) => {
+        try {
+          if (host.status === "synced") {
+            await reportOpsEvent({
+              source: "cron.sync_managed_provisioner_bundles",
+              severity: "info",
+              title: `Provisioner bundle ${summary.requestedVersion} synced on ${host.targetId} (${summary.channel})`,
+              message:
+                `Brought ${host.targetId}'s ${summary.channel} provisioner bundle up to ${summary.requestedVersion} ` +
+                `so owner runtime updates there no longer need an operator. VM inventory and Caddy state were unchanged.`,
+              route: ROUTE,
+              metadata: { ...host, channel: summary.channel, requestedVersion: summary.requestedVersion },
+            });
+            return;
+          }
+          const attention = attentionFor(host);
+          if (!attention) return;
+          // Stable text (no counts or timestamps) so repeated runs fold into one
+          // ops_events row per host and condition.
+          await reportOpsEvent({
+            source: "cron.sync_managed_provisioner_bundles",
+            severity: attention.severity,
+            title: `Provisioner bundle on ${host.targetId} (${summary.channel}) needs attention: ${host.status}`,
+            message:
+              `Automatic bundle sync cannot bring ${host.targetId} to ${summary.requestedVersion} because ${attention.why}. ` +
+              `Owner runtime updates on this host keep failing until it is fixed; ` +
+              `the operator route is /api/ops/hivra/provisioner-bundle.`,
+            route: ROUTE,
+            metadata: { ...host, channel: summary.channel, requestedVersion: summary.requestedVersion },
+          });
+        } catch (reportError) {
+          log.warn("failed to report provisioner-bundle host ops event", {
+            source: SOURCE,
+            route: ROUTE,
+            targetId: host.targetId,
+            failureType: "bundle_host_ops_event_failed",
+            errorMessage: reportError instanceof Error ? reportError.message : String(reportError),
+          });
+        }
+      },
+      { perHostConcurrency: 1, maxGlobalConcurrency: OPS_REPORT_CONCURRENCY },
+    );
 
     // Honest heartbeat: hosts needing a human (attention severity error —
     // sync_failed, or unreachable/unconfigured while holding computers) mean

@@ -8,7 +8,7 @@ import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { hasPlanAccessStatus } from "@/lib/billing/subscription-status";
-import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { getRequestContext } from "@/lib/request-context";
 import { removeInstanceDnsBestEffort } from "@/lib/services/cloudflare-dns";
 import {
@@ -16,171 +16,26 @@ import {
   isProxmoxBackedInstanceRow,
   resolveProxmoxLifecycleTarget,
 } from "@/lib/services/proxmox-infrastructure";
+import {
+  buildArchivePayload,
+  claimPurgeCandidate,
+  inferDeletionReason,
+  isMovedAway,
+  ownerPaysNow,
+  purgeHostKey,
+  releasePurgeClaim,
+  type PurgeCandidate,
+  type PurgeResultEntry,
+} from "./purge-helpers";
 
 const PURGE_INSTANCE_FAILURE_MESSAGE = "Failed to purge instance";
 const SOURCE = "cron/purge-expired";
 const PURGE_INSTANCE_SELECT =
   "id, user_id, name, hetzner_server_id, host_id, config, infrastructure_provider, proxmox_node, proxmox_vmid, ipv4_address, gateway_url, subdomain, status, lifecycle_state, resource_tier, cpu_limit, ram_limit, disk_size_gb, created_at, last_lifecycle_transition_at, scheduled_deletion_at, entitlement_state, deleted_at";
 const ARCHIVE_TTL_DAYS = 30;
-
-type PurgeCandidate = {
-  id: string;
-  user_id: string;
-  name: string;
-  hetzner_server_id: number | null;
-  host_id: string | null;
-  config: Record<string, unknown> | null;
-  infrastructure_provider: "hetzner" | "proxmox" | null;
-  proxmox_node: string | null;
-  proxmox_vmid: number | null;
-  ipv4_address: string | null;
-  gateway_url: string | null;
-  subdomain: string | null;
-  status: string | null;
-  lifecycle_state: string | null;
-  resource_tier: string | null;
-  cpu_limit: number | null;
-  ram_limit: number | null;
-  disk_size_gb: number | null;
-  created_at: string | null;
-  last_lifecycle_transition_at: string | null;
-  scheduled_deletion_at: string | null;
-  entitlement_state: string | null;
-  deleted_at?: string | null;
-};
-
-/**
- * Snapshot the meaningful fields of a row right before destroy. Read by
- * support/ops on user request to restore profile config + names when a
- * user re-signs up after auto-deletion. See migration
- * 20260509080000_instance_deletion_archives for the table.
- */
-function buildArchivePayload(instance: PurgeCandidate): Record<string, unknown> {
-  return {
-    name: instance.name,
-    subdomain: instance.subdomain,
-    gateway_url: instance.gateway_url,
-    infrastructure_provider: instance.infrastructure_provider,
-    proxmox_node: instance.proxmox_node,
-    proxmox_vmid: instance.proxmox_vmid,
-    host_id: instance.host_id,
-    hetzner_server_id: instance.hetzner_server_id,
-    ipv4_address: instance.ipv4_address,
-    config: instance.config,
-    resource_tier: instance.resource_tier,
-    cpu_limit: instance.cpu_limit,
-    ram_limit: instance.ram_limit,
-    disk_size_gb: instance.disk_size_gb,
-    created_at: instance.created_at,
-    last_lifecycle_transition_at: instance.last_lifecycle_transition_at,
-    scheduled_deletion_at: instance.scheduled_deletion_at,
-    status_at_deletion: instance.status,
-    lifecycle_state_at_deletion: instance.lifecycle_state,
-    entitlement_state_at_deletion: instance.entitlement_state,
-  };
-}
-
-/**
- * Inferred deletion reason for the audit trail. The purge-expired cron
- * handles two intake paths: scheduled_for_deletion (which the
- * stale-suspended sweeper sets via the auto-idle policy) and the legacy
- * stranded-deleted repair branch.
- */
-function inferDeletionReason(instance: PurgeCandidate): string {
-  if (instance.status === "deleted") return "stranded_deleted_repair";
-  if (instance.lifecycle_state === "suspended") {
-    return instance.entitlement_state === "ok"
-      ? "auto_idle_unexpected_paying_ok"
-      : "auto_idle_suspended";
-  }
-  if (instance.status === "scheduled_for_deletion") return "scheduled_for_deletion";
-  return "unknown";
-}
-
-/**
- * Compare-and-set claim on the row the sweep selected, run right before any
- * destroy. The candidates were read at the start of the run, and a payment can
- * restore a row in the meantime, so the claim only matches while the row still
- * has the status, lifecycle and deleted_at it was selected under (and a
- * scheduled row is still due). A restored row matches nothing and is skipped.
- *
- * The claim stamps deleted_at and changes nothing else, so every other sweep
- * sees the row exactly as before. Both payment writers leave a row with
- * deleted_at set alone (the scheduled-deletion restore and the billing resume
- * each require deleted_at null at write time), so purge and restore cannot both
- * win: whichever writes first decides. Returns the claim time, or null when
- * the row changed.
- */
-async function claimPurgeCandidate(
-  db: NonNullable<typeof supabaseAdmin>,
-  instance: PurgeCandidate,
-  dueBeforeIso: string,
-): Promise<string | null> {
-  const claimedAt = new Date().toISOString();
-  let query = db
-    .from("hermes_instances")
-    .update({ deleted_at: claimedAt, updated_at: claimedAt })
-    .eq("id", instance.id);
-  query =
-    instance.status === null ? query.is("status", null) : query.eq("status", instance.status);
-  query =
-    instance.lifecycle_state === null
-      ? query.is("lifecycle_state", null)
-      : query.eq("lifecycle_state", instance.lifecycle_state);
-  query = instance.deleted_at
-    ? query.eq("deleted_at", instance.deleted_at)
-    : query.is("deleted_at", null);
-  if (instance.status === "scheduled_for_deletion") {
-    query = query.lte("scheduled_deletion_at", dueBeforeIso);
-  }
-  const { data, error } = await query.select("id").maybeSingle();
-  if (error) {
-    throw new Error(`Failed to claim instance for purge: ${error.message || "unknown"}`);
-  }
-  return data != null ? claimedAt : null;
-}
-
-/** Undo a claim whose teardown did not finish, so the row is retried as before. */
-async function releasePurgeClaim(
-  db: NonNullable<typeof supabaseAdmin>,
-  instance: PurgeCandidate,
-  claimedAt: string,
-): Promise<boolean> {
-  const { data, error } = await db
-    .from("hermes_instances")
-    .update({ deleted_at: instance.deleted_at ?? null, updated_at: new Date().toISOString() })
-    .eq("id", instance.id)
-    .eq("deleted_at", claimedAt)
-    .select("id")
-    .maybeSingle();
-  return !error && data != null;
-}
-
-/**
- * An old Hermes computer kept for the undo window after its agent moved to the
- * official Hermes (config.movedTo, written by the move). Its deletion is
- * deliberate and not a lapse: an owner who pays must not stop it from being
- * deleted, and a payment must not bring it back (see restoreScheduledDeletions).
- */
-function isMovedAway(instance: PurgeCandidate): boolean {
-  return instance.status === "scheduled_for_deletion" && Boolean((instance.config as { movedTo?: unknown } | null)?.movedTo);
-}
-
-/**
- * Whether the owner of a scheduled row is entitled right now, on any lane
- * (Stripe including past_due in grace, Apple, token tiers), by the same
- * resolver the lapse checks use. Such a row is only still scheduled because a
- * payment's restore lost the race with the claim, so it must not be
- * destroyed. null when the lookup failed.
- */
-async function ownerPaysNow(userId: string): Promise<boolean | null> {
-  try {
-    const effective = await resolveEffectiveSubscription(userId, { throwOnQueryError: true });
-    return Boolean(effective && effective.plan !== "free");
-  } catch {
-    return null;
-  }
-}
+const ENTITLEMENT_CHECK_CONCURRENCY = 6;
+const PURGE_PER_HOST_CONCURRENCY = 2;
+const PURGE_MAX_GLOBAL_CONCURRENCY = 6;
 
 /**
  * GET /api/cron/purge-expired
@@ -284,7 +139,7 @@ export async function GET(req: NextRequest) {
 
   const { deleteServer } = await import("@/lib/hetzner/client");
 
-  const results: { id: string; name: string; success: boolean; error?: string }[] = [];
+  const resultSlots: Array<PurgeResultEntry | undefined> = new Array(purgeCandidates.length);
 
   // Safety invariant (regression guard for the 2026-05 Hetzner zombie incident,
   // where active trials/subs were marked deleted but left running): NEVER
@@ -348,27 +203,40 @@ export async function GET(req: NextRequest) {
           ownersWithPlanAccess.add(sub.user_id);
         }
       }
-      for (const ownerId of strandedOwnerIds) {
-        if (ownersWithPlanAccess.has(ownerId)) continue;
-        if (await hasAnyPaidEntitlement(ownerId)) {
-          ownersWithPlanAccess.add(ownerId);
-        }
-      }
+      const uncheckedOwnerIds = strandedOwnerIds.filter(
+        (ownerId) => !ownersWithPlanAccess.has(ownerId),
+      );
+      await runByHostWithConcurrency(
+        uncheckedOwnerIds,
+        (ownerId) => ownerId,
+        async (ownerId) => {
+          if (await hasAnyPaidEntitlement(ownerId)) {
+            ownersWithPlanAccess.add(ownerId);
+          }
+        },
+        { perHostConcurrency: 1, maxGlobalConcurrency: ENTITLEMENT_CHECK_CONCURRENCY },
+      );
     }
   }
 
   const purgeStartedAt = Date.now();
   const PURGE_WALL_BUDGET_MS = 720_000;
-  for (const instance of purgeCandidates) {
+  let budgetExceeded = false;
+  const isOverBudget = () => {
     if (Date.now() - purgeStartedAt >= PURGE_WALL_BUDGET_MS) {
-      log.warn("purge-expired hit wall-clock budget; remaining candidates deferred to next run", {
-        ...ctx,
-        processedCount: results.length,
-        totalCandidates: purgeCandidates.length,
-      });
-      break;
+      budgetExceeded = true;
+      return true;
     }
-    let claimedAt: string | null = null;
+    return false;
+  };
+  const db = supabaseAdmin;
+
+  await runByHostWithConcurrency(
+    purgeCandidates.map((instance, index) => ({ instance, index })),
+    ({ instance }) => purgeHostKey(instance),
+    async ({ instance, index }) => {
+      if (isOverBudget()) return;
+      let claimedAt: string | null = null;
     try {
       // Every application path writes user_id from a Clerk user id (or the
       // self-host operator). Any other owner means the row did not come from
@@ -405,13 +273,13 @@ export async function GET(req: NextRequest) {
             proxmox_vmid: instance.proxmox_vmid,
           },
         });
-        results.push({
+        resultSlots[index] = {
           id: instance.id,
           name: instance.name,
           success: false,
           error: "skipped: owner is not a known account",
-        });
-        continue;
+        };
+        return;
       }
 
       // Fail-closed companion to the active-subscription guard: if the
@@ -427,13 +295,13 @@ export async function GET(req: NextRequest) {
             failureType: "purge_skipped_sub_lookup_failed",
           },
         );
-        results.push({
+        resultSlots[index] = {
           id: instance.id,
           name: instance.name,
           success: false,
           error: "skipped: subscription allow-list lookup failed (fail-closed)",
-        });
-        continue;
+        };
+        return;
       }
 
       if (instance.status === "deleted" && ownersWithPlanAccess.has(instance.user_id)) {
@@ -464,13 +332,13 @@ export async function GET(req: NextRequest) {
             host_id: instance.host_id,
           },
         });
-        results.push({
+        resultSlots[index] = {
           id: instance.id,
           name: instance.name,
           success: false,
           error: "skipped: owner has active subscription",
-        });
-        continue;
+        };
+        return;
       }
 
       // Cold-archived rows have NO live VM: archiveInstance qm-destroys the
@@ -488,7 +356,7 @@ export async function GET(req: NextRequest) {
       // strand the archive and kill the user's restore path.
       if (instance.lifecycle_state === "cold_archived") {
         const handoffAt = new Date().toISOString();
-        const { data: handedOff, error: handoffError } = await supabaseAdmin
+        const { data: handedOff, error: handoffError } = await db
           .from("hermes_instances")
           .update({
             status: "stopped",
@@ -508,8 +376,8 @@ export async function GET(req: NextRequest) {
           );
         }
         if (!handedOff) {
-          results.push({ id: instance.id, name: instance.name, success: false, error: "skipped: archive changed or is busy" });
-          continue;
+          resultSlots[index] = { id: instance.id, name: instance.name, success: false, error: "skipped: archive changed or is busy" };
+          return;
         }
         log.info(
           "cold-archived instance handed off to cold-retention pipeline (no VM to tear down)",
@@ -521,27 +389,27 @@ export async function GET(req: NextRequest) {
             scheduledDeletionAt: instance.scheduled_deletion_at,
           },
         );
-        results.push({ id: instance.id, name: instance.name, success: true });
-        continue;
+        resultSlots[index] = { id: instance.id, name: instance.name, success: true };
+        return;
       }
 
       // Destroy only what is still the row we selected. A payment that restored
       // the row since the candidate read changes its status/lifecycle, so the
       // claim matches nothing and the row is left alone.
-      claimedAt = await claimPurgeCandidate(supabaseAdmin, instance, now);
+      claimedAt = await claimPurgeCandidate(db, instance, now);
       if (!claimedAt) {
         log.warn("skipping purge: instance changed after selection (restored or re-scheduled)", {
           ...ctx,
           instanceId: instance.id,
           failureType: "purge_skipped_row_changed",
         });
-        results.push({
+        resultSlots[index] = {
           id: instance.id,
           name: instance.name,
           success: false,
           error: "skipped: instance changed after selection",
-        });
-        continue;
+        };
+        return;
       }
 
       const deletionReason = inferDeletionReason(instance);
@@ -553,7 +421,7 @@ export async function GET(req: NextRequest) {
       const archiveExpiresAt = new Date(
         Date.now() + ARCHIVE_TTL_DAYS * 24 * 60 * 60 * 1000,
       ).toISOString();
-      const { error: archiveError } = await supabaseAdmin
+      const { error: archiveError } = await db
         .from("instance_deletion_archives")
         .insert({
           original_instance_id: instance.id,
@@ -578,7 +446,7 @@ export async function GET(req: NextRequest) {
       if (instance.status === "scheduled_for_deletion" && !isMovedAway(instance)) {
         const pays = await ownerPaysNow(instance.user_id);
         if (pays !== false) {
-          const released = await releasePurgeClaim(supabaseAdmin, instance, claimedAt);
+          const released = await releasePurgeClaim(db, instance, claimedAt);
           claimedAt = null;
           if (pays && released) {
             const { StripeWebhookService } = await import("@/lib/services/stripe-webhook-service");
@@ -591,13 +459,13 @@ export async function GET(req: NextRequest) {
             failureType: pays ? "purge_skipped_owner_pays" : "purge_skipped_owner_lookup_failed",
             claimReleased: released,
           });
-          results.push({
+          resultSlots[index] = {
             id: instance.id,
             name: instance.name,
             success: false,
             error: pays ? "skipped: owner pays now" : "skipped: subscription lookup failed",
-          });
-          continue;
+          };
+          return;
         }
       }
 
@@ -731,7 +599,7 @@ export async function GET(req: NextRequest) {
       // Step 2: Mark the instance as deleted in Supabase, and release any
       // active Proxmox VMID claim so future provisions can reuse the slot.
       const deletedAt = new Date().toISOString();
-      const { error: markDeletedError } = await supabaseAdmin
+      const { error: markDeletedError } = await db
         .from("hermes_instances")
         .update({
           status: "deleted",
@@ -779,12 +647,12 @@ export async function GET(req: NextRequest) {
         instanceName: instance.name,
         ownerUserId: instance.user_id,
       });
-      results.push({ id: instance.id, name: instance.name, success: true });
+      resultSlots[index] = { id: instance.id, name: instance.name, success: true };
     } catch (err) {
       let claim: "released" | "release_failed" | null = null;
       if (claimedAt) {
         try {
-          claim = (await releasePurgeClaim(supabaseAdmin, instance, claimedAt)) ? "released" : "release_failed";
+          claim = (await releasePurgeClaim(db, instance, claimedAt)) ? "released" : "release_failed";
         } catch {
           claim = "release_failed";
         }
@@ -798,13 +666,30 @@ export async function GET(req: NextRequest) {
         errorName: err instanceof Error ? err.name : typeof err,
         ...(claim ? { purgeClaim: claim } : {}),
       });
-      results.push({
+      resultSlots[index] = {
         id: instance.id,
         name: instance.name,
         success: false,
         error: PURGE_INSTANCE_FAILURE_MESSAGE,
-      });
+      };
     }
+    },
+    {
+      perHostConcurrency: PURGE_PER_HOST_CONCURRENCY,
+      maxGlobalConcurrency: PURGE_MAX_GLOBAL_CONCURRENCY,
+      shouldStop: isOverBudget,
+    },
+  );
+
+  const results = resultSlots.filter(
+    (entry): entry is PurgeResultEntry => entry !== undefined,
+  );
+  if (budgetExceeded) {
+    log.warn("purge-expired hit wall-clock budget; remaining candidates deferred to next run", {
+      ...ctx,
+      processedCount: results.length,
+      totalCandidates: purgeCandidates.length,
+    });
   }
 
   const successCount = results.filter((r) => r.success).length;

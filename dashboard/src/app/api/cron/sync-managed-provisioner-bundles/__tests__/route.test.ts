@@ -237,4 +237,44 @@ describe("GET /api/cron/sync-managed-provisioner-bundles", () => {
 
     expect(mockHeartbeat).toHaveBeenCalledWith("sync-managed-provisioner-bundles", undefined);
   });
+
+  it("emits per-host ops events in parallel and isolates single ops-event failures", async () => {
+    tables([
+      { id: "a1", proxmox_host: "fixturenode11", managed_provisioner_channel: null },
+      { id: "a2", proxmox_host: "fixturenode21", managed_provisioner_channel: null },
+    ]);
+    mockSync.mockImplementation(async (channel: string, targetId: string) => ({
+      ok: false, targetId, channel, requestedVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      changed: false, observedVersion: null, error: "readiness failed",
+    }));
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers: Array<() => void> = [];
+    mockedReport.mockImplementation(async (event) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+        if (resolvers.length === 2) {
+          for (const fn of resolvers) fn();
+        }
+      });
+      inFlight -= 1;
+      if (event.title.includes("fixturenode11")) {
+        throw new Error("ops_events transient error");
+      }
+      return undefined as never;
+    });
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(200);
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+    expect(mockedReport).toHaveBeenCalledTimes(2);
+    expect(mockHeartbeat).toHaveBeenCalledWith("sync-managed-provisioner-bundles", {
+      ok: false,
+      detail: "hosts_needing_attention=2",
+    });
+  });
 });
