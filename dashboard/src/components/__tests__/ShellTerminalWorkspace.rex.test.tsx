@@ -2,7 +2,11 @@
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { clearAllAttentionForTests } from "@/lib/attention-inbox-store";
+import {
+  clearAllAttentionForTests,
+  getAttentionInboxSnapshot,
+  publishBlockAttention,
+} from "@/lib/attention-inbox-store";
 import type { TabProgramStatusSummary } from "@/lib/program-status";
 import { CommandPalettePrompt } from "@/components/hivra/CommandPalettePrompt";
 import { getTerminalWorkspaceStorageKey } from "@/lib/terminal-workspace-state";
@@ -324,5 +328,41 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /^api-server$/i })).toBeInTheDocument();
     });
+  });
+
+  it("opens a new tab with Alt+N and clears finished notifications via the command palette", async () => {
+    publishBlockAttention("inst_w7", "tab_done", "Build", {
+      state: "done",
+      app: "vite",
+      msg: "Build succeeded",
+      updatedAt: Date.now() - 1000,
+    });
+    publishBlockAttention("inst_w7", "tab_wait", "Claude", {
+      state: "blocked",
+      kind: "permission",
+      app: "claude",
+      msg: "Approve deploy",
+      updatedAt: Date.now(),
+    });
+
+    render(<ShellTerminalWorkspace instanceId="inst_w7" isActive />);
+    const ws = screen.getByTestId("shell-terminal-workspace");
+
+    expect(screen.getAllByTestId(/^shell-terminal-tab-/)).toHaveLength(1);
+    fireEvent.keyDown(ws, { code: "KeyN", key: "n", altKey: true });
+    await waitFor(() => {
+      expect(screen.getAllByTestId(/^shell-terminal-tab-/)).toHaveLength(2);
+    });
+
+    fireEvent.keyDown(ws, { key: "p", metaKey: true, shiftKey: true });
+    const clearAction = await screen.findByText(/clear finished notifications/i);
+    fireEvent.click(clearAction);
+
+    await waitFor(() => {
+      expect(screen.getByText(/cleared finished notifications/i)).toBeInTheDocument();
+    });
+    const remaining = getAttentionInboxSnapshot().filter((i) => i.instanceId === "inst_w7");
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].summary.state).toBe("blocked");
   });
 });

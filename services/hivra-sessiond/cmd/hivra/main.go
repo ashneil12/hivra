@@ -232,7 +232,7 @@ Usage:
 Core commands:
   attach [session] [block]       Turn your current terminal into a durable Hivra client
   term <ls|new|run|split|wait|capture|send|send-key|zoom|resize|rename|inspect|close|ack|events>
-  inbox [--json]                 List blocked/done/error OSC 7501 items needing attention
+  inbox [--clear] [--json]       List or clear finished/failed attention items (keeps waiting items)
   cp <src> <dst>                 Copy files across the session transport (prefix remote:)
   forward <open|share|list|close> Manage local or preview port forwards
   ui <input|pick|confirm|pending|answer> Non-blocking command-palette prompts
@@ -356,6 +356,10 @@ func runTerm(cli *cliClient, args []string) int {
 		focus := fs.Bool("focus", true, "Focus new block")
 		keepOpen := fs.Bool("keep-open", false, "Keep open after exit")
 		waitFlag := fs.Bool("wait", false, "Wait and return child exit code")
+		showOutput := fs.Bool("output", false, "Print captured output when used with --wait")
+		capLines := fs.Int("lines", 200, "Max trailing lines to capture with --wait")
+		grep := fs.String("grep", "", "Case-insensitive substring filter for captured output (with --wait)")
+		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
 		asJSON := fs.Bool("json", false, "JSON output")
 		if err := fs.Parse(rest); err != nil {
 			return exitBadArgs
@@ -396,6 +400,13 @@ func runTerm(cli *cliClient, args []string) int {
 		}
 		if *waitFlag {
 			params["wait"] = true
+			if *capLines > 0 {
+				params["capture_lines"] = *capLines
+			}
+			if strings.TrimSpace(*grep) != "" {
+				params["grep"] = strings.TrimSpace(*grep)
+				params["context_lines"] = *ctxLines
+			}
 		}
 		res, code, err := cli.call("session.run", params)
 		if err != nil {
@@ -405,6 +416,13 @@ func runTerm(cli *cliClient, args []string) int {
 		resMap := res.(map[string]any)
 		if *asJSON {
 			printJSON(res)
+		} else if *waitFlag && (*showOutput || strings.TrimSpace(*grep) != "") {
+			if out, ok := resMap["output"].(string); ok && out != "" {
+				fmt.Print(out)
+				if !strings.HasSuffix(out, "\n") {
+					fmt.Println()
+				}
+			}
 		} else {
 			fmt.Println(resMap["block_id"])
 		}
@@ -447,16 +465,23 @@ func runTerm(cli *cliClient, args []string) int {
 		unwrap := fs.Bool("unwrap", false, "Unwrap soft lines")
 		format := fs.String("format", "text", "Format: text|vt|html")
 		lines := fs.Int("lines", 0, "Limit tail lines")
+		grep := fs.String("grep", "", "Case-insensitive substring filter")
+		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
 		if err := fs.Parse(rest); err != nil {
 			return exitBadArgs
 		}
 		if fs.NArg() > 0 && *blk == defaultBlk {
 			*blk = fs.Arg(0)
 		}
-		res, code, err := cli.call("block.capture", map[string]any{
+		capParams := map[string]any{
 			"session_id": *sess, "block_id": *blk,
 			"trim": *trim, "unwrap": *unwrap, "format": *format, "lines": *lines,
-		})
+		}
+		if strings.TrimSpace(*grep) != "" {
+			capParams["grep"] = strings.TrimSpace(*grep)
+			capParams["context_lines"] = *ctxLines
+		}
+		res, code, err := cli.call("block.capture", capParams)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
@@ -727,8 +752,30 @@ func runAttach(cli *cliClient, args []string) int {
 func runInbox(cli *cliClient, args []string) int {
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "JSON output")
+	clearDone := fs.Bool("clear", false, "Clear finished and failed items (keeps waiting items)")
 	if err := fs.Parse(args); err != nil {
 		return exitBadArgs
+	}
+	if *clearDone {
+		res, code, err := cli.call("inbox.clear_done", map[string]any{})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return code
+		}
+		if *asJSON {
+			printJSON(res)
+			return exitOK
+		}
+		cleared := 0
+		if n, ok := res.(map[string]any)["cleared"].(float64); ok {
+			cleared = int(n)
+		}
+		if cleared == 0 {
+			fmt.Println("No completed inbox items to clear.")
+		} else {
+			fmt.Printf("Cleared %d completed inbox item(s) (waiting items kept).\n", cleared)
+		}
+		return exitOK
 	}
 	res, code, err := cli.call("inbox.list", map[string]any{})
 	if err != nil {

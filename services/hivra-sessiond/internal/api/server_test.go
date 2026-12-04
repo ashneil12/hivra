@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -227,5 +229,163 @@ func TestPermissionTierCannotEscalateAndRejectsInvalidHeader(t *testing.T) {
 	}
 	if status := callWithTier("session.list", map[string]any{}, "observe"); status != http.StatusOK {
 		t.Fatalf("expected 200 for read method under narrowed observe tier, got %d", status)
+	}
+}
+
+func TestFilteredRunWaitClearDoneAndCoalescedAttachStream(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "hs-w7-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	sock := filepath.Join(tmp, "s.sock")
+	mgr := session.NewManager(session.ManagerConfig{ComputerID: "computer:w7-test", SocketPath: sock})
+	srv := NewServer(mgr, sock, "", nil)
+
+	go func() { _ = srv.ServeUnix() }()
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			},
+		},
+	}
+	for i := 0; i < 30; i++ {
+		if resp, err := client.Get("http://hivra/v1/health"); err == nil && resp.StatusCode == 200 {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	call := func(method string, params map[string]any) map[string]any {
+		t.Helper()
+		body, _ := json.Marshal(CallRequest{Method: method, Params: params})
+		resp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("call %s failed: %v", method, err)
+		}
+		defer resp.Body.Close()
+		var out CallResponse
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode %s failed: %v", method, err)
+		}
+		if !out.OK {
+			t.Fatalf("call %s returned error (%d): %s %s", method, resp.StatusCode, out.Code, out.Error)
+		}
+		m, _ := out.Result.(map[string]any)
+		return m
+	}
+
+	// 1. session.run with wait:true + grep + context_lines (1 RPC)
+	runRes := call("session.run", map[string]any{
+		"command":       []string{"/bin/sh", "-c", "printf 'ok1\\nctx_before\\nERROR_BOOM\\nctx_after\\nok2\\n'"},
+		"shell":         "none",
+		"wait":          true,
+		"capture_lines": 50,
+		"grep":          "error_boom",
+		"context_lines": 1,
+	})
+	if int(runRes["exit_code"].(float64)) != 0 {
+		t.Fatalf("expected exit_code 0, got %v", runRes["exit_code"])
+	}
+	if int(runRes["matched_lines"].(float64)) != 1 {
+		t.Fatalf("expected matched_lines 1, got %v", runRes["matched_lines"])
+	}
+	outStr := runRes["output"].(string)
+	if !strings.Contains(outStr, "ctx_before") || !strings.Contains(outStr, "ERROR_BOOM") || !strings.Contains(outStr, "ctx_after") || strings.Contains(outStr, "ok1") {
+		t.Fatalf("unexpected filtered session.run output: %q", outStr)
+	}
+
+	// 2. block.wait with capture_lines + grep
+	spawnRes := call("session.run", map[string]any{
+		"command": []string{"/bin/sh", "-c", "sleep 0.05; printf 'info1\\nWARN_DISK\\ninfo2\\n'"},
+		"shell":   "none",
+	})
+	waitRes := call("block.wait", map[string]any{
+		"block_id":      spawnRes["block_id"],
+		"capture_lines": 50,
+		"grep":          "warn_disk",
+	})
+	if int(waitRes["matched_lines"].(float64)) != 1 || !strings.Contains(waitRes["output"].(string), "WARN_DISK") {
+		t.Fatalf("unexpected filtered block.wait output: %+v", waitRes)
+	}
+
+	// 3. inbox.clear_done clears done records while preserving blocked records
+	doneMsg := base64.StdEncoding.EncodeToString([]byte("done task"))
+	blkMsg := base64.StdEncoding.EncodeToString([]byte("need approval"))
+	_ = call("session.run", map[string]any{
+		"command": []string{"/bin/sh", "-c", "printf '\\033]7501;state=done:app=build:msg=" + doneMsg + "\\033\\\\'"},
+		"shell":   "none",
+		"wait":    true,
+	})
+	blockedSpawn := call("session.run", map[string]any{
+		"command": []string{"/bin/sh", "-c", "printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=" + blkMsg + "\\033\\\\'; sleep 2"},
+		"shell":   "none",
+	})
+	defer func() {
+		_, _ = client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader([]byte(`{"method":"block.close","params":{"block_id":"`+blockedSpawn["block_id"].(string)+`"}}`)))
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		listRes := call("inbox.list", map[string]any{})
+		if items, ok := listRes["items"].([]any); ok && len(items) >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	clearRes := call("inbox.clear_done", map[string]any{})
+	if int(clearRes["cleared"].(float64)) != 1 {
+		t.Fatalf("expected 1 cleared item, got %+v", clearRes)
+	}
+	afterList := call("inbox.list", map[string]any{})
+	remaining := afterList["items"].([]any)
+	if len(remaining) != 1 {
+		t.Fatalf("expected 1 blocked item remaining, got %+v", remaining)
+	}
+
+	// 4. Coalesced handleAttachStream delivers hello, output, and exit cleanly
+	streamSpawn := call("session.run", map[string]any{
+		"command": []string{"/bin/sh", "-c", "sleep 0.08; printf 'STREAM_LINE_1\\nSTREAM_LINE_2\\n'"},
+		"shell":   "none",
+	})
+	resp, err := client.Get("http://hivra/v1/attach?block_id=" + streamSpawn["block_id"].(string))
+	if err != nil {
+		t.Fatalf("attach stream request failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var sawHello, sawExit bool
+	var decoded bytes.Buffer
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		var frame map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &frame); err != nil {
+			t.Fatalf("invalid NDJSON frame %q: %v", sc.Text(), err)
+		}
+		switch frame["type"] {
+		case "hello":
+			sawHello = true
+			if sb, ok := frame["scrollback"].(string); ok && sb != "" {
+				raw, _ := base64.StdEncoding.DecodeString(sb)
+				decoded.Write(raw)
+			}
+		case "output":
+			raw, err := base64.StdEncoding.DecodeString(frame["data_base64"].(string))
+			if err != nil {
+				t.Fatalf("invalid output base64: %v", err)
+			}
+			decoded.Write(raw)
+		case "exit":
+			sawExit = true
+		}
+	}
+	if !sawHello || !sawExit || !strings.Contains(decoded.String(), "STREAM_LINE_1") || !strings.Contains(decoded.String(), "STREAM_LINE_2") {
+		t.Fatalf("attach stream mismatch: hello=%v exit=%v output=%q", sawHello, sawExit, decoded.String())
 	}
 }
