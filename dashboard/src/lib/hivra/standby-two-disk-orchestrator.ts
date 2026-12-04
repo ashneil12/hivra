@@ -51,6 +51,22 @@ export function isTwoDiskStandbyEnabled(
 
 const TWO_DISK_ALLOWED_STATUSES = new Set(["running", "stopped", "sleeping", "hibernated", "stored"]);
 
+const PRE_CLAIM_WAKE_FAILURE_REASONS = new Set([
+  "allocation_lock_timeout",
+  "stale_fencing_epoch",
+  "standby_vm_not_found",
+  "standby_pool_tag_mismatch",
+  "standby_scsi0_missing",
+  "standby_scsi1_already_attached",
+  "standby_vm_not_running",
+  "standby_claim_retag_failed",
+]);
+
+const QUARANTINE_WAKE_FAILURE_REASONS = new Set([
+  "qga_runtime_start_failed",
+  "ingress_swap_failed",
+]);
+
 export function canUseTwoDiskStandby(agent: {
   type?: unknown;
   computer_substrate?: unknown;
@@ -113,28 +129,33 @@ export async function executeStandbyHotAttachWake(
   }
 
   const error = receipt?.reason || res.error || res.stderr || "standby hot-attach wake failed";
+  const skipRollback = Boolean(receipt && PRE_CLAIM_WAKE_FAILURE_REASONS.has(receipt.reason));
   let rolledBack = false;
-  try {
-    const rollbackScript = buildStandbyDetachRollbackScript({
-      agentId: input.agentId,
-      standbyVmid: input.standbyVmid,
-      bindingTag: input.bindingTag,
-      storage: input.storage,
-      lvmVgName: input.lvmVgName,
-      stateMountPath: input.stateMountPath,
-      standbyPoolTag: input.standbyPoolTag,
-      operationId: input.operationId,
-    });
-    const rbRes = await runHost(rollbackScript, hostEnv, { timeoutMs: ROLLBACK_TIMEOUT_MS });
-    const rbReceipt = parseStandbyRollbackReceipt(rbRes.stdout ?? "");
-    rolledBack = Boolean(rbRes.ok && rbReceipt?.ok);
-  } catch (rbErr) {
-    log.error("standby hot-attach rollback threw", rbErr, {
-      source: LOG_SOURCE,
-      failureType: "two_disk_rollback_exception",
-      agentId: input.agentId,
-      standbyVmid: input.standbyVmid,
-    });
+  if (!skipRollback) {
+    const returnToPool = receipt ? !QUARANTINE_WAKE_FAILURE_REASONS.has(receipt.reason) : true;
+    try {
+      const rollbackScript = buildStandbyDetachRollbackScript({
+        agentId: input.agentId,
+        standbyVmid: input.standbyVmid,
+        bindingTag: input.bindingTag,
+        storage: input.storage,
+        lvmVgName: input.lvmVgName,
+        stateMountPath: input.stateMountPath,
+        returnToPool,
+        standbyPoolTag: input.standbyPoolTag,
+        operationId: input.operationId,
+      });
+      const rbRes = await runHost(rollbackScript, hostEnv, { timeoutMs: ROLLBACK_TIMEOUT_MS });
+      const rbReceipt = parseStandbyRollbackReceipt(rbRes.stdout ?? "");
+      rolledBack = Boolean(rbRes.ok && rbReceipt?.ok);
+    } catch (rbErr) {
+      log.error("standby hot-attach rollback threw", rbErr, {
+        source: LOG_SOURCE,
+        failureType: "two_disk_rollback_exception",
+        agentId: input.agentId,
+        standbyVmid: input.standbyVmid,
+      });
+    }
   }
 
   log.warn("standby hot-attach wake failed", {
@@ -159,9 +180,10 @@ export async function warmStandbyVmPageCache(
 ): Promise<StandbyPageCacheWarmOutcome> {
   const runHost = deps.runHostScript ?? runProxmoxHostScript;
   const script = buildStandbyPageCacheWarmScript(input);
-  const res = await runHost(script, hostEnv, { timeoutMs: 30_000 });
+  const timeoutMs = Math.max(30_000, ((input.qgaTimeoutSeconds ?? 25) + 15) * 1000);
+  const res = await runHost(script, hostEnv, { timeoutMs });
   const receipt = parseStandbyPageCacheWarmReceipt(res.stdout ?? "");
-  if (res.ok && receipt?.ok) {
+  if (res.ok && receipt?.ok && receipt.vmid === input.vmid) {
     return { ok: true, receipt };
   }
   const error = receipt?.reason || res.error || res.stderr || "standby page-cache warm failed";
@@ -186,9 +208,10 @@ export async function reseedRestoredVmEntropyAndClock(
     return { ok: false, reason: "invalid_seed", error: "Generated entropy seed must be 128 hex characters" };
   }
   const script = buildPostRestoreEntropyAndClockScript(input);
-  const res = await runHostWithStdin(script, `${seedHex}\n`, hostEnv, { timeoutMs: 30_000 });
+  const timeoutMs = Math.max(30_000, ((input.qgaTimeoutSeconds ?? 20) + 15) * 1000);
+  const res = await runHostWithStdin(script, `${seedHex}\n`, hostEnv, { timeoutMs });
   const receipt = parsePostRestoreHygieneReceipt(res.stdout ?? "");
-  if (res.ok && receipt?.ok) {
+  if (res.ok && receipt?.ok && receipt.vmid === input.vmid) {
     return { ok: true, receipt };
   }
   const error = receipt?.reason || res.error || res.stderr || "post-restore entropy/clock hygiene failed";

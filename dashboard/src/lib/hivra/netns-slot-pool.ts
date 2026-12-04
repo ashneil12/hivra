@@ -49,6 +49,22 @@ export interface NetnsPoolStatusReceipt {
   activeCount: number;
 }
 
+export interface NetnsWarmReceipt {
+  ok: true;
+  action: "warm";
+  created: number[];
+  freeCount: number;
+  activeCount: number;
+}
+
+export interface NetnsPruneReceipt {
+  ok: true;
+  action: "prune";
+  destroyed: number[];
+  freeCount: number;
+  activeCount: number;
+}
+
 export function validateNetnsSlotId(slotId: number): number {
   if (!Number.isInteger(slotId) || slotId < 0 || slotId >= NETNS_POOL_MAX_SLOTS) {
     throw new Error(`Invalid netns slotId: must be integer in 0..${NETNS_POOL_MAX_SLOTS - 1}`);
@@ -151,15 +167,51 @@ function extractLastJsonObject(stdout: string): Record<string, unknown> | null {
   return null;
 }
 
+function isValidSlotId(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < NETNS_POOL_MAX_SLOTS;
+}
+
+function isValidCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= NETNS_POOL_MAX_SLOTS;
+}
+
+export function parseNetnsWarmReceipt(stdout: string): NetnsWarmReceipt | null {
+  const raw = extractLastJsonObject(stdout);
+  if (!raw || raw.ok !== true || raw.action !== "warm") return null;
+  if (!Array.isArray(raw.created) || !raw.created.every(isValidSlotId)) return null;
+  if (!isValidCount(raw.freeCount) || !isValidCount(raw.activeCount)) return null;
+  return {
+    ok: true,
+    action: "warm",
+    created: raw.created,
+    freeCount: raw.freeCount,
+    activeCount: raw.activeCount,
+  };
+}
+
+export function parseNetnsPruneReceipt(stdout: string): NetnsPruneReceipt | null {
+  const raw = extractLastJsonObject(stdout);
+  if (!raw || raw.ok !== true || raw.action !== "prune") return null;
+  if (!Array.isArray(raw.destroyed) || !raw.destroyed.every(isValidSlotId)) return null;
+  if (!isValidCount(raw.freeCount) || !isValidCount(raw.activeCount)) return null;
+  return {
+    ok: true,
+    action: "prune",
+    destroyed: raw.destroyed,
+    freeCount: raw.freeCount,
+    activeCount: raw.activeCount,
+  };
+}
+
 export function parseNetnsAcquireReceipt(stdout: string): NetnsAcquireReceipt | null {
   const raw = extractLastJsonObject(stdout);
   if (!raw || raw.ok !== true || raw.action !== "acquire") return null;
   const slotObj = raw.slot as Record<string, unknown> | undefined;
-  if (!slotObj || typeof slotObj !== "object") return null;
+  if (!slotObj || typeof slotObj !== "object" || Array.isArray(slotObj)) return null;
   const rawSlotId = slotObj.slot_id ?? slotObj.slotId;
-  if (typeof rawSlotId !== "number" || !Number.isInteger(rawSlotId)) return null;
+  if (!isValidSlotId(rawSlotId)) return null;
   if (typeof raw.ownerId !== "string" || !OWNER_ID_RE.test(raw.ownerId)) return null;
-  if (typeof raw.freeCount !== "number" || typeof raw.activeCount !== "number") return null;
+  if (!isValidCount(raw.freeCount) || !isValidCount(raw.activeCount)) return null;
   return {
     ok: true,
     action: "acquire",
@@ -175,12 +227,12 @@ export function parseNetnsAcquireReceipt(stdout: string): NetnsAcquireReceipt | 
 export function parseNetnsReleaseReceipt(stdout: string): NetnsReleaseReceipt | null {
   const raw = extractLastJsonObject(stdout);
   if (!raw || raw.ok !== true || raw.action !== "release") return null;
-  if (typeof raw.slotId !== "number" || !Number.isInteger(raw.slotId)) return null;
-  if (typeof raw.freeCount !== "number" || typeof raw.activeCount !== "number") return null;
+  if (!isValidSlotId(raw.slotId)) return null;
+  if (!isValidCount(raw.freeCount) || !isValidCount(raw.activeCount)) return null;
   return {
     ok: true,
     action: "release",
-    slotId: validateNetnsSlotId(raw.slotId),
+    slotId: raw.slotId,
     destroyed: Boolean(raw.destroyed),
     previousOwnerId: typeof raw.previousOwnerId === "string" ? raw.previousOwnerId : null,
     freeCount: raw.freeCount,
@@ -191,13 +243,13 @@ export function parseNetnsReleaseReceipt(stdout: string): NetnsReleaseReceipt | 
 export function parseNetnsPoolStatusReceipt(stdout: string): NetnsPoolStatusReceipt | null {
   const raw = extractLastJsonObject(stdout);
   if (!raw || raw.ok !== true || raw.action !== "status") return null;
-  if (!Array.isArray(raw.free) || typeof raw.active !== "object" || raw.active === null) return null;
-  if (typeof raw.freeCount !== "number" || typeof raw.activeCount !== "number") return null;
-  const free = raw.free.filter((n): n is number => typeof n === "number" && Number.isInteger(n));
+  if (!Array.isArray(raw.free) || !raw.free.every(isValidSlotId)) return null;
+  if (typeof raw.active !== "object" || raw.active === null || Array.isArray(raw.active)) return null;
+  if (!isValidCount(raw.freeCount) || !isValidCount(raw.activeCount)) return null;
   return {
     ok: true,
     action: "status",
-    free,
+    free: raw.free,
     active: raw.active as Record<string, { ownerId: string; acquiredAt: number }>,
     freeCount: raw.freeCount,
     activeCount: raw.activeCount,

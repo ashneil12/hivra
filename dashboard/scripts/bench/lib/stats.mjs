@@ -25,7 +25,7 @@ export function shuffleDeterministic(items, rng) {
 }
 
 export function percentile(sortedValues, p) {
-  if (!sortedValues.length) return Number.NaN;
+  if (!sortedValues.length || !Number.isFinite(p)) return Number.NaN;
   if (sortedValues.length === 1) return sortedValues[0];
   const clamped = Math.max(0, Math.min(100, p));
   const idx = (clamped / 100) * (sortedValues.length - 1);
@@ -37,18 +37,25 @@ export function percentile(sortedValues, p) {
 }
 
 export function bootstrapMedianCi(values, options = {}) {
-  const clean = values.filter((v) => Number.isFinite(v));
+  const clean = values.filter((v) => Number.isFinite(v) && v >= 0);
   if (!clean.length) {
     return { median: Number.NaN, low: Number.NaN, high: Number.NaN };
   }
   const iterations = options.iterations ?? 400;
   const alpha = options.alpha ?? 0.05;
+  if (!Number.isInteger(iterations) || iterations < 1) {
+    throw new Error("bootstrap iterations must be an integer >= 1");
+  }
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) {
+    throw new Error("bootstrap alpha must be in (0, 1)");
+  }
+
   const rng = createSeededRng(options.seed ?? 1337);
   const sortedOrig = [...clean].sort((a, b) => a - b);
   const median = percentile(sortedOrig, 50);
 
-  if (clean.length === 1) {
-    return { median, low: median, high: median };
+  if (clean.length < 2) {
+    return { median, low: Number.NaN, high: Number.NaN };
   }
 
   const medians = [];
@@ -73,7 +80,7 @@ export function summarizeSamples(samples, options = {}) {
   const okValues = [];
   let errorCount = 0;
   for (const s of samples) {
-    if (s && s.ok && Number.isFinite(s.durationMs)) {
+    if (s && s.ok && Number.isFinite(s.durationMs) && s.durationMs >= 0) {
       okValues.push(s.durationMs);
     } else {
       errorCount += 1;
@@ -100,20 +107,32 @@ export function summarizeSamples(samples, options = {}) {
 }
 
 /**
- * Pick a clear winner only when the fastest provider's 95% median CI upper bound
- * is strictly below the runner-up's 95% median CI lower bound AND the relative
- * improvement meets minDeltaRatio (default 5%) with errorRate <= maxErrorRate.
+ * Pick a clear winner only when at least 2 providers are compared, both have
+ * sufficient successful samples (>= minSamples) and finite 95% CIs, and the
+ * fastest provider's 95% CI upper bound is strictly below the runner-up's lower
+ * bound with >= minDeltaRatio (default 5%) improvement.
  */
 export function pickClearWinner(summariesByProvider, options = {}) {
   const minDeltaRatio = options.minDeltaRatio ?? 0.05;
   const maxErrorRate = options.maxErrorRate ?? 0.1;
+  const minSamples = options.minSamples ?? 3;
+
+  const totalProviders = Object.keys(summariesByProvider).length;
+  if (totalProviders < 2) return null;
 
   const eligible = Object.entries(summariesByProvider)
-    .filter(([, s]) => s && s.okCount > 0 && Number.isFinite(s.p50) && s.errorRate <= maxErrorRate)
+    .filter(
+      ([, s]) =>
+        s &&
+        s.okCount >= minSamples &&
+        Number.isFinite(s.p50) &&
+        Number.isFinite(s.ci95Low) &&
+        Number.isFinite(s.ci95High) &&
+        s.errorRate <= maxErrorRate,
+    )
     .sort((a, b) => a[1].p50 - b[1].p50);
 
-  if (eligible.length === 0) return null;
-  if (eligible.length === 1) return eligible[0][0];
+  if (eligible.length < 2) return null;
 
   const [bestName, best] = eligible[0];
   const [, second] = eligible[1];
@@ -138,9 +157,10 @@ export function formatMarkdownTable(report) {
   for (const scenario of report.scenarios) {
     const winner = scenario.clearWinner ?? "tie";
     for (const [provider, summary] of Object.entries(scenario.providers)) {
-      const ciStr = Number.isFinite(summary.ci95Low)
-        ? `${fmtMs(summary.p50)} [${summary.ci95Low.toFixed(1)}–${summary.ci95High.toFixed(1)}]`
-        : "n/a";
+      const ciStr =
+        Number.isFinite(summary.p50) && Number.isFinite(summary.ci95Low) && Number.isFinite(summary.ci95High)
+          ? `${fmtMs(summary.p50)} [${summary.ci95Low.toFixed(1)}–${summary.ci95High.toFixed(1)}]`
+          : fmtMs(summary.p50);
       const errPct = `${(summary.errorRate * 100).toFixed(1)}%`;
       lines.push(
         `| ${scenario.name} | ${provider} | ${ciStr} | ${fmtMs(summary.p95)} | ${fmtMs(summary.p99)} | ${errPct} | ${winner === provider ? "**winner**" : winner} |`,
