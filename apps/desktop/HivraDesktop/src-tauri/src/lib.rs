@@ -987,6 +987,17 @@ async fn trigger_agent_move(
 }
 
 #[tauri::command]
+async fn send_mesh_peer_message(
+    to_peer_id: String,
+    body: String,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_peer_send_args(&to_peer_id, &body)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Peer message task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     let timeout = timeout_ms.unwrap_or(1500);
     tokio::task::spawn_blocking(move || {
@@ -1042,7 +1053,8 @@ pub fn run() {
             discover_lan_hosts,
             run_unified_agent_setup,
             get_unified_mesh_roster,
-            trigger_agent_move
+            trigger_agent_move,
+            send_mesh_peer_message
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

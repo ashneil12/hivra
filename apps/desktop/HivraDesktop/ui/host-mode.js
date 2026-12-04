@@ -147,6 +147,7 @@ scanBtn?.addEventListener("click", scanLan);
 const connectAllBtn = document.getElementById("connect-all-agents");
 const refreshMeshBtn = document.getElementById("refresh-mesh");
 const agentTierEl = document.getElementById("agent-tier");
+const agentMoveModeEl = document.getElementById("agent-move-mode");
 const optIncludeMcp = document.getElementById("opt-include-mcp");
 const optMemoryConsent = document.getElementById("opt-memory-consent");
 const agentSetupStatusEl = document.getElementById("agent-setup-status");
@@ -178,7 +179,7 @@ function renderMeshRoster(data) {
         const direction = peer.location === "cloud" ? "local" : "cloud";
         const res = await invoke("trigger_agent_move", {
           direction,
-          mode: "transfer",
+          mode: agentMoveModeEl?.value || "transfer",
           computerId: peer.computer_id || null,
           workspacePath: peer.repo_root || null,
         });
@@ -192,6 +193,21 @@ function renderMeshRoster(data) {
       }
     });
     li.appendChild(moveBtn);
+    const msgBtn = document.createElement("button");
+    msgBtn.textContent = "Message";
+    msgBtn.style.marginLeft = "6px";
+    msgBtn.addEventListener("click", async () => {
+      if (!invoke) return;
+      const note = window.prompt(`Send a coordination message to ${peer.peer_id}:`);
+      if (!note || !note.trim()) return;
+      try {
+        await invoke("send_mesh_peer_message", { toPeerId: peer.peer_id, body: note.trim() });
+        if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Sent message to ${peer.peer_id}.`;
+      } catch (err) {
+        if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Message failed: ${err}`;
+      }
+    });
+    li.appendChild(msgBtn);
     meshRosterEl.appendChild(li);
   }
 }

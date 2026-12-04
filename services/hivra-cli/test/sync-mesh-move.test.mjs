@@ -55,8 +55,11 @@ test("Zero-MCP hivra setup (--no-mcp) wires skills, policy, and hooks without wr
 
     const claudeSettings = JSON.parse(fs.readFileSync(path.join(homeDir, ".claude", "settings.json"), "utf8"));
     assert.ok(Array.isArray(claudeSettings.hooks?.SessionStart));
+    assert.ok(JSON.stringify(claudeSettings.hooks.SessionStart).includes("--stdin-json"));
     assert.ok(Array.isArray(claudeSettings.hooks?.UserPromptSubmit));
+    assert.ok(JSON.stringify(claudeSettings.hooks.UserPromptSubmit).includes("--stdin-json"));
     assert.ok(Array.isArray(claudeSettings.hooks?.Stop));
+    assert.ok(JSON.stringify(claudeSettings.hooks.Stop).includes("--stdin-json"));
 
     const codexHooks = JSON.parse(fs.readFileSync(path.join(homeDir, ".codex", "hooks.json"), "utf8"));
     assert.ok(Array.isArray(codexHooks.hooks?.SessionStart));
@@ -138,6 +141,20 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
     assert.equal(allPeers.length, 3);
     assert.equal((await listPeers({ socketPath, location: "local" })).length, 2);
     assert.equal((await listPeers({ socketPath, location: "cloud" })).length, 1);
+
+    // Turn-1 SessionStart hook immediately tells Claude Code that Codex and Cloud Hermes are online
+    const startHookRes = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { cwd: path.join(tmpDir, "app"), session_id: "sess_claude_1" },
+      cwd: path.join(tmpDir, "app"),
+      homeDir: tmpDir,
+      socketPath,
+    });
+    assert.equal(startHookRes.emitted, true);
+    assert.ok(startHookRes.additionalContext.includes("[HIVRA ONLINE AGENTS]"));
+    assert.ok(startHookRes.additionalContext.includes("local:codex:app"));
+    assert.ok(startHookRes.additionalContext.includes("cloud:hermes:research"));
 
     // Send a message containing an accidental API key -> scrubbed before storage/delivery
     await sendPeerMessage(
@@ -354,5 +371,74 @@ test("CLI hivra setup --dry-run --no-mcp --json executes cleanly end to end", as
     assert.equal(parsed.dryRun, true);
   } finally {
     fs.rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("moveToCloud auto-resolves running cloud box, runs remote restore, purges bundle; moveToLocal pulls live bundle", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-remote-move-"));
+  const repoDir = path.join(tmpRoot, "repo");
+  const homeDir = path.join(tmpRoot, "home");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+
+  try {
+    git(repoDir, ["init", "-b", "main"]);
+    git(repoDir, ["config", "user.email", "test@hivra.example"]);
+    git(repoDir, ["config", "user.name", "Hivra Test"]);
+    fs.writeFileSync(path.join(repoDir, "hello.txt"), "v1\n", "utf8");
+    git(repoDir, ["add", "hello.txt"]);
+    git(repoDir, ["commit", "-m", "init"]);
+
+    const calls = [];
+    fs.writeFileSync(path.join(repoDir, "hello.txt"), "v1\nfrom-cloud\n", "utf8");
+    const simulatedCloudBundle = buildMoveBundle({ cwd: repoDir, homeDir, direction: "cloud_to_local" });
+    fs.writeFileSync(path.join(repoDir, "hello.txt"), "v1\n", "utf8");
+
+    const mockHub = {
+      async listComputers() {
+        return [{ id: "comp-claude-1", type: "claude", status: "running" }];
+      },
+      async createSessionMove(payload) {
+        calls.push({ op: "create", target: payload.target_computer_id });
+        return { moveId: payload.move_id, state: "preparing" };
+      },
+      async execOnCloudComputer(id, { argv }) {
+        calls.push({ op: "exec", id, argv0: argv[0] });
+        if (argv[2].includes("bundleBase64")) {
+          return { result: { stdout: JSON.stringify({ ok: true, bundleBase64: simulatedCloudBundle.bundleBase64 }) } };
+        }
+        return { result: { stdout: JSON.stringify({ restored: true }) } };
+      },
+      async updateSessionMove(moveId, payload) {
+        calls.push({ op: "update", moveId, state: payload.state, purge: payload.purge_bundle });
+        return { moveId, state: payload.state };
+      },
+    };
+
+    const moved = await moveToCloud({
+      hubClient: mockHub,
+      computerId: "auto",
+      mode: "transfer",
+      cwd: repoDir,
+      homeDir,
+    });
+    assert.equal(moved.ok, true);
+    assert.equal(moved.operation.target_computer_id, "comp-claude-1");
+    assert.equal(moved.operation.remote_restored, true);
+    assert.equal(moved.operation.state, "active");
+    assert.ok(calls.some((c) => c.op === "update" && c.purge === true));
+
+    // Now pull back to local using computerId alone (executes remote pack)
+    const pulled = await moveToLocal({
+      hubClient: mockHub,
+      computerId: "comp-claude-1",
+      cwd: repoDir,
+      homeDir,
+      applyMode: "branch",
+    });
+    assert.equal(pulled.ok, true);
+    assert.ok(fs.readFileSync(path.join(repoDir, "hello.txt"), "utf8").includes("from-cloud"));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

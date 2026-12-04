@@ -87,6 +87,7 @@ const BOOLEAN_FLAGS = new Set([
   "all",
   "pinned",
   "stdin-json",
+  "launch",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -524,6 +525,7 @@ export async function runCli(
         sessionId: typeof flags["session-id"] === "string" ? flags["session-id"] : undefined,
         summary: typeof flags.summary === "string" ? flags.summary : "",
         dryRun: Boolean(flags["dry-run"]),
+        autoLaunch: Boolean(flags.launch),
         brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
       });
       emit(res, {
@@ -546,6 +548,9 @@ export async function runCli(
       const res = await moveToLocal({
         hubClient,
         moveId: typeof flags["move-id"] === "string" ? flags["move-id"] : positionals[2] || null,
+        computerId: typeof flags.computer === "string" ? flags.computer : null,
+        remoteCwd: typeof flags["remote-cwd"] === "string" ? flags["remote-cwd"] : "/workspace",
+        runtime: typeof flags.runtime === "string" ? flags.runtime : "claude-code",
         mode: flags.mode === "delegate" ? "delegate" : "transfer",
         cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
         homeDir,

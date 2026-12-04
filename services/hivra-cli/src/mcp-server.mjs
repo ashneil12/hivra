@@ -1,7 +1,7 @@
 import readline from "node:readline";
 import { runMemoryCommand } from "./memory-bridge.mjs";
 import { askPeer, ensureMeshDaemon, listPeers, resolveMeshSocketPath, sendPeerMessage } from "./mesh-client.mjs";
-import { listLocalMoveRecords } from "./move-engine.mjs";
+import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
@@ -667,6 +667,35 @@ export const MCP_TOOLS = [
     name: "hivra_move_status",
     description: "List recent local <-> cloud session moves and active cloud delegations.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_move_cloud",
+    description: "Move the current local workspace + agent session up to a Hivra Cloud computer (transfer or stay-in-app delegate mode).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        computer_id: { type: "string", description: "Target cloud computer ID or 'auto'." },
+        mode: { type: "string", enum: ["transfer", "delegate"] },
+        cwd: { type: "string" },
+        auto_launch: { type: "boolean" },
+        dry_run: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_move_local",
+    description: "Pull a cloud session and workspace diff safely back onto a local branch (or clear active cloud delegation).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        computer_id: { type: "string" },
+        move_id: { type: "string" },
+        mode: { type: "string", enum: ["transfer", "delegate"] },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
   },
 ];
 
@@ -1436,6 +1465,29 @@ export async function callHubTool(
       case "hivra_move_status": {
         const moves = listLocalMoveRecords();
         return toolResult({ count: moves.length, moves });
+      }
+      case "hivra_move_cloud": {
+        const client = new HubClient({ cliDir, fetchImpl });
+        const res = await moveToCloud({
+          hubClient: client,
+          computerId: typeof args?.computer_id === "string" ? args.computer_id : "auto",
+          mode: args?.mode === "delegate" ? "delegate" : "transfer",
+          cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          autoLaunch: Boolean(args?.auto_launch),
+          dryRun: Boolean(args?.dry_run),
+        });
+        return toolResult(res);
+      }
+      case "hivra_move_local": {
+        const client = new HubClient({ cliDir, fetchImpl });
+        const res = await moveToLocal({
+          hubClient: client,
+          computerId: typeof args?.computer_id === "string" ? args.computer_id : null,
+          moveId: typeof args?.move_id === "string" ? args.move_id : null,
+          mode: args?.mode === "delegate" ? "delegate" : "transfer",
+          cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+        });
+        return toolResult(res);
       }
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);

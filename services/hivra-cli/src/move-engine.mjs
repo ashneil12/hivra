@@ -279,6 +279,88 @@ export function listLocalMoveRecords({ homeDir = os.homedir() } = {}) {
     .sort((a, b) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")));
 }
 
+export function buildRemoteRestoreNodeScript(bundleBase64, remoteCwd = "/workspace") {
+  const b64Payload = JSON.stringify(String(bundleBase64 || ""));
+  const cwdLit = JSON.stringify(String(remoteCwd || "/workspace"));
+  return [
+    'const fs=require("fs"),os=require("os"),path=require("path"),zlib=require("zlib"),cp=require("child_process");',
+    `const raw=${b64Payload}; const remoteCwd=${cwdLit};`,
+    'const data=JSON.parse(zlib.gunzipSync(Buffer.from(raw,"base64")).toString("utf8"));',
+    'fs.mkdirSync(remoteCwd,{recursive:true});',
+    'if(data.workspace&&Array.isArray(data.workspace.untrackedFiles)){',
+    '  for(const f of data.workspace.untrackedFiles){',
+    '    if(!f||!f.path)continue;',
+    '    const dest=path.resolve(remoteCwd,f.path);',
+    '    if(!dest.startsWith(path.resolve(remoteCwd)+path.sep))continue;',
+    '    fs.mkdirSync(path.dirname(dest),{recursive:true});',
+    '    fs.writeFileSync(dest,String(f.content||""),"utf8");',
+    '  }',
+    '}',
+    'if(data.workspace&&data.workspace.diffPatch&&data.workspace.diffPatch.trim()){',
+    '  const p=path.join(os.tmpdir(),"hivra-cloud-apply-"+Date.now()+".patch");',
+    '  fs.writeFileSync(p,data.workspace.diffPatch,"utf8");',
+    '  try{cp.execFileSync("git",["apply","--whitespace=nowarn",p],{cwd:remoteCwd,stdio:"ignore"});}catch{}',
+    '  try{fs.unlinkSync(p);}catch{}',
+    '}',
+    'if(data.session&&data.session.runtime==="claude-code"&&data.session.sessionId){',
+    '  const enc=path.resolve(remoteCwd).replace(/[^A-Za-z0-9]/g,"-").replace(/-+/g,"-");',
+    '  const d=path.join(os.homedir(),".claude","projects",enc);',
+    '  fs.mkdirSync(d,{recursive:true,mode:0o700});',
+    '  fs.writeFileSync(path.join(d,data.session.sessionId+".jsonl"),String(data.session.jsonl||""),{mode:0o600});',
+    '}else if(data.session&&data.session.runtime==="codex"&&data.session.sessionId){',
+    '  const d=path.join(os.homedir(),".codex","sessions");',
+    '  fs.mkdirSync(d,{recursive:true,mode:0o700});',
+    '  fs.writeFileSync(path.join(d,path.basename(data.session.relPath||data.session.sessionId+".jsonl")),String(data.session.content||""),{mode:0o600});',
+    '}',
+    'console.log(JSON.stringify({restored:true,moveId:data.moveId,remoteCwd}));',
+  ].join("");
+}
+
+export function buildRemotePackNodeScript(remoteCwd = "/workspace", runtime = "claude-code") {
+  const cwdLit = JSON.stringify(String(remoteCwd || "/workspace"));
+  const rtLit = JSON.stringify(String(runtime || "claude-code"));
+  return [
+    'const fs=require("fs"),os=require("os"),path=require("path"),zlib=require("zlib"),cp=require("child_process"),crypto=require("crypto");',
+    `const cwd=${cwdLit},runtime=${rtLit};`,
+    'const g=(a)=>{try{return cp.execFileSync("git",a,{cwd,encoding:"utf8",stdio:["ignore","pipe","ignore"]});}catch{return "";}};',
+    'const diffPatch=g(["diff","HEAD"]);',
+    'const gitHeadSha=g(["rev-parse","HEAD"]).trim()||null;',
+    'const gitBranch=g(["rev-parse","--abbrev-ref","HEAD"]).trim()||null;',
+    'const untrackedFiles=[];',
+    'for(const rel of g(["ls-files","--others","--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0,30)){',
+    '  if(/^\.env|\.pem$|\.key$/i.test(path.basename(rel)))continue;',
+    '  try{const full=path.join(cwd,rel);if(fs.statSync(full).size<=131072)untrackedFiles.push({path:rel,content:fs.readFileSync(full,"utf8")});}catch{}',
+    '}',
+    'const payload={version:1,moveId:crypto.randomUUID(),direction:"cloud_to_local",mode:"transfer",runtime,workspace:{gitHeadSha,gitBranch,diffPatch,untrackedFiles},session:null};',
+    'const b64=zlib.gzipSync(Buffer.from(JSON.stringify(payload),"utf8")).toString("base64");',
+    'console.log(JSON.stringify({ok:true,bundleBase64:b64}));',
+  ].join("");
+}
+
+async function resolveOrLaunchMoveComputer(hubClient, { computerId = "auto", runtime = "claude-code", autoLaunch = false } = {}) {
+  if (!hubClient) return computerId;
+  if (computerId && computerId !== "auto") return computerId;
+  try {
+    const list = typeof hubClient.listComputers === "function" ? await hubClient.listComputers() : [];
+    const running = (Array.isArray(list) ? list : []).filter((c) => c && c.status === "running");
+    const preferred =
+      running.find((c) => String(c.type || "").toLowerCase().includes(runtime === "codex" ? "codex" : "claude")) ||
+      running[0];
+    if (preferred?.id) return String(preferred.id);
+    if (autoLaunch && typeof hubClient.launchCloudComputer === "function") {
+      const launched = await hubClient.launchCloudComputer({
+        name: `hivra-move-${Date.now().toString(36)}`,
+        type: runtime === "codex" ? "codex" : "claude",
+      });
+      const id = launched?.computer?.id || launched?.id;
+      if (id) return String(id);
+    }
+  } catch {
+    // Fall back to "auto" when cloud listing/launch is unavailable.
+  }
+  return computerId;
+}
+
 export async function moveToCloud({
   hubClient = null,
   computerId = "auto",
@@ -291,6 +373,7 @@ export async function moveToCloud({
   sessionId,
   summary = "",
   dryRun = false,
+  autoLaunch = false,
   brainStateDir,
 } = {}) {
   const workspaceStrategy = sync === "mutagen" ? "mutagen_sync" : "git_patch_bundle";
@@ -368,19 +451,52 @@ export async function moveToCloud({
   }
 
   // Mode A: Full Session Transfer
+  const resolvedComputerId = await resolveOrLaunchMoveComputer(hubClient, {
+    computerId,
+    runtime: built.runtime,
+    autoLaunch,
+  });
+
   let remoteMove = null;
+  let remoteRestored = false;
   if (hubClient) {
     remoteMove = await hubClient.createSessionMove({
       move_id: built.moveId,
       direction: "local_to_cloud",
       mode: "transfer",
       runtime: built.runtime,
-      target_computer_id: computerId,
+      target_computer_id: resolvedComputerId,
       workspace_strategy: workspaceStrategy,
       session_strategy: built.sessionStrategy,
       manifest: built.manifest,
       bundle: built.bundleBase64,
     });
+
+    if (
+      resolvedComputerId &&
+      resolvedComputerId !== "auto" &&
+      typeof hubClient.execOnCloudComputer === "function"
+    ) {
+      try {
+        const script = buildRemoteRestoreNodeScript(built.bundleBase64, remoteCwd);
+        await hubClient.execOnCloudComputer(resolvedComputerId, {
+          argv: ["node", "-e", script],
+          timeoutMs: 60_000,
+        });
+        remoteRestored = true;
+        if (typeof hubClient.updateSessionMove === "function") {
+          await hubClient
+            .updateSessionMove(built.moveId, {
+              state: "active",
+              resume_command: `hivra attach ${resolvedComputerId}`,
+              purge_bundle: true,
+            })
+            .catch(() => {});
+        }
+      } catch {
+        remoteRestored = false;
+      }
+    }
   }
 
   // Always publish Shared Memory handoff fallback (best-effort)
@@ -397,8 +513,8 @@ export async function moveToCloud({
   ).catch(() => {});
 
   const resumeCmd =
-    computerId && computerId !== "auto"
-      ? `hivra attach ${computerId}`
+    resolvedComputerId && resolvedComputerId !== "auto"
+      ? `hivra attach ${resolvedComputerId}`
       : built.resumeCommand || "hivra attach";
 
   const op = {
@@ -406,11 +522,12 @@ export async function moveToCloud({
     direction: "local_to_cloud",
     mode: "transfer",
     runtime: built.runtime,
-    target_computer_id: computerId,
+    target_computer_id: resolvedComputerId,
     local_workspace_path: path.resolve(cwd),
     remote_workspace_path: remoteCwd,
     manifest: built.manifest,
-    state: remoteMove ? "transferring_session" : "active",
+    state: remoteRestored || !remoteMove ? "active" : "transferring_session",
+    remote_restored: remoteRestored,
     resume_command: resumeCmd,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -543,6 +660,9 @@ export function rollbackLocalMove(moveId, { homeDir = os.homedir() } = {}) {
 export async function moveToLocal({
   hubClient = null,
   moveId = null,
+  computerId = null,
+  remoteCwd = "/workspace",
+  runtime = "claude-code",
   mode = "transfer",
   cwd = process.cwd(),
   homeDir = os.homedir(),
@@ -576,8 +696,30 @@ export async function moveToLocal({
     effectiveBundle = res?.bundle ?? res?.data?.bundle ?? null;
   }
 
+  if (!effectiveBundle && hubClient && typeof hubClient.execOnCloudComputer === "function") {
+    const resolvedComputer =
+      computerId ||
+      listLocalMoveRecords({ homeDir }).find((m) => m.target_computer_id && m.target_computer_id !== "auto")
+        ?.target_computer_id;
+    if (resolvedComputer) {
+      const packScript = buildRemotePackNodeScript(remoteCwd, runtime);
+      const execRes = await hubClient.execOnCloudComputer(resolvedComputer, {
+        argv: ["node", "-e", packScript],
+        timeoutMs: 60_000,
+      });
+      const rawOut = String(execRes?.result?.stdout || execRes?.stdout || "").trim();
+      const lastLine = rawOut.split(/\r?\n/).filter(Boolean).pop() || "";
+      try {
+        const parsed = JSON.parse(lastLine);
+        if (parsed?.bundleBase64) effectiveBundle = parsed.bundleBase64;
+      } catch {
+        // Ignore unparseable remote stdout and fall through to error
+      }
+    }
+  }
+
   if (!effectiveBundle) {
-    throw new Error("No cloud move bundle available. Pass --move-id <id> from an active cloud move.");
+    throw new Error("No cloud move bundle available. Pass --computer <id> or --move-id <id> from an active cloud move.");
   }
 
   const applied = applyCloudBundleLocally({

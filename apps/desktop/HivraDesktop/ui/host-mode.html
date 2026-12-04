@@ -52,6 +52,12 @@
         </label>
         <label><input type="checkbox" id="opt-include-mcp" checked> Include optional MCP server (works without MCP via CLI &amp; hooks)</label>
         <label><input type="checkbox" id="opt-memory-consent" checked> Enable Shared Memory &amp; Personal Agent Mesh</label>
+        <label>Cloud Move mode:
+          <select id="agent-move-mode">
+            <option value="transfer" selected>Full Transfer (move session + workspace)</option>
+            <option value="delegate">Stay-in-App Delegate (offload heavy runs)</option>
+          </select>
+        </label>
       </div>
       <div class="actions">
         <button class="primary" id="connect-all-agents">Connect All Agents</button>

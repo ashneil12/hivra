@@ -454,11 +454,11 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {
     const res = mergeHookEvents(
       settingsPath,
       {
-        SessionStart: "hivra hook claude session-start",
-        UserPromptSubmit: "hivra hook claude prompt",
-        PreToolUse: "hivra hook claude working",
-        Notification: "hivra hook claude blocked",
-        Stop: "hivra hook claude done",
+        SessionStart: "hivra hook claude session-start --stdin-json",
+        UserPromptSubmit: "hivra hook claude prompt --stdin-json",
+        PreToolUse: "hivra hook claude working --stdin-json",
+        Notification: "hivra hook claude blocked --stdin-json",
+        Stop: "hivra hook claude done --stdin-json",
       },
       { dryRun },
     );
@@ -475,9 +475,9 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {
     const res = mergeHookEvents(
       hooksPath,
       {
-        SessionStart: "hivra hook codex session-start",
-        UserPromptSubmit: "hivra hook codex prompt",
-        Stop: "hivra hook codex done",
+        SessionStart: "hivra hook codex session-start --stdin-json",
+        UserPromptSubmit: "hivra hook codex prompt --stdin-json",
+        Stop: "hivra hook codex done --stdin-json",
       },
       { dryRun },
     );

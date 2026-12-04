@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { getMemoryBriefSafe } from "./memory-bridge.mjs";
+import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { getMemoryBriefSafe, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import {
   formatUntrustedPeerEnvelope,
   MAX_HOP_DEPTH,
@@ -312,6 +313,35 @@ export async function runAgentHook({
     if (brief) contextParts.push(brief);
     const delegation = readDelegationBanner(homeDir);
     if (delegation) contextParts.push(delegation);
+
+    // Turn-1 awareness of sibling online local & cloud agents
+    const onlinePeers = await listPeers({ socketPath, timeoutMs: 80 }).catch(() => []);
+    const siblings = onlinePeers.filter((p) => p && p.peer_id && p.peer_id !== peerId).slice(0, 8);
+    if (siblings.length > 0) {
+      const lines = [
+        "[HIVRA ONLINE AGENTS]",
+        ...siblings.map((p) => {
+          const branch = p.git_branch ? ` [${p.git_branch}]` : "";
+          const desc = p.summary ? `: ${p.summary}` : "";
+          return `- [${p.location}] ${p.peer_id} (${p.runtime}, ${p.state})${branch}${desc}`;
+        }),
+        'Use \`hivra peer send <peer> "<msg>"\` or \`hivra peer ask <peer> "<question>" --wake\` to coordinate.',
+      ];
+      contextParts.push(lines.join("\n"));
+    }
+  }
+
+  // Passive local -> cloud Shared Memory learning capture on Stop
+  if (event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir });
+    if (memStatus.enrolled) {
+      await runCaptureHook({
+        stateDir: memStatus.stateDir,
+        stdinText: JSON.stringify(stdinPayload),
+        fetchImpl,
+        timeoutMs: 2500,
+      }).catch(() => {});
+    }
   }
 
   // Passive <10ms inbox delivery for official Claude Code & Codex apps

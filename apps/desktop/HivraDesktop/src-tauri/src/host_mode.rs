@@ -435,7 +435,11 @@ pub async fn connect_coding_agents_from_deep_link(
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
         .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    install_coding_agents_at(&home, &link.hub_url, token)
+    let connected = install_coding_agents_at(&home, &link.hub_url, token)?;
+    if let Ok(args) = build_unified_setup_args("workspace-coop", true, false) {
+        let _ = tokio::task::spawn_blocking(move || run_hivra_cli_json(&args)).await;
+    }
+    Ok(connected)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1633,6 +1637,24 @@ pub fn build_agent_move_args(
     Ok(args)
 }
 
+pub fn build_peer_send_args(to_peer_id: &str, body: &str) -> Result<Vec<String>, String> {
+    let target = to_peer_id.trim();
+    let msg = body.trim();
+    if target.is_empty() || target.starts_with('-') || target.len() > 160 {
+        return Err("Invalid to_peer_id".to_string());
+    }
+    if msg.is_empty() || msg.len() > 4096 {
+        return Err("Message body must be 1..4096 characters".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "send".to_string(),
+        target.to_string(),
+        msg.to_string(),
+        "--json".to_string(),
+    ])
+}
+
 pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
     let output = silent_command("hivra")
         .args(args)
@@ -1940,5 +1962,11 @@ mod tests {
         assert!(move_args.contains(&"delegate".to_string()));
         assert!(build_agent_move_args("mars", "transfer", None, None).is_err());
         assert!(build_agent_move_args("cloud", "transfer", Some("--evil"), None).is_err());
+
+        let send_args = build_peer_send_args("local:codex:app", "sync check").unwrap();
+        assert_eq!(send_args[0], "peer");
+        assert_eq!(send_args[1], "send");
+        assert!(build_peer_send_args("--evil", "hi").is_err());
+        assert!(build_peer_send_args("local:codex:app", "   ").is_err());
     }
 }
