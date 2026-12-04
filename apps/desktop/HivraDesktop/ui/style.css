@@ -57,7 +57,7 @@ body {
     radial-gradient(45% 55% at 60% 90%, var(--hg-haze-3), transparent 70%),
     var(--hg-window-bg);
   color: var(--hg-fg);
-  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   display: grid;
   place-items: center;
   padding: 24px 16px;
@@ -75,7 +75,8 @@ body {
 }
 
 html[data-hivra-platform="windows"] .card {
-  backdrop-filter: blur(24px) saturate(1.3);
+  /* Windows 11 Mica already blurs the desktop in DWM; skip redundant CSS blur. */
+  background: color-mix(in srgb, var(--hg-bg) 78%, transparent);
 }
 
 .mark {
@@ -96,7 +97,7 @@ html[data-hivra-platform="windows"] .card {
 }
 
 h1 {
-  font: 600 25px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font: 600 25px/1.15 -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   letter-spacing: -0.03em;
   margin: 0 0 10px;
 }

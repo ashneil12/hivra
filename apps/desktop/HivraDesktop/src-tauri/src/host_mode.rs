@@ -3,7 +3,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{self, Read};
 use std::net::{SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
@@ -17,6 +17,20 @@ pub const HIVRA_LAN_PROTOCOL: &str = "hivra-lan-v1";
 pub const HIVRA_MULTICAST_ADDR: &str = "224.0.0.251";
 pub const DEFAULT_DISCOVERY_PORT: u16 = 41234;
 pub const DEFAULT_DAEMON_PORT: u16 = 41235;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn silent_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -522,6 +536,7 @@ pub fn current_platform() -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn windows_lid_closed_commands(lid_closed: bool) -> Vec<Vec<&'static str>> {
     let mut cmds = vec![
         vec!["powercfg", "/change", "standby-timeout-ac", "0"],
@@ -541,6 +556,7 @@ pub fn windows_lid_closed_commands(lid_closed: bool) -> Vec<Vec<&'static str>> {
     cmds
 }
 
+#[allow(dead_code)]
 pub fn windows_restore_power_commands() -> Vec<Vec<&'static str>> {
     vec![
         vec!["powercfg", "/change", "standby-timeout-ac", "30"],
@@ -557,6 +573,7 @@ pub fn windows_restore_power_commands() -> Vec<Vec<&'static str>> {
     ]
 }
 
+#[allow(dead_code)]
 pub fn linux_inhibit_command(lid_closed: bool) -> Vec<&'static str> {
     vec![
         "systemd-inhibit",
@@ -655,7 +672,12 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
                     }
                 }
             }
-            Err(_) => continue,
+            Err(err) if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                continue;
+            }
+            Err(_) => {
+                thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 
@@ -679,22 +701,42 @@ fn cached_hardware_specs() -> (usize, u64) {
     })
 }
 
+fn executable_in_path(name: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&paths) {
+        if dir.join(name).is_file() {
+            return true;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if !name.ends_with(".exe") && dir.join(format!("{name}.exe")).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn probe_tool_capabilities() -> (bool, bool) {
-    let docker_available = Command::new("docker")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    let wsl_available = if cfg!(target_os = "windows") {
-        Command::new("wsl")
-            .arg("--status")
+    let docker_available = executable_in_path("docker")
+        && silent_command("docker")
+            .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .map(|s| s.success())
-            .unwrap_or(false)
+            .unwrap_or(false);
+    let wsl_available = if cfg!(target_os = "windows") {
+        executable_in_path("wsl")
+            && silent_command("wsl")
+                .arg("--status")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
     } else {
         false
     };
@@ -739,21 +781,90 @@ fn detect_system_memory_gb() -> u64 {
         }
     }
     #[cfg(target_os = "macos")]
-    if let Ok(out) = Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
-        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+    {
+        extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                oldp: *mut std::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *mut std::ffi::c_void,
+                newlen: usize,
+            ) -> std::ffi::c_int;
+        }
+        let mut bytes: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        let ok = unsafe {
+            sysctlbyname(
+                b"hw.memsize\0".as_ptr().cast(),
+                (&mut bytes as *mut u64).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if ok == 0 && bytes > 0 {
             return ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round().max(1.0) as u64;
         }
     }
     #[cfg(target_os = "windows")]
-    if let Ok(out) = Command::new("powershell")
-        .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
-        .output()
     {
-        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
-            return ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round().max(1.0) as u64;
+        #[repr(C)]
+        struct MemoryStatusEx {
+            dw_length: u32,
+            dw_memory_load: u32,
+            ull_total_phys: u64,
+            ull_avail_phys: u64,
+            ull_total_page_file: u64,
+            ull_avail_page_file: u64,
+            ull_total_virtual: u64,
+            ull_avail_virtual: u64,
+            ull_avail_extended_virtual: u64,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+        }
+        let mut status = MemoryStatusEx {
+            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            dw_memory_load: 0,
+            ull_total_phys: 0,
+            ull_avail_phys: 0,
+            ull_total_page_file: 0,
+            ull_avail_page_file: 0,
+            ull_total_virtual: 0,
+            ull_avail_virtual: 0,
+            ull_avail_extended_virtual: 0,
+        };
+        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 && status.ull_total_phys > 0 {
+            return ((status.ull_total_phys as f64) / (1024.0 * 1024.0 * 1024.0))
+                .round()
+                .max(1.0) as u64;
         }
     }
     8
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_powercfg_batch(cmds: Vec<Vec<&'static str>>) {
+    let Some((last, init)) = cmds.split_last() else {
+        return;
+    };
+    thread::scope(|scope| {
+        for cmd in init {
+            scope.spawn(move || {
+                let _ = silent_command(cmd[0])
+                    .args(&cmd[1..])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
+        }
+    });
+    let _ = silent_command(last[0])
+        .args(&last[1..])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 struct PollControl {
@@ -896,33 +1007,33 @@ impl HostModeManager {
         }
 
         let pairing_code = generate_pairing_code();
-        let mut inhibit_child = None;
+        let inhibit_child: Option<Child>;
         let power_mode;
 
-        if cfg!(target_os = "windows") {
-            for cmd in windows_lid_closed_commands(lid_closed) {
-                let _ = Command::new(cmd[0])
-                    .args(&cmd[1..])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
+        #[cfg(target_os = "windows")]
+        {
+            run_windows_powercfg_batch(windows_lid_closed_commands(lid_closed));
+            inhibit_child = None;
             power_mode = if lid_closed {
                 "windows-lid-closed-ac".to_string()
             } else {
                 "windows-keep-awake-ac".to_string()
             };
-        } else if cfg!(target_os = "linux") {
+        }
+        #[cfg(target_os = "linux")]
+        {
             let cmd = linux_inhibit_command(lid_closed);
-            inhibit_child = Command::new(cmd[0])
+            inhibit_child = silent_command(cmd[0])
                 .args(&cmd[1..])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .ok();
             power_mode = "linux-systemd-inhibit-lid".to_string();
-        } else {
-            inhibit_child = Command::new("caffeinate")
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            inhibit_child = silent_command("caffeinate")
                 .args(["-s", "-i"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -1005,15 +1116,12 @@ impl HostModeManager {
             let mut guard = self.active.lock().unwrap();
             guard.take().is_some()
         };
-        if had_active && cfg!(target_os = "windows") {
-            for cmd in windows_restore_power_commands() {
-                let _ = Command::new(cmd[0])
-                    .args(&cmd[1..])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
+        #[cfg(target_os = "windows")]
+        if had_active {
+            run_windows_powercfg_batch(windows_restore_power_commands());
         }
+        #[cfg(not(target_os = "windows"))]
+        let _ = had_active;
         self.status()
     }
 
@@ -1248,13 +1356,13 @@ fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
 
 pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_json::Value {
     let spawn_result = if cfg!(target_os = "windows") {
-        Command::new("cmd")
+        silent_command("cmd")
             .args(["/C", command])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
     } else {
-        Command::new("sh")
+        silent_command("sh")
             .args(["-lc", command])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1296,7 +1404,7 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
                     timed_out = true;
                     #[cfg(target_os = "windows")]
                     {
-                        let _ = Command::new("taskkill")
+                        let _ = silent_command("taskkill")
                             .args(["/F", "/T", "/PID", &child.id().to_string()])
                             .stdout(Stdio::null())
                             .stderr(Stdio::null())
@@ -1380,38 +1488,38 @@ fn execute_remote_command(
 fn capture_screen_jpeg_payload() -> serde_json::Value {
     let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
     let captured = if cfg!(target_os = "windows") {
-        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save($env:HIVRA_SCREEN_OUT,[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();";
-        Command::new("powershell")
+        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $bmp.Save($env:HIVRA_SCREEN_OUT,$enc,$ep); $g.Dispose(); $bmp.Dispose();";
+        silent_command("powershell")
             .args(["-NoProfile", "-Command", PS_SCRIPT])
             .env("HIVRA_SCREEN_OUT", &tmp)
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
     } else if cfg!(target_os = "macos") {
-        Command::new("/usr/sbin/screencapture")
+        silent_command("/usr/sbin/screencapture")
             .args(["-x", "-t", "jpg", &tmp.to_string_lossy()])
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
     } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        Command::new("grim")
-            .args(["-t", "jpeg", &tmp.to_string_lossy()])
+        silent_command("grim")
+            .args(["-t", "jpeg", "-q", "75", &tmp.to_string_lossy()])
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
-            || Command::new("scrot")
-                .arg(&tmp)
+            || silent_command("scrot")
+                .args(["-q", "75", &tmp.to_string_lossy()])
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false)
     } else {
-        Command::new("scrot")
-            .arg(&tmp)
+        silent_command("scrot")
+            .args(["-q", "75", &tmp.to_string_lossy()])
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
-            || Command::new("grim")
-                .args(["-t", "jpeg", &tmp.to_string_lossy()])
+            || silent_command("grim")
+                .args(["-t", "jpeg", "-q", "75", &tmp.to_string_lossy()])
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false)
@@ -1659,5 +1767,64 @@ mod tests {
         let stopped = manager.disable();
         assert!(!stopped.enabled);
         assert!(stop_start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn native_memory_detection_and_cached_capabilities_are_fast() {
+        let mem = detect_system_memory_gb();
+        assert!(mem >= 1);
+        let first = collect_capabilities_cached(true);
+        assert!(first.cpu_cores >= 1);
+        assert_eq!(first.memory_gb, mem);
+        let started = Instant::now();
+        let second = collect_capabilities_cached(false);
+        assert!(started.elapsed() < Duration::from_millis(5), "cached capability read took {:?}", started.elapsed());
+        assert_eq!(second.memory_gb, first.memory_gb);
+        assert!(!second.lid_closed_awake);
+    }
+
+    #[test]
+    fn lan_discovery_exits_early_after_beacon_quiet_grace() {
+        let responder = UdpSocket::bind("127.0.0.1:0").expect("bind responder");
+        let port = responder.local_addr().unwrap().port();
+        responder.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            if let Ok((len, sender)) = responder.recv_from(&mut buf) {
+                let probe: DiscoverProbe = serde_json::from_slice(&buf[..len]).unwrap();
+                let beacon = HostBeacon {
+                    protocol: HIVRA_LAN_PROTOCOL.to_string(),
+                    kind: "host-beacon".to_string(),
+                    nonce: probe.nonce,
+                    node_id: "node-fast-test".to_string(),
+                    name: "Fast-Host".to_string(),
+                    hostname: "fast-host".to_string(),
+                    platform: "linux".to_string(),
+                    arch: "x86_64".to_string(),
+                    daemon_port: DEFAULT_DAEMON_PORT,
+                    ssh_port: 22,
+                    lan_addresses: vec!["127.0.0.1".to_string()],
+                    pairing_hint: "FA**-**ST".to_string(),
+                    capabilities: HostCapabilities {
+                        cpu_cores: 4,
+                        memory_gb: 8,
+                        docker_available: false,
+                        wsl_available: false,
+                        lid_closed_awake: true,
+                    },
+                };
+                let bytes = serde_json::to_vec(&beacon).unwrap();
+                let _ = responder.send_to(&bytes, sender);
+            }
+        });
+
+        let started = Instant::now();
+        let discovered = discover_lan_hosts_on(2_500, port, &["127.0.0.1"]);
+        let elapsed = started.elapsed();
+        let _ = handle.join();
+
+        assert_eq!(discovered.len(), 1);
+        assert!(elapsed < Duration::from_millis(900), "expected early exit, took {elapsed:?}");
     }
 }
