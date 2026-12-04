@@ -680,7 +680,12 @@ export function BubbleGroup({
   const effectiveCount = shouldStagger ? Math.min(visibleCount, allBubbles.length) : allBubbles.length;
   const shown = allBubbles.slice(0, effectiveCount);
   const stillTyping = effectiveCount < allBubbles.length;
-  const attachments = message.role === "user" ? message.attachments ?? [] : [];
+  const attachments = (message.attachments ?? []).filter((att) => {
+    if (att.kind === "image") {
+      return /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(att.dataUrl);
+    }
+    return message.role === "user";
+  });
 
   return (
     <div className={styles.turn} data-role={message.role} data-tight={followsSameRole ? "true" : "false"}>

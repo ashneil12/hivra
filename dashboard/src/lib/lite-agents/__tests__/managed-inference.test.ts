@@ -455,4 +455,38 @@ describe("runLiteManagedInference", () => {
     expect(consumeStarterAllowance).not.toHaveBeenCalled();
     expect(getWalletSummary).not.toHaveBeenCalled();
   });
+
+  it("accepts Pip's full 30+ function toolset without rejecting at MAX_TOOLS", async () => {
+    const fetchFn = jest.fn().mockResolvedValueOnce(okChatResponse("All tools accepted.", 80, 20));
+    const manyTools = Array.from({ length: 32 }, (_, i) => ({
+      type: "function",
+      function: { name: `tool_${i}`, description: "test", parameters: { type: "object", properties: {} } },
+    }));
+    const res = await runLiteManagedInference(
+      {
+        userId: "user_alice",
+        messages: [{ role: "user", content: "Check my computer screen" }],
+        tools: manyTools,
+      },
+      makeDeps({
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance: jest.fn().mockResolvedValue({
+          ok: true,
+          reason: "consumed",
+          remainingMicroUsd: 998_000,
+          remainingDailyMicroUsd: 248_000,
+          dayUtc: "2026-12-02",
+        }),
+        refundStarterAllowance: jest.fn().mockResolvedValue({
+          ok: true,
+          reason: "refunded",
+          remainingMicroUsd: 999_900,
+          remainingDailyMicroUsd: 249_900,
+          dayUtc: "2026-12-02",
+        }),
+        fetchFn: fetchFn as unknown as typeof fetch,
+      }),
+    );
+    expect(res.ok).toBe(true);
+  });
 });

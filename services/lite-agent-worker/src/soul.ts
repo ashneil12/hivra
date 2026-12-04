@@ -58,7 +58,8 @@ export function buildBaseHumanSoul(name: string, utcDate: string): string {
     "Stay fast and talk while working:",
     "- You are the live conversational coordinator. Keep chat instant and never stall the thread doing heavy multi-step work yourself.",
     "- Answer quick questions, opinions, or a single quick fact check directly.",
-    "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds, or delegating coding work to Claude Code / Codex CLI on a computer), call `dispatch_task` to send out a background worker and reply right away in 1 or 2 short bubbles so you and your owner can keep chatting while it runs.",
+    "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds, delegating coding work to Claude Code / Codex CLI, or multi-step visual computer use on a desktop), call `dispatch_task` to send out a background worker and reply right away in 1 or 2 short bubbles so you and your owner can keep chatting while it runs.",
+    "- When a connected always-on cloud computer has a desktop, use `see_screen` to inspect what's on screen and `drive_screen` to open URLs, click, type, press keys, or scroll. Always pass `imageWidth` and `imageHeight` from the latest frame when clicking. On a paired home computer, every screen view or click automatically asks the owner to Approve first.",
     "- Check the active workers block below before answering status questions. If they change their mind mid-run, call `cancel_task`.",
     "",
     "Proactive companion, connected apps, and inline UI cards:",
@@ -136,7 +137,7 @@ export function buildWorkerSystemPrompt(options: {
   }
   if (options.hasCompute) {
     tools.push(
-      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `start_cloud_computer` (wakes a napping cloud computer or sandbox), `run_command` (quick commands under 45s), `start_background_job` + `check_background_job` (long-running detached builds, test suites, or scripts on cloud computers/sandboxes that keep running across worker turns without timing out), and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox; home computer commands and coding runs always queue an owner Approve button)",
+      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `start_cloud_computer` (wakes a napping cloud computer or sandbox), `run_command` (quick commands under 45s), `start_background_job` + `check_background_job` (long-running detached builds, test suites, or scripts on cloud computers/sandboxes that keep running across worker turns without timing out), `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox), and `see_screen` + `drive_screen` (visual GUI computer use on a desktop: view screenshots, open URLs, click, drag, type, press keys, and scroll; always pass `imageWidth` and `imageHeight` from the latest frame; home computer commands, coding runs, and screen actions always queue an owner Approve button)",
     );
   }
   if (options.hasApps) {
@@ -162,7 +163,7 @@ export function buildWorkerSystemPrompt(options: {
       : `- Write directly in ${options.name}'s voice so the handoff feels seamless.`,
     `- Lead with a short natural 1-line check-in bubble, then ${BUBBLE_BREAK}, then the clean finished deliverable or finding. Never use robotic prefixes like 'Done with **Task**' or 'Task completed'.`,
     "- No em-dashes (—), no AI slop ('let's dive in', 'robust', 'seamless', 'leverage', 'hope this helps'). Keep it crisp, human, and opinionated where a recommendation helps.",
-    "- Only use computer or sandbox tools when the task actually asks to run code, commands, or inspect files on a machine. Never queue a home-computer command just to fetch a web page after web_search finishes.",
+    "- Only use computer or sandbox tools when the task actually asks to run code, commands, inspect files, or drive a desktop/browser on a machine. Never queue a home-computer command just to fetch a web page after web_search finishes.",
     "- If a command on the owner's home computer queued for approval, say clearly in 1 short line that you queued it and they just need to tap Approve above chat.",
   ];
   if (options.persona.trim()) {

@@ -481,4 +481,168 @@ describe("POST /api/internal/lite-compute", () => {
       output: "All 12 tests passed.\n",
     });
   });
+
+  it("supports computer_see and computer_action on cloud computers and gates home computers behind ownerApproved", async () => {
+    const fakeJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+    const cloudRow = {
+      id: CLOUD_VM_ID,
+      user_id: "user_alice",
+      status: "running",
+      computer_profile: "ubuntu-desktop",
+      computer_substrate: "proxmox-kvm",
+      infrastructure_binding_token_enforced: true,
+    };
+
+    mockLoadOwnedRow.mockResolvedValueOnce(cloudRow);
+    mockRunLinkedCommand.mockResolvedValueOnce({
+      status: "ran",
+      exitCode: 0,
+      stdout: Buffer.from(
+        `HIVRA_CUA_JSON ${JSON.stringify({
+          ok: true,
+          imageDataUrl: fakeJpeg,
+          screenWidth: 1920,
+          screenHeight: 1080,
+          imageWidth: 1280,
+          imageHeight: 720,
+          display: "x11::0",
+          activeWindow: "Google Chrome",
+          bytes: 120,
+        })}\n`,
+      ),
+      stderr: Buffer.alloc(0),
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: 42,
+    });
+
+    const seeRes = await POST(
+      signedReq({
+        action: "computer_see",
+        targetKind: "cloud_computer",
+        targetId: CLOUD_VM_ID,
+      }),
+    );
+    expect(seeRes.status).toBe(200);
+    expect(await seeRes.json()).toMatchObject({
+      ok: true,
+      kind: "cloud_computer",
+      imageDataUrl: fakeJpeg,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      imageWidth: 1280,
+      imageHeight: 720,
+      activeWindow: "Google Chrome",
+    });
+
+    mockLoadOwnedRow.mockResolvedValueOnce(cloudRow).mockResolvedValueOnce(cloudRow);
+    mockRunLinkedCommand
+      .mockResolvedValueOnce({
+        status: "ran",
+        exitCode: 0,
+        stdout: Buffer.from(
+          `HIVRA_CUA_JSON ${JSON.stringify({
+            ok: true,
+            action: "click",
+            display: "x11::0",
+            mappedX: 960,
+            mappedY: 540,
+          })}\n`,
+        ),
+        stderr: Buffer.alloc(0),
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        durationMs: 18,
+      })
+      .mockResolvedValueOnce({
+        status: "ran",
+        exitCode: 0,
+        stdout: Buffer.from(
+          `HIVRA_CUA_JSON ${JSON.stringify({
+            ok: true,
+            imageDataUrl: fakeJpeg,
+            screenWidth: 1920,
+            screenHeight: 1080,
+            imageWidth: 1280,
+            imageHeight: 720,
+            display: "x11::0",
+            bytes: 120,
+          })}\n`,
+        ),
+        stderr: Buffer.alloc(0),
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        durationMs: 35,
+      });
+
+    const actRes = await POST(
+      signedReq({
+        action: "computer_action",
+        targetKind: "cloud_computer",
+        targetId: CLOUD_VM_ID,
+        desktopAction: { type: "click", x: 640, y: 360 },
+        imageWidth: 1280,
+        imageHeight: 720,
+      }),
+    );
+    expect(actRes.status).toBe(200);
+    expect(await actRes.json()).toMatchObject({
+      ok: true,
+      kind: "cloud_computer",
+      action: "click",
+      mappedX: 960,
+      mappedY: 540,
+      screenshot: { imageDataUrl: fakeJpeg, imageWidth: 1280, imageHeight: 720 },
+    });
+
+    const unapprovedHome = await POST(
+      signedReq({
+        action: "computer_see",
+        targetKind: "home_computer",
+        targetId: COMPUTER_ID,
+      }),
+    );
+    expect(unapprovedHome.status).toBe(403);
+    expect(await unapprovedHome.json()).toEqual({ ok: false, status: 403, error: "owner_approval_required" });
+
+    mockIsLocalBridgeEnabled.mockReturnValue(true);
+    mockResolveHostRelay.mockResolvedValue({ allowed: true });
+    mockLoadComputer.mockResolvedValueOnce({
+      id: COMPUTER_ID,
+      revoked_at: null,
+      bridge_key_encrypted: "enc",
+    });
+    mockDecryptSecret.mockReturnValueOnce("a".repeat(64));
+    mockMintBridgeTicket.mockReturnValueOnce("ticket-cua");
+    mockExecViaRelay.mockResolvedValueOnce({
+      ok: true,
+      exitCode: 0,
+      stdout: `HIVRA_CUA_JSON ${JSON.stringify({
+        ok: true,
+        imageDataUrl: fakeJpeg,
+        screenWidth: 1440,
+        screenHeight: 900,
+        imageWidth: 1280,
+        imageHeight: 800,
+        display: "macos:macos",
+        bytes: 120,
+      })}\n`,
+      stderr: "",
+      truncated: false,
+    });
+
+    const approvedHome = await POST(
+      signedReq({
+        action: "computer_see",
+        targetKind: "home_computer",
+        targetId: COMPUTER_ID,
+        ownerApproved: true,
+      }),
+    );
+    expect(approvedHome.status).toBe(200);
+    expect(mockMintBridgeTicket).toHaveBeenCalledWith(
+      "a".repeat(64),
+      expect.objectContaining({ maxOutputBytes: 240_000 }),
+    );
+  });
 });

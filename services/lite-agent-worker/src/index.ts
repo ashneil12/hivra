@@ -19,6 +19,19 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { BUBBLE_BREAK, sanitizeModelReply, splitIntoBubbles, toTelegramHtml } from "./bubbles";
+import {
+  COMPUTER_USE_TOOLS,
+  buildVisionFrameMessage,
+  extractScreenFrame,
+  frameToAttachment,
+  parseWorkerDesktopAction,
+  parseWorkerTargetKind,
+  removeStaleVisionFramesInMessages,
+  replaceVisionFramesForCheckpoint,
+  summarizeDesktopAction,
+  type CapturedScreenFrame,
+  type WorkerDesktopAction,
+} from "./computer-use";
 import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend, type BrainConfig } from "./brain";
 import {
   callManagedInferenceBridge,
@@ -113,12 +126,13 @@ const MAX_NOTES = 100;
 const MAX_NOTE_CHARS = 500;
 const HISTORY_MESSAGES = 30;
 const MAX_TOOL_ROUNDS = 3;
+const MAX_CUA_TOOL_ROUNDS = 6;
 const MAX_BACKGROUND_TOOL_ROUNDS = 6;
 const MAX_DURABLE_TASK_ROUNDS = 24;
 const TASK_RESUME_DELAY_MS = 2_000;
 const TASK_JOB_POLL_RESUME_DELAY_MS = 12_000;
 const TASK_LEASE_MS = 180_000;
-const MAX_TASK_STATE_BYTES = 180_000;
+const MAX_TASK_STATE_BYTES = 260_000;
 const MAX_SEARCHES_PER_TURN = 2;
 const MAX_BACKGROUND_SEARCHES = 8;
 const BRAIN_BRIEF_CACHE_TTL_MS = 5_000;
@@ -784,6 +798,7 @@ const COMPUTE_TOOLS = [
       },
     },
   },
+  ...COMPUTER_USE_TOOLS,
 ] as const;
 
 const APPS_TOOLS = [
@@ -1417,6 +1432,7 @@ interface DurableTaskCheckpoint {
   allowWebSearch: boolean;
   allowCompute: boolean;
   actions: MessageAction[];
+  latestAttachment?: MessageAttachment;
 }
 
 function trimMemoryBudget(text: string, maxChars = MAX_BRAIN_BRIEF_CHARS): string {
@@ -1474,12 +1490,19 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
 }
 
 function serializeTaskCheckpoint(checkpoint: DurableTaskCheckpoint): string {
+  const cloned = stripOrphanLeadingTools(checkpoint.messages.map((m) => ({ ...m })));
+  replaceVisionFramesForCheckpoint(cloned);
   const working: DurableTaskCheckpoint = {
     ...checkpoint,
-    messages: stripOrphanLeadingTools(checkpoint.messages.map((m) => ({ ...m }))),
+    messages: cloned,
   };
   let encoded = JSON.stringify(working);
   let byteLen = encoder.encode(encoded).length;
+  if (byteLen > MAX_TASK_STATE_BYTES && working.latestAttachment) {
+    delete working.latestAttachment;
+    encoded = JSON.stringify(working);
+    byteLen = encoder.encode(encoded).length;
+  }
   if (byteLen <= MAX_TASK_STATE_BYTES) return encoded;
   const maxToolIdx = working.messages.length - MIN_CHECKPOINT_TAIL_MESSAGES;
   for (let i = PINNED_CHECKPOINT_PREFIX_COUNT; i < maxToolIdx && byteLen > MAX_TASK_STATE_BYTES; i++) {
@@ -2088,18 +2111,22 @@ export class LiteAgent extends DurableObject<Env> {
     sessionId: string,
     rawReply: string,
     rawActions?: MessageAction[],
+    rawAttachments?: MessageAttachment[],
   ): MessageView {
     const bubbles = splitIntoBubbles(rawReply);
     const content = bubbles.join("\n\n");
     const actions = rawActions ? sanitizeMessageActions(rawActions) : [];
     const actionsJson = actions.length > 0 ? JSON.stringify(actions) : null;
+    const attachments = rawAttachments && rawAttachments.length > 0 ? rawAttachments : undefined;
+    const attachmentsJson = attachments ? JSON.stringify(attachments) : null;
     const createdAt = new Date().toISOString();
     const row = this.sql
       .exec<{ id: number }>(
-        `INSERT INTO messages (session_id, role, content, bubbles_json, actions_json, created_at) VALUES (?, 'assistant', ?, ?, ?, ?) RETURNING id`,
+        `INSERT INTO messages (session_id, role, content, bubbles_json, attachments_json, actions_json, created_at) VALUES (?, 'assistant', ?, ?, ?, ?, ?) RETURNING id`,
         sessionId,
         content,
         JSON.stringify(bubbles),
+        attachmentsJson,
         actionsJson,
         createdAt,
       )
@@ -2110,6 +2137,7 @@ export class LiteAgent extends DurableObject<Env> {
       role: "assistant",
       content,
       bubbles,
+      ...(attachments ? { attachments } : {}),
       ...(actions.length > 0 ? { actions } : {}),
       createdAt,
     };
@@ -2308,6 +2336,8 @@ export class LiteAgent extends DurableObject<Env> {
             "start_background_job",
             "check_background_job",
             "delegate_coding_agent",
+            "see_screen",
+            "drive_screen",
           ]
         : []),
       ...(hasApps ? ["list_connected_apps", "search_app_tools", "run_app_action"] : []),
@@ -2348,6 +2378,20 @@ export class LiteAgent extends DurableObject<Env> {
               mode: "read_only" | "edit";
               prompt: string;
               workdir?: string;
+            }
+          | {
+              kind: "computer_see";
+              targetId: string;
+              maxWidth?: number;
+            }
+          | {
+              kind: "computer_action";
+              targetId: string;
+              desktopAction: WorkerDesktopAction;
+              imageWidth?: number;
+              imageHeight?: number;
+              captureAfter?: boolean;
+              maxWidth?: number;
             };
         const res =
           spec.kind === "coding_agent"
@@ -2366,21 +2410,54 @@ export class LiteAgent extends DurableObject<Env> {
                   ownerApproved: true,
                 },
               })
-            : await callComputeBridge(computeConfig, {
-                account: owner,
-                agentId,
-                payload: {
-                  action: "exec_home",
-                  computerId: spec.targetId,
-                  argv: spec.argv,
-                  ...(spec.cwd ? { cwd: spec.cwd } : {}),
-                  ownerApproved: true,
-                },
-              });
+            : spec.kind === "computer_see"
+              ? await callComputeBridge(computeConfig, {
+                  account: owner,
+                  agentId,
+                  timeoutMs: 55_000,
+                  payload: {
+                    action: "computer_see",
+                    targetKind: "home_computer",
+                    targetId: spec.targetId,
+                    ...(spec.maxWidth ? { maxWidth: spec.maxWidth } : {}),
+                    ownerApproved: true,
+                  },
+                })
+              : spec.kind === "computer_action"
+                ? await callComputeBridge(computeConfig, {
+                    account: owner,
+                    agentId,
+                    timeoutMs: 75_000,
+                    payload: {
+                      action: "computer_action",
+                      targetKind: "home_computer",
+                      targetId: spec.targetId,
+                      desktopAction: spec.desktopAction,
+                      ...(spec.imageWidth ? { imageWidth: spec.imageWidth } : {}),
+                      ...(spec.imageHeight ? { imageHeight: spec.imageHeight } : {}),
+                      ...(spec.captureAfter !== undefined ? { captureAfter: spec.captureAfter } : {}),
+                      ...(spec.maxWidth ? { maxWidth: spec.maxWidth } : {}),
+                      ownerApproved: true,
+                    },
+                  })
+                : await callComputeBridge(computeConfig, {
+                    account: owner,
+                    agentId,
+                    payload: {
+                      action: "exec_home",
+                      computerId: spec.targetId,
+                      argv: spec.argv,
+                      ...(spec.cwd ? { cwd: spec.cwd } : {}),
+                      ownerApproved: true,
+                    },
+                  });
         if (this.isTaskCancelled(taskId)) return;
         const doneAt = new Date().toISOString();
         if (res.status !== 200 || res.body.ok !== true) {
-          const errMsg = typeof res.body.error === "string" ? res.body.error : `Command failed (${res.status})`;
+          const errMsg =
+            (typeof res.body.hint === "string" && res.body.hint) ||
+            (typeof res.body.error === "string" && res.body.error) ||
+            `Command failed (${res.status})`;
           this.sql.exec(
             `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
             errMsg,
@@ -2389,6 +2466,45 @@ export class LiteAgent extends DurableObject<Env> {
           );
           if (this.isTaskCancelled(taskId)) return;
           this.appendAssistantMessage(existing.session_id, `Hit a snag running ${existing.title}.${BUBBLE_BREAK}${errMsg}`);
+          return;
+        }
+        if (spec.kind === "computer_see" || spec.kind === "computer_action") {
+          const rawFrame =
+            spec.kind === "computer_see"
+              ? res.body
+              : res.body.screenshot && typeof res.body.screenshot === "object"
+                ? (res.body.screenshot as Record<string, unknown>)
+                : null;
+          const frame = rawFrame ? extractScreenFrame(rawFrame, spec.targetId, "home_computer") : null;
+          if (spec.kind === "computer_see" && !frame) {
+            const errMsg = "Captured screen image was empty or invalid.";
+            this.sql.exec(
+              `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+              errMsg,
+              doneAt,
+              taskId,
+            );
+            if (this.isTaskCancelled(taskId)) return;
+            this.appendAssistantMessage(existing.session_id, `Hit a snag running ${existing.title}.${BUBBLE_BREAK}${errMsg}`);
+            return;
+          }
+          const captureWarning =
+            spec.kind === "computer_action" && typeof res.body.captureWarning === "string" && res.body.captureWarning.trim()
+              ? ` (Screenshot skipped: ${res.body.captureWarning.trim()})`
+              : "";
+          const desc =
+            spec.kind === "computer_see"
+              ? `Captured desktop screen on your computer${frame ? ` (${frame.imageWidth}×${frame.imageHeight})` : ""}.`
+              : `Done: ${summarizeDesktopAction(spec.desktopAction)} on your computer.${captureWarning}`;
+          this.sql.exec(
+            `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+            desc,
+            doneAt,
+            taskId,
+          );
+          if (this.isTaskCancelled(taskId)) return;
+          const frameAttachments: MessageAttachment[] | undefined = frame ? [frameToAttachment(frame)] : undefined;
+          this.appendAssistantMessage(existing.session_id, desc, undefined, frameAttachments);
           return;
         }
         const stdout = typeof res.body.stdout === "string" ? res.body.stdout.trim() : "";
@@ -2432,6 +2548,7 @@ export class LiteAgent extends DurableObject<Env> {
             { role: "user", content: `Task: ${existing.title}\n\n${existing.instructions}` },
           ];
       let resultText = "All set on that task.";
+      let latestBgAttachment: MessageAttachment | undefined = checkpoint?.latestAttachment;
       const startRound = checkpoint ? checkpoint.round : 0;
       const chunkEndRound = Math.min(MAX_DURABLE_TASK_ROUNDS, startRound + MAX_BACKGROUND_TOOL_ROUNDS);
       let pausedForContinuation = false;
@@ -2449,6 +2566,7 @@ export class LiteAgent extends DurableObject<Env> {
             allowWebSearch: effectiveAllowSearch,
             allowCompute: effectiveAllowCompute,
             actions: workerActions,
+            ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
           });
           const resumeAt = Date.now() + TASK_RESUME_DELAY_MS;
           const progress = `Step ${round}/${MAX_DURABLE_TASK_ROUNDS} · Continuing…`;
@@ -2490,6 +2608,7 @@ export class LiteAgent extends DurableObject<Env> {
           new Date().toISOString(),
           taskId,
         );
+        const roundFrames: CapturedScreenFrame[] = [];
         for (let idx = 0; idx < choice.toolCalls.length; idx++) {
           if (this.isTaskCancelled(taskId)) return;
           const call = choice.toolCalls[idx];
@@ -2505,6 +2624,7 @@ export class LiteAgent extends DurableObject<Env> {
                 allowPrivilegedTools: true,
                 searchBudget,
                 pendingActions: workerActions,
+                pendingFrames: roundFrames,
               })
             : `error: tool ${call.function.name} is not available to background workers`;
           if (
@@ -2518,6 +2638,14 @@ export class LiteAgent extends DurableObject<Env> {
           }
           messages.push({ role: "tool", tool_call_id: call.id, content: toolResult });
         }
+        if (roundFrames.length > 0) {
+          const latestFrame = roundFrames[roundFrames.length - 1];
+          latestBgAttachment = frameToAttachment(latestFrame);
+          removeStaleVisionFramesInMessages(messages);
+          messages.push(buildVisionFrameMessage(latestFrame));
+        } else if (choice.toolCalls.some((c) => c.function.name === "drive_screen")) {
+          latestBgAttachment = undefined;
+        }
         if (waitingOnDetachedJob && !isLastDurableToolRound) {
           const nextCheckpoint = serializeTaskCheckpoint({
             version: 1,
@@ -2527,6 +2655,7 @@ export class LiteAgent extends DurableObject<Env> {
             allowWebSearch: effectiveAllowSearch,
             allowCompute: effectiveAllowCompute,
             actions: workerActions,
+            ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
           });
           const resumeAt = Date.now() + TASK_JOB_POLL_RESUME_DELAY_MS;
           this.sql.exec(
@@ -2568,7 +2697,8 @@ export class LiteAgent extends DurableObject<Env> {
         taskId,
       );
       if (this.isTaskCancelled(taskId)) return;
-      this.appendAssistantMessage(existing.session_id, resultText, workerActions);
+      const bgAttachments: MessageAttachment[] | undefined = latestBgAttachment ? [latestBgAttachment] : undefined;
+      this.appendAssistantMessage(existing.session_id, resultText, workerActions, bgAttachments);
     } catch (error) {
       if (this.isTaskCancelled(taskId)) return;
       const doneAt = new Date().toISOString();
@@ -2855,6 +2985,7 @@ export class LiteAgent extends DurableObject<Env> {
       quietCheck?: boolean;
       searchBudget: { remaining: number; limit: number };
       pendingActions?: MessageAction[];
+      pendingFrames?: CapturedScreenFrame[];
       onBilling?: (billing: ManagedBillingReceipt) => void;
       onSideEffect?: () => void;
     },
@@ -3133,6 +3264,166 @@ export class LiteAgent extends DurableObject<Env> {
         status: "awaiting_approval",
         message: "Waiting for your owner to click Approve above the chat before running on their computer.",
       });
+    }
+
+    if (call.function.name === "see_screen") {
+      if (!ctx.allowCompute || ctx.quietCheck) {
+        return "error: visual screen tools are disabled on external webhook channels and quiet checks";
+      }
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return "error: computer bridge is not configured";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetKind = parseWorkerTargetKind(args.targetKind);
+      const maxWidth =
+        typeof args.maxWidth === "number" && Number.isFinite(args.maxWidth)
+          ? Math.min(1440, Math.max(480, Math.round(args.maxWidth)))
+          : undefined;
+      const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 120) : "";
+      if (!targetId || !targetKind) {
+        return "error: targetId and targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer') are required";
+      }
+      if (targetKind === "home_computer") {
+        const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
+          title: (reason || "Capture desktop screen").slice(0, 80),
+          approvalSummary: reason || "Capture a screenshot of your computer screen",
+          payload: { kind: "computer_see", targetId, ...(maxWidth ? { maxWidth } : {}) },
+        });
+        ctx.onSideEffect?.();
+        return JSON.stringify({
+          taskId,
+          status: "awaiting_approval",
+          message: "Waiting for your owner to click Approve above chat before viewing their home computer screen.",
+        });
+      }
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          timeoutMs: 55_000,
+          payload: {
+            action: "computer_see",
+            targetKind,
+            targetId,
+            ...(maxWidth ? { maxWidth } : {}),
+          },
+        });
+        if (res.status !== 200 || res.body.ok !== true) {
+          return JSON.stringify(res.body);
+        }
+        const frame = extractScreenFrame(res.body, targetId, targetKind);
+        if (!frame) return JSON.stringify({ ok: false, error: "invalid_capture_image" });
+        ctx.pendingFrames?.push(frame);
+        return JSON.stringify({
+          ok: true,
+          captured: true,
+          screenWidth: frame.screenWidth,
+          screenHeight: frame.screenHeight,
+          imageWidth: frame.imageWidth,
+          imageHeight: frame.imageHeight,
+          display: frame.display,
+          ...(frame.activeWindow ? { activeWindow: frame.activeWindow } : {}),
+          bytes: frame.bytes,
+        });
+      } catch (error) {
+        return `error: failed to capture screen (${String(error)})`;
+      }
+    }
+
+    if (call.function.name === "drive_screen") {
+      if (!ctx.allowCompute || ctx.quietCheck) {
+        return "error: visual screen tools are disabled on external webhook channels and quiet checks";
+      }
+      const computeConfig = resolveComputeConfig(this.env);
+      const agentId = this.get("agent_id");
+      if (!computeConfig || !agentId) return "error: computer bridge is not configured";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetKind = parseWorkerTargetKind(args.targetKind);
+      if (!targetId || !targetKind) {
+        return "error: targetId and targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer') are required";
+      }
+      const parsedAction = parseWorkerDesktopAction(args);
+      if (!parsedAction.ok) return `error: ${parsedAction.error}`;
+      const imageWidth =
+        typeof args.imageWidth === "number" && Number.isFinite(args.imageWidth) && args.imageWidth > 0
+          ? Math.round(args.imageWidth)
+          : undefined;
+      const imageHeight =
+        typeof args.imageHeight === "number" && Number.isFinite(args.imageHeight) && args.imageHeight > 0
+          ? Math.round(args.imageHeight)
+          : undefined;
+      const captureAfter = targetKind === "home_computer" ? args.captureAfter === true : args.captureAfter !== false;
+      const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 120) : "";
+
+      if (targetKind === "home_computer") {
+        const actionSummary = summarizeDesktopAction(parsedAction.action);
+        const captureDisclosure = captureAfter ? " and take a screenshot afterward" : "";
+        const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
+          title: (reason || actionSummary).slice(0, 80),
+          approvalSummary: `${actionSummary} on your computer${captureDisclosure}${reason ? ` (${reason})` : ""}`,
+          payload: {
+            kind: "computer_action",
+            targetId,
+            desktopAction: parsedAction.action,
+            ...(imageWidth ? { imageWidth } : {}),
+            ...(imageHeight ? { imageHeight } : {}),
+            captureAfter,
+          },
+        });
+        ctx.onSideEffect?.();
+        return JSON.stringify({
+          taskId,
+          status: "awaiting_approval",
+          message: "Waiting for your owner to click Approve above chat before controlling their home computer.",
+        });
+      }
+
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          timeoutMs: 75_000,
+          payload: {
+            action: "computer_action",
+            targetKind,
+            targetId,
+            desktopAction: parsedAction.action,
+            ...(imageWidth ? { imageWidth } : {}),
+            ...(imageHeight ? { imageHeight } : {}),
+            captureAfter,
+          },
+        });
+        if (res.status !== 200 || res.body.ok !== true) {
+          return JSON.stringify(res.body);
+        }
+        ctx.onSideEffect?.();
+        const rawShot =
+          res.body.screenshot && typeof res.body.screenshot === "object" && !Array.isArray(res.body.screenshot)
+            ? (res.body.screenshot as Record<string, unknown>)
+            : null;
+        const frame = rawShot ? extractScreenFrame(rawShot, targetId, targetKind) : null;
+        if (frame) ctx.pendingFrames?.push(frame);
+        return JSON.stringify({
+          ok: true,
+          action: parsedAction.action.type,
+          display: res.body.display ?? frame?.display ?? "desktop",
+          ...(typeof res.body.mappedX === "number" ? { mappedX: res.body.mappedX } : {}),
+          ...(typeof res.body.mappedY === "number" ? { mappedY: res.body.mappedY } : {}),
+          ...(frame
+            ? {
+                captured: true,
+                screenWidth: frame.screenWidth,
+                screenHeight: frame.screenHeight,
+                imageWidth: frame.imageWidth,
+                imageHeight: frame.imageHeight,
+                ...(frame.activeWindow ? { activeWindow: frame.activeWindow } : {}),
+              }
+            : {}),
+          ...(typeof res.body.captureWarning === "string" ? { captureWarning: res.body.captureWarning } : {}),
+        });
+      } catch (error) {
+        return `error: failed to drive screen (${String(error)})`;
+      }
     }
 
     if (call.function.name === "delegate_coding_agent") {
@@ -3803,6 +4094,7 @@ export class LiteAgent extends DurableObject<Env> {
       try {
         let reply: string;
         let replyActions: MessageAction[] = [];
+        let replyAttachments: MessageAttachment[] = [];
         let receipt: QaReceipt | undefined;
         let billing: ManagedBillingReceipt | undefined;
         let resolvedModel = provider?.id ?? "hivra-credits-qa";
@@ -3834,6 +4126,7 @@ export class LiteAgent extends DurableObject<Env> {
           });
           reply = turn.text;
           replyActions = turn.actions;
+          replyAttachments = turn.attachments ?? [];
           billing = turn.billing;
           if (turn.model) resolvedModel = turn.model;
         }
@@ -3841,13 +4134,15 @@ export class LiteAgent extends DurableObject<Env> {
         const displayContent = bubbles.join("\n\n");
         const cleanActions = sanitizeMessageActions(replyActions);
         const actionsJson = cleanActions.length > 0 ? JSON.stringify(cleanActions) : null;
+        const replyAttachmentsJson = replyAttachments.length > 0 ? JSON.stringify(replyAttachments) : null;
         const createdAt = new Date().toISOString();
         const row = this.sql
           .exec<{ id: number }>(
-            `INSERT INTO messages (session_id, role, content, bubbles_json, actions_json, created_at) VALUES (?, 'assistant', ?, ?, ?, ?) RETURNING id`,
+            `INSERT INTO messages (session_id, role, content, bubbles_json, attachments_json, actions_json, created_at) VALUES (?, 'assistant', ?, ?, ?, ?, ?) RETURNING id`,
             sessionId,
             displayContent,
             JSON.stringify(bubbles),
+            replyAttachmentsJson,
             actionsJson,
             createdAt,
           )
@@ -3869,6 +4164,7 @@ export class LiteAgent extends DurableObject<Env> {
             role: "assistant",
             content: displayContent,
             bubbles,
+            ...(replyAttachments.length > 0 ? { attachments: replyAttachments } : {}),
             ...(cleanActions.length > 0 ? { actions: cleanActions } : {}),
             createdAt,
           },
@@ -3920,7 +4216,13 @@ export class LiteAgent extends DurableObject<Env> {
       onStreamReset?: () => void;
       signal?: AbortSignal;
     },
-  ): Promise<{ text: string; actions: MessageAction[]; model?: string; billing?: ManagedBillingReceipt }> {
+  ): Promise<{
+    text: string;
+    actions: MessageAction[];
+    attachments?: MessageAttachment[];
+    model?: string;
+    billing?: ManagedBillingReceipt;
+  }> {
     const { prompt, memoryMode } = await this.systemPrompt(
       owner,
       ctx.allowWebSearch,
@@ -3980,12 +4282,15 @@ export class LiteAgent extends DurableObject<Env> {
       : [];
     const searchBudget = { remaining: MAX_SEARCHES_PER_TURN, limit: MAX_SEARCHES_PER_TURN };
     const pendingActions: MessageAction[] = [];
+    let latestScreenFrame: CapturedScreenFrame | null = null;
+    let usedScreenTools = false;
     let latestBilling: ManagedBillingReceipt | undefined;
     let resolvedModel: string | undefined;
     const messages: ChatMessage[] = [{ role: "system", content: prompt }, ...history];
-    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+    for (let round = 0; round <= MAX_CUA_TOOL_ROUNDS; round++) {
       if (ctx.signal?.aborted) throw new Error("stream_aborted");
-      const withTools = round < MAX_TOOL_ROUNDS && toolDefs.length > 0;
+      const maxRounds = usedScreenTools ? MAX_CUA_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
+      const withTools = round < maxRounds && toolDefs.length > 0;
       const choice = ctx.onDelta
         ? await callModelStream(provider, messages, withTools, toolDefs, CHAT_TEMPERATURE, 1500, ctx.onDelta, ctx.signal)
         : await callModel(provider, messages, withTools, false, toolDefs, CHAT_TEMPERATURE);
@@ -4009,16 +4314,25 @@ export class LiteAgent extends DurableObject<Env> {
           ctx.onStreamReset?.();
           ctx.onDelta(text);
         }
+        const replyAttachments: MessageAttachment[] | undefined = latestScreenFrame
+          ? [frameToAttachment(latestScreenFrame)]
+          : undefined;
         return {
           text,
           actions: sanitizeMessageActions(pendingActions),
+          ...(replyAttachments ? { attachments: replyAttachments } : {}),
           model: resolvedModel,
           ...(latestBilling ? { billing: latestBilling } : {}),
         };
       }
       if (choice.content && ctx.onDelta) ctx.onStreamReset?.();
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
-      const isLastToolRound = round === MAX_TOOL_ROUNDS - 1;
+      if (choice.toolCalls.some((c) => c.function.name === "see_screen" || c.function.name === "drive_screen")) {
+        usedScreenTools = true;
+      }
+      const nextMaxRounds = usedScreenTools ? MAX_CUA_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
+      const isLastToolRound = round === nextMaxRounds - 1;
+      const roundFrames: CapturedScreenFrame[] = [];
       const runOneTool = (call: ToolCall) => this.runTool(owner, call, {
         sessionId: ctx.sessionId,
         provider,
@@ -4032,6 +4346,7 @@ export class LiteAgent extends DurableObject<Env> {
         quietCheck: ctx.quietCheck,
         searchBudget,
         pendingActions,
+        pendingFrames: roundFrames,
         onBilling: (b) => {
           latestBilling = mergeBillingReceipt(latestBilling, b);
         },
@@ -4057,6 +4372,13 @@ export class LiteAgent extends DurableObject<Env> {
           tool_call_id: choice.toolCalls[idx].id,
           content: toolResult,
         });
+      }
+      if (roundFrames.length > 0) {
+        latestScreenFrame = roundFrames[roundFrames.length - 1];
+        removeStaleVisionFramesInMessages(messages);
+        messages.push(buildVisionFrameMessage(latestScreenFrame));
+      } else if (choice.toolCalls.some((c) => c.function.name === "drive_screen")) {
+        latestScreenFrame = null;
       }
     }
     throw new Error("unreachable");

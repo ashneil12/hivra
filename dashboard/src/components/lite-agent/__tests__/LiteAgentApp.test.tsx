@@ -1848,4 +1848,69 @@ describe("LiteAgentApp", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Watch probe failed (HTTP 502).");
   });
+
+  it("renders verified desktop screenshot attachments on assistant replies and blocks unsafe non-data URLs", async () => {
+    const fakeJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+    const agentFixture = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful personal assistant.",
+      vibe: "default",
+      modelProvider: "managed",
+      preferredModel: "deepseek-v4-1-flash",
+      hasOwnKey: false,
+      webSearch: true,
+      proactiveMode: "on",
+      proactiveStatus: null,
+      sharedMemoryConnected: false,
+      sessions: [{ id: SESSION_ID, title: "Desktop session", updatedAt: "2026-12-04T21:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [{ id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", recommended: true }],
+          codex: { connected: false, needsReconnect: false, defaultModel: "gpt-6.2-sol", models: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`)) return jsonResponse({ agent: agentFixture });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) return jsonResponse({ tasks: [] });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Clicked Deploy on your cloud desktop.",
+              bubbles: ["Clicked Deploy on your cloud desktop."],
+              attachments: [
+                { kind: "image", name: "screen.jpg", mimeType: "image/jpeg", dataUrl: fakeJpeg, sizeBytes: 120 },
+                { kind: "image", name: "evil.jpg", mimeType: "image/jpeg", dataUrl: "https://evil.example/track.png", sizeBytes: 10 },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    expect(await screen.findByRole("button", { name: "View screen.jpg" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View evil.jpg" })).not.toBeInTheDocument();
+  });
 });

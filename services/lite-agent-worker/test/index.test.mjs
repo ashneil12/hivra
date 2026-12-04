@@ -3346,3 +3346,258 @@ test('watchLimits sync on message sends so chat manage_watch enforces current ti
   const afterDowngrade = await call('user_alice', 'GET', `/v1/agents/${agentId}/watches`);
   assert.equal(afterDowngrade.body.watches.length, 1);
 });
+
+test('see_screen and drive_screen inject live desktop vision frames, compact stale frames across rounds, and attach final screenshot to reply', async (t) => {
+  const computePayloads = [];
+  const seenModelMessages = [];
+  const fakeJpegA = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const fakeJpegB = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  let turn = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        if (body.action === 'computer_see') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'cloud_computer',
+              imageDataUrl: fakeJpegA,
+              screenWidth: 1920,
+              screenHeight: 1080,
+              imageWidth: 1280,
+              imageHeight: 720,
+              display: 'x11::0',
+              activeWindow: 'Chrome',
+              bytes: 130,
+            },
+          };
+        }
+        if (body.action === 'computer_action') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'cloud_computer',
+              action: body.desktopAction.type,
+              display: 'x11::0',
+              mappedX: 960,
+              mappedY: 540,
+              screenshot: {
+                imageDataUrl: fakeJpegB,
+                screenWidth: 1920,
+                screenHeight: 1080,
+                imageWidth: 1280,
+                imageHeight: 720,
+                display: 'x11::0',
+                activeWindow: 'Dashboard',
+                bytes: 132,
+              },
+            },
+          };
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      seenModelMessages.push(body.messages);
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'cua-see-1',
+                  type: 'function',
+                  function: {
+                    name: 'see_screen',
+                    arguments: JSON.stringify({
+                      targetId: '44444444-4444-4444-8444-444444444444',
+                      targetKind: 'cloud_computer',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (turn === 2) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'cua-act-1',
+                  type: 'function',
+                  function: {
+                    name: 'drive_screen',
+                    arguments: JSON.stringify({
+                      targetId: '44444444-4444-4444-8444-444444444444',
+                      targetKind: 'cloud_computer',
+                      action: 'click',
+                      x: 640,
+                      y: 360,
+                      imageWidth: 1280,
+                      imageHeight: 720,
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Clicked the Deploy button on your cloud desktop and verified the dashboard opened.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Look at my cloud computer and click the center button',
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(computePayloads.length, 2);
+  assert.equal(computePayloads[0].action, 'computer_see');
+  assert.equal(computePayloads[1].action, 'computer_action');
+  assert.deepEqual(computePayloads[1].desktopAction, { type: 'click', x: 640, y: 360 });
+
+  // Round 2 saw frame A as multimodal user image_url (and tool content had no giant base64)
+  const round2Msgs = seenModelMessages[1];
+  const toolMsg1 = round2Msgs.find((m) => m.role === 'tool' && m.tool_call_id === 'cua-see-1');
+  assert.ok(toolMsg1 && !toolMsg1.content.includes('data:image/'), 'tool result must stay compact without base64');
+  const visionMsg1 = round2Msgs.find((m) => m.role === 'user' && Array.isArray(m.content));
+  assert.ok(visionMsg1, 'captured screen must be injected as a multimodal user image_url message');
+  assert.equal(visionMsg1.content[1].image_url.url, fakeJpegA);
+
+  // Round 3 compacted frame A and injected frame B
+  const round3Msgs = seenModelMessages[2];
+  const multimodalMsgsRound3 = round3Msgs.filter((m) => m.role === 'user' && Array.isArray(m.content));
+  assert.equal(multimodalMsgsRound3.length, 1, 'earlier desktop frame must be compacted so only the latest frame stays in context');
+  assert.equal(multimodalMsgsRound3[0].content[1].image_url.url, fakeJpegB);
+
+  // Final assistant reply attaches the latest captured screenshot for the user to inspect
+  assert.equal(sent.body.reply.attachments.length, 1);
+  assert.equal(sent.body.reply.attachments[0].kind, 'image');
+  assert.equal(sent.body.reply.attachments[0].dataUrl, fakeJpegB);
+});
+
+test('see_screen and drive_screen on home_computer require owner Approve and webhooks disable visual screen tools', async (t) => {
+  const computePayloads = [];
+  let webhookToolNames = [];
+  const fakeJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  let turn = 0;
+
+  const { call, mf } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            kind: 'home_computer',
+            action: 'click',
+            display: 'macos:macos',
+            screenshot: {
+              imageDataUrl: fakeJpeg,
+              screenWidth: 1440,
+              screenHeight: 900,
+              imageWidth: 1280,
+              imageHeight: 800,
+              display: 'macos:macos',
+              bytes: 120,
+            },
+          },
+        };
+      }
+      if (body.messages?.some((m) => typeof m.content === 'string' && m.content.includes('Webhook screen test'))) {
+        webhookToolNames = (body.tools ?? []).map((tool) => tool?.function?.name);
+        return reply('Webhook safe.');
+      }
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'home-cua-1',
+                  type: 'function',
+                  function: {
+                    name: 'drive_screen',
+                    arguments: JSON.stringify({
+                      targetId: '33333333-3333-4333-8333-333333333333',
+                      targetKind: 'home_computer',
+                      action: 'click',
+                      x: 200,
+                      y: 150,
+                      captureAfter: true,
+                      reason: 'Click Confirm in Safari',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Queued the click on your Mac. Tap Approve above chat when ready.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    webhook: { secret: 'webhook-secret-at-least-16-chars' },
+  });
+
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Click Confirm on my Mac',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(computePayloads.length, 0, 'home_computer GUI action must NOT execute before owner Approve');
+
+  const tasksRes = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  const task = tasksRes.body.tasks[0];
+  assert.equal(task.status, 'awaiting_approval');
+  assert.match(task.approvalSummary, /Click \(200, 150\)/);
+  assert.match(task.approvalSummary, /take a screenshot afterward/);
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${task.id}/approve`, { approved: true });
+  assert.equal(approved.status, 200);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(computePayloads.length, 1);
+  assert.equal(computePayloads[0].action, 'computer_action');
+  assert.equal(computePayloads[0].targetKind, 'home_computer');
+  assert.equal(computePayloads[0].captureAfter, true);
+  assert.equal(computePayloads[0].ownerApproved, true);
+
+  const msgs = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  const lastMsg = msgs.body.messages.at(-1);
+  assert.equal(lastMsg.attachments?.[0]?.dataUrl, fakeJpeg);
+
+  const whRes = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-hivra-webhook-secret': 'webhook-secret-at-least-16-chars',
+    },
+    body: JSON.stringify({ message: 'Webhook screen test', sender: 'external' }),
+  });
+  assert.equal(whRes.status, 200);
+  assert.ok(!webhookToolNames.includes('see_screen'));
+  assert.ok(!webhookToolNames.includes('drive_screen'));
+});
