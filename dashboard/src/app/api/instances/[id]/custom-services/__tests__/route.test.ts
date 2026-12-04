@@ -67,7 +67,7 @@ function makeInstance(overrides: Record<string, unknown> = {}) {
     cpu_limit: 2,
     ram_limit: 4096,
     proxmox_vmid: 101,
-    proxmox_node: "pve1",
+    proxmox_node: "fixture-node",
     config: {},
     ...overrides,
   };
