@@ -13,7 +13,7 @@ mod host_mode;
 mod sign_in;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -142,6 +142,12 @@ fn load_window_bounds(app: &AppHandle) -> WindowBounds {
         .unwrap_or_default()
 }
 
+fn bounds_changed(prev: WindowBounds, next: WindowBounds) -> bool {
+    prev.maximized != next.maximized
+        || (prev.width - next.width).abs() >= 0.5
+        || (prev.height - next.height).abs() >= 0.5
+}
+
 fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
     let Some(path) = window_state_path(app) else { return };
     if let Some(parent) = path.parent() {
@@ -150,6 +156,15 @@ fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
     if let Ok(json) = serde_json::to_string(&sanitize_window_bounds(bounds)) {
         let _ = std::fs::write(path, json);
     }
+}
+
+fn flush_window_bounds(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    if !shell.window_bounds_dirty.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let snapshot = *shell.window_bounds.lock().unwrap();
+    save_window_bounds(app, snapshot);
 }
 
 const PROBE_CACHE_TTL_SECS: u64 = 86_400;
@@ -224,8 +239,8 @@ fn save_cached_probe(app: &AppHandle, connection: &Url, supported: bool) {
 
 struct Shell {
     connection: Url,
-    /// Shared pooled HTTP client (reuses TLS root certs and warm connections).
-    http: reqwest::Client,
+    /// Lazily initialized pooled HTTP client so OS cert-store loading never blocks window creation.
+    http: OnceLock<reqwest::Client>,
     /// Startup probe status for browser sign-in availability.
     probe_tx: watch::Sender<ProbeState>,
     probe_rx: watch::Receiver<ProbeState>,
@@ -233,14 +248,19 @@ struct Shell {
     cached_supported: AtomicU8,
     /// True once a same-origin remote page finishes loading in the main window.
     has_loaded_remote: AtomicBool,
-    /// Last known logical window size/maximized state, persisted only on close/exit.
+    /// Last known logical window size/maximized state, persisted only on close/exit when changed.
     window_bounds: Mutex<WindowBounds>,
+    window_bounds_dirty: AtomicBool,
     /// The person chose the website's own sign-in page instead.
     embedded: Mutex<bool>,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
 }
 
 impl Shell {
+    fn http(&self) -> &reqwest::Client {
+        self.http.get_or_init(build_http_client)
+    }
+
     fn effective_probe_state(&self) -> ProbeState {
         let live = *self.probe_rx.borrow();
         if live != ProbeState::Pending {
@@ -265,7 +285,7 @@ fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .pool_max_idle_per_host(4)
-        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
         .connect_timeout(Duration::from_secs(5))
         .build()
@@ -458,7 +478,7 @@ async fn run_probe(app: AppHandle) -> ProbeState {
         return state;
     };
     let outcome = shell
-        .http
+        .http()
         .post(url)
         .json(&serde_json::json!({}))
         .timeout(Duration::from_secs(5))
@@ -586,7 +606,7 @@ fn confirm_and_connect_agents(app: &AppHandle, agents_req: host_mode::AgentsConn
             if !confirmed {
                 return;
             }
-            let http = app_handle.state::<Shell>().http.clone();
+            let http = app_handle.state::<Shell>().http().clone();
             tauri::async_runtime::spawn(async move {
                 match host_mode::connect_coding_agents_from_deep_link(agents_req, http).await {
                     Ok(names) => eprintln!("hivra: connected coding agents: {}", names.join(", ")),
@@ -626,7 +646,7 @@ fn confirm_and_enable_host(app: &AppHandle, host_req: host_mode::HostEnableDeepL
                 return;
             }
             let nav_handle = app_handle.clone();
-            let http = app_handle.state::<Shell>().http.clone();
+            let http = app_handle.state::<Shell>().http().clone();
             tauri::async_runtime::spawn(async move {
                 let manager = Arc::clone(&*nav_handle.state::<Arc<host_mode::HostModeManager>>());
                 if let Err(err) = manager.enable_from_deep_link(host_req, http).await {
@@ -659,7 +679,7 @@ fn handle_link(app: &AppHandle, url: &Url) {
     };
     let app = app.clone();
     let connection = shell.connection.clone();
-    let http = shell.http.clone();
+    let http = shell.http().clone();
     tauri::async_runtime::spawn(async move {
         let _ = app.emit_to("main", "sign-in-finishing", ());
         match exchange(&http, &connection, &callback.code, &request.verifier).await {
@@ -720,22 +740,29 @@ fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
 
 const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface-2)}";
 
-fn desktop_init_script(platform_name: &str) -> String {
-    if platform_name == "linux" {
+fn desktop_init_script(platform_name: &str, connection_origin: &str) -> String {
+    let origin_json = serde_json::to_string(connection_origin).unwrap_or_else(|_| "\"\"".to_string());
+    let linux_block = if platform_name == "linux" {
         let css_json = serde_json::to_string(LINUX_PERF_CSS).unwrap_or_else(|_| "\"\"".to_string());
         format!(
-            "(function(){{var p='linux';var c={css_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;d.style.setProperty('--hg-glass-blur','0px');if(!document.getElementById('hivra-linux-perf')){{var s=document.createElement('style');s.id='hivra-linux-perf';s.textContent=c;(document.head||d).appendChild(s);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();"
+            "d.style.setProperty('--hg-glass-blur','0px');if(!document.getElementById('hivra-linux-perf')){{var s=document.createElement('style');s.id='hivra-linux-perf';s.textContent={css_json};(document.head||d).appendChild(s);}}"
         )
     } else {
-        format!(
-            "(function(){{var p='{platform_name}';var a=function(){{if(document.documentElement)document.documentElement.dataset.hivraPlatform=p;}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();"
-        )
-    }
+        String::new()
+    };
+    let is_mac = if platform_name == "macos" { "true" } else { "false" };
+    format!(
+        "(function(){{var p='{platform_name}';var o={origin_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;{linux_block}if(o&&(location.protocol==='tauri:'||location.hostname==='tauri.localhost')&&!document.getElementById('hivra-preconnect')){{var h=document.head||d;var l1=document.createElement('link');l1.id='hivra-preconnect';l1.rel='preconnect';l1.href=o;l1.crossOrigin='anonymous';var l2=document.createElement('link');l2.rel='dns-prefetch';l2.href=o;h.appendChild(l1);h.appendChild(l2);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});if(!window.__hivraNavBound){{window.__hivraNavBound=true;var m={is_mac};window.addEventListener('keydown',function(e){{if(e.defaultPrevented)return;var t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable||(t.closest&&t.closest('.xterm,[data-hivra-terminal]'))))return;if(m){{if(e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){{if(e.key==='['){{e.preventDefault();history.back();}}else if(e.key===']'){{e.preventDefault();history.forward();}}else if(e.key==='r'||e.key==='R'){{e.preventDefault();location.reload();}}}}}}else{{if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){{if(e.key==='ArrowLeft'){{e.preventDefault();history.back();}}else if(e.key==='ArrowRight'){{e.preventDefault();history.forward();}}}}else if((e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&(e.key==='r'||e.key==='R'))||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='F5')){{e.preventDefault();location.reload();}}}}}},false);}}}})();"
+    )
 }
 
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bounds = load_window_bounds(app);
-    *app.state::<Shell>().window_bounds.lock().unwrap() = bounds;
+    let connection_origin = {
+        let shell = app.state::<Shell>();
+        *shell.window_bounds.lock().unwrap() = bounds;
+        shell.connection.origin().ascii_serialization()
+    };
     let handle = app.clone();
     let page_load_handle = app.clone();
     let new_window_handle = app.clone();
@@ -745,10 +772,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         .maximized(bounds.maximized)
         .user_agent(USER_AGENT)
+        .zoom_hotkeys_enabled(true)
         // Mica needs transparency on Windows. Linux WebKitGTK only composites a
         // transparent window reliably under a compositor, so it stays opaque there.
         .transparent(cfg!(windows))
-        .initialization_script(desktop_init_script(platform()))
+        .initialization_script(desktop_init_script(platform(), &connection_origin))
         .on_navigation(move |url| {
             if url.scheme() == "hivra" {
                 let shell = handle.state::<Shell>();
@@ -832,6 +860,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
         })
 ;
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+    );
     #[cfg(not(windows))]
     let builder = builder.background_color(tauri::window::Color(247, 247, 247, 255));
     let window = builder.build()?;
@@ -842,7 +874,8 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
             let mut stored = shell.window_bounds.lock().unwrap();
-            stored.maximized = maximized;
+            let mut next = *stored;
+            next.maximized = maximized;
             if !maximized {
                 if let (Ok(size), Ok(scale)) = (event_window.inner_size(), event_window.scale_factor()) {
                     if scale > 0.0 {
@@ -851,15 +884,18 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                             height: (size.height as f64) / scale,
                             maximized: false,
                         });
-                        stored.width = logical.width;
-                        stored.height = logical.height;
+                        next.width = logical.width;
+                        next.height = logical.height;
                     }
                 }
             }
+            if bounds_changed(*stored, next) {
+                *stored = next;
+                shell.window_bounds_dirty.store(true, Ordering::Release);
+            }
         }
         WindowEvent::CloseRequested { .. } => {
-            let snapshot = *event_handle.state::<Shell>().window_bounds.lock().unwrap();
-            save_window_bounds(&event_handle, snapshot);
+            flush_window_bounds(&event_handle);
         }
         _ => {}
     });
@@ -970,12 +1006,13 @@ pub fn run() {
     builder
         .manage(Shell {
             connection: connection(),
-            http: build_http_client(),
+            http: OnceLock::new(),
             probe_tx,
             probe_rx,
             cached_supported: AtomicU8::new(CACHED_PROBE_UNKNOWN),
             has_loaded_remote: AtomicBool::new(false),
             window_bounds: Mutex::new(WindowBounds::default()),
+            window_bounds_dirty: AtomicBool::new(false),
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
@@ -1044,8 +1081,7 @@ pub fn run() {
         .expect("error while building Hivra")
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                let snapshot = *app.state::<Shell>().window_bounds.lock().unwrap();
-                save_window_bounds(app, snapshot);
+                flush_window_bounds(app);
                 app.state::<Arc<host_mode::HostModeManager>>().shutdown();
             }
         });
@@ -1068,16 +1104,31 @@ mod tests {
 
     #[test]
     fn desktop_init_script_disables_software_blur_only_on_linux() {
-        let linux = desktop_init_script("linux");
+        let origin = "https://canary.hermesos.cloud";
+        let linux = desktop_init_script("linux", origin);
         assert!(linux.contains("hivra-linux-perf"));
         assert!(linux.contains("--hg-glass-blur:0px"));
+        assert!(linux.contains(origin));
+        assert!(linux.contains("__hivraNavBound"));
+        assert!(linux.contains("data-hivra-terminal"));
 
         for other in ["windows", "macos"] {
-            let script = desktop_init_script(other);
+            let script = desktop_init_script(other, origin);
             assert!(script.contains(other));
+            assert!(script.contains(origin));
+            assert!(script.contains("__hivraNavBound"));
             assert!(!script.contains("hivra-linux-perf"));
             assert!(!script.contains("--hg-glass-blur:0px"));
         }
+    }
+
+    #[test]
+    fn window_bounds_dirty_check_ignores_subpixel_noise_and_detects_real_changes() {
+        let base = WindowBounds { width: 1280.0, height: 820.0, maximized: false };
+        assert!(!bounds_changed(base, base));
+        assert!(!bounds_changed(base, WindowBounds { width: 1280.4, height: 820.2, maximized: false }));
+        assert!(bounds_changed(base, WindowBounds { width: 1400.0, height: 820.0, maximized: false }));
+        assert!(bounds_changed(base, WindowBounds { width: 1280.0, height: 820.0, maximized: true }));
     }
 
     #[test]

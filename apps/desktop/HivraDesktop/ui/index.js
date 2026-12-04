@@ -40,6 +40,13 @@ window.addEventListener("pagehide", () => orb.destroy());
 
 if (new URLSearchParams(window.location.search).get("offline") === "1") {
   showError("");
+} else if (window.__hivraBootPromise) {
+  const bootPromise = window.__hivraBootPromise;
+  delete window.__hivraBootPromise;
+  showLoading();
+  bootPromise.catch((message) => {
+    showError(typeof message === "string" ? message : "");
+  });
 } else {
   connect(false);
 }
