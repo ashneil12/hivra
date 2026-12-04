@@ -287,6 +287,7 @@ fn build_http_client() -> reqwest::Client {
         .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(5))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
@@ -480,7 +481,8 @@ async fn run_probe(app: AppHandle) -> ProbeState {
     let outcome = shell
         .http()
         .post(url)
-        .json(&serde_json::json!({}))
+        .header("content-type", "application/json")
+        .body("{}")
         .timeout(Duration::from_secs(5))
         .send()
         .await;
@@ -689,11 +691,18 @@ fn handle_link(app: &AppHandle, url: &Url) {
     });
 }
 
+#[derive(Serialize)]
+struct ExchangeRequest<'a> {
+    code: &'a str,
+    verifier: &'a str,
+}
+
 async fn exchange(http: &reqwest::Client, connection: &Url, code: &str, verifier: &str) -> Result<Url, String> {
     let url = sign_in::exchange_url(connection).ok_or("This connection can't finish browser sign-in.")?;
+    let payload = ExchangeRequest { code, verifier };
     let response = http
         .post(url)
-        .json(&serde_json::json!({ "code": code, "verifier": verifier }))
+        .json(&payload)
         .timeout(Duration::from_secs(20))
         .send()
         .await
@@ -851,9 +860,13 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     NewWindowResponse::Deny
                 }
                 NewWindowAction::OpenExternalBrowser => {
-                    if let Err(error) = new_window_handle.opener().open_url(url.as_str(), None::<&str>) {
-                        eprintln!("hivra: couldn't open external link in browser: {error}");
-                    }
+                    let open_handle = new_window_handle.clone();
+                    let target = url.to_string();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
+                            eprintln!("hivra: couldn't open external link in browser: {error}");
+                        }
+                    });
                     NewWindowResponse::Deny
                 }
                 NewWindowAction::Deny => NewWindowResponse::Deny,
@@ -870,14 +883,14 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let event_handle = app.clone();
     let event_window = window.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Resized(_) => {
+        WindowEvent::Resized(size) => {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
             let mut stored = shell.window_bounds.lock().unwrap();
             let mut next = *stored;
             next.maximized = maximized;
-            if !maximized {
-                if let (Ok(size), Ok(scale)) = (event_window.inner_size(), event_window.scale_factor()) {
+            if !maximized && size.width > 0 && size.height > 0 {
+                if let Ok(scale) = event_window.scale_factor() {
                     if scale > 0.0 {
                         let logical = sanitize_window_bounds(WindowBounds {
                             width: (size.width as f64) / scale,
@@ -947,12 +960,20 @@ async fn host_mode_enable(
     host: State<'_, Arc<host_mode::HostModeManager>>,
     name: Option<String>,
     lid_closed: Option<bool>,
+    settings: Option<host_mode::HostSettings>,
 ) -> Result<host_mode::HostModeStatus, String> {
     let manager = Arc::clone(&*host);
-    let lid_closed = lid_closed.unwrap_or(true);
-    tokio::task::spawn_blocking(move || manager.enable(name, lid_closed))
-        .await
-        .map_err(|e| format!("Host Mode worker failed: {e}"))?
+    let lid_closed = lid_closed
+        .or_else(|| settings.as_ref().map(|s| s.lid_closed_awake))
+        .unwrap_or(true);
+    tokio::task::spawn_blocking(move || {
+        if let Some(next_settings) = settings {
+            let _ = manager.update_settings(next_settings);
+        }
+        manager.enable(name, lid_closed)
+    })
+    .await
+    .map_err(|e| format!("Host Mode worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1040,15 +1061,16 @@ pub fn run() {
             // Create the window immediately, and run OS protocol registration +
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
-            {
-                let shell = handle.state::<Shell>();
-                if let Some(cached) = load_cached_probe(&handle, &shell.connection) {
-                    shell.set_cached_supported(cached);
-                }
-            }
             build_window(&handle)?;
             let probe_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
+                let cache_handle = probe_handle.clone();
+                let conn = probe_handle.state::<Shell>().connection.clone();
+                if let Ok(Some(cached)) =
+                    tokio::task::spawn_blocking(move || load_cached_probe(&cache_handle, &conn)).await
+                {
+                    probe_handle.state::<Shell>().set_cached_supported(cached);
+                }
                 if run_probe(probe_handle.clone()).await == ProbeState::Unreachable
                     && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
                 {
@@ -1129,6 +1151,12 @@ mod tests {
         assert!(!bounds_changed(base, WindowBounds { width: 1280.4, height: 820.2, maximized: false }));
         assert!(bounds_changed(base, WindowBounds { width: 1400.0, height: 820.0, maximized: false }));
         assert!(bounds_changed(base, WindowBounds { width: 1280.0, height: 820.0, maximized: true }));
+    }
+
+    #[test]
+    fn exchange_request_serializes_code_and_verifier() {
+        let json = serde_json::to_string(&ExchangeRequest { code: "c1", verifier: "v1" }).unwrap();
+        assert_eq!(json, r#"{"code":"c1","verifier":"v1"}"#);
     }
 
     #[test]

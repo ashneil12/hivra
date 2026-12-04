@@ -257,13 +257,15 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
     if !servers.is_object() {
         *servers = serde_json::json!({});
     }
-    servers.as_object_mut().unwrap().insert(
-        "hivra".to_string(),
-        serde_json::json!({
-            "command": "npx",
-            "args": ["-y", "@hivra/cli", "mcp"]
-        }),
-    );
+    let desired = serde_json::json!({
+        "command": "npx",
+        "args": ["-y", "@hivra/cli", "mcp"]
+    });
+    let map = servers.as_object_mut().unwrap();
+    if map.get("hivra") == Some(&desired) && path.exists() {
+        return Ok(());
+    }
+    map.insert("hivra".to_string(), desired);
     let formatted = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     std::fs::write(path, format!("{formatted}\n")).map_err(|e| e.to_string())
 }
@@ -293,6 +295,9 @@ fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
     } else {
         format!("{}\n\n{block}", kept.join("\n"))
     };
+    if existing == merged && path.exists() {
+        return Ok(());
+    }
     std::fs::write(path, merged).map_err(|e| e.to_string())
 }
 
@@ -390,20 +395,29 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     }
 
     let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server (call `hivra_guide` anytime to see what is connected) for persistent local terminals (`hivra_session_run`, `hivra_session_read`, `hivra_attention_inbox`), cloud sandboxes (`hivra_list_computers`, `hivra_exec_on_computer`), paired home laptops (`hivra_exec_on_host`, `hivra_capture_host_screen`), and Fleet OS.\n";
-    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
-    if let Some(parent) = universal_skill.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(&universal_skill, skill_md);
-    if claude_dir.exists() {
-        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
-        if let Some(parent) = claude_skill.parent() {
+    let write_skill_if_changed = |target: &std::path::Path| {
+        if std::fs::read_to_string(target).ok().as_deref() == Some(skill_md) {
+            return;
+        }
+        if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&claude_skill, skill_md);
+        let _ = std::fs::write(target, skill_md);
+    };
+    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
+    write_skill_if_changed(&universal_skill);
+    if claude_dir.exists() {
+        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
+        write_skill_if_changed(&claude_skill);
     }
 
     Ok(connected)
+}
+
+#[derive(Serialize)]
+struct AgentsExchangeRequest<'a> {
+    code: &'a str,
+    label: &'a str,
 }
 
 pub async fn connect_coding_agents_from_deep_link(
@@ -411,12 +425,13 @@ pub async fn connect_coding_agents_from_deep_link(
     http: reqwest::Client,
 ) -> Result<Vec<String>, String> {
     let exchange_url = format!("{}/api/cli/auth/exchange", link.hub_url);
+    let req_body = AgentsExchangeRequest {
+        code: &link.exchange_code,
+        label: "Hivra Desktop App",
+    };
     let response = http
         .post(&exchange_url)
-        .json(&serde_json::json!({
-            "code": link.exchange_code,
-            "label": "Hivra Desktop App",
-        }))
+        .json(&req_body)
         .timeout(Duration::from_secs(15))
         .send()
         .await
@@ -430,12 +445,16 @@ pub async fn connect_coding_agents_from_deep_link(
         .get("token")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?;
+        .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?
+        .to_string();
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
         .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    install_coding_agents_at(&home, &link.hub_url, token)
+    let hub_url = link.hub_url;
+    tokio::task::spawn_blocking(move || install_coding_agents_at(&home, &hub_url, &token))
+        .await
+        .map_err(|e| format!("Coding agent installer worker failed: {e}"))?
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -510,12 +529,21 @@ pub fn generate_pairing_code() -> String {
     format!("{}-{}", &chars[0..4], &chars[4..8])
 }
 
+pub(crate) fn encode_hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 pub fn generate_node_id() -> String {
     let mut rng = rand::thread_rng();
     let mut bytes = [0u8; 8];
     rng.fill(&mut bytes);
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("node-{hex}")
+    format!("node-{}", encode_hex_bytes(&bytes))
 }
 
 pub fn mask_pairing_code(code: &str) -> String {
@@ -589,11 +617,19 @@ pub fn linux_inhibit_command(lid_closed: bool) -> Vec<&'static str> {
     ]
 }
 
+#[derive(Serialize)]
+struct DiscoverProbeRef<'a> {
+    protocol: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    nonce: &'a str,
+}
+
 pub fn format_discover_probe(nonce: &str) -> String {
-    serde_json::to_string(&DiscoverProbe {
-        protocol: HIVRA_LAN_PROTOCOL.to_string(),
-        kind: "discover".to_string(),
-        nonce: nonce.to_string(),
+    serde_json::to_string(&DiscoverProbeRef {
+        protocol: HIVRA_LAN_PROTOCOL,
+        kind: "discover",
+        nonce,
     })
     .unwrap_or_default()
 }
@@ -635,7 +671,9 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
     let _ = socket.set_broadcast(true);
 
     let mut rng = rand::thread_rng();
-    let nonce: String = (0..8).map(|_| format!("{:02x}", rng.gen::<u8>())).collect();
+    let mut nonce_bytes = [0u8; 8];
+    rng.fill(&mut nonce_bytes);
+    let nonce = encode_hex_bytes(&nonce_bytes);
     let probe = format_discover_probe(&nonce);
     let probe_bytes = probe.as_bytes();
 
@@ -719,28 +757,42 @@ fn executable_in_path(name: &str) -> bool {
     false
 }
 
-fn probe_tool_capabilities() -> (bool, bool) {
-    let docker_available = executable_in_path("docker")
+fn probe_docker_available() -> bool {
+    executable_in_path("docker")
         && silent_command("docker")
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .map(|s| s.success())
-            .unwrap_or(false);
-    let wsl_available = if cfg!(target_os = "windows") {
-        executable_in_path("wsl")
-            && silent_command("wsl")
-                .arg("--status")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-    } else {
-        false
-    };
-    (docker_available, wsl_available)
+            .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn probe_wsl_available() -> bool {
+    executable_in_path("wsl")
+        && silent_command("wsl")
+            .arg("--status")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+}
+
+fn probe_tool_capabilities() -> (bool, bool) {
+    #[cfg(target_os = "windows")]
+    {
+        thread::scope(|scope| {
+            let docker = scope.spawn(probe_docker_available);
+            let wsl = probe_wsl_available();
+            (docker.join().unwrap_or(false), wsl)
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (probe_docker_available(), false)
+    }
 }
 
 pub(crate) fn try_collect_capabilities_fast(lid_closed_awake: bool) -> Option<HostCapabilities> {
@@ -1157,22 +1209,39 @@ impl HostModeManager {
 
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
-        let capabilities = tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
-            .await
-            .map_err(|e| format!("Capability probe failed: {e}"))?;
+        let capabilities = match try_collect_capabilities_fast(lid_closed) {
+            Some(c) => c,
+            None => tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
+                .await
+                .map_err(|e| format!("Capability probe failed: {e}"))?,
+        };
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ClaimRequest<'a> {
+            node_id: &'a str,
+            name: &'a str,
+            hostname: &'a str,
+            platform: &'a str,
+            arch: &'a str,
+            lan_addresses: &'a [&'a str],
+            daemon_port: u16,
+            ssh_port: u16,
+            capabilities: HostCapabilities,
+        }
 
         let claim_url = format!("{}/api/infrastructure/lan-hosts/claim", req.hub_url);
-        let payload = serde_json::json!({
-            "nodeId": node_id,
-            "name": name,
-            "hostname": name,
-            "platform": current_platform(),
-            "arch": std::env::consts::ARCH,
-            "lanAddresses": [],
-            "daemonPort": DEFAULT_DAEMON_PORT,
-            "sshPort": 22,
-            "capabilities": capabilities,
-        });
+        let payload = ClaimRequest {
+            node_id: &node_id,
+            name: &name,
+            hostname: &name,
+            platform: current_platform(),
+            arch: std::env::consts::ARCH,
+            lan_addresses: &[],
+            daemon_port: DEFAULT_DAEMON_PORT,
+            ssh_port: 22,
+            capabilities,
+        };
 
         let response = http
             .post(&claim_url)
@@ -1248,12 +1317,98 @@ pub(crate) fn next_poll_delay(consecutive_errors: u32, executed_command: bool) -
     Duration::from_secs((2u64 << shift).min(30))
 }
 
+pub(crate) fn next_poll_delay_with_idle(
+    consecutive_errors: u32,
+    executed_command: bool,
+    idle_elapsed: Duration,
+) -> Duration {
+    if executed_command || consecutive_errors > 0 {
+        return next_poll_delay(consecutive_errors, executed_command);
+    }
+    if idle_elapsed >= Duration::from_secs(60) {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(2)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PollRequest<'a> {
     node_id: &'a str,
     daemon_port: u16,
     capabilities: HostCapabilities,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollCommand {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_shell_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub command: String,
+    pub timeout_seconds: Option<u64>,
+}
+
+fn default_shell_kind() -> String {
+    "shell".to_string()
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollData {
+    pub settings: Option<HostSettings>,
+    pub command: Option<PollCommand>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollEnvelope {
+    pub data: Option<PollData>,
+    pub settings: Option<HostSettings>,
+    pub command: Option<PollCommand>,
+}
+
+impl PollEnvelope {
+    pub(crate) fn into_parts(self) -> (Option<HostSettings>, Option<PollCommand>) {
+        if let Some(d) = self.data {
+            (d.settings, d.command)
+        } else {
+            (self.settings, self.command)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScreenshotResultJson {
+    pub image_data_url: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandResult {
+    pub status: &'static str,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_json: Option<ScreenshotResultJson>,
+}
+
+impl CommandResult {
+    fn failed(stderr: impl Into<String>) -> Self {
+        Self {
+            status: "failed",
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            result_json: None,
+        }
+    }
 }
 
 async fn run_remote_control_poll_loop(
@@ -1267,6 +1422,7 @@ async fn run_remote_control_poll_loop(
     let poll_url = format!("{hub_url}/api/infrastructure/lan-hosts/poll");
     let auth_header = format!("Bearer {token}");
     let mut consecutive_errors: u32 = 0;
+    let mut last_command_at = Instant::now();
 
     while !control.is_stopped() {
         let mut settings = shared_settings.lock().unwrap().clone();
@@ -1305,37 +1461,27 @@ async fn run_remote_control_poll_loop(
 
         if let Ok(resp) = res {
             if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Ok(envelope) = resp.json::<PollEnvelope>().await {
                     poll_ok = true;
-                    let data = json.get("data").unwrap_or(&json);
-                    if let Some(s) = data.get("settings") {
-                        if let Ok(parsed) = serde_json::from_value::<HostSettings>(s.clone()) {
-                            let local = shared_settings.lock().unwrap().clone();
-                            settings = clamp_remote_settings(&local, parsed);
-                        }
+                    let (remote_settings, maybe_cmd) = envelope.into_parts();
+                    if let Some(parsed) = remote_settings {
+                        let local = shared_settings.lock().unwrap().clone();
+                        settings = clamp_remote_settings(&local, parsed);
                     }
-                    if let Some(cmd_obj) = data.get("command").filter(|v| v.is_object()) {
-                        let cmd_id = cmd_obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let kind = cmd_obj.get("kind").and_then(|v| v.as_str()).unwrap_or("shell").to_string();
-                        let command = cmd_obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let timeout_secs = cmd_obj
-                            .get("timeoutSeconds")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(60)
-                            .clamp(5, 300);
-                        if !cmd_id.is_empty() {
+                    if let Some(cmd_obj) = maybe_cmd {
+                        let timeout_secs = cmd_obj.timeout_seconds.unwrap_or(60).clamp(5, 300);
+                        if !cmd_obj.id.is_empty() {
                             executed_command = true;
+                            last_command_at = Instant::now();
+                            let cmd_id = cmd_obj.id;
+                            let kind = cmd_obj.kind;
+                            let command = cmd_obj.command;
                             let s_clone = settings.clone();
                             let result_payload = tokio::task::spawn_blocking(move || {
                                 execute_remote_command(&kind, &command, &s_clone, Duration::from_secs(timeout_secs))
                             })
                             .await
-                            .unwrap_or_else(|_| serde_json::json!({
-                                "status": "failed",
-                                "exitCode": 1,
-                                "stdout": "",
-                                "stderr": "Command worker panicked"
-                            }));
+                            .unwrap_or_else(|_| CommandResult::failed("Command worker panicked"));
 
                             let result_url = format!("{hub_url}/api/infrastructure/lan-hosts/commands/{cmd_id}/result");
                             let _ = http
@@ -1360,7 +1506,7 @@ async fn run_remote_control_poll_loop(
         if control.is_stopped() {
             break;
         }
-        let delay = next_poll_delay(consecutive_errors, executed_command);
+        let delay = next_poll_delay_with_idle(consecutive_errors, executed_command, last_command_at.elapsed());
         let _ = tokio::time::timeout(delay, control.notify.notified()).await;
     }
 }
@@ -1384,7 +1530,7 @@ fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
     captured
 }
 
-pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_json::Value {
+pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> CommandResult {
     let spawn_result = if cfg!(target_os = "windows") {
         silent_command("cmd")
             .args(["/C", command])
@@ -1401,14 +1547,7 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
 
     let mut child = match spawn_result {
         Ok(c) => c,
-        Err(err) => {
-            return serde_json::json!({
-                "status": "failed",
-                "exitCode": 1,
-                "stdout": "",
-                "stderr": err.to_string(),
-            });
-        }
+        Err(err) => return CommandResult::failed(err.to_string()),
     };
 
     let (out_tx, out_rx) = std::sync::mpsc::channel();
@@ -1473,12 +1612,13 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
         .collect::<String>();
     let code = status.and_then(|s| s.code()).unwrap_or(1);
 
-    serde_json::json!({
-        "status": if timed_out { "timed_out" } else if code == 0 { "completed" } else { "failed" },
-        "exitCode": code,
-        "stdout": stdout,
-        "stderr": stderr,
-    })
+    CommandResult {
+        status: if timed_out { "timed_out" } else if code == 0 { "completed" } else { "failed" },
+        exit_code: code,
+        stdout,
+        stderr,
+        result_json: None,
+    }
 }
 
 fn execute_remote_command(
@@ -1486,36 +1626,27 @@ fn execute_remote_command(
     command: &str,
     settings: &HostSettings,
     timeout: Duration,
-) -> serde_json::Value {
+) -> CommandResult {
     match kind {
         "shell" => {
             if !settings.allow_remote_commands {
-                return serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": "Remote commands are disabled in this host's Customize settings."
-                });
+                return CommandResult::failed("Remote commands are disabled in this host's Customize settings.");
             }
             run_shell_with_timeout(command, timeout)
         }
         "screenshot" => {
             if !settings.allow_screen_stream {
-                return serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": "Desktop screen view is disabled in this host's Customize settings."
-                });
+                return CommandResult::failed("Desktop screen view is disabled in this host's Customize settings.");
             }
             capture_screen_jpeg_payload()
         }
-        _ => serde_json::json!({
-            "status": "completed",
-            "exitCode": 0,
-            "stdout": "ok",
-            "stderr": "",
-        }),
+        _ => CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: "ok".to_string(),
+            stderr: String::new(),
+            result_json: None,
+        },
     }
 }
 
@@ -1538,7 +1669,7 @@ pub(crate) fn encode_jpeg_data_url(data: &[u8]) -> String {
     out
 }
 
-fn capture_screen_jpeg_payload() -> serde_json::Value {
+fn capture_screen_jpeg_payload() -> CommandResult {
     let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
     let captured = if cfg!(target_os = "windows") {
         const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $out.Save($env:HIVRA_SCREEN_OUT,$enc,$ep); $out.Dispose();";
@@ -1580,36 +1711,27 @@ fn capture_screen_jpeg_payload() -> serde_json::Value {
 
     if !captured {
         let _ = std::fs::remove_file(&tmp);
-        return serde_json::json!({
-            "status": "failed",
-            "exitCode": 1,
-            "stdout": "",
-            "stderr": "Could not capture desktop screen on this host."
-        });
+        return CommandResult::failed("Could not capture desktop screen on this host.");
     }
 
     let bytes = std::fs::read(&tmp);
     let _ = std::fs::remove_file(&tmp);
     match bytes {
         Ok(data) => {
+            let len = data.len();
             let image_data_url = encode_jpeg_data_url(&data);
-            serde_json::json!({
-                "status": "completed",
-                "exitCode": 0,
-                "stdout": "",
-                "stderr": "",
-                "resultJson": {
-                    "imageDataUrl": image_data_url,
-                    "bytes": data.len(),
-                }
-            })
+            CommandResult {
+                status: "completed",
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+                result_json: Some(ScreenshotResultJson {
+                    image_data_url,
+                    bytes: len,
+                }),
+            }
         }
-        Err(err) => serde_json::json!({
-            "status": "failed",
-            "exitCode": 1,
-            "stdout": "",
-            "stderr": err.to_string(),
-        }),
+        Err(err) => CommandResult::failed(err.to_string()),
     }
 }
 
@@ -1770,6 +1892,15 @@ mod tests {
         assert!(tmp.join(".agents").join("skills").join("hivra-hub").join("SKILL.md").exists());
         assert!(tmp.join(".hivra").join("cli.json").exists());
 
+        // Second run is idempotent and preserves existing servers cleanly.
+        let reinstalled = install_coding_agents_at(&tmp, "https://hivra.cloud", "hvu_test_secret_token").unwrap();
+        assert_eq!(reinstalled, installed);
+        let t3_json_after: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(t3_dir.join("mcp.json")).unwrap()
+        ).unwrap();
+        assert!(t3_json_after["mcpServers"]["other"].is_object());
+        assert_eq!(t3_json_after["mcpServers"]["hivra"]["command"], "npx");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -1788,14 +1919,14 @@ mod tests {
     #[test]
     fn shell_with_timeout_completes_caps_output_and_enforces_timeout() {
         let ok = run_shell_with_timeout("echo hello-hivra", Duration::from_secs(5));
-        assert_eq!(ok["status"], "completed");
-        assert_eq!(ok["exitCode"], 0);
-        assert!(ok["stdout"].as_str().unwrap_or("").contains("hello-hivra"));
+        assert_eq!(ok.status, "completed");
+        assert_eq!(ok.exit_code, 0);
+        assert!(ok.stdout.contains("hello-hivra"));
 
         let slow_cmd = if cfg!(target_os = "windows") { "ping -n 20 127.0.0.1" } else { "sleep 15" };
         let start = Instant::now();
         let timed = run_shell_with_timeout(slow_cmd, Duration::from_millis(150));
-        assert_eq!(timed["status"], "timed_out");
+        assert_eq!(timed.status, "timed_out");
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
@@ -1909,5 +2040,72 @@ mod tests {
         assert_eq!(adaptive_wait_step(Duration::from_millis(15), long), Duration::from_millis(25));
         assert_eq!(adaptive_wait_step(Duration::from_millis(25), long), Duration::from_millis(25));
         assert_eq!(adaptive_wait_step(Duration::from_millis(8), Duration::from_millis(5)), Duration::from_millis(5));
+    }
+
+    #[test]
+    fn encode_hex_bytes_formats_lowercase_hex() {
+        assert_eq!(encode_hex_bytes(&[0x00, 0x0a, 0x7f, 0xff]), "000a7fff");
+    }
+
+    #[test]
+    fn poll_envelope_parses_wrapped_and_flat_payloads() {
+        let wrapped: PollEnvelope = serde_json::from_str(
+            r#"{"data":{"settings":{"allowRemoteCommands":false},"command":{"id":"cmd-1","kind":"shell","command":"ls","timeoutSeconds":30}}}"#,
+        )
+        .unwrap();
+        let (ws, wc) = wrapped.into_parts();
+        assert!(!ws.unwrap().allow_remote_commands);
+        let cmd = wc.unwrap();
+        assert_eq!(cmd.id, "cmd-1");
+        assert_eq!(cmd.kind, "shell");
+        assert_eq!(cmd.command, "ls");
+        assert_eq!(cmd.timeout_seconds, Some(30));
+
+        let flat: PollEnvelope = serde_json::from_str(
+            r#"{"command":{"id":"cmd-2","command":"pwd"}}"#,
+        )
+        .unwrap();
+        let (fs, fc) = flat.into_parts();
+        assert!(fs.is_none());
+        let cmd2 = fc.unwrap();
+        assert_eq!(cmd2.id, "cmd-2");
+        assert_eq!(cmd2.kind, "shell");
+    }
+
+    #[test]
+    fn command_result_serializes_expected_camel_case_contract() {
+        let res = CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: "ok".into(),
+            stderr: String::new(),
+            result_json: None,
+        };
+        let v = serde_json::to_value(&res).unwrap();
+        assert_eq!(v["status"], "completed");
+        assert_eq!(v["exitCode"], 0);
+        assert!(v.get("resultJson").is_none());
+
+        let shot = CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            result_json: Some(ScreenshotResultJson {
+                image_data_url: "data:image/jpeg;base64,AA==".into(),
+                bytes: 1,
+            }),
+        };
+        let sv = serde_json::to_value(&shot).unwrap();
+        assert_eq!(sv["resultJson"]["imageDataUrl"], "data:image/jpeg;base64,AA==");
+        assert_eq!(sv["resultJson"]["bytes"], 1);
+    }
+
+    #[test]
+    fn poll_delay_with_idle_steps_to_five_seconds_when_idle() {
+        assert_eq!(next_poll_delay_with_idle(0, true, Duration::from_secs(120)), Duration::from_millis(250));
+        assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(10)), Duration::from_secs(2));
+        assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(60)), Duration::from_secs(5));
+        assert_eq!(next_poll_delay_with_idle(2, false, Duration::from_secs(120)), Duration::from_secs(8));
     }
 }

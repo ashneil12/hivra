@@ -109,8 +109,10 @@ enableBtn?.addEventListener("click", async () => {
   enableBtn.textContent = "Enabling Host Mode\u2026";
   try {
     const settings = readSettings();
-    await invoke("host_mode_update_settings", { settings });
-    const status = await invoke("host_mode_enable", { lidClosed: settings.lidClosedAwake });
+    const status = await invoke("host_mode_enable", {
+      lidClosed: settings.lidClosedAwake,
+      settings,
+    });
     renderStatus(status);
   } catch (err) {
     if (statusEl) {
