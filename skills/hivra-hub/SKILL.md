@@ -76,3 +76,11 @@ hivra fleet dispatch "pytest -q" --role main-hub --secrets-env default --project
 ## Related
 - Self-hosting the Hivra control plane via Docker: `skills/hivra-self-host/SKILL.md`
 - Self-host quickstart: `docs/self-host/QUICKSTART.md`
+
+## 6. Zero-MCP Shared Memory, Unified Agent Mesh & Local ↔ Cloud Move
+
+Hivra works **without MCP** via CLI commands and lightweight runtime hooks installed by `hivra setup --no-mcp`:
+
+- **Shared Memory (`hivra mem`):** `hivra mem brief`, `hivra mem recall "<query>"`, `hivra mem remember "<title>" --slug <slug> --body "<md>"`, `hivra mem handoff`, `hivra mem claim`.
+- **Unified Agent Mesh (`hivra peer`):** `hivra peer ls` (see all online local + cloud agents and what each is working on), `hivra peer status <peer>`, `hivra peer send <peer> "<msg>"`, `hivra peer ask <peer> "<question>" --wake`, `hivra peer inbox`.
+- **Local ↔ Cloud Lift-and-Shift (`hivra move`):** `hivra move cloud [--mode transfer|delegate]`, `hivra move local`, `hivra move status`, `hivra move rollback <move-id>`.

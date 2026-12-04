@@ -17,6 +17,20 @@ import {
 } from "./hub-client.mjs";
 import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, discoverLanHosts } from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
+import { autoEnrollSharedMemory, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import {
+  askPeer,
+  deriveLocalPeerId,
+  ensureMeshDaemon,
+  isMeshDaemonHealthy,
+  listPeers,
+  readPeerInbox,
+  resolveMeshSocketPath,
+  runAgentHook,
+  sendPeerMessage,
+} from "./mesh-client.mjs";
+import { startMeshDaemon } from "./mesh-daemon.mjs";
+import { listLocalMoveRecords, moveToCloud, moveToLocal, rollbackLocalMove } from "./move-engine.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
   callSessionApi,
@@ -42,7 +56,6 @@ const SESSION_PASSTHROUGH_COMMANDS = new Set([
   "ui",
   "do",
   "api",
-  "hook",
   "server",
 ]);
 
@@ -64,6 +77,16 @@ const BOOLEAN_FLAGS = new Set([
   "disabled",
   "clear-cmd",
   "verify",
+  "no-mcp",
+  "with-mcp",
+  "accept-memory-consent",
+  "local",
+  "cloud",
+  "wake",
+  "ack",
+  "all",
+  "pinned",
+  "stdin-json",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -215,6 +238,352 @@ export async function runCli(
 
   if (SESSION_PASSTHROUGH_COMMANDS.has(cmd)) {
     return runSessionCliPassthrough(argv, { homeDir, stderr });
+  }
+
+  if (cmd === "hook") {
+    const runtime = sub || "claude";
+    const event = positionals[2] || "working";
+    let stdinPayload = {};
+    if (flags["stdin-json"] && !process.stdin.isTTY) {
+      stdinPayload = await new Promise((resolve) => {
+        const chunks = [];
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          process.stdin.off("data", onData);
+          process.stdin.off("end", onEnd);
+          process.stdin.off("error", onEnd);
+          process.stdin.pause();
+          const raw = Buffer.concat(chunks).toString("utf8").trim();
+          try {
+            resolve(raw ? JSON.parse(raw) : {});
+          } catch {
+            resolve({});
+          }
+        };
+        const onData = (chunk) => {
+          chunks.push(chunk);
+          if (Buffer.concat(chunks).length > 512 * 1024) finish();
+        };
+        const onEnd = () => finish();
+        const timer = setTimeout(finish, 30);
+        process.stdin.on("data", onData);
+        process.stdin.once("end", onEnd);
+        process.stdin.once("error", onEnd);
+        process.stdin.resume();
+      });
+    }
+    const result = await runAgentHook({
+      runtime,
+      event,
+      stdinPayload,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+      homeDir,
+      socketPath: typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir }),
+      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      fetchImpl,
+    });
+    if (result?.emitted && result.hookOutput) {
+      stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
+    }
+    return 0;
+  }
+
+  if (cmd === "setup") {
+    const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
+    const includeMcp = flags["no-mcp"] ? false : true;
+    const dryRun = Boolean(flags["dry-run"]);
+    const requestedAgents =
+      typeof flags.agents === "string" && flags.agents.trim()
+        ? flags.agents.split(",").map((a) => a.trim()).filter(Boolean)
+        : null;
+
+    const agentInstall = installHivraForAgents({
+      agents: requestedAgents,
+      homeDir,
+      stateDir,
+      tier,
+      includeMcp,
+      dryRun,
+    });
+
+    let memory = { ok: false, skipped: true, reason: "not_logged_in" };
+    const cfg = loadCliConfig(stateDir);
+    if (!dryRun && cfg?.token && cfg?.url) {
+      try {
+        const client = new HubClient({ cliDir: stateDir, fetchImpl });
+        memory = await autoEnrollSharedMemory({
+          hubClient: client,
+          brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+          label: typeof flags.label === "string" ? flags.label : undefined,
+          clientKind: "local_cli",
+          acceptConsent: Boolean(flags["accept-memory-consent"]),
+          fetchImpl,
+        });
+      } catch (err) {
+        memory = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    } else if (dryRun) {
+      memory = { ok: true, dryRun: true, enrolled: getSharedMemoryLocalStatus().enrolled };
+    }
+
+    const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
+    const mesh = dryRun
+      ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
+      : await ensureMeshDaemon({ socketPath: meshSocket });
+
+    const summary = {
+      ok: Boolean(agentInstall.ok),
+      dryRun,
+      tier: agentInstall.tier,
+      includeMcp,
+      agents: agentInstall,
+      sharedMemory: memory,
+      mesh,
+    };
+    emit(summary, {
+      json,
+      stdout,
+      lines: [
+        `READY  Hivra unified setup (${dryRun ? "dry-run" : "applied"}, tier: ${agentInstall.tier}, MCP: ${includeMcp ? "enabled" : "off / zero-MCP"})`,
+        `Agents : ${agentInstall.installed.map((a) => a.name).join(", ") || "none detected"} (hooks wired: ${agentInstall.hooks?.wired?.length ?? 0})`,
+        `Memory : ${memory.ok ? "enrolled & ready" : memory.consentRequired ? "consent required (re-run with --accept-memory-consent)" : memory.reason || memory.error || "not enrolled"}`,
+        `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})`,
+      ],
+    });
+    return 0;
+  }
+
+  if (cmd === "mem") {
+    const result = await runMemoryCommand(sub || "brief", positionals.slice(2), flags, {
+      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      fetchImpl,
+    });
+    if (json) {
+      emit(result, { json: true, stdout });
+    } else if (result.text) {
+      stdout.write(`${result.text}\n`);
+    } else {
+      emit(result, { json: false, stdout });
+    }
+    return result.ok ? 0 : 1;
+  }
+
+  if (cmd === "mesh" && sub === "serve") {
+    const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
+    const daemon = await startMeshDaemon({
+      socketPath,
+      homeDir,
+      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      fetchImpl,
+    });
+    emit(
+      { ok: true, socketPath: daemon.socketPath, pid: process.pid },
+      { json, stdout, lines: [`READY  Hivra local agent mesh listening on ${daemon.socketPath}`] },
+    );
+    await new Promise((resolve) => {
+      const stop = async () => {
+        await daemon.stop();
+        resolve();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    });
+    return 0;
+  }
+
+  if (cmd === "peer") {
+    const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
+    await ensureMeshDaemon({ socketPath });
+
+    if (!sub || sub === "ls" || sub === "list") {
+      const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
+      const peers = await listPeers({ socketPath, location });
+      emit(
+        { count: peers.length, peers },
+        {
+          json,
+          stdout,
+          lines:
+            peers.length === 0
+              ? ["No active peers online right now. Open Claude Code, Codex, or a cloud agent to see them here."]
+              : peers.map(
+                  (p) =>
+                    `[${p.location}] ${p.peer_id} (${p.runtime}) — ${p.state}${p.git_branch ? ` [${p.git_branch}]` : ""}${p.summary ? `: ${p.summary}` : ""}`,
+                ),
+        },
+      );
+      return 0;
+    }
+
+    if (sub === "status") {
+      const target = positionals[2];
+      if (!target) throw new Error("Usage: hivra peer status <peer>");
+      const peers = await listPeers({ socketPath });
+      const needle = target.toLowerCase();
+      const matched =
+        peers.find((p) => p.peer_id.toLowerCase() === needle) ||
+        peers.find((p) => p.runtime.toLowerCase() === needle) ||
+        peers.find((p) => p.peer_id.toLowerCase().includes(needle));
+      if (!matched) {
+        emit({ ok: false, error: `Peer "${target}" not found.` }, { json, stdout });
+        return 1;
+      }
+      emit({ ok: true, peer: matched }, { json, stdout });
+      return 0;
+    }
+
+    if (sub === "send") {
+      const toPeerId = positionals[2];
+      const body = positionals.slice(3).join(" ").trim();
+      if (!toPeerId || !body) {
+        throw new Error('Usage: hivra peer send <peer> "<message>" [--thread <id>]');
+      }
+      const res = await sendPeerMessage(
+        {
+          toPeerId,
+          body,
+          fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+          kind: typeof flags.kind === "string" ? flags.kind : "note",
+        },
+        { socketPath },
+      );
+      emit(res, {
+        json,
+        stdout,
+        lines: [`SENT  -> ${res.envelope?.to_peer_id} (route: ${res.routed}, thread: ${res.envelope?.thread_id})`],
+      });
+      return 0;
+    }
+
+    if (sub === "ask") {
+      const toPeerId = positionals[2];
+      const question = positionals.slice(3).join(" ").trim();
+      if (!toPeerId || !question) {
+        throw new Error('Usage: hivra peer ask <peer> "<question>" [--wake] [--timeout 45000]');
+      }
+      const res = await askPeer(
+        {
+          toPeerId,
+          question,
+          fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+          wake: Boolean(flags.wake),
+          timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 45_000,
+        },
+        { socketPath },
+      );
+      emit(res, {
+        json,
+        stdout,
+        lines: res.answer
+          ? [`ANSWER from ${res.answer.from_peer_id}:\n${res.answer.body}`]
+          : [`QUEUED question -> ${res.envelope?.to_peer_id} (route: ${res.routed})`],
+      });
+      return 0;
+    }
+
+    if (sub === "inbox") {
+      const peerId = typeof flags.peer === "string" ? flags.peer : positionals[2] || deriveLocalPeerId();
+      const res = await readPeerInbox(peerId, {
+        ack: Boolean(flags.ack),
+        includeDelivered: Boolean(flags.all),
+        socketPath,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.formatted?.length > 0
+            ? res.formatted
+            : [`No unread peer messages for ${peerId}.`],
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra peer <ls|status|send|ask|inbox>");
+  }
+
+  if (cmd === "move") {
+    const cfg = loadCliConfig(stateDir);
+    const hubClient = cfg?.token && cfg?.url ? new HubClient({ cliDir: stateDir, fetchImpl }) : null;
+
+    if (sub === "cloud") {
+      const res = await moveToCloud({
+        hubClient,
+        computerId: typeof flags.computer === "string" ? flags.computer : "auto",
+        mode: flags.mode === "delegate" ? "delegate" : "transfer",
+        runtime: typeof flags.runtime === "string" ? flags.runtime : "auto",
+        sync: flags.sync === "mutagen" ? "mutagen" : "git",
+        cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+        remoteCwd: typeof flags["remote-cwd"] === "string" ? flags["remote-cwd"] : "/workspace",
+        homeDir,
+        sessionId: typeof flags["session-id"] === "string" ? flags["session-id"] : undefined,
+        summary: typeof flags.summary === "string" ? flags.summary : "",
+        dryRun: Boolean(flags["dry-run"]),
+        brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: res.dryRun
+          ? [
+              `DRY RUN  Move to cloud (${res.mode}) — runtime: ${res.manifest.runtime}, strategy: ${res.manifest.session_strategy}`,
+              `Excluded secret files: ${res.manifest.excluded_secret_paths.length} | Redacted secrets: ${res.manifest.redacted_secret_matches}`,
+            ]
+          : [
+              `READY  Move ${res.operation.move_id} (${res.operation.mode}) -> ${res.operation.target_computer_id}`,
+              ...(res.operation.resume_command ? [`Resume: ${res.operation.resume_command}`] : []),
+            ],
+      });
+      return 0;
+    }
+
+    if (sub === "local") {
+      const res = await moveToLocal({
+        hubClient,
+        moveId: typeof flags["move-id"] === "string" ? flags["move-id"] : positionals[2] || null,
+        mode: flags.mode === "delegate" ? "delegate" : "transfer",
+        cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+        homeDir,
+        applyMode: typeof flags.apply === "string" ? flags.apply : "branch",
+      });
+      emit(res, { json, stdout });
+      return 0;
+    }
+
+    if (sub === "status") {
+      const localMoves = listLocalMoveRecords({ homeDir });
+      const targetId = positionals[2];
+      if (targetId) {
+        const match = localMoves.find((m) => m.move_id === targetId);
+        if (!match) {
+          emit({ ok: false, error: `Move "${targetId}" not found.` }, { json, stdout });
+          return 1;
+        }
+        emit({ ok: true, move: match }, { json, stdout });
+        return 0;
+      }
+      emit({ count: localMoves.length, moves: localMoves }, { json, stdout });
+      return 0;
+    }
+
+    if (sub === "rollback") {
+      const moveId = positionals[2];
+      if (!moveId) throw new Error("Usage: hivra move rollback <move-id>");
+      const res = rollbackLocalMove(moveId, { homeDir });
+      emit(res, {
+        json,
+        stdout,
+        lines: [`ROLLED BACK  Move ${moveId} restored to ${res.operation.rollback_ref || "previous state"}`],
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra move <cloud|local|status|rollback>");
   }
 
   if (!cmd || cmd === "help" || flags.help) {

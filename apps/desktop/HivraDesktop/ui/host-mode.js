@@ -144,7 +144,96 @@ disableBtn?.addEventListener("click", async () => {
 
 scanBtn?.addEventListener("click", scanLan);
 
+const connectAllBtn = document.getElementById("connect-all-agents");
+const refreshMeshBtn = document.getElementById("refresh-mesh");
+const agentTierEl = document.getElementById("agent-tier");
+const optIncludeMcp = document.getElementById("opt-include-mcp");
+const optMemoryConsent = document.getElementById("opt-memory-consent");
+const agentSetupStatusEl = document.getElementById("agent-setup-status");
+const meshRosterEl = document.getElementById("mesh-roster");
+
+function renderMeshRoster(data) {
+  if (!meshRosterEl) return;
+  meshRosterEl.textContent = "";
+  const peers = Array.isArray(data?.peers) ? data.peers : [];
+  if (peers.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "No active local or cloud agents detected yet. Open Claude Code, Codex, or a cloud agent to see them live.";
+    meshRosterEl.appendChild(li);
+    return;
+  }
+  for (const peer of peers) {
+    const li = document.createElement("li");
+    const loc = peer.location === "cloud" ? "Cloud" : "Local";
+    const branch = peer.git_branch ? ` [${peer.git_branch}]` : "";
+    const summary = peer.summary ? ` — ${peer.summary}` : "";
+    li.textContent = `[${loc}] ${peer.peer_id} (${peer.runtime}) · ${peer.state}${branch}${summary} `;
+    const moveBtn = document.createElement("button");
+    moveBtn.textContent = peer.location === "cloud" ? "Pull to Local" : "Move to Cloud";
+    moveBtn.style.marginLeft = "8px";
+    moveBtn.addEventListener("click", async () => {
+      if (!invoke) return;
+      moveBtn.disabled = true;
+      try {
+        const direction = peer.location === "cloud" ? "local" : "cloud";
+        const res = await invoke("trigger_agent_move", {
+          direction,
+          mode: "transfer",
+          computerId: peer.computer_id || null,
+          workspacePath: peer.repo_root || null,
+        });
+        if (agentSetupStatusEl) {
+          agentSetupStatusEl.textContent = `Move (${direction}) status: ${res?.operation?.state || "ok"}`;
+        }
+      } catch (err) {
+        if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Move failed: ${err}`;
+      } finally {
+        moveBtn.disabled = false;
+      }
+    });
+    li.appendChild(moveBtn);
+    meshRosterEl.appendChild(li);
+  }
+}
+
+async function refreshMeshRoster() {
+  if (!invoke) return;
+  try {
+    const data = await invoke("get_unified_mesh_roster");
+    renderMeshRoster(data);
+  } catch {
+    renderMeshRoster({ peers: [] });
+  }
+}
+
+connectAllBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  connectAllBtn.disabled = true;
+  if (agentSetupStatusEl) agentSetupStatusEl.textContent = "Connecting all detected local agents…";
+  try {
+    const res = await invoke("run_unified_agent_setup", {
+      tier: agentTierEl?.value || "workspace-coop",
+      includeMcp: Boolean(optIncludeMcp?.checked),
+      acceptMemoryConsent: Boolean(optMemoryConsent?.checked),
+    });
+    const names = Array.isArray(res?.agents?.installed)
+      ? res.agents.installed.map((a) => a.name).join(", ")
+      : "";
+    if (agentSetupStatusEl) {
+      agentSetupStatusEl.textContent = `Connected: ${names || "ready"} (tier: ${res?.tier || "workspace-coop"}, MCP: ${res?.includeMcp ? "on" : "zero-MCP"})`;
+    }
+    await refreshMeshRoster();
+  } catch (err) {
+    if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Agent setup failed: ${err}`;
+  } finally {
+    connectAllBtn.disabled = false;
+  }
+});
+
+refreshMeshBtn?.addEventListener("click", () => { void refreshMeshRoster(); });
+
 if (invoke) {
   invoke("host_mode_status").then(renderStatus).catch(() => {});
   void scanLan();
+  void refreshMeshRoster();
 }

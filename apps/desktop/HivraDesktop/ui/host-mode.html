@@ -39,6 +39,28 @@
       <ul id="lan-list" class="highlights" style="margin-top: 10px;"></ul>
     </div>
 
+    <section style="margin-top: 24px; padding-top: 16px; border-top: 1px solid rgba(127,127,127,0.25);">
+      <h2 style="font-size: 16px; margin: 0 0 6px;">Connected Agents &amp; Unified Mesh</h2>
+      <p class="note" style="margin: 0 0 12px;">Connect Claude Code, Codex, Cursor, and cloud agents in one click — Shared Memory, peer messaging, and local ↔ cloud move work with or without MCP.</p>
+      <div style="display: grid; gap: 8px; font-size: 12px; margin-bottom: 12px;">
+        <label>Permission tier:
+          <select id="agent-tier">
+            <option value="observe">observe (read-only)</option>
+            <option value="workspace-coop" selected>workspace-coop (recommended)</option>
+            <option value="fleet-operator">fleet-operator (full fleet)</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="opt-include-mcp" checked> Include optional MCP server (works without MCP via CLI &amp; hooks)</label>
+        <label><input type="checkbox" id="opt-memory-consent" checked> Enable Shared Memory &amp; Personal Agent Mesh</label>
+      </div>
+      <div class="actions">
+        <button class="primary" id="connect-all-agents">Connect All Agents</button>
+        <button id="refresh-mesh">Refresh Live Roster</button>
+      </div>
+      <div id="agent-setup-status" class="note" style="margin-top: 10px;"></div>
+      <ul id="mesh-roster" class="highlights" style="margin-top: 10px;"></ul>
+    </section>
+
     <p class="note" style="margin-top: 16px;"><a href="welcome.html">Back to Welcome</a></p>
   </main>
   <script type="module" src="host-mode.js"></script>

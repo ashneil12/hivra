@@ -1,4 +1,7 @@
 import readline from "node:readline";
+import { runMemoryCommand } from "./memory-bridge.mjs";
+import { askPeer, ensureMeshDaemon, listPeers, resolveMeshSocketPath, sendPeerMessage } from "./mesh-client.mjs";
+import { listLocalMoveRecords } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
@@ -585,6 +588,85 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+  },
+  {
+    name: "hivra_memory_brief",
+    description: "Read the compact Shared Memory wake-up index (pinned core facts, active handoffs, connected apps, recent pages).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_memory_recall",
+    description: "Search Shared Memory across all local and cloud agents.",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string", description: "Search query." },
+        limit: { type: "number", description: "Maximum results (default 8)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_remember",
+    description: "Store a durable fact, decision, or note in Shared Memory (secrets are automatically scrubbed).",
+    inputSchema: {
+      type: "object",
+      required: ["title", "slug", "body"],
+      properties: {
+        title: { type: "string" },
+        slug: { type: "string" },
+        body: { type: "string" },
+        mode: { type: "string", enum: ["replace", "append"] },
+        pinned: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_list",
+    description: "List all online local and cloud agents in the Hivra Agent Mesh with live state, repo, branch, and summary.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        location: { type: "string", enum: ["local", "cloud"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_send",
+    description: "Send a message to another online local or cloud agent (delivered automatically via hooks or cloud mesh).",
+    inputSchema: {
+      type: "object",
+      required: ["to_peer_id", "body"],
+      properties: {
+        to_peer_id: { type: "string" },
+        body: { type: "string" },
+        thread_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_ask",
+    description: "Ask another local or cloud agent a question, optionally waking it headlessly (--wake) to return an immediate answer.",
+    inputSchema: {
+      type: "object",
+      required: ["to_peer_id", "question"],
+      properties: {
+        to_peer_id: { type: "string" },
+        question: { type: "string" },
+        wake: { type: "boolean" },
+        thread_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_move_status",
+    description: "List recent local <-> cloud session moves and active cloud delegations.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
 
@@ -1288,6 +1370,73 @@ export async function callHubTool(
         }
       }
 
+      case "hivra_memory_brief": {
+        const res = await runMemoryCommand("brief", [], {}, { fetchImpl });
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_recall": {
+        const res = await runMemoryCommand(
+          "recall",
+          [String(args?.query || "")],
+          { ...(args?.limit !== undefined ? { limit: args.limit } : {}) },
+          { fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_remember": {
+        const res = await runMemoryCommand(
+          "remember",
+          [String(args?.title || "")],
+          {
+            slug: String(args?.slug || ""),
+            body: String(args?.body || ""),
+            mode: args?.mode === "append" ? "append" : "replace",
+            pinned: Boolean(args?.pinned),
+          },
+          { fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_peer_list": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const peers = await listPeers({
+          socketPath,
+          location: typeof args?.location === "string" ? args.location : undefined,
+        });
+        return toolResult({ count: peers.length, peers });
+      }
+      case "hivra_peer_send": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const res = await sendPeerMessage(
+          {
+            toPeerId: String(args?.to_peer_id || ""),
+            body: String(args?.body || ""),
+            threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+          },
+          { socketPath },
+        );
+        return toolResult(res);
+      }
+      case "hivra_peer_ask": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const res = await askPeer(
+          {
+            toPeerId: String(args?.to_peer_id || ""),
+            question: String(args?.question || ""),
+            wake: Boolean(args?.wake),
+            threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+          },
+          { socketPath },
+        );
+        return toolResult(res);
+      }
+      case "hivra_move_status": {
+        const moves = listLocalMoveRecords();
+        return toolResult({ count: moves.length, moves });
+      }
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);
     }

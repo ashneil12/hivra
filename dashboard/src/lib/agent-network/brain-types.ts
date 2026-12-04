@@ -24,8 +24,14 @@ export type WorkflowStatus = (typeof WORKFLOW_STATUSES)[number];
 
 export const EXTERNAL_CLIENT_KINDS = [
   "claude_desktop",
+  "claude_code",
+  "codex",
   "cursor",
   "windsurf",
+  "gemini_cli",
+  "opencode",
+  "antigravity",
+  "t3_code",
   "local_cli",
   "custom_app",
 ] as const;

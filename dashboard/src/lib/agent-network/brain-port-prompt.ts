@@ -3,8 +3,14 @@ import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export const EXTERNAL_CLIENT_KINDS = [
   "claude_desktop",
+  "claude_code",
+  "codex",
   "cursor",
   "windsurf",
+  "gemini_cli",
+  "opencode",
+  "antigravity",
+  "t3_code",
   "local_cli",
   "custom_app",
 ] as const;
@@ -204,12 +210,24 @@ function getConfigPathHint(clientKind: ExternalClientKind): string {
   switch (clientKind) {
     case "claude_desktop":
       return "macOS: ~/Library/Application Support/Claude/claude_desktop_config.json | Windows: %APPDATA%\\Claude\\claude_desktop_config.json";
+    case "claude_code":
+      return "Zero-MCP via `hivra setup --no-mcp` (~/.claude/settings.json hooks + ~/.claude/skills/hivra-hub/SKILL.md) or optional ~/.claude.json";
+    case "codex":
+      return "Zero-MCP via `hivra setup --no-mcp` (~/.codex/hooks.json + ~/.agents/skills/hivra-hub/SKILL.md) or optional ~/.codex/config.toml";
     case "cursor":
       return "~/.cursor/mcp.json (global) or .cursor/mcp.json (project)";
     case "windsurf":
       return "~/.codeium/windsurf/mcp_config.json";
+    case "gemini_cli":
+      return "~/.gemini/settings.json or ~/.agents/skills/hivra-hub/SKILL.md";
+    case "opencode":
+      return "~/.config/opencode/opencode.json or ~/.agents/skills/hivra-hub/SKILL.md";
+    case "antigravity":
+      return "~/.gemini/antigravity/mcp_config.json or ~/.agents/skills/hivra-hub/SKILL.md";
+    case "t3_code":
+      return "T3 Code mcp.json or ~/.agents/skills/hivra-hub/SKILL.md";
     case "local_cli":
-      return "Run `hivra-mem brief` / `hivra-mem recall`, or add to ~/.claude.json or ~/.codex/config.toml";
+      return "Run `hivra mem brief` / `hivra mem recall` (no MCP required)";
     case "custom_app":
       return "Add to your MCP client's stdio server configuration (zero secrets; auth uses ~/.hivra/brain-link/agent.key)";
   }

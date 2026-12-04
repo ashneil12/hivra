@@ -938,6 +938,55 @@ fn host_mode_update_settings(
 }
 
 #[tauri::command]
+async fn run_unified_agent_setup(
+    tier: String,
+    include_mcp: bool,
+    accept_memory_consent: bool,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_unified_setup_args(&tier, include_mcp, accept_memory_consent)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Setup task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_unified_mesh_roster() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let peers_args = vec!["peer".to_string(), "ls".to_string(), "--json".to_string()];
+        let moves_args = vec!["move".to_string(), "status".to_string(), "--json".to_string()];
+        let peers = host_mode::run_hivra_cli_json(&peers_args)
+            .ok()
+            .and_then(|v| v.get("peers").cloned())
+            .unwrap_or_else(|| serde_json::json!([]));
+        let moves = host_mode::run_hivra_cli_json(&moves_args)
+            .ok()
+            .and_then(|v| v.get("moves").cloned())
+            .unwrap_or_else(|| serde_json::json!([]));
+        Ok(serde_json::json!({ "peers": peers, "moves": moves }))
+    })
+    .await
+    .map_err(|e| format!("Roster task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn trigger_agent_move(
+    direction: String,
+    mode: String,
+    computer_id: Option<String>,
+    workspace_path: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_agent_move_args(
+        &direction,
+        &mode,
+        computer_id.as_deref(),
+        workspace_path.as_deref(),
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Move task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     let timeout = timeout_ms.unwrap_or(1500);
     tokio::task::spawn_blocking(move || {
@@ -990,7 +1039,10 @@ pub fn run() {
             host_mode_enable,
             host_mode_disable,
             host_mode_update_settings,
-            discover_lan_hosts
+            discover_lan_hosts,
+            run_unified_agent_setup,
+            get_unified_mesh_roster,
+            trigger_agent_move
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

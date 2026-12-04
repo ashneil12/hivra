@@ -1560,6 +1560,105 @@ fn capture_screen_jpeg_payload() -> serde_json::Value {
     }
 }
 
+pub fn build_unified_setup_args(
+    tier: &str,
+    include_mcp: bool,
+    accept_memory_consent: bool,
+) -> Result<Vec<String>, String> {
+    let clean_tier = tier.trim().to_lowercase();
+    if !matches!(
+        clean_tier.as_str(),
+        "observe" | "workspace-coop" | "fleet-operator"
+    ) {
+        return Err(format!(
+            "Invalid permission tier '{tier}' (expected observe, workspace-coop, or fleet-operator)"
+        ));
+    }
+    let mut args = vec![
+        "setup".to_string(),
+        "--tier".to_string(),
+        clean_tier,
+        "--json".to_string(),
+    ];
+    if include_mcp {
+        args.push("--with-mcp".to_string());
+    } else {
+        args.push("--no-mcp".to_string());
+    }
+    if accept_memory_consent {
+        args.push("--accept-memory-consent".to_string());
+    }
+    Ok(args)
+}
+
+pub fn build_agent_move_args(
+    direction: &str,
+    mode: &str,
+    computer_id: Option<&str>,
+    workspace_path: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let dir = direction.trim().to_lowercase();
+    if !matches!(dir.as_str(), "cloud" | "local") {
+        return Err(format!(
+            "Invalid move direction '{direction}' (expected cloud or local)"
+        ));
+    }
+    let clean_mode = mode.trim().to_lowercase();
+    if !matches!(clean_mode.as_str(), "transfer" | "delegate") {
+        return Err(format!(
+            "Invalid move mode '{mode}' (expected transfer or delegate)"
+        ));
+    }
+    let mut args = vec![
+        "move".to_string(),
+        dir,
+        "--mode".to_string(),
+        clean_mode,
+        "--json".to_string(),
+    ];
+    if let Some(comp) = computer_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if comp.starts_with('-') || comp.len() > 160 {
+            return Err("Invalid computer_id".to_string());
+        }
+        args.push("--computer".to_string());
+        args.push(comp.to_string());
+    }
+    if let Some(cwd) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
+        if cwd.starts_with('-') || cwd.len() > 512 {
+            return Err("Invalid workspace_path".to_string());
+        }
+        args.push("--cwd".to_string());
+        args.push(cwd.to_string());
+    }
+    Ok(args)
+}
+
+pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
+    let output = silent_command("hivra")
+        .args(args)
+        .output()
+        .or_else(|_| {
+            let mut npx_args = vec!["-y".to_string(), "@hivra/cli".to_string()];
+            npx_args.extend(args.iter().cloned());
+            silent_command("npx").args(&npx_args).output()
+        })
+        .map_err(|e| format!("Failed to invoke hivra CLI: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        return Err(if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("hivra CLI exited with status {}", output.status)
+        });
+    }
+    serde_json::from_str(&stdout)
+        .map_err(|e| format!("Invalid JSON from hivra CLI: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1826,5 +1925,20 @@ mod tests {
 
         assert_eq!(discovered.len(), 1);
         assert!(elapsed < Duration::from_millis(900), "expected early exit, took {elapsed:?}");
+    }
+
+    #[test]
+    fn unified_setup_and_move_arg_builders_validate_inputs() {
+        let no_mcp = build_unified_setup_args("workspace-coop", false, true).unwrap();
+        assert!(no_mcp.contains(&"--no-mcp".to_string()));
+        assert!(no_mcp.contains(&"--accept-memory-consent".to_string()));
+        assert!(build_unified_setup_args("root-admin", true, false).is_err());
+
+        let move_args = build_agent_move_args("cloud", "delegate", Some("comp-1"), Some("/tmp/repo")).unwrap();
+        assert_eq!(move_args[0], "move");
+        assert_eq!(move_args[1], "cloud");
+        assert!(move_args.contains(&"delegate".to_string()));
+        assert!(build_agent_move_args("mars", "transfer", None, None).is_err());
+        assert!(build_agent_move_args("cloud", "transfer", Some("--evil"), None).is_err());
     }
 }

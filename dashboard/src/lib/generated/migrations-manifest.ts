@@ -608,4 +608,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261203193100", name: "signup_risk_unique_card_fingerprint" },
   { version: "20261204034000", name: "bankr_withdrawals_stage_guard" },
   { version: "20261204081500", name: "launch_quota_advisory_lock" },
+  { version: "20261204190000", name: "local_cloud_agent_sync_and_mesh" },
 ];
