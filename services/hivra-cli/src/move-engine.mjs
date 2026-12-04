@@ -279,41 +279,62 @@ export function listLocalMoveRecords({ homeDir = os.homedir() } = {}) {
     .sort((a, b) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")));
 }
 
+function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const zlib = require("zlib");
+  const cp = require("child_process");
+
+  const remoteCwd = path.resolve(rawRemoteCwd);
+  const data = JSON.parse(zlib.gunzipSync(Buffer.from(rawBase64, "base64")).toString("utf8"));
+  fs.mkdirSync(remoteCwd, { recursive: true });
+
+  if (data.workspace && Array.isArray(data.workspace.untrackedFiles)) {
+    for (const f of data.workspace.untrackedFiles) {
+      if (!f || !f.path) continue;
+      if (/^\.env(\.|$)|\.pem$|\.key$|^id_(rsa|ed25519)/i.test(path.basename(f.path))) continue;
+      const dest = path.resolve(remoteCwd, f.path);
+      if (!dest.startsWith(remoteCwd + path.sep)) continue;
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, String(f.content || ""), "utf8");
+    }
+  }
+  if (data.workspace && data.workspace.diffPatch && data.workspace.diffPatch.trim()) {
+    const p = path.join(os.tmpdir(), "hivra-cloud-apply-" + Date.now() + ".patch");
+    fs.writeFileSync(p, data.workspace.diffPatch, "utf8");
+    try {
+      cp.execFileSync("git", ["apply", "--whitespace=nowarn", p], { cwd: remoteCwd, stdio: "ignore" });
+    } catch {
+      // ignore patch conflict if repo state differs
+    }
+    try {
+      fs.unlinkSync(p);
+    } catch {
+      // ignore
+    }
+  }
+  if (data.session && data.session.runtime === "claude-code" && data.session.sessionId) {
+    const enc = remoteCwd.replace(/[^A-Za-z0-9]/g, "-").replace(/-+/g, "-");
+    const d = path.join(os.homedir(), ".claude", "projects", enc);
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    const remapped = String(data.session.jsonl || "").split("/workspace").join(remoteCwd);
+    fs.writeFileSync(path.join(d, path.basename(data.session.sessionId) + ".jsonl"), remapped, { mode: 0o600 });
+  } else if (data.session && data.session.runtime === "codex" && data.session.sessionId) {
+    const d = path.join(os.homedir(), ".codex", "sessions");
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    const remapped = String(data.session.content || "").split("/workspace").join(remoteCwd);
+    fs.writeFileSync(
+      path.join(d, path.basename(data.session.relPath || data.session.sessionId + ".jsonl")),
+      remapped,
+      { mode: 0o600 },
+    );
+  }
+  console.log(JSON.stringify({ restored: true, moveId: data.moveId, remoteCwd }));
+}
+
 export function buildRemoteRestoreNodeScript(bundleBase64, remoteCwd = "/workspace") {
-  const b64Payload = JSON.stringify(String(bundleBase64 || ""));
-  const cwdLit = JSON.stringify(String(remoteCwd || "/workspace"));
-  return [
-    'const fs=require("fs"),os=require("os"),path=require("path"),zlib=require("zlib"),cp=require("child_process");',
-    `const raw=${b64Payload}; const remoteCwd=${cwdLit};`,
-    'const data=JSON.parse(zlib.gunzipSync(Buffer.from(raw,"base64")).toString("utf8"));',
-    'fs.mkdirSync(remoteCwd,{recursive:true});',
-    'if(data.workspace&&Array.isArray(data.workspace.untrackedFiles)){',
-    '  for(const f of data.workspace.untrackedFiles){',
-    '    if(!f||!f.path)continue;',
-    '    const dest=path.resolve(remoteCwd,f.path);',
-    '    if(!dest.startsWith(path.resolve(remoteCwd)+path.sep))continue;',
-    '    fs.mkdirSync(path.dirname(dest),{recursive:true});',
-    '    fs.writeFileSync(dest,String(f.content||""),"utf8");',
-    '  }',
-    '}',
-    'if(data.workspace&&data.workspace.diffPatch&&data.workspace.diffPatch.trim()){',
-    '  const p=path.join(os.tmpdir(),"hivra-cloud-apply-"+Date.now()+".patch");',
-    '  fs.writeFileSync(p,data.workspace.diffPatch,"utf8");',
-    '  try{cp.execFileSync("git",["apply","--whitespace=nowarn",p],{cwd:remoteCwd,stdio:"ignore"});}catch{}',
-    '  try{fs.unlinkSync(p);}catch{}',
-    '}',
-    'if(data.session&&data.session.runtime==="claude-code"&&data.session.sessionId){',
-    '  const enc=path.resolve(remoteCwd).replace(/[^A-Za-z0-9]/g,"-").replace(/-+/g,"-");',
-    '  const d=path.join(os.homedir(),".claude","projects",enc);',
-    '  fs.mkdirSync(d,{recursive:true,mode:0o700});',
-    '  fs.writeFileSync(path.join(d,data.session.sessionId+".jsonl"),String(data.session.jsonl||""),{mode:0o600});',
-    '}else if(data.session&&data.session.runtime==="codex"&&data.session.sessionId){',
-    '  const d=path.join(os.homedir(),".codex","sessions");',
-    '  fs.mkdirSync(d,{recursive:true,mode:0o700});',
-    '  fs.writeFileSync(path.join(d,path.basename(data.session.relPath||data.session.sessionId+".jsonl")),String(data.session.content||""),{mode:0o600});',
-    '}',
-    'console.log(JSON.stringify({restored:true,moveId:data.moveId,remoteCwd}));',
-  ].join("");
+  return `(${_remoteRestoreRunner.toString()})(${JSON.stringify(String(bundleBase64 || ""))}, ${JSON.stringify(String(remoteCwd || "/workspace"))});`;
 }
 
 function _remotePackRunner(rawCwd, rawRuntime) {
@@ -714,6 +735,9 @@ export function rollbackLocalMove(moveId, { homeDir = os.homedir() } = {}) {
   }
 
   if (record.rollback_ref) {
+    if (String(record.rollback_ref).startsWith("-")) {
+      throw new Error("Invalid rollback_ref");
+    }
     gitExec(cwd, ["reset", "--hard", "HEAD"]);
     gitExec(cwd, ["clean", "-fd"]);
     gitExec(cwd, ["checkout", record.rollback_ref]);

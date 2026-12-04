@@ -13,7 +13,8 @@ import {
   type MoveState,
 } from "@/lib/agent-network/move-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
+import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -33,12 +34,12 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
   return res;
 }
 
-async function resolveOrgId(req: NextRequest): Promise<string | null> {
+async function resolveOrgContext(req: NextRequest): Promise<{ orgId: string; isCookieSession: boolean } | null> {
   if (!supabaseAdmin) return null;
   const brainToken = extractBearerBrainToken(req.headers.get("authorization"));
   if (brainToken) {
     const verified = verifyBrainAccessToken(brainToken);
-    if (verified.ok) return verified.claims.orgId;
+    if (verified.ok) return { orgId: verified.claims.orgId, isCookieSession: false };
   }
   const resolved = await resolveHubUserId(req);
   if (!resolved) return null;
@@ -48,7 +49,8 @@ async function resolveOrgId(req: NextRequest): Promise<string | null> {
     .eq("kind", "personal")
     .eq("personal_owner_user_id", resolved.userId)
     .maybeSingle();
-  return org?.id ? String(org.id) : null;
+  if (!org?.id) return null;
+  return { orgId: String(org.id), isCookieSession: !isDirectCliTokenRequest(req, resolved) };
 }
 
 export async function GET(
@@ -56,8 +58,9 @@ export async function GET(
   context: { params: Promise<{ moveId: string }> },
 ) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
-  const orgId = await resolveOrgId(req);
-  if (!orgId) return jsonNoStore({ error: "Unauthorized" }, 401);
+  const ctx = await resolveOrgContext(req);
+  if (!ctx) return jsonNoStore({ error: "Unauthorized" }, 401);
+  const { orgId } = ctx;
 
   const { moveId } = await context.params;
   if (!UUID_PATTERN.test(moveId)) return jsonNoStore({ error: "Invalid moveId" }, 400);
@@ -92,8 +95,12 @@ export async function PATCH(
   context: { params: Promise<{ moveId: string }> },
 ) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
-  const orgId = await resolveOrgId(req);
-  if (!orgId) return jsonNoStore({ error: "Unauthorized" }, 401);
+  const ctx = await resolveOrgContext(req);
+  if (!ctx) return jsonNoStore({ error: "Unauthorized" }, 401);
+  if (ctx.isCookieSession && !isSameOriginMutationRequest(req)) {
+    return jsonNoStore({ error: "Forbidden" }, 403);
+  }
+  const { orgId } = ctx;
 
   const { moveId } = await context.params;
   if (!UUID_PATTERN.test(moveId)) return jsonNoStore({ error: "Invalid moveId" }, 400);

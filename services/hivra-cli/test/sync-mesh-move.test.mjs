@@ -20,6 +20,7 @@ import {
   applyCloudBundleLocally,
   buildMoveBundle,
   buildRemotePackNodeScript,
+  buildRemoteRestoreNodeScript,
   moveToCloud,
   moveToLocal,
   rollbackLocalMove,
@@ -228,6 +229,35 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
         ),
       /trace_cycle_detected/,
     );
+
+    // Answer reply on the same trace_id is allowed (Fix 1 regression)
+    const answerReply = await sendPeerMessage(
+      {
+        fromPeerId: "local:codex:app",
+        toPeerId: "local:claude-code:app",
+        body: "Here is my answer on the same trace",
+        kind: "answer",
+        hopDepth: 1,
+        traceId: cycleTrace,
+      },
+      { socketPath },
+    );
+    assert.equal(answerReply.ok, true);
+
+    // Depth-3 wake must NOT spawn a depth-4 child process (Fix 3 regression)
+    const deepWake = await askPeer(
+      {
+        fromPeerId: "local:claude-code:app",
+        toPeerId: "local:codex:app",
+        question: "depth 3 question",
+        wake: true,
+        hopDepth: 3,
+      },
+      { socketPath },
+    );
+    assert.equal(deepWake.routed, "local_inbox_fallback");
+    assert.equal(deepWake.wake?.reason, "hop_depth_limit_reached");
+    assert.equal(wakeCalls.length, 0);
 
     // Headless peer wake: Claude Code asks Codex with --wake
     const askRes = await askPeer(
@@ -461,6 +491,27 @@ test("moveToCloud auto-resolves running cloud box, runs remote restore, purges b
     assert.equal(unpackedRemote.session?.sessionId, "cloud-sess-9");
     assert.equal(unpackedRemote.session?.jsonl.includes("sk-ant-api03-"), false);
     assert.ok(unpackedRemote.session?.jsonl.includes("[REDACTED]"));
+
+    // Fix 6 regression: run buildRemoteRestoreNodeScript in real Node into a fresh target dir & home
+    const remoteTargetDir = path.join(tmpRoot, "remote-workspace");
+    const remoteHomeDir = path.join(tmpRoot, "remote-home");
+    fs.mkdirSync(remoteHomeDir, { recursive: true });
+    const restoreScript = buildRemoteRestoreNodeScript(packedJson.bundleBase64, remoteTargetDir);
+    const restoreOut = execFileSync(process.execPath, ["-e", restoreScript], {
+      env: { ...process.env, HOME: remoteHomeDir },
+      encoding: "utf8",
+    }).trim();
+    assert.equal(JSON.parse(restoreOut).restored, true);
+    assert.equal(fs.existsSync(path.join(remoteTargetDir, ".env")), false);
+    const restoredSessionPath = path.join(
+      remoteHomeDir,
+      ".claude",
+      "projects",
+      encodeClaudeProjectDir(remoteTargetDir),
+      "cloud-sess-9.jsonl",
+    );
+    assert.equal(fs.existsSync(restoredSessionPath), true);
+    assert.ok(fs.readFileSync(restoredSessionPath, "utf8").includes(remoteTargetDir));
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

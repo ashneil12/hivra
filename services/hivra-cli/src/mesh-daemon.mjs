@@ -279,9 +279,10 @@ export class LocalMeshStore {
       });
     }
 
+    const kind = VALID_KINDS.has(input?.kind) ? input.kind : "note";
     const traceId = stripControlChars(input?.trace_id || crypto.randomUUID(), 120);
     const visited = this.traceVisited.get(traceId) || new Set();
-    if (hopDepth > 0 && visited.has(toPeerId)) {
+    if (kind !== "answer" && hopDepth > 0 && visited.has(toPeerId)) {
       throw Object.assign(new Error("trace_cycle_detected: peer already visited in this trace"), {
         status: 422,
         code: "trace_cycle_detected",
@@ -312,7 +313,6 @@ export class LocalMeshStore {
     recent.push(nowMs);
     this.edgeTimestamps.set(edgeKey, recent);
 
-    const kind = VALID_KINDS.has(input?.kind) ? input.kind : "note";
     const deliveryMode = VALID_DELIVERY_MODES.has(input?.delivery_mode) ? input.delivery_mode : "inbox";
     const ttlMs = Math.max(60_000, Math.min(Number(input?.ttl_ms) || DEFAULT_MESSAGE_TTL_MS, 24 * 3_600_000));
 
@@ -522,6 +522,9 @@ export async function startMeshDaemon({
   }
 
   async function runLocalPeerWake(peer, envelope, timeoutMs = 45_000) {
+    if (Number(envelope?.hop_depth || 0) >= MAX_HOP_DEPTH) {
+      return { woken: false, reason: "hop_depth_limit_reached" };
+    }
     const policy = readAgentPolicy({ homeDir, env });
     const built = buildPeerWakeCommand(peer, envelope.body, { tier: policy.tier });
     if (!built) {
@@ -583,6 +586,9 @@ export async function startMeshDaemon({
       }
 
       if (req.method === "GET" && pathname === "/v1/peers") {
+        if (parsedUrl.searchParams.get("refresh") === "1") {
+          await syncWithCloudBridge().catch(() => {});
+        }
         const loc = parsedUrl.searchParams.get("location") || undefined;
         return sendJson(res, 200, { ok: true, peers: store.listPeers({ location: loc }) });
       }
@@ -717,11 +723,14 @@ export async function startMeshDaemon({
   }
 
   let syncTimer = null;
-  if (enableCloudBridge && cloudSyncIntervalMs > 0) {
-    syncTimer = setInterval(() => {
-      syncWithCloudBridge().catch(() => {});
-    }, cloudSyncIntervalMs);
-    syncTimer.unref?.();
+  if (enableCloudBridge) {
+    syncWithCloudBridge().catch(() => {});
+    if (cloudSyncIntervalMs > 0) {
+      syncTimer = setInterval(() => {
+        syncWithCloudBridge().catch(() => {});
+      }, cloudSyncIntervalMs);
+      syncTimer.unref?.();
+    }
   }
 
   return {

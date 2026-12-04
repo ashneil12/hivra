@@ -1,6 +1,6 @@
 import readline from "node:readline";
-import { runMemoryCommand } from "./memory-bridge.mjs";
-import { askPeer, ensureMeshDaemon, listPeers, resolveMeshSocketPath, sendPeerMessage } from "./mesh-client.mjs";
+import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import { askPeer, ensureMeshDaemon, isMeshDaemonHealthy, listPeers, resolveMeshSocketPath, sendPeerMessage } from "./mesh-client.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
@@ -1187,6 +1187,26 @@ export async function callHubTool(
             })),
             inbox: inbox.slice(0, 10),
             humanAttachCommand: "hivra attach",
+          },
+          sharedMemory: getSharedMemoryLocalStatus(),
+          agentMesh: await (async () => {
+            const socketPath = resolveMeshSocketPath({ homeDir, env });
+            const running = await isMeshDaemonHealthy({ socketPath, timeoutMs: 120 }).catch(() => false);
+            const peers = running ? await listPeers({ socketPath, timeoutMs: 180 }).catch(() => []) : [];
+            return {
+              running,
+              onlinePeerCount: peers.length,
+              peers: peers.slice(0, 8).map((p) => ({
+                peer_id: p.peer_id,
+                runtime: p.runtime,
+                location: p.location,
+                state: p.state,
+                summary: p.summary,
+              })),
+            };
+          })(),
+          sessionMoves: {
+            recentCount: listLocalMoveRecords({ homeDir }).length,
           },
           codingAgents: {
             detected: agents.filter((a) => a.detected).map((a) => a.name),

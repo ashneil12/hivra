@@ -6,6 +6,10 @@ jest.mock("@/lib/agent-network/brain-token", () => ({
 }));
 jest.mock("@/lib/infrastructure/cli-auth", () => ({
   resolveHubUserId: jest.fn(),
+  isDirectCliTokenRequest: jest.fn((_req, resolved) => resolved?.authMethod === "cli_token"),
+}));
+jest.mock("@/app/api/infrastructure/connections/request-security", () => ({
+  isSameOriginMutationRequest: jest.fn(() => true),
 }));
 jest.mock("@/lib/agent-network/move-store", () => {
   const actual = jest.requireActual("@/lib/agent-network/move-store");
@@ -55,7 +59,7 @@ describe("/api/agent-network/moves/* routes", () => {
   });
   beforeEach(() => {
     jest.clearAllMocks();
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", via: "cli_token" });
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token" });
     mockMaybeSingle.mockResolvedValue({ data: { id: ORG_ID }, error: null });
   });
 
@@ -145,5 +149,21 @@ describe("/api/agent-network/moves/* routes", () => {
       { params: Promise.resolve({ moveId: MOVE_ID }) },
     );
     expect(patchRes.status).toBe(200);
+  });
+
+  it("rejects cross-origin cookie session mutations with 403 (CSRF guard)", async () => {
+    const { isSameOriginMutationRequest } = jest.requireMock(
+      "@/app/api/infrastructure/connections/request-security",
+    );
+    (resolveHubUserId as jest.Mock).mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    (isSameOriginMutationRequest as jest.Mock).mockReturnValueOnce(false);
+
+    const res = await createMove(
+      new NextRequest("https://hivra.cloud/api/agent-network/moves", {
+        method: "POST",
+        body: JSON.stringify({ target_computer_id: "comp-1" }),
+      }),
+    );
+    expect(res.status).toBe(403);
   });
 });

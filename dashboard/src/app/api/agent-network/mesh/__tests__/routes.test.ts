@@ -121,4 +121,31 @@ describe("/api/agent-network/mesh/* routes", () => {
     expect(ackRes.status).toBe(200);
     expect(listMeshPresence).not.toHaveBeenCalled();
   });
+
+  it("clamps cloud -> local deliveryMode to inbox server-side (SM-M6)", async () => {
+    (extractBearerBrainToken as jest.Mock).mockReturnValue("tok");
+    (verifyBrainAccessToken as jest.Mock).mockReturnValue({
+      ok: true,
+      claims: { orgId: ORG_ID, principalId: P1 },
+    });
+    (authorizeMeshAction as jest.Mock).mockResolvedValue({ allow: true, reason: "ok", orgKind: "personal" });
+    (enqueueMeshMessage as jest.Mock).mockResolvedValue({ messageId: MSG_ID, deliveryMode: "inbox" });
+
+    const req = new NextRequest("https://hivra.cloud/api/agent-network/mesh/messages", {
+      method: "POST",
+      body: JSON.stringify({
+        to_principal_id: P2,
+        from_peer_id: "cloud:hermes:main",
+        to_peer_id: "local:claude-code:app",
+        delivery_mode: "wake_sync",
+        body: "check status",
+      }),
+    });
+    const res = await postMessage(req);
+    expect(res.status).toBe(201);
+    expect(enqueueMeshMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ deliveryMode: "inbox" }),
+    );
+  });
 });

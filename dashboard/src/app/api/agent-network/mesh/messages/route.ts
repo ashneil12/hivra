@@ -105,9 +105,13 @@ export async function POST(req: NextRequest) {
       ? (rawKind as MeshMessageKind)
       : "note";
     const rawDelivery = typeof body.delivery_mode === "string" ? body.delivery_mode : "inbox";
-    const deliveryMode: MeshDeliveryMode = (MESH_VALID_DELIVERY_MODES as readonly string[]).includes(rawDelivery)
+    let deliveryMode: MeshDeliveryMode = (MESH_VALID_DELIVERY_MODES as readonly string[]).includes(rawDelivery)
       ? (rawDelivery as MeshDeliveryMode)
       : "inbox";
+    // SM-M6 defense in depth: cloud peers cannot request remote wake on a local laptop
+    if (fromPeerId.toLowerCase().startsWith("cloud:") && toPeerId.toLowerCase().startsWith("local:")) {
+      deliveryMode = "inbox";
+    }
 
     const rawMsgId = typeof body.message_id === "string" && UUID_PATTERN.test(body.message_id)
       ? body.message_id

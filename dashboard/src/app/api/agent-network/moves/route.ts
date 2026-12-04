@@ -15,7 +15,8 @@ import {
   type WorkspaceStrategy,
 } from "@/lib/agent-network/move-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
+import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -30,6 +31,7 @@ async function resolveMoveActor(req: NextRequest): Promise<{
   orgId: string;
   userId: string;
   principalId: string | null;
+  isCookieSession: boolean;
 } | null> {
   if (!supabaseAdmin) return null;
   const brainToken = extractBearerBrainToken(req.headers.get("authorization"));
@@ -45,6 +47,7 @@ async function resolveMoveActor(req: NextRequest): Promise<{
         orgId: verified.claims.orgId,
         userId: String(orgRow?.personal_owner_user_id ?? "principal"),
         principalId: verified.claims.principalId,
+        isCookieSession: false,
       };
     }
   }
@@ -57,7 +60,12 @@ async function resolveMoveActor(req: NextRequest): Promise<{
     .eq("personal_owner_user_id", resolved.userId)
     .maybeSingle();
   if (!org?.id) return null;
-  return { orgId: String(org.id), userId: resolved.userId, principalId: null };
+  return {
+    orgId: String(org.id),
+    userId: resolved.userId,
+    principalId: null,
+    isCookieSession: !isDirectCliTokenRequest(req, resolved),
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -78,6 +86,9 @@ export async function POST(req: NextRequest) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
   const actor = await resolveMoveActor(req);
   if (!actor) return jsonNoStore({ error: "Unauthorized" }, 401);
+  if (actor.isCookieSession && !isSameOriginMutationRequest(req)) {
+    return jsonNoStore({ error: "Forbidden" }, 403);
+  }
 
   let body: Record<string, unknown>;
   try {
