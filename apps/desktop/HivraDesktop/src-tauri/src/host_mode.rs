@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use std::collections::HashMap;
 use std::io::{self, Read};
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -743,6 +743,22 @@ fn probe_tool_capabilities() -> (bool, bool) {
     (docker_available, wsl_available)
 }
 
+pub(crate) fn try_collect_capabilities_fast(lid_closed_awake: bool) -> Option<HostCapabilities> {
+    let &(cpu_cores, memory_gb) = HARDWARE_SPECS.get()?;
+    let cache = TOOL_CAPS_CACHE.get()?;
+    let (captured_at, docker_available, wsl_available) = (*cache.lock().unwrap())?;
+    if captured_at.elapsed() >= TOOL_CAPS_TTL {
+        return None;
+    }
+    Some(HostCapabilities {
+        cpu_cores,
+        memory_gb,
+        docker_available,
+        wsl_available,
+        lid_closed_awake,
+    })
+}
+
 pub fn collect_capabilities_cached(lid_closed_awake: bool) -> HostCapabilities {
     let (cpu_cores, memory_gb) = cached_hardware_specs();
     let cache = TOOL_CAPS_CACHE.get_or_init(|| Mutex::new(None));
@@ -1054,6 +1070,7 @@ impl HostModeManager {
         let socket = UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"))
             .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
             .map_err(|e| format!("Could not bind LAN discovery socket: {e}"))?;
+        let _ = socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED);
         let discovery_port = socket.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_DISCOVERY_PORT);
 
         thread::spawn(move || {
@@ -1231,6 +1248,14 @@ pub(crate) fn next_poll_delay(consecutive_errors: u32, executed_command: bool) -
     Duration::from_secs((2u64 << shift).min(30))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PollRequest<'a> {
+    node_id: &'a str,
+    daemon_port: u16,
+    capabilities: HostCapabilities,
+}
+
 async fn run_remote_control_poll_loop(
     http: reqwest::Client,
     hub_url: String,
@@ -1240,32 +1265,37 @@ async fn run_remote_control_poll_loop(
     control: Arc<PollControl>,
 ) {
     let poll_url = format!("{hub_url}/api/infrastructure/lan-hosts/poll");
+    let auth_header = format!("Bearer {token}");
     let mut consecutive_errors: u32 = 0;
 
     while !control.is_stopped() {
         let mut settings = shared_settings.lock().unwrap().clone();
         let lid_closed = settings.lid_closed_awake;
-        let caps = match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
-            Ok(c) => c,
-            Err(_) => HostCapabilities {
-                cpu_cores: 2,
-                memory_gb: 8,
-                docker_available: false,
-                wsl_available: false,
-                lid_closed_awake: lid_closed,
+        let caps = match try_collect_capabilities_fast(lid_closed) {
+            Some(c) => c,
+            None => match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
+                Ok(c) => c,
+                Err(_) => HostCapabilities {
+                    cpu_cores: 2,
+                    memory_gb: 8,
+                    docker_available: false,
+                    wsl_available: false,
+                    lid_closed_awake: lid_closed,
+                },
             },
         };
         if control.is_stopped() {
             break;
         }
+        let poll_body = PollRequest {
+            node_id: &node_id,
+            daemon_port: DEFAULT_DAEMON_PORT,
+            capabilities: caps,
+        };
         let res = http
             .post(&poll_url)
-            .header("authorization", format!("Bearer {token}"))
-            .json(&serde_json::json!({
-                "nodeId": node_id,
-                "daemonPort": DEFAULT_DAEMON_PORT,
-                "capabilities": caps,
-            }))
+            .header("authorization", &auth_header)
+            .json(&poll_body)
             .timeout(Duration::from_secs(15))
             .send()
             .await;
@@ -1310,7 +1340,7 @@ async fn run_remote_control_poll_loop(
                             let result_url = format!("{hub_url}/api/infrastructure/lan-hosts/commands/{cmd_id}/result");
                             let _ = http
                                 .post(&result_url)
-                                .header("authorization", format!("Bearer {token}"))
+                                .header("authorization", &auth_header)
                                 .json(&result_payload)
                                 .timeout(Duration::from_secs(20))
                                 .send()
@@ -1396,11 +1426,13 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
 
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
+    let mut wait_step = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
             Ok(None) => {
-                if Instant::now() >= deadline {
+                let now = Instant::now();
+                if now >= deadline {
                     timed_out = true;
                     #[cfg(target_os = "windows")]
                     {
@@ -1413,7 +1445,9 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
                     let _ = child.kill();
                     break child.wait().ok();
                 }
-                thread::sleep(Duration::from_millis(10));
+                let sleep_for = wait_step.min(deadline - now);
+                thread::sleep(sleep_for);
+                wait_step = adaptive_wait_step(wait_step, deadline.saturating_duration_since(Instant::now()));
             }
             Err(_) => break None,
         }
@@ -1485,12 +1519,31 @@ fn execute_remote_command(
     }
 }
 
+pub(crate) fn adaptive_wait_step(current: Duration, remaining: Duration) -> Duration {
+    let next_ms = match current.as_millis() {
+        0..=1 => 2,
+        2..=3 => 4,
+        4..=7 => 8,
+        8..=14 => 15,
+        _ => 25,
+    };
+    Duration::from_millis(next_ms).min(remaining)
+}
+
+pub(crate) fn encode_jpeg_data_url(data: &[u8]) -> String {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let mut out = String::with_capacity(PREFIX.len() + (data.len() * 4).div_ceil(3) + 4);
+    out.push_str(PREFIX);
+    BASE64.encode_string(data, &mut out);
+    out
+}
+
 fn capture_screen_jpeg_payload() -> serde_json::Value {
     let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
     let captured = if cfg!(target_os = "windows") {
-        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $bmp.Save($env:HIVRA_SCREEN_OUT,$enc,$ep); $g.Dispose(); $bmp.Dispose();";
+        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $out.Save($env:HIVRA_SCREEN_OUT,$enc,$ep); $out.Dispose();";
         silent_command("powershell")
-            .args(["-NoProfile", "-Command", PS_SCRIPT])
+            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_SCRIPT])
             .env("HIVRA_SCREEN_OUT", &tmp)
             .status()
             .map(|s| s.success())
@@ -1539,14 +1592,14 @@ fn capture_screen_jpeg_payload() -> serde_json::Value {
     let _ = std::fs::remove_file(&tmp);
     match bytes {
         Ok(data) => {
-            let b64 = BASE64.encode(&data);
+            let image_data_url = encode_jpeg_data_url(&data);
             serde_json::json!({
                 "status": "completed",
                 "exitCode": 0,
                 "stdout": "",
                 "stderr": "",
                 "resultJson": {
-                    "imageDataUrl": format!("data:image/jpeg;base64,{b64}"),
+                    "imageDataUrl": image_data_url,
                     "bytes": data.len(),
                 }
             })
@@ -1826,5 +1879,35 @@ mod tests {
 
         assert_eq!(discovered.len(), 1);
         assert!(elapsed < Duration::from_millis(900), "expected early exit, took {elapsed:?}");
+    }
+
+    #[test]
+    fn fast_capabilities_hit_returns_immediately_after_warm() {
+        let warm = collect_capabilities_cached(true);
+        let started = Instant::now();
+        let fast = try_collect_capabilities_fast(false).expect("fast cache hit");
+        assert!(started.elapsed() < Duration::from_millis(1));
+        assert_eq!(fast.cpu_cores, warm.cpu_cores);
+        assert_eq!(fast.memory_gb, warm.memory_gb);
+        assert!(!fast.lid_closed_awake);
+    }
+
+    #[test]
+    fn encode_jpeg_data_url_matches_standard_base64_with_prefix() {
+        let sample = b"\xff\xd8\xff\xe0hivra-jpeg-bytes";
+        let expected = format!("data:image/jpeg;base64,{}", BASE64.encode(sample));
+        assert_eq!(encode_jpeg_data_url(sample), expected);
+    }
+
+    #[test]
+    fn adaptive_wait_step_ramps_and_clamps_to_remaining() {
+        let long = Duration::from_secs(10);
+        assert_eq!(adaptive_wait_step(Duration::from_millis(1), long), Duration::from_millis(2));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(2), long), Duration::from_millis(4));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(4), long), Duration::from_millis(8));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(8), long), Duration::from_millis(15));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(15), long), Duration::from_millis(25));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(25), long), Duration::from_millis(25));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(8), Duration::from_millis(5)), Duration::from_millis(5));
     }
 }
