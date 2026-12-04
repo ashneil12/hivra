@@ -1,6 +1,7 @@
 import {
   ProgramStatusStore,
   TerminalOscScanner,
+  areTabProgramSummariesEqual,
   isPotentiallyExecutableFile,
   type TabProgramStatusSummary,
 } from "@/lib/program-status";
@@ -79,6 +80,7 @@ export function processTerminalOscChunk(
 ): void {
   const oscEvents = scanner.feed(data);
   if (oscEvents.length === 0) return;
+  const prevSummary = store.effectiveSummary();
   let statusChanged = false;
   for (const ev of oscEvents) {
     if (ev.type === "osc7501") {
@@ -90,7 +92,10 @@ export function processTerminalOscChunk(
     }
   }
   if (statusChanged) {
-    onStatusChange?.(store.effectiveSummary());
+    const nextSummary = store.effectiveSummary();
+    if (!areTabProgramSummariesEqual(prevSummary, nextSummary)) {
+      onStatusChange?.(nextSummary);
+    }
   }
 }
 

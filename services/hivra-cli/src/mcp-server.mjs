@@ -1036,9 +1036,11 @@ export async function callHubTool(
         let inbox = [];
         if (daemonHealth.running) {
           try {
-            const sRes = await sessionBridge.callSessionApi("session.list", {}, { ...bridgeOpts, autoStart: false });
+            const [sRes, iRes] = await Promise.all([
+              sessionBridge.callSessionApi("session.list", {}, { ...bridgeOpts, autoStart: false }),
+              sessionBridge.callSessionApi("inbox.list", {}, { ...bridgeOpts, autoStart: false }),
+            ]);
             sessions = Array.isArray(sRes?.sessions) ? sRes.sessions : [];
-            const iRes = await sessionBridge.callSessionApi("inbox.list", {}, { ...bridgeOpts, autoStart: false });
             inbox = Array.isArray(iRes?.items) ? iRes.items : [];
           } catch {
             // Keep guide responsive even if daemon is restarting.
@@ -1061,6 +1063,12 @@ export async function callHubTool(
             running: daemonHealth.running,
             activeSessions: sessions.length,
             needsAttentionCount: inbox.length,
+            sessions: sessions.slice(0, 10).map((s) => ({
+              id: s.session_id || s.id || null,
+              label: s.label || null,
+              windows: Array.isArray(s.windows) ? s.windows.length : 0,
+            })),
+            inbox: inbox.slice(0, 10),
             humanAttachCommand: "hivra attach",
           },
           codingAgents: {
@@ -1092,16 +1100,22 @@ export async function callHubTool(
         } else {
           return toolResult({ error: "Provide a command string or argv array." }, true);
         }
+        const wantWait = Boolean(args?.wait);
         const params = {
           command: argv,
           keep_open: args?.keepOpen !== false,
+          ...(wantWait ? { wait: true, capture_lines: 200 } : {}),
           ...(typeof args?.target === "string" && args.target.trim() ? { session_id: args.target.trim() } : {}),
           ...(typeof args?.split === "string" && args.split.trim() ? { split: args.split.trim() } : {}),
           ...(typeof args?.cwd === "string" && args.cwd.trim() ? { cwd: args.cwd.trim() } : {}),
           ...(typeof args?.label === "string" && args.label.trim() ? { label: args.label.trim() } : {}),
         };
-        const runRes = await sessionBridge.callSessionApi("session.run", params, bridgeOpts);
-        if (args?.wait && runRes?.block_id) {
+        const runRes = await sessionBridge.callSessionApi(
+          "session.run",
+          params,
+          wantWait ? { ...bridgeOpts, timeoutMs: 60000 } : bridgeOpts,
+        );
+        if (wantWait && runRes?.block_id && runRes.exit_code === undefined) {
           const waitRes = await sessionBridge.callSessionApi(
             "block.wait",
             { session_id: runRes.session_id || "", block_id: runRes.block_id },

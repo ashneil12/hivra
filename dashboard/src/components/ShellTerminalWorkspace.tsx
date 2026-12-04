@@ -17,10 +17,12 @@ import {
 import { TerminalPanel } from "@/components/TerminalPanel";
 import { CommandPalettePrompt } from "@/components/hivra/CommandPalettePrompt";
 import { NeedsAttentionInbox } from "@/components/hivra/NeedsAttentionInbox";
+import { useManagedTimeout } from "@/hooks/primitives";
 import { useTerminalAttentionCleanup } from "@/hooks/useTerminalAttentionCleanup";
 import {
   TerminalNavigationHistory,
   clearBlockAttention,
+  getAttentionInboxSnapshot,
   publishBlockAttention,
 } from "@/lib/attention-inbox-store";
 import { sanitizeDisplayUri, type TabProgramStatusSummary } from "@/lib/program-status";
@@ -122,6 +124,8 @@ export function ShellTerminalWorkspace({
   const programStatusesRef = useRef<Record<string, TabProgramStatusSummary | null>>({});
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [activePrompt, setActivePrompt] = useState<PalettePromptRequest | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  useManagedTimeout(() => setActionNotice(null), actionNotice ? 2400 : null, actionNotice);
   const pendingFileDownloadRef = useRef<string | null>(null);
   const [navState, setNavState] = useState({ canGoBack: false, canGoForward: false });
   const navHistoryRef = useRef<TerminalNavigationHistory | null>(null);
@@ -225,12 +229,37 @@ export function ShellTerminalWorkspace({
     }
   }, [activateTabInternal, ensureNavHistory, instanceId, syncNavState]);
 
+  const flashActionNotice = useCallback((text: string) => {
+    setActionNotice(text);
+  }, []);
+
+  const handleJumpNextAttention = useCallback(() => {
+    const items = getAttentionInboxSnapshot().filter((item) => item.instanceId === instanceId);
+    if (items.length === 0) return;
+    const currentId = workspaceRef.current.activeTabId;
+    const currentIdx = items.findIndex((item) => item.tabId === currentId);
+    const nextItem = currentIdx >= 0 ? items[(currentIdx + 1) % items.length] : items[0];
+    if (!nextItem) return;
+    activateTabInternal(nextItem.tabId, true);
+    if (nextItem.summary.state !== "blocked") {
+      clearBlockAttention(instanceId, nextItem.tabId);
+      const nextMap = { ...programStatusesRef.current, [nextItem.tabId]: null };
+      programStatusesRef.current = nextMap;
+      setProgramStatuses(nextMap);
+    }
+  }, [activateTabInternal, instanceId]);
+
   const handleWorkspaceKeyDown = useCallback(
     (event: ReactKeyboardEvent) => {
       if (!isActive) return;
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "p") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        handleJumpNextAttention();
         return;
       }
       if (event.metaKey && !event.shiftKey && event.key === "[" && ensureNavHistory().canGoBack()) {
@@ -241,7 +270,7 @@ export function ShellTerminalWorkspace({
         handleNavigateForward();
       }
     },
-    [ensureNavHistory, handleNavigateBack, handleNavigateForward, isActive]
+    [ensureNavHistory, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, isActive]
   );
 
   const handleProgramStatusChange = useCallback(
@@ -294,15 +323,20 @@ export function ShellTerminalWorkspace({
         case "nav_forward":
           handleNavigateForward();
           break;
+        case "jump_next_attention":
+          handleJumpNextAttention();
+          break;
         case "copy_agent_setup":
           navigator.clipboard?.writeText("npx @hivra/cli agents install").catch(() => undefined);
+          flashActionNotice("Copied setup command");
           break;
         case "copy_attach_command":
           navigator.clipboard?.writeText(`hivra attach ${instanceId}`).catch(() => undefined);
+          flashActionNotice("Copied attach command");
           break;
       }
     },
-    [activeTab, handleNavigateBack, handleNavigateForward, handleOpenTab, instanceId]
+    [activeTab, flashActionNotice, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, handleOpenTab, instanceId]
   );
 
   const handleResolvePrompt = useCallback(
@@ -521,6 +555,28 @@ export function ShellTerminalWorkspace({
                 <ArrowRight size={13} />
               </button>
             </div>
+          )}
+
+          {actionNotice && (
+            <span
+              role="status"
+              data-testid="terminal-action-notice"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                height: 26,
+                padding: "0 8px",
+                borderRadius: 6,
+                border: "1px solid rgba(52, 211, 153, 0.35)",
+                background: "rgba(16, 185, 129, 0.14)",
+                color: "#6ee7b7",
+                fontSize: 11,
+                fontWeight: 600,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {actionNotice}
+            </span>
           )}
 
           <NeedsAttentionInbox

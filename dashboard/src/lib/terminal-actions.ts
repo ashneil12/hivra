@@ -120,6 +120,13 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
     keywords: ["history", "next"],
   },
   {
+    name: "jump_next_attention",
+    title: "Jump to next waiting terminal",
+    description: "Switch straight to the next terminal or agent that needs your input (Cmd+Shift+A)",
+    category: "Navigate",
+    keywords: ["inbox", "attention", "waiting", "agent", "next"],
+  },
+  {
     name: "copy_agent_setup",
     title: "Connect your AI coding agents",
     description: "Copy the 1-line setup command so Claude Code, Codex, Cursor, and other agents automatically know Hivra",

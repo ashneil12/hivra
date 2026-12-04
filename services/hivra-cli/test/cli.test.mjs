@@ -1686,12 +1686,19 @@ test("Automatic 10-agent installer cleans legacy hivra-stack, wires hooks safely
     assert.ok(existsSync(path.join(homeDir, ".hermes", "skills", "hivra-hub", "SKILL.md")));
 
     // hivra hook exits 0 silently even when hivra-session binary is absent
-    const hookExit = await runCli(["hook", "claude", "working"], {
-      cliDir,
-      homeDir,
-      stdout: { write: () => {} },
-      stderr: { write: () => {} },
-    });
+    const prevPath = process.env.PATH;
+    process.env.PATH = "";
+    let hookExit;
+    try {
+      hookExit = await runCli(["hook", "claude", "working"], {
+        cliDir,
+        homeDir,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      });
+    } finally {
+      process.env.PATH = prevPath;
+    }
     assert.equal(hookExit, 0);
   } finally {
     rmSync(homeDir, { recursive: true, force: true });
@@ -1830,5 +1837,86 @@ test("HubClient, MCP tools, and CLI commands manage Hermes instances and Custom 
     );
   } finally {
     rmSync(cliDir, { recursive: true, force: true });
+  }
+});
+
+test("Rich 1-call hivra_guide, single-RPC hivra_session_run(wait:true), and parallel runDoctor", async () => {
+  const rpcCalls = [];
+  const mockBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => "/usr/local/bin/hivra-sessiond",
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async (method, params) => {
+      rpcCalls.push({ method, params });
+      if (method === "session.list") {
+        return { sessions: [{ session_id: "sess_fast", label: "dev", windows: [{ id: "w1" }] }] };
+      }
+      if (method === "inbox.list") {
+        return { items: [{ block_id: "blk_wait", state: "blocked", msg: "Confirm deploy?" }] };
+      }
+      if (method === "session.run" && params.wait) {
+        return { session_id: "sess_fast", block_id: "blk_9", exit_code: 0, output: "fast-single-rpc" };
+      }
+      return {};
+    },
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-perf-"));
+  try {
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const guide = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guide.persistentTerminals.sessions.length, 1);
+    assert.equal(guide.persistentTerminals.sessions[0].label, "dev");
+    assert.equal(guide.persistentTerminals.inbox.length, 1);
+    assert.equal(guide.persistentTerminals.inbox[0].msg, "Confirm deploy?");
+
+    rpcCalls.length = 0;
+    const runRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_session_run", arguments: { command: "echo ok", wait: true } } },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const runPayload = JSON.parse(runRes.result.content[0].text);
+    assert.equal(runPayload.exit_code, 0);
+    assert.equal(runPayload.output, "fast-single-rpc");
+    assert.equal(rpcCalls.length, 1);
+    assert.equal(rpcCalls[0].method, "session.run");
+    assert.equal(rpcCalls[0].params.wait, true);
+
+    // Verify runDoctor executes Hub auth + Fleet concurrently
+    saveCliConfig({ url: "https://hub.example", token: "hvt_parallel_test" }, dir);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const parallelFetch = async (url) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 25));
+      inFlight -= 1;
+      if (String(url).includes("/api/cli/sessions")) {
+        return new Response(JSON.stringify({ data: { scopes: ["computers:read"], sessions: [{ id: "k1" }] } }), { status: 200 });
+      }
+      if (String(url).includes("/api/cli/computers")) {
+        return new Response(JSON.stringify({ data: { computers: [], lanHosts: [] } }), { status: 200 });
+      }
+      throw new Error("refused");
+    };
+    const report = await runDoctor({
+      cliDir: dir,
+      homeDir: dir,
+      env: {},
+      fetchImpl: parallelFetch,
+      execImpl: () => { throw new Error("no bin"); },
+    });
+    assert.ok(maxInFlight >= 2, `expected parallel probes, saw maxInFlight=${maxInFlight}`);
+    assert.deepEqual(
+      report.checks.map((c) => c.id),
+      ["hub-auth", "fleet", "coding-agents", "agent-subnet", "local-ai", "mesh-sync", "session-daemon"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

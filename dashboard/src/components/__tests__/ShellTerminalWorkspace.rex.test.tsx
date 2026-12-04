@@ -120,4 +120,48 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
       expect(screen.getByText(/executable file link detected/i)).toBeInTheDocument();
     });
   });
+
+  it("jumps directly to a waiting tab on Cmd+Shift+A and shows instant copy confirmation", async () => {
+    window.localStorage.setItem(
+      getTerminalWorkspaceStorageKey("inst_fast"),
+      JSON.stringify({
+        panelHeight: 280,
+        terminalCounter: 2,
+        activeTabId: "tab_1",
+        tabs: [
+          { id: "tab_1", title: "Main", status: "active" },
+          { id: "tab_2", title: "Worker", status: "idle" },
+        ],
+      })
+    );
+
+    render(<ShellTerminalWorkspace instanceId="inst_fast" isActive />);
+    fireEvent.click(screen.getByRole("button", { name: /^worker$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^main$/i }));
+
+    act(() => {
+      capturedProps.get("tab_2")?.onProgramStatusChange?.({
+        state: "blocked",
+        kind: "permission",
+        app: "codex",
+        msg: "Allow deploy?",
+        recordId: "",
+        updatedAt: "2026-12-04T08:00:00.000Z",
+      });
+    });
+
+    fireEvent.keyDown(screen.getByTestId("shell-terminal-workspace"), {
+      key: "a",
+      metaKey: true,
+      shiftKey: true,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_2")).toHaveAttribute("data-active", "true");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /open terminal command palette/i }));
+    fireEvent.click(screen.getByTestId("palette-action-copy_agent_setup"));
+    expect(screen.getByTestId("terminal-action-notice")).toHaveTextContent("Copied setup command");
+  });
 });

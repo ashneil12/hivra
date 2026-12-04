@@ -1,3 +1,4 @@
+import { processTerminalOscChunk } from "@/lib/terminal-link-handler";
 import {
   ProgramStatusStore,
   TerminalOscScanner,
@@ -63,5 +64,33 @@ describe("OSC 7501 Program Status parser and hierarchical store", () => {
     // Oversized OSC sequence is discarded rather than truncated
     const huge = `\x1b]8;;file:///workspace/${"a".repeat(5000)}.sh\x1b\\`;
     expect(scanner.feed(huge)).toEqual([]);
+  });
+});
+
+describe("TerminalOscScanner fast-path and redundant status deduplication", () => {
+  it("skips plain chunks cleanly and suppresses duplicate effective summaries", () => {
+    const scanner = new TerminalOscScanner();
+    const store = new ProgramStatusStore();
+    let calls = 0;
+    const onChange = () => {
+      calls += 1;
+    };
+
+    processTerminalOscChunk(scanner, store, "plain log line\n".repeat(500), onChange);
+    expect(calls).toBe(0);
+
+    const testingB64 = Buffer.from("Testing", "utf8").toString("base64");
+    const approveB64 = Buffer.from("Approve?", "utf8").toString("base64");
+
+    processTerminalOscChunk(scanner, store, "prefix\x1b]7501;state=working:", onChange);
+    expect(calls).toBe(0);
+    processTerminalOscChunk(scanner, store, `app=claude:msg=${testingB64}\x07suffix`, onChange);
+    expect(calls).toBe(1);
+
+    processTerminalOscChunk(scanner, store, `\x1b]7501;state=working:app=claude:msg=${testingB64}\x07`, onChange);
+    expect(calls).toBe(1);
+
+    processTerminalOscChunk(scanner, store, `\x1b]7501;state=blocked:app=claude:msg=${approveB64}\x07`, onChange);
+    expect(calls).toBe(2);
   });
 });
