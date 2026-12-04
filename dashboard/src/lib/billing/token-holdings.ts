@@ -827,32 +827,18 @@ export async function refreshPrimaryVerifiedTokenHoldings(params: {
     return { status: "no_verified_wallet" as const, snapshot: null, snapshots: [] };
   }
 
-  const snapshots: HermesTokenHoldingSnapshot[] = [];
-  for (const token of verifiedTokenBalanceConfigs()) {
-    const balance = await withStakedVvv(
-      await fetchTokenBalance({
-        token,
-        walletAddress: wallet.address,
-        rpcUrl: params.rpcUrl,
-        fetchImpl: params.fetchImpl,
-        rpcOptions: params.rpcOptions,
-      }),
-      {
-        rpcUrl: params.rpcUrl,
-        fetchImpl: params.fetchImpl,
-        rpcOptions: params.rpcOptions,
-      }
-    );
-    // Staked VVV could not be read: store no VVV snapshot this tick, so the
-    // Venice boost keeps the last good one instead of an undercount.
-    if (!balance) continue;
-    snapshots.push(await storeTokenHoldingSnapshot({
-      db: admin,
-      userId: params.userId,
-      wallet,
-      balance,
-    }));
-  }
+  const rpcOpts = { rpcUrl: params.rpcUrl, fetchImpl: params.fetchImpl, rpcOptions: params.rpcOptions };
+  const fetchedBalances = await Promise.all(
+    verifiedTokenBalanceConfigs().map(async (token) =>
+      withStakedVvv(await fetchTokenBalance({ token, walletAddress: wallet.address, ...rpcOpts }), rpcOpts)
+    )
+  );
+  // Staked VVV could not be read: store no VVV snapshot this tick, so the
+  // Venice boost keeps the last good one instead of an undercount.
+  const validBalances = fetchedBalances.filter((b): b is NonNullable<typeof b> => b !== null);
+  const snapshots = await Promise.all(
+    validBalances.map((balance) => storeTokenHoldingSnapshot({ db: admin, userId: params.userId, wallet, balance }))
+  );
 
   const hermesSnapshot =
     snapshots.find((snapshot) => snapshot.tokenAddress === HERMESOS_TOKEN_ADDRESS) ?? null;

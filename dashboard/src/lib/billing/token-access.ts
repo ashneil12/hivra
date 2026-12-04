@@ -247,13 +247,15 @@ export async function getLatestAccessTokenHoldingSnapshot(
     if (!(error instanceof HivraActivationConflictError)) throw error;
     return getLatestHermesTokenHoldingSnapshot(userId, db);
   }
-  const snapshots: HermesTokenHoldingSnapshot[] = [];
-  for (const key of access.allowedTokens) {
-    const token = platformTokenByKey(key);
-    if (!token) continue;
-    const snapshot = await getLatestTokenHoldingSnapshot(userId, token.address, db);
-    if (snapshot) snapshots.push(snapshot);
-  }
+  const tokens = access.allowedTokens
+    .map((key) => platformTokenByKey(key))
+    .filter((token): token is NonNullable<typeof token> => Boolean(token));
+  const rawSnapshots = await Promise.all(
+    tokens.map((token) => getLatestTokenHoldingSnapshot(userId, token.address, db))
+  );
+  const snapshots = rawSnapshots.filter(
+    (snapshot): snapshot is HermesTokenHoldingSnapshot => snapshot !== null
+  );
   return snapshots.find((snapshot) => snapshot.qualifiesBaseTier) ?? snapshots[0] ?? null;
 }
 

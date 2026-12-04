@@ -9,6 +9,7 @@ jest.mock("@/lib/logger", () => ({ log: { info: jest.fn(), warn: jest.fn(), erro
 
 import { supabaseAdmin } from "@/lib/supabase";
 import { purgeArchive } from "@/lib/services/cold-storage-service";
+import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { GET } from "../route";
 
@@ -84,5 +85,48 @@ describe("cold-retention-sweep cron route", () => {
       { id: "inst-4", ok: true },
     ]);
     expect(reportOpsEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks free and paid candidates concurrently in Pass A and deduplicates paid-entitlement checks per user", async () => {
+    const freeRows = [
+      { id: "free-1", archived_at: "2026-01-01T00:00:00.000Z" },
+    ];
+    const paidRows = [
+      { id: "paid-1", user_id: "user-shared", archived_at: "2026-01-01T00:00:00.000Z" },
+      { id: "paid-2", user_id: "user-shared", archived_at: "2026-01-02T00:00:00.000Z" },
+      { id: "paid-3", user_id: "user-active", archived_at: "2026-01-03T00:00:00.000Z" },
+    ];
+
+    const buildUpdateChain = (id: string) => {
+      const chain: Record<string, unknown> = {};
+      for (const m of ["update", "eq", "is", "select"]) {
+        chain[m] = jest.fn(() => chain);
+      }
+      chain.maybeSingle = jest.fn(async () => ({ data: { id }, error: null }));
+      return chain;
+    };
+
+    const fromMock = supabaseAdmin!.from as jest.Mock;
+    fromMock
+      .mockReturnValueOnce(buildSelectChain(freeRows))
+      .mockReturnValueOnce(buildSelectChain(paidRows))
+      .mockReturnValueOnce(buildUpdateChain("free-1"))
+      .mockReturnValueOnce(buildUpdateChain("paid-1"))
+      .mockReturnValueOnce(buildUpdateChain("paid-2"))
+      .mockReturnValueOnce(buildSelectChain([]));
+
+    jest.mocked(hasAnyPaidEntitlement).mockImplementation(async (userId) => userId === "user-active");
+
+    const req = new NextRequest("https://canary.hermesos.cloud/api/cron/cold-retention-sweep", {
+      headers: { authorization: `Bearer ${SECRET}` },
+    });
+    const res = await GET(req);
+    const body = (await res.json()).data;
+
+    expect(res.status).toBe(200);
+    expect(body.marked).toEqual({ free_marked: 1, paid_marked: 2, failed: 0 });
+    expect(hasAnyPaidEntitlement).toHaveBeenCalledTimes(2);
+    expect(hasAnyPaidEntitlement).toHaveBeenCalledWith("user-shared");
+    expect(hasAnyPaidEntitlement).toHaveBeenCalledWith("user-active");
   });
 });
