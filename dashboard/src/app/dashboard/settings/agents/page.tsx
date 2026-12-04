@@ -1,10 +1,24 @@
 import Link from 'next/link';
+import { auth } from '@clerk/nextjs/server';
 import { ArrowLeft } from 'lucide-react';
 import { DashboardPageShell } from '@/components/layout/DashboardPageShell';
-import { ConnectAgentPanel } from '@/components/agents/ConnectAgentPanel';
+import { ConnectAgentPanel, type AgentKeySummary } from '@/components/agents/ConnectAgentPanel';
+import { listCliHubTokens } from '@/lib/infrastructure/cli-auth';
 import styles from '../Settings.module.css';
 
-export default function ConnectAgentsSettingsPage() {
+export const dynamic = 'force-dynamic';
+
+export default async function ConnectAgentsSettingsPage() {
+  let initialKeys: AgentKeySummary[] = [];
+  try {
+    const { userId } = await auth();
+    if (userId) {
+      initialKeys = await listCliHubTokens(userId);
+    }
+  } catch {
+    initialKeys = [];
+  }
+
   return (
     <DashboardPageShell
       maxWidth={824}
@@ -25,7 +39,7 @@ export default function ConnectAgentsSettingsPage() {
           </p>
         </header>
 
-        <ConnectAgentPanel />
+        <ConnectAgentPanel initialKeys={initialKeys} />
       </div>
     </DashboardPageShell>
   );

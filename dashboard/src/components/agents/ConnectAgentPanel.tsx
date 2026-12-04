@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useManagedTimeout } from '@/hooks/primitives';
 import {
   AlertCircle,
   Check,
@@ -14,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 
-interface AgentKeySummary {
+export interface AgentKeySummary {
   id: string;
   label: string;
   scopes: string[];
@@ -114,16 +115,16 @@ url = "${mcpUrl}"
 [mcp_servers.hivra.http_headers]
 Authorization = "Bearer ${token}"`;
   }
-  return `# List your Hermes computers
-curl -H "Authorization: Bearer ${token}" \\
-  ${hubUrl}/api/cli/instances
-
-# Create a Custom Service with starter template
+  return `# Verify connection via Remote MCP (JSON-RPC 2.0)
 curl -X POST \\
   -H "Authorization: Bearer ${token}" \\
   -H "Content-Type: application/json" \\
-  -d '{"name":"Task Sync","slug":"tasks","port":8100,"startCommand":"python3 server.py","workingDir":"/workspace/tasks","scaffoldStarter":"python-sqlite"}' \\
-  ${hubUrl}/api/cli/instances/<INSTANCE_ID>/custom-services`;
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \\
+  ${mcpUrl}
+
+# List your cloud computers via REST
+curl -H "Authorization: Bearer ${token}" \\
+  ${hubUrl}/api/cli/computers`;
 }
 
 function formatShortDate(iso: string | null): string {
@@ -133,9 +134,13 @@ function formatShortDate(iso: string | null): string {
   return new Date(parsed).toLocaleString();
 }
 
-export function ConnectAgentPanel() {
-  const [keys, setKeys] = useState<AgentKeySummary[]>([]);
-  const [loading, setLoading] = useState(true);
+export function ConnectAgentPanel({
+  initialKeys = [],
+}: {
+  initialKeys?: AgentKeySummary[];
+}) {
+  const [keys, setKeys] = useState<AgentKeySummary[]>(initialKeys);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [label, setLabel] = useState('');
@@ -175,17 +180,14 @@ export function ConnectAgentPanel() {
     }
   }, []);
 
-  useEffect(() => {
-    void loadKeys();
-  }, [loadKeys]);
+  useManagedTimeout(() => {
+    setCopiedId(null);
+  }, copiedId ? 2000 : null, copiedId);
 
   const copyText = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
-      setTimeout(() => {
-        setCopiedId((prev) => (prev === id ? null : prev));
-      }, 2000);
     } catch {
       setError('Could not copy to clipboard.');
     }
