@@ -4,6 +4,8 @@ jest.mock("@/lib/services/proxmox-instance-service", () => ({
   runProxmoxHostScriptWithStdin: jest.fn(),
 }));
 
+import { execFileSync } from "node:child_process";
+
 import {
   buildPostRestoreEntropyAndClockScript,
   buildStandbyPageCacheWarmScript,
@@ -38,6 +40,8 @@ describe("standby-page-cache & post-restore hygiene", () => {
     expect(decoded).toContain("vmtouch -q -t");
     expect(decoded).toContain("head -c");
     expect(decoded).toContain("/usr/local/bin/claude");
+    execFileSync("bash", ["-n"], { input: script, encoding: "utf8" });
+    execFileSync("bash", ["-n"], { input: decoded, encoding: "utf8" });
 
     const receipt = parseStandbyPageCacheWarmReceipt(
       `${HIVRA_PAGE_CACHE_WARM_PREFIX}{"ok":true,"vmid":205,"runtimeId":"claude-code","method":"vmtouch","warmedCount":5,"missingCount":1,"durationMs":42}\n`,
@@ -86,6 +90,12 @@ describe("standby-page-cache & post-restore hygiene", () => {
     expect(decodedPy).toContain("0x40085203");
     expect(decodedPy).toContain("fcntl.ioctl");
     expect(decodedPy).toContain("/dev/urandom");
+    expect(decodedPy).toContain("except OSError:");
+    execFileSync("bash", ["-n"], { input: rawScript, encoding: "utf8" });
+    execFileSync("python3", ["-c", "import sys; compile(sys.stdin.read(), '<inline>', 'exec')"], {
+      input: decodedPy,
+      encoding: "utf8",
+    });
   });
 
   it("orchestrates warmStandbyVmPageCache and handles failures cleanly", async () => {

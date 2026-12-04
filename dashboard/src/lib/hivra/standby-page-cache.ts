@@ -199,7 +199,10 @@ export function buildPostRestoreEntropyAndClockScript(input: PostRestoreEntropyA
     "r = subprocess.run(['date', '-u', '-s', f'@{target_epoch}'], capture_output=True)",
     "if r.returncode == 0:",
     "    clock_synced = True",
-    "subprocess.run(['chronyc', 'makestep'], capture_output=True)",
+    "try:",
+    "    subprocess.run(['chronyc', 'makestep'], capture_output=True)",
+    "except OSError:",
+    "    pass",
     `print('${HIVRA_RESTORE_HYGIENE_PREFIX}' + json.dumps({'ok': True, 'vmid': ${vmid}, 'entropyMethod': method, 'entropyBytes': len(seed), 'clockSynced': clock_synced, 'guestEpochSeconds': int(time.time())}))`,
   ].join("\n");
 

@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 import {
   buildS3BucketMountPayload,
   buildS3BucketUnmountScript,
@@ -50,6 +52,8 @@ describe("s3-bucket-mount", () => {
 
     expect(payload.mountPoint).toBe("/mnt/bench");
     expect(payload.rclonePin.version).toBe(RCLONE_PIN.version);
+    expect(RCLONE_PIN.amd64Sha256).toBe("0e6fa18051e67fc600d803a2dcb10ddedb092247fc6eee61be97f64ec080a13c");
+    expect(RCLONE_PIN.arm64Sha256).toBe("c6e9d4cf9c88b279f6ad80cd5675daebc068e404890fa7e191412c1bc7a4ac5f");
     expect(payload.script).not.toContain(accessKeyFixture);
     expect(payload.script).not.toContain(secretFixture);
     expect(payload.script).toContain(RCLONE_PIN.amd64Sha256);
@@ -66,6 +70,11 @@ describe("s3-bucket-mount", () => {
     expect(decodedPy).toContain("nosuid,nodev");
     expect(decodedPy).toContain("--read-only");
     expect(decodedPy).toContain("hivras3:hivra-datasets/bench/2026");
+    execFileSync("bash", ["-n"], { input: payload.script, encoding: "utf8" });
+    execFileSync("python3", ["-c", "import sys; compile(sys.stdin.read(), '<inline>', 'exec')"], {
+      input: decodedPy,
+      encoding: "utf8",
+    });
   });
 
   it("omits --read-only when readOnly is false and builds unmount script", () => {
@@ -82,6 +91,7 @@ describe("s3-bucket-mount", () => {
     const unmount = buildS3BucketUnmountScript("/mnt/scratch");
     expect(unmount).toContain("fusermount3 -u");
     expect(unmount).toContain("/mnt/scratch");
+    execFileSync("bash", ["-n"], { input: unmount, encoding: "utf8" });
   });
 
   it("parses mount and unmount receipts", () => {
