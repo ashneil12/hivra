@@ -261,7 +261,7 @@ export async function destroyRunResources(
   runId: string,
   attempts = 30,
   retryDelayMs = 15_000,
-  refreshSession?: () => Promise<void>,
+  refreshSession?: () => Promise<unknown>,
 ): Promise<{ destroyed: string[]; survived: DestroyResult[] }> {
   const destroyed = new Set<string>();
   let last: DestroyResult | undefined;
