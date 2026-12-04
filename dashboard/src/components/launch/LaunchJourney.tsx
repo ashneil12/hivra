@@ -889,23 +889,20 @@ export function LaunchJourney(
   // DigitalOcean Managed Agents teams the owner connected. They run a
   // DigitalOcean sandbox, not a host, so they are read on their own and never
   // enter the host destination list.
-  const digitalOceanHarness = digitalOceanHarnessFor(draft?.profileId ?? null);
   const [digitalOceanTeams, setDigitalOceanTeams] = useState<{ state: "loading" | "ready" | "failed"; targets: DigitalOceanDeploymentTargetDto[] }>(
-    () => ({ state: selfHosted || !digitalOceanHarness ? "ready" : "loading", targets: [] }),
+    () => ({ state: selfHosted ? "ready" : "loading", targets: [] }),
   );
-  const digitalOceanLoadedRef = useRef(false);
   useEffect(() => {
-    if (selfHosted || !digitalOceanHarness || digitalOceanLoadedRef.current) return;
-    digitalOceanLoadedRef.current = true;
+    if (selfHosted) return;
     const controller = new AbortController();
-    setDigitalOceanTeams((prev) => (prev.targets.length > 0 ? prev : { state: "loading", targets: [] }));
     listManagedSessions(controller.signal)
       .then(result => { if (!controller.signal.aborted) setDigitalOceanTeams({ state: "ready", targets: result.targets }); })
       .catch(() => { if (!controller.signal.aborted) setDigitalOceanTeams({ state: "failed", targets: [] }); });
     return () => controller.abort();
-  }, [selfHosted, digitalOceanHarness]);
+  }, [selfHosted]);
   // Capacity set up without leaving the launch (slice 10).
   const [capacitySheetOpen, setCapacitySheetOpen] = useState(false);
+  const digitalOceanHarness = digitalOceanHarnessFor(draft?.profileId ?? null);
   const digitalOceanChoices = digitalOceanHarness
     ? digitalOceanTeams.targets.filter(target => digitalOceanTargetRuns(target, digitalOceanHarness))
     : [];

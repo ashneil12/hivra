@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
@@ -39,12 +38,8 @@ export function LaunchedScreen({
   onLeave,
   onStartNew,
 }: LaunchedScreenProps) {
-  const router = useRouter();
   const { ready, checking, recheck, failed } = readiness;
   const [startedAt] = useState(() => Date.now());
-  useEffect(() => {
-    router.prefetch?.(href);
-  }, [router, href]);
   const { active: readyImpactActive, className: readyImpactClass } = useImpactOnValueTransition(
     ready,
     (prev, next) => !prev && next,
@@ -81,7 +76,7 @@ export function LaunchedScreen({
         : "Setting up your computer and starting the app. You can safely close this tab, and we'll email you the moment it's live and ready to open."}</p>
       {ready ? (
         <>
-          <Link className={styles.primaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
+          <Link className={styles.primaryAction} data-testid="launch-primary-action" href={href} prefetch={true} onClick={onLeave}>
             {readyLabel} <ArrowRight size={15} aria-hidden />
           </Link>
           {extraLink ? <Link className={styles.outcomeLink} href={extraLink.href} onClick={onLeave}>{extraLink.label}</Link> : null}
@@ -101,7 +96,7 @@ export function LaunchedScreen({
               <button type="button" className={styles.outcomeLink} onClick={recheck}>Check again</button>
             </p>
           )}
-          <Link className={styles.secondaryAction} data-testid="launch-primary-action" href={href} onClick={onLeave}>
+          <Link className={styles.secondaryAction} data-testid="launch-primary-action" href={href} prefetch={true} onClick={onLeave}>
             Open {name} now
           </Link>
         </>
