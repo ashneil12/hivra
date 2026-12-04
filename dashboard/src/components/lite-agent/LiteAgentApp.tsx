@@ -55,7 +55,8 @@ import {
   TypingBubble,
 } from "./LiteAgentMessageActions";
 import { LiteAgentRail } from "./LiteAgentRail";
-import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
+import dynamic from "next/dynamic";
+const LiteAgentSettingsDrawer = dynamic(() => import("./LiteAgentSettingsDrawer").then((m) => m.LiteAgentSettingsDrawer), { ssr: false });
 import { LiteAgentVoiceCallModal, useVoiceCallController } from "./LiteAgentVoiceCallModal";
 import {
   useHideMobileBottomNavWhileOpen,
