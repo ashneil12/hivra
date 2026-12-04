@@ -3,10 +3,10 @@
 # certification failed. Serial, deduped by target/fingerprint, never live.
 set -euo pipefail
 
-REPO="${FIXER_REPO:-$HOME/Projects/Hivra-public-canary}"
-WORKTREE="${FIXER_WORKTREE:-$HOME/Worktrees/hivra/catalog-fixer}"
+REPO="${FIXER_REPO:-$HOME/Projects/hivra-cloud}"
+WORKTREE="${FIXER_WORKTREE:-$HOME/Worktrees/hivra-cloud/catalog-fixer}"
 STATE="${FIXER_STATE:-$HOME/.local/state/hivra-catalog-certification}"
-GH_REPO="${FIXER_GH_REPO:-ashneil12/hivra}"
+GH_REPO="${FIXER_GH_REPO:-ashneil12/hivra-cloud}"
 MODEL="${REMEDIATION_MODEL:-gpt-reserve}"
 
 mkdir -p "$STATE/remediation"
