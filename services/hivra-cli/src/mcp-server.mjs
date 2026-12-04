@@ -564,6 +564,7 @@ export const MCP_TOOLS = [
             "zoom",
             "close",
             "acknowledge",
+            "wait",
             "forward_list",
             "forward_add",
             "forward_remove",
@@ -574,6 +575,7 @@ export const MCP_TOOLS = [
         target: { type: "string", description: "Session, block, or forward ID/name." },
         label: { type: "string", description: "Friendly name for create_session / rename_session / rename_block." },
         cwd: { type: "string", description: "Working directory for create_session." },
+        lines: { type: "number", description: "Trailing output lines to capture when action is 'wait' (default 200)." },
         port: { type: "number", description: "Port number for forward_add." },
         shared: { type: "boolean", description: "Share port forward beyond localhost (default false)." },
         method: { type: "string", description: "Session API method name for api_describe." },
@@ -1216,6 +1218,20 @@ export async function callHubTool(
             return toolResult(
               await sessionBridge.callSessionApi("block.acknowledge", { block_id: target }, bridgeOpts),
             );
+          case "wait": {
+            const waitRes = await sessionBridge.callSessionApi(
+              "block.wait",
+              { ...(target ? { block_id: target } : {}) },
+              { ...bridgeOpts, timeoutMs: 60000 },
+            );
+            const capLines = typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 200;
+            const capRes = await sessionBridge.callSessionApi(
+              "block.capture",
+              { ...(target ? { block_id: target } : {}), format: "plain", trim: true, lines: capLines },
+              bridgeOpts,
+            );
+            return toolResult({ ...waitRes, output: capRes?.content ?? "" });
+          }
           case "forward_list":
             return toolResult(await sessionBridge.callSessionApi("forward.list", {}, bridgeOpts));
           case "forward_add":
